@@ -7,7 +7,9 @@
 // 準備（受付・病名・記録・来院の送信）は API で行う。架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e。
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
+import { snap } from './support/album.ts'
 import { apiHeaders, loginByScreen } from './support/devApp.ts'
+import { finalizedRecord, soap, voidRecord } from './support/nutrition.ts'
 
 const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
 
@@ -350,4 +352,90 @@ test('#1327・V-07（［レセコンで直した］の窓の開いた直後・�
     await page.unroute('**/billing-manual-resolutions')
     await page.getByRole('button', { name: '受付一覧に戻る' }).click()
   }
+})
+
+// #1327（HZ-111）：断りまで本物のサーバーで通す（上の試験は 409 を差し替えている）。
+//   栄養指導の記録が確定 → 医事職員が窓を開く → その記録が取消され、内容が送ったときのものへ戻る：記録せず、足した内容をレセコンから消すよう知らせる（［レセコンで直した］は出ない）。
+//   別の記録が確定 → 窓を開く → 医師が病名を取消す：記録せず、「送った後に変わった」の印が残り、見直してからもう一度押すと記録できる。
+test('#1327・HZ-111：［レセコンで直した］の窓を開いている間に、足した栄養指導の記録が取消されて印が消えると、記録せず、レセコンから消すよう知らせる。病名が取消されて内容が変わると、記録せず知らせ、見直すと記録できる', async ({ page, browser }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await page.goto('/')
+  const v = await prepareAcceptedVisit(page, '試験 太郎', uniqueKana(), ['架空の残る病名', '架空の取消す病名'])
+  await openBilling(page, v)
+  await sendButton(page).click()
+  await page.getByRole('dialog', { name: '中途データを送る' }).getByRole('button', { name: '中途データを送る' }).click()
+  await expect(section(page).getByText(/^中途データを送りました/)).toBeFocused()
+
+  const other = async (user: string): Promise<Page> => {
+    const context = await browser.newContext({ baseURL: new URL(page.url()).origin })
+    const opened = await context.newPage()
+    await opened.goto('/')
+    await loginByScreen(opened, user)
+    return opened
+  }
+  const dietitian = await other('dev-dietitian')
+  const doctor = await other('dev-doctor')
+  const visit = { ...v, kana: '' }
+  const changedParts = async () => {
+    const ledger = (await api(page, 'GET', `/api/encounters/${v.encounterId}/billing-submissions`)) as { state: { changedAfterSubmission: { parts: string[] } | null } }
+    return ledger.state.changedAfterSubmission?.parts ?? null
+  }
+  const reopen = async () => {
+    await page.getByRole('button', { name: '受付一覧に戻る' }).click()
+    await openBilling(page, v)
+  }
+  const fixed = section(page).getByRole('button', { name: 'レセコンで直した', exact: true })
+  const table = section(page).getByRole('table').first()
+  const dialog = page.getByRole('dialog')
+  const run = dialog.getByRole('button', { name: 'レセコンで直したと記録する' })
+
+  // 見た後に、足した記録が取消され、内容が送ったときのものへ戻る
+  const taken = await finalizedRecord(dietitian, visit, null, soap('取消す記録'))
+  await reopen()
+  await expect(table).toContainText('30分')
+  await fixed.click()
+  await expect(dialog).toContainText('送った後に変わったところ：栄養指導の記録')
+  await snap(page, 'fixed-at-receipt-dialog')
+  await voidRecord(dietitian, visit, taken)
+  await run.click()
+  await expect(dialog).toBeHidden()
+  const takeBack = section(page).getByText(/^表を読んだ後に ZERO の内容が変わったため、記録していません。.*レセコンから消してください。「送った後に変わった」の印は消えたので、直した後の記録は要りません。$/)
+  await expect(takeBack).toBeFocused()
+  await wholeInView([['知らせ', takeBack]], '1366×660 印が消えたとき')
+  await expect(table).not.toContainText('30分')
+  await expect(fixed).toHaveCount(0)
+  expect(await changedParts()).toBeNull()
+  await snap(page, 'fixed-at-receipt-taken-back')
+
+  // 見た後に、病名が取消される
+  await finalizedRecord(dietitian, visit, null, soap('残る記録'))
+  await reopen()
+  await expect(table).toContainText('架空の取消す病名')
+  await fixed.click()
+  const cancelled = v.diseases[1]
+  await api(doctor, 'POST', `/api/diseases/${cancelled.diseaseId}/cancel`, {
+    requestId: crypto.randomUUID(),
+    patientId: v.patientId,
+    encounterId: v.encounterId,
+    versionId: cancelled.versionId,
+    cause: 'other',
+    reason: '架空の理由：二重に付けた',
+  })
+  await run.click()
+  await expect(dialog).toBeHidden()
+  const again = section(page).getByText(/^表を読んだ後に ZERO の内容が変わったため、記録していません。.*もう一度［レセコンで直した］を押してください/)
+  await expect(again).toBeFocused()
+  await wholeInView([['知らせ', again], ['レセコンで直した', fixed]], '1366×660 断られた後')
+  await expect(table).not.toContainText('架空の取消す病名')
+  expect(await changedParts(), '断られた後も、送った後に変わった印が残る').toEqual(['diseases', 'nutrition'])
+  await snap(page, 'fixed-at-receipt-contents-changed')
+
+  await fixed.click()
+  await expect(dialog).toContainText('送った後に変わったところ：病名、栄養指導の記録')
+  await run.click()
+  await expect(section(page).getByText(/^レセコンで直したと記録しました（\d\d:\d\d）/)).toBeFocused()
+  expect(await changedParts(), '見直して記録すると、印が消える').toBeNull()
+  await dietitian.context().close()
+  await doctor.context().close()
 })
