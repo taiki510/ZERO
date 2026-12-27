@@ -2,7 +2,8 @@
 // 画面での出方は medicalDataSend.acceptance.test.tsx（受入テスト）と medicalDataSection.test.tsx。架空のデータだけを使う。
 import { describe, expect, it } from 'vitest'
 import { UnexpectedResponseError } from '../auth/session'
-import { deletionCaution, parsePreview, requestsText, stopOf, type Blocker } from './medicalData'
+import { parseMedicalDataView } from '../reception/api'
+import { deletionCaution, parsePreview, requestsText, stopOf, unreadCaution, type Blocker } from './medicalData'
 
 const b = (code: string, names: string[] = []): Blocker => ({ code, names, count: names.length, authors: [] })
 const LAB = b('lab-claim-code-missing', ['架空血糖'])
@@ -56,6 +57,30 @@ describe('14.4：止まる理由の終わりの文（HZ-106・HZ-107・HZ-168・
     expect(deletionCaution([LAB])).not.toContain('別の患者')
     expect(deletionCaution([b('patient-link-changed')])).toContain('この中途データは、別の患者の会計に入っているおそれがあります。管理者に知らせてください。')
   })
+})
+
+describe('14.5：台帳を読み直せない間に残す注意は、最後に読めた状態で決める（#1326。HZ-107）', () => {
+  const of = (md: Record<string, unknown>) => unreadCaution(parseMedicalDataView({ submissionId: 's-md-1', ...md }))
+
+  it.each([
+    [{ status: 'unknown' }, 'send', '「不明」'],
+    [{ status: 'sending' }, 'send', '「送信中」'],
+    [{ status: 'conflict' }, 'send', '「相違」'],
+    [{ status: 'accepted', deletion: 'unknown' }, 'deletion', '削除の結果が「不明」'],
+    [{ status: 'partial', deletion: 'deleting' }, 'deletion', '削除を送信中'],
+    [{ status: 'accepted', deletion: 'some_new_value' }, 'deletion', '削除の状態が分かりません'],
+  ])('%o：残す', (md, about, last) => {
+    expect(of(md)?.about).toBe(about)
+    expect(of(md)?.text).toContain(last)
+    expect(of(md)?.text).toMatch(about === 'send' ? /レセコンに手で入れないでください/ : /レセコンの中途データを手で直したり入れたりしないでください/)
+  })
+
+  it('中途データの状態がない応答：残す', () => expect(unreadCaution(null)?.text).toContain('レセコンに手で入れないでください'))
+
+  it.each([
+    ...['not_submitted', 'accepted', 'accepted_with_warning', 'partial', 'rejected'].map((status) => ({ status })),
+    ...['deleted', 'rejected', 'still_present', 'not_delivered', 'auth_failure', 'other_terminal_in_use'].map((deletion) => ({ status: 'accepted', deletion })),
+  ])('%o：結果が分かっているので残さない', (md) => expect(of(md)).toBeNull())
 })
 
 describe('14.3：記録がまだない栄養指導の依頼の知らせ（HZ-170）', () => {
