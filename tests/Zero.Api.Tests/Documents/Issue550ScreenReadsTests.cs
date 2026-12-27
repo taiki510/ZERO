@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// 件数の口と一覧の counts の draftsByEncounter、件数の口の carePlanReview、検査結果の差し込みの source の reportId。どれも医師にだけ返す。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550ScreenReadsTests : Issue550PrintBase
 {
     private const string DraftsName = "draftsByEncounter";

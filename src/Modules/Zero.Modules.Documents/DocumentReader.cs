@@ -125,9 +125,17 @@ internal sealed class DocumentReader(
         };
     }
 
-    /// <summary>件数だけの応答（7.1 の document-counts）。</summary>
-    public async Task<object> CountsBodyAsync(DocumentFacts f, PatientId patient, DateOnly today, bool physician, CancellationToken ct) =>
-        new { patientId = patient.Value, counts = Counts(f, await VisitsAsync(f, ct), today, physician) };
+    /// <summary>件数だけの応答（7.1 の document-counts）。見直しの時期は、診察画面が一覧を読まずに出せるように、医師にだけ足す（26.2）。</summary>
+    public async Task<object> CountsBodyAsync(DocumentFacts f, PatientId patient, DateOnly today, bool physician, CancellationToken ct)
+    {
+        var body = new Dictionary<string, object?> { ["patientId"] = patient.Value, ["counts"] = Counts(f, await VisitsAsync(f, ct), today, physician) };
+        if (physician)
+        {
+            body["carePlanReview"] = await ReviewAsync(f, today, ct);
+        }
+
+        return body;
+    }
 
     private async Task<Dictionary<Guid, EncounterSummary>> VisitsAsync(DocumentFacts f, CancellationToken ct) =>
         (await encounters.GetManyAsync(f.All.Documents.Select(d => new EncounterId(d.EncounterId)).Distinct().ToList(), ct)).ToDictionary(e => e.EncounterId.Value);
@@ -148,6 +156,9 @@ internal sealed class DocumentReader(
 
             // 1件でも確かめられなければ「分からない」。0件に見せない（HZ-589）。
             body["needsAttention"] = needs.Contains(null) ? null : needs.Count(n => n == true);
+
+            // inProgress は患者の単位で、未交付の版の訂正中を含まない。診察画面の「この受付の書きかけ」は、こちらで数える（26.1・26.2）。
+            body["draftsByEncounter"] = f.All.Documents.Where(d => f.All.LiveDraft(d.Id) is not null).GroupBy(d => d.EncounterId).Select(g => new { encounterId = g.Key, drafts = g.Count() });
         }
 
         return body;
@@ -429,6 +440,12 @@ internal sealed class DocumentReader(
         // 差し込みの行の ID。写しの印刷で「別の患者の値だった」行を確かめた印（acknowledgedUnlinkedSourceIds）に送る（6.8）。
         body["sourceRowId"] = s.Id;
         body["linkReviewMissing"] = state.LinkReviewMissing;
+        if (s.Copy.Ref.Kind == SourceKinds.LabResult)
+        {
+            // 確認の画面へ進む行き先（26.2）。検査結果でなければ項目を入れない。
+            body["reportId"] = s.Copy.LabReportId;
+        }
+
         body["sourceState"] = ShownState(state);
         body["blockedCorrection"] = state.BlockedRejectionId is not null;
         body["unlinkedAt"] = state.LastUnlinkedAt;

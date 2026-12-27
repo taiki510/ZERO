@@ -64,19 +64,19 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
     const mine = ++round.current
     setList({ kind: 'loading' })
     let read: DocumentList | null = null
-    const fetch = async (r: string | null) => {
+    const readWith = async (r: string | null) => {
       const answer = await fetchDocuments(patientId, r)
       read = answer.ok && answer.value.patientId === patientId ? answer.value : null
     }
     try {
-      await fetch(reason.current)
+      await readWith(reason.current)
     } catch (e) {
       if (e instanceof UnauthorizedError && alive.current) latest.current.use?.onUnauthorized()
       if (e instanceof ForbiddenError && e.reasonRequired && alive.current) {
         const chosen = (await latest.current.askReason?.()) ?? null
         if (chosen !== null && alive.current) {
           reason.current = chosen
-          await fetch(chosen).catch(() => undefined)
+          await readWith(chosen).catch(() => undefined)
         }
       }
     }

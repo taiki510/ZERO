@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Documents;
 /// 患者・受付の照合、権限、別の医療機関は変えない（Issue550PatientMatchTests・Issue550RoleAuditTests・TenantIsolation が、番号を入れた本文で確かめる）。
 /// </summary>
 [Trait("Issue", "1306")]
-[Trait("Status", "Pending")]
 public sealed class Issue1306DraftNumbersTests : Issue550Base
 {
     private const string TextOfA = "タブAの窓に出ている目標";

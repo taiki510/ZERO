@@ -107,18 +107,23 @@ internal sealed partial class DocumentService(
         return Results.Json(body, statusCode: status);
     }
 
-    /// <summary>書き手の、生きている下書き。違えば 403・409。</summary>
-    private (DraftRow Draft, IResult? Refused) OwnDraft(DocumentRow document, PatientDocuments all, int expectedRevision)
+    /// <summary>
+    /// 名指しされた、書き手の、生きている下書き。番号 → 書き手 → revision の順に見て、違えば 409・403・409（6.4 の1）。
+    /// 番号を先に見るのは、訂正を始めたのが別の医師でも、断る理由を「見ていた下書きはもうない」にそろえるため。
+    /// </summary>
+    private (DraftRow Draft, IResult? Refused) OwnDraft(DocumentRow document, PatientDocuments all, DraftNumbers named, int expectedRevision)
     {
-        if (all.LiveDraft(document.Id) is not { } draft)
+        if (all.LiveDraft(document.Id) is not { } draft || !named.Names(draft.Key))
         {
-            return (null!, Conflict("no-open-draft", "書きかけの下書きがありません（確定か破棄が済んでいます）"));
+            return (null!, NoOpenDraft());
         }
 
         return draft.Author != store.CurrentStaff.Value ? (draft, Problem(StatusCodes.Status403Forbidden, "not-draft-author", "この下書きを書いているのは別の医師です"))
             : draft.Revision != expectedRevision ? (draft, Conflict("draft-revision-conflict", "下書きが別のところで変わりました。読み直してください"))
             : (draft, null);
     }
+
+    private static IResult NoOpenDraft() => Conflict("no-open-draft", "書きかけの下書きがありません（確定か破棄が済んでいます）");
 
     // ---- 作成（6.2） ----
 
@@ -200,19 +205,20 @@ internal sealed partial class DocumentService(
 
     public Task<IResult> FinalizeAsync(Guid id, JsonElement json, CancellationToken ct)
     {
-        var body = RequestBody.Read(json, "requestId", "patientId", "encounterId", "expectedRevision", "acknowledged");
+        var body = RequestBody.Read(json, "requestId", "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "acknowledged");
         var requestId = body.RequiredId("requestId");
-        var expected = body.RequiredInt("expectedRevision");
+        var (named, expected) = (body.DraftNumbers(), body.RequiredInt("expectedRevision"));
         var acknowledged = ReadNotices(body);
         return WriteAsync(id, body, async (document, all) =>
         {
             if ((await store.VersionByRequestAsync(requestId, ct)) is [var earlier])
             {
-                return earlier.Document == id && all.Version(earlier.Version) is { } done && done.FromRevision == expected
+                // 送り直しは番号より先に見る。その後に訂正が始まっていても1回目の結果を返し、訂正の下書きには触れない（6.5 の1）。
+                return earlier.Document == id && all.Version(earlier.Version) is { } done && new DraftNumbers(done.Number, done.DraftAttempt) == named && done.FromRevision == expected
                     ? Results.Ok(new { versionId = done.Id, versionNumber = done.Number }) : RequestReused();
             }
 
-            var (draft, refused) = OwnDraft(document, all, expected);
+            var (draft, refused) = OwnDraft(document, all, named, expected);
             if (refused is not null)
             {
                 return refused;
@@ -426,7 +432,7 @@ internal sealed partial class DocumentService(
 
             if (all.LiveDraft(id) is not { } draft || !IsTarget(draft.Key))
             {
-                return Conflict("no-open-draft", "書きかけの下書きがありません（確定か破棄が済んでいます）");
+                return NoOpenDraft();
             }
 
             await store.InsertDiscardAsync(draft.Key, reason, requestId, ct);
