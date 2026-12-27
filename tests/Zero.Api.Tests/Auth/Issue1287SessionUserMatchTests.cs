@@ -257,7 +257,7 @@ public sealed class Issue1287SessionUserMatchTests : PatientsTestBase
         await OpenAsync(now, patient.Id); // 前の利用者は、前に開いている（自動の読み直しにあたる）
         var old = await SwitchInAnotherTabAsync(now, people.Jiro, Clock);
 
-        foreach (var path in new[] { $"{Api}/{patient.Id}", $"{Api}/{patient.Id}?include=address,phone", $"{Api}/{patient.Id}/allergies", $"{Api}/{patient.Id}/records", $"/api/encounters" })
+        foreach (var path in new[] { $"{Api}/{patient.Id}", $"{Api}/{patient.Id}?include=address,phone", $"{Api}/{patient.Id}/allergies", $"/api/record-history/{patient.Id}", "/api/encounters" })
         {
             await RefusedWithoutTraceAsync(Root.Database, $"前のタブの GET {path}", () => old.GetAsync(path));
             using var response = await old.GetAsync(path);
