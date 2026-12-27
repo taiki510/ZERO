@@ -143,7 +143,7 @@ public abstract class Issue84RegistrationTestBase : Issue84ApprovalTestBase
     protected Task<string> CountsAsync(TestTenant tenant) => StaffRegistration.CountsAsync(Root, tenant.Id);
 
     /// <summary>登録し、201 と、職員の番号・申請の番号が返ることを確かめる。</summary>
-    protected async Task<Newcomer> RegisterOkAsync(TestTenant tenant, Browser admin, string userId, string displayName, params Role[] roles)
+    protected static async Task<Newcomer> RegisterOkAsync(TestTenant tenant, Browser admin, string userId, string displayName, params Role[] roles)
     {
         var requestId = Guid.NewGuid();
         using var response = await StaffRegistration.SendAsync(admin, StaffRegistration.Body(userId, displayName, requestId, roles));

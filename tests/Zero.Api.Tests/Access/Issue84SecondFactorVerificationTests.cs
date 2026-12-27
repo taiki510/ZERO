@@ -17,7 +17,7 @@ public sealed class Issue84SecondFactorVerificationTests : Issue84RegistrationTe
 {
     private const string Method = "対面で職員証を確認（試験）";
 
-    private static HttpContent Json(string text) => new StringContent(text, Encoding.UTF8, "application/json");
+    private static StringContent Json(string text) => new StringContent(text, Encoding.UTF8, "application/json");
 
     private Task<IReadOnlyList<SecondFactorChangeRow>> ChangesOfAsync(TestTenant tenant) => StaffRegistration.SecondFactorChangesAsync(Root, tenant.Id);
 
@@ -80,10 +80,11 @@ public sealed class Issue84SecondFactorVerificationTests : Issue84RegistrationTe
         using (var enrolled = await w.B.SendAsync(HttpMethod.Put, path, new { identityVerificationMethod = Method })) Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
 
         Assert.Equal(
-            [
+            new SecondFactorChangeRow[]
+            {
                 new(user, StaffRegistration.Enrolled, a, Method), new(user, StaffRegistration.ReEnrolled, b, new string('長', 200)),
                 new(user, StaffRegistration.Removed, b, null), new(user, StaffRegistration.Enrolled, b, Method),
-            ],
+            },
             await ChangesOfAsync(w.Tenant));
 
         // 鍵は、記録の行・監査・ログのどこにもない。本人確認の方法（自由記述）も、記録の行のほかには出ない

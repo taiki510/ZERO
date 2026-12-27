@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 未発行（not_issued）の間はだれも入れないこと、1人の管理者が登録から乗っ取りまでを通せないこと、管理者が1人の医療機関で2人目を最後まで作れることを確かめる。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTestBase
 {
     protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
@@ -23,6 +22,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     private async Task<string> StatusAsync(Admins w, string userId = NewUser) => (await RowAsync(w.Tenant, userId)).CredentialStatus;
 
     [Theory]
+    [Trait("Status", "Pending")]
     [InlineData(true)]
     [InlineData(false)]
     [Trait("Req", "SA-21")]
@@ -64,6 +64,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-21")]
     public async Task SA21_a_person_who_logs_in_before_the_first_role_is_approved_can_do_nothing()
     {
@@ -83,6 +84,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-21")]
     public async Task SA21_once_active_a_person_never_returns_to_not_issued()
     {
@@ -97,6 +99,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-21")]
     public async Task SA21_removing_the_only_half_that_was_issued_leaves_the_person_not_issued_and_it_can_be_issued_again()
     {
@@ -112,6 +115,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-21")]
     [Trait("Req", "SA-1")]
     public async Task SA21_a_suspended_newcomer_can_be_issued_but_cannot_log_in_until_resumed()
@@ -128,6 +132,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     // ---- 管理者が1人の医療機関（SA-24） ----
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-24")]
     [Trait("Req", "SA-6")]
     [Trait("Req", "NFR-007-1")]
@@ -161,6 +166,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "SA-24")]
     [Trait("Req", "SA-17")]
     public async Task SA24_without_the_dual_role_the_only_admin_can_register_but_the_first_role_waits_and_says_nobody_can_approve()
@@ -177,6 +183,7 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
     // ---- 取り込みの後のためのコマンドを使えない（SA-23） ----
 
     [Theory]
+    [Trait("Status", "Pending")]
     [InlineData("nothing")]
     [InlineData("password-only")]
     [InlineData("factor-only")]
