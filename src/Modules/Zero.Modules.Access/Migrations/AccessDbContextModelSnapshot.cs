@@ -526,6 +526,56 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.SecondFactorChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid?>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("IdentityVerificationMethod")
+                        .HasColumnType("text")
+                        .HasColumnName("identity_verification_method");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_second_factor_change");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_second_factor_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "UserId")
+                        .HasDatabaseName("ix_second_factor_change_tenant_id_user_id");
+
+                    b.ToTable("second_factor_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_second_factor_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_second_factor_change_kind", "kind IN ('enrolled', 're_enrolled', 'removed')");
+
+                            t.HasCheckConstraint("ck_second_factor_change_method", "(kind = 'removed' AND identity_verification_method IS NULL) OR (kind <> 'removed' AND identity_verification_method IS NOT NULL AND btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200)");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.SessionRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -768,6 +818,14 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<Guid?>("RegisterRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("register_request_id");
+
+                    b.Property<Guid?>("RegisteredBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("registered_by");
+
                     b.PrimitiveCollection<string[]>("Roles")
                         .IsRequired()
                         .HasColumnType("text[]")
@@ -793,6 +851,14 @@ namespace Zero.Modules.Access.Migrations
                     b.HasAlternateKey("TenantId", "Id")
                         .HasName("ak_staff_tenant_id_id");
 
+                    b.HasIndex("TenantId", "RegisterRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_staff_tenant_id_register_request_id")
+                        .HasFilter("register_request_id IS NOT NULL");
+
+                    b.HasIndex("TenantId", "RegisteredBy")
+                        .HasDatabaseName("ix_staff_tenant_id_registered_by");
+
                     b.HasIndex("TenantId", "UserId")
                         .IsUnique()
                         .HasDatabaseName("ix_staff_tenant_id_user_id");
@@ -800,6 +866,8 @@ namespace Zero.Modules.Access.Migrations
                     b.ToTable("staff", "access", t =>
                         {
                             t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_staff_register_request", "register_request_id IS NULL OR registered_by IS NOT NULL");
 
                             t.HasCheckConstraint("ck_staff_roles", "roles <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles)");
 
@@ -1004,13 +1072,15 @@ namespace Zero.Modules.Access.Migrations
 
                             t.HasCheckConstraint("ck_user_account_credential_revision", "credential_revision >= 0");
 
-                            t.HasCheckConstraint("ck_user_account_credential_status", "credential_status IN ('active', 'awaiting_reissue')");
+                            t.HasCheckConstraint("ck_user_account_credential_status", "credential_status IN ('active', 'awaiting_reissue', 'not_issued')");
 
                             t.HasCheckConstraint("ck_user_account_display_name", "btrim(display_name) <> '' AND char_length(display_name) <= 100");
 
                             t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("ck_user_account_login_id_format", "login_id ~ '^[a-z0-9][a-z0-9._-]{2,63}$'");
+
+                            t.HasCheckConstraint("ck_user_account_not_issued_incomplete", "credential_status <> 'not_issued' OR password_hash IS NULL OR second_factor_secret IS NULL");
 
                             t.HasCheckConstraint("ck_user_account_password_hash_not_blank", "btrim(password_hash) <> ''");
 
@@ -1234,6 +1304,24 @@ namespace Zero.Modules.Access.Migrations
                         .HasConstraintName("fk_permission_setting_change_user_account_tenant_id_changed_by");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.SecondFactorChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_second_factor_change_user_account_tenant_id_changed_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "UserId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_second_factor_change_user_account_tenant_id_user_id");
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.SessionRecord", b =>
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
@@ -1284,6 +1372,13 @@ namespace Zero.Modules.Access.Migrations
 
             modelBuilder.Entity("Zero.Modules.Access.StaffRecord", b =>
                 {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "RegisteredBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_staff_user_account_tenant_id_registered_by");
+
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "UserId")

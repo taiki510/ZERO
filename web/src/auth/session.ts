@@ -18,7 +18,7 @@
 // POST にはヘッダー X-XSRF-TOKEN（Cookie の XSRF-TOKEN の値）を付ける（ログインの偽造の対策を含む）。
 // このヘッダーと、画面が表示している利用者の申告（X-Zero-Screen-User）は、通信の出口（http.ts）が付ける。
 // ログインとセッションの確認には、利用者を申告しない（docs/specs/session-user-match.md 4.1 の1）。
-import { sendRequest } from './http'
+import { loginRound, sendRequest, startLoginRound } from './http'
 
 /** ログイン中の利用者の情報。サーバーの応答を検証したものだけをこの型にする。 */
 export type Session = {
@@ -141,6 +141,20 @@ export type SessionState =
   | { readonly kind: 'locked'; readonly user: PendingUser }
   | { readonly kind: 'passwordChange'; readonly user: PendingUser }
 
+/** サーバーが答えた、いまの Cookie の持ち主。 */
+export function userOf(state: SessionState): PendingUser {
+  return state.kind === 'active' ? state.session : state.user
+}
+
+/**
+ * 画面が表示している利用者と、サーバーが答えた利用者が違うか（別のタブで別の利用者がログインすると、Cookie が全部のタブで入れ替わる）。
+ * 医療機関コードも比べる（別の医療機関に同じ利用者ID がある）。セッションの問い合わせの答えは、どれもこの関数で照らす
+ * （docs/specs/session-user-match.md 4.2）。
+ */
+export function isAnotherUser(shown: PendingUser, answered: PendingUser): boolean {
+  return shown.userId !== answered.userId || shown.tenantCode !== answered.tenantCode
+}
+
 /** 管理者の再設定の後で、新しいパスワードを決める必要があることを表す（403）。 */
 export class PasswordChangeRequiredError extends Error {
   readonly user: PendingUser
@@ -178,6 +192,21 @@ export async function fetchSessionState(signal?: AbortSignal): Promise<SessionSt
   return readState(response)
 }
 
+/**
+ * 出ている画面のために、いまのセッションの状態を尋ね直す。尋ねた後にログイン・再認証があれば、答え（401 を含む）は前の回のものなので
+ * null を返し、呼び手は何もしない（docs/specs/session-user-match.md 4.1）。
+ */
+export async function askSessionState(): Promise<SessionState | null> {
+  const askedIn = loginRound()
+  try {
+    const state = await fetchSessionState()
+    return askedIn === loginRound() ? state : null
+  } catch (error: unknown) {
+    if (askedIn !== loginRound()) return null
+    throw error
+  }
+}
+
 function post(url: string, body: unknown = {}, anonymous = false): Promise<Response> {
   return sendRequest(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), anonymous })
 }
@@ -209,6 +238,7 @@ async function refreshRequestToken(): Promise<void> {
 export async function login(credentials: Credentials): Promise<Session> {
   await refreshRequestToken()
   const state = await readState(await post('/api/auth/login', credentials, true))
+  startLoginRound()
   if (state.kind === 'passwordChange') throw new PasswordChangeRequiredError(state.user)
   if (state.kind !== 'active') throw new UnexpectedResponseError('ログインの応答の形が違います')
   return state.session

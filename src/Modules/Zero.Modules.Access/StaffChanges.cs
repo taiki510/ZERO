@@ -262,17 +262,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
             return await RefuseAsync(same ? Accepted(pending, facts, admin) : StaffProblems.ChangePending(pending.Id), cancellationToken);
         }
 
-        var requester = facts.People[admin];
-        request.Id = Guid.CreateVersion7();
-        request.RequestedBy = admin;
-        request.RequestedAt = now;
-        request.ExpiresAt = now + StaffChangeRequest.Lifetime;
-        request.RequesterUsageRevision = requester.UsageRevision;
-        request.RequesterCredentialRevision = requester.CredentialRevision;
-        request.RequesterRolesRevision = facts.StaffOfUser[admin].RolesRevision;
-        db.StaffChangeRequests.Add(request);
-        await db.SaveChangesAsync(cancellationToken);
-        Audit(AuditAction.StaffChangeRequested, admin, AuditTargetType.StaffChangeRequest, request.Id);
+        await AddAsync(admin, request, facts, now, cancellationToken);
         if (!facts.CanApproveOwn(request))
         {
             var reply = Accepted(request, facts, admin);
@@ -289,6 +279,65 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         await unitOfWork.CommitAsync(cancellationToken);
         return result;
     }
+
+    /// <summary>申請の行を足し、監査に積む（コミットはしない）。申請した時の、申請者の3つの版番号を写す（4.3 の順4）。</summary>
+    private async Task AddAsync(UserId admin, StaffChangeRequest request, StaffChangeFacts facts, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var requester = facts.People[admin];
+        request.Id = Guid.CreateVersion7();
+        request.RequestedBy = admin;
+        request.RequestedAt = now;
+        request.ExpiresAt = now + StaffChangeRequest.Lifetime;
+        request.RequesterUsageRevision = requester.UsageRevision;
+        request.RequesterCredentialRevision = requester.CredentialRevision;
+        request.RequesterRolesRevision = facts.StaffOfUser[admin].RolesRevision;
+        db.StaffChangeRequests.Add(request);
+        await db.SaveChangesAsync(cancellationToken);
+        Audit(AuditAction.StaffChangeRequested, admin, AuditTargetType.StaffChangeRequest, request.Id);
+    }
+
+    // ---- 登録（#84 の実装C） ----
+
+    /// <summary>登録に添える、最初の職種の申請。承認待ちのときだけ、承認できる人（自分以外の使える管理者）の数を入れる（0 なら、承認できる人がいない）。</summary>
+    public sealed record FirstRoles(ChangeView Change, int? ApproversAvailable);
+
+    /// <summary>
+    /// 登録したばかりの職員（職種なし）の、最初の職種の申請を足す。自分で承認できるなら、承認・適用まで行う（コミットは呼ぶ側）。
+    /// 職員の行を保存した後に、登録と同じ時刻 <paramref name="now"/> で呼ぶ（<see cref="ReadFirstRolesAsync"/> が、その時刻で登録の申請を見分ける）。
+    /// </summary>
+    public async Task<FirstRoles> SubmitFirstRolesAsync(UserId admin, StaffRecord staff, string[] roles, string reason, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var request = new StaffChangeRequest { Kind = StaffChangeKinds.Roles, StaffId = staff.Id, BaseRoles = [], BaseRolesRevision = staff.RolesRevision, RequestedRoles = roles, Reason = reason };
+        var facts = await LoadFactsAsync([request], cancellationToken);
+        await AddAsync(admin, request, facts, now, cancellationToken);
+        if (facts.CanApproveOwn(request) && await DecideApprovalAsync(request, facts, admin, cancellationToken) is { } blocked)
+        {
+            throw new InvalidOperationException($"登録したばかりの職員の職種を適用できません（{blocked}）。");
+        }
+
+        return await FirstRolesAsync(request, admin, cancellationToken);
+    }
+
+    /// <summary>
+    /// 登録のときの申請と、その中身（送り直しの照らしと、今の状態の応答に使う）。登録と同じ時刻・同じ人の、版0からの申請で見分ける。
+    /// 却下・取り下げの後に同じ時刻で出し直した申請があっても（時計が戻ったとき）、先に作ったほう（番号が作った時刻の順の UUID v7 で小さいほう）を選ぶ。
+    /// </summary>
+    public async Task<(StaffChangeRequest Request, FirstRoles View)> ReadFirstRolesAsync(UserId admin, StaffRecord staff, CancellationToken cancellationToken)
+    {
+        var request = await db.StaffChangeRequests.AsNoTracking()
+            .Where(r => r.StaffId == staff.Id && r.Kind == StaffChangeKinds.Roles && r.BaseRolesRevision == 0 && r.RequestedAt == staff.CreatedAt && r.RequestedBy == staff.RegisteredBy)
+            .OrderBy(r => r.Id).FirstAsync(cancellationToken);
+        return (request, await FirstRolesAsync(request, admin, cancellationToken));
+    }
+
+    private async Task<FirstRoles> FirstRolesAsync(StaffChangeRequest request, UserId admin, CancellationToken cancellationToken)
+    {
+        var facts = await LoadFactsAsync([request], cancellationToken);
+        var view = View(request, facts, admin);
+        return new FirstRoles(view, view.Status == StaffChangeStates.Pending ? ApproversAvailable(facts, admin) : null);
+    }
+
+    private static int ApproversAvailable(StaffChangeFacts facts, UserId admin) => facts.UsableAdmins.Count(u => u != admin);
 
     // ---- 決める ----
 
@@ -514,7 +563,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
     }
 
     private static IResult Accepted(StaffChangeRequest request, StaffChangeFacts facts, UserId admin) => Results.Json(
-        new { change = View(request, facts, admin), approversAvailable = facts.UsableAdmins.Count(u => u != admin), selfApproval = facts.SelfApproval }, statusCode: StatusCodes.Status202Accepted);
+        new { change = View(request, facts, admin), approversAvailable = ApproversAvailable(facts, admin), selfApproval = facts.SelfApproval }, statusCode: StatusCodes.Status202Accepted);
 
     private static ChangeView View(StaffChangeRequest request, StaffChangeFacts facts, UserId viewer)
     {

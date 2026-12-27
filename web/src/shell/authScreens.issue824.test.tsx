@@ -58,13 +58,13 @@ function renderLogin() {
 }
 
 function renderLock(onSwitchUser: () => Promise<void> = async () => {}) {
-  render(<LockScreen user={{ userId: 'test-user-01', tenantCode: 'kakuu-01' }} reason="idle" onUnlocked={() => {}} onSwitchUser={onSwitchUser} />)
+  render(<LockScreen user={{ userId: 'test-user-01', tenantCode: 'kakuu-01' }} reason="idle" onUnlocked={() => {}} onPasswordChangeRequired={() => {}} onSwitchUser={onSwitchUser} />)
   type('パスワード', 'Kakuu-Pass-824')
   type('ワンタイムコード', '000000')
 }
 
 function renderChange() {
-  render(<ChangePasswordScreen user={{ userId: 'test-user-01' }} onChanged={() => {}} onUnauthorized={() => {}} />)
+  render(<ChangePasswordScreen user={{ userId: 'test-user-01' }} onChanged={() => {}} onUnauthorized={() => {}} onUserSwitched={() => {}} />)
   type(/いまのパスワード/, 'Kakuu-Pass-824')
   type('新しいパスワード', 'Kakuu-Pass-825')
 }

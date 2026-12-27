@@ -3,7 +3,7 @@
 // 新しいパスワードは本人だけが入力する。管理者に渡された仮の値は、ここで「いまのパスワード」として入れる。
 import { Button, Notice, TextField } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { changePassword, fetchSessionState, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
+import { askSessionState, changePassword, isAnotherUser, UnauthorizedError, userOf, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
 import { useFocusAfterFailure } from './useFocusAfterFailure'
@@ -20,9 +20,11 @@ type Props = {
   user: PendingUser
   onChanged: (session: Session) => void
   onUnauthorized: () => void
+  /** 変えた後の問い合わせが、別の利用者を答えた（別のタブで別の利用者がログインした）。 */
+  onUserSwitched: () => void
 }
 
-export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props) {
+export function ChangePasswordScreen({ user, onChanged, onUnauthorized, onUserSwitched }: Props) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -62,7 +64,12 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
     }
 
     try {
-      const server = await fetchSessionState()
+      const server = await askSessionState()
+      if (server === null) return // 待つ間にログインし直した。この画面はもう出ていない
+      if (isAnotherUser(user, userOf(server))) {
+        onUserSwitched()
+        return
+      }
       if (server.kind === 'active') {
         onChanged(server.session)
         return
