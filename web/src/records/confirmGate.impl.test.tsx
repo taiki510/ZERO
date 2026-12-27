@@ -3,9 +3,10 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPost, Desk, docPane, doctorSession, examBar, openDocTab, openExam as openDeskExam, recordFinalize, recordSave, stop, writing } from '../documents/documentKit.test'
+import type { Session } from '../auth/session'
 import { LeavingContext, type Leaving } from '../shell/leaving'
 import { Workspace } from '../shell/Workspace'
-import { addendum, button, correcting, draftCard, field, labQuote, must, newDraft, noDialog, original, patient, press, Server, settle, type, type Addendum } from './addendumTestkit.test'
+import { addendum, button, correcting, draftCard, field, json, labQuote, me, must, newDraft, noDialog, original, patient, press, Server, settle, type, type Addendum, type Json } from './addendumTestkit.test'
 import { HistoryScreen } from './HistoryScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -98,6 +99,83 @@ describe('#1296 診察の記録の確定：離れる前の確かめが出ない�
     expectNoConfirm(desk)
     await press(confirmButton())
     expect((await screen.findByRole('dialog', { name: '記録を確定する' })).textContent).toContain('書き足した訴え')
+  })
+})
+
+describe('#1296 追記の確定：保存が終わる前に離れるのをやめた、離れる途中で押した（UI-5-11）', () => {
+  const p2 = { ...(patient as unknown as Json), patientId: 'p-2', patientNumber: '12357', name: '架空　花子', nameKana: 'カクウ　ハナコ' }
+  const p1: Json = {
+    ...(patient as unknown as Json), hasActiveIdentityLink: true,
+    identityLinks: [{ linkId: 'link-1', reason: '架空の理由', createdAt: '2026-12-01T00:00:00Z', createdBy: me, removal: null, otherPatient: { patientId: 'p-2', patientNumber: '12357', name: '架空　花子', nameKana: 'カクウ　ハナコ', birthDate: '1975-05-05', sex: 'female' } }],
+  }
+  const session: Session = {
+    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+    permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view'],
+  }
+  const nav = (name: string) => button(screen.getByRole('navigation', { name: '業務の行き先' }), name)
+
+  /** 画面H を Workspace ごと開く。held に当たる最初の要求を止め、返した release で放す。 */
+  async function openInWorkspace(held: RegExp, onLogout: () => Promise<void> = async () => undefined) {
+    const server = new Server({ originals: [original('r-1', 'e-1', '2026-11-20T01:00:00Z', '架空の訴え', { addenda: [newDraft('a-1', { objective: '前の所見' })] })] })
+    let open: (reply?: Response) => void = () => undefined
+    let wait: Promise<Response | undefined> | null = new Promise((resolve) => (open = resolve))
+    server.intercept = async ({ method, url }) => {
+      if (wait !== null && held.test(`${method} ${url}`)) {
+        const w = wait
+        wait = null
+        const reply = await w
+        if (reply !== undefined) return reply
+      }
+      if (/^\/api\/patients\/p-1(\?|$)/.test(url)) return json(p1)
+      return /^\/api\/patients\/p-2(\?|$)/.test(url) ? json(p2) : undefined
+    }
+    render(<Workspace session={session} patient={{ patientId: patient.patientId, accessReason: null }} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={onLogout} />)
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    await press(nav('過去の記録'))
+    await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    await settle()
+    const release = async (reply?: Response) => {
+      open(reply)
+      await settle()
+    }
+    return { server, release }
+  }
+  const card = () => must(draftCard('a-1'), '追記 a-1 の下書き')
+  const expectNothing = (server: Server) => {
+    expect(shown.filter((t) => t === '追記を確定する')).toEqual([])
+    expect(server.posts(/\/finalize$/)).toEqual([])
+  }
+
+  it('離れる前の確かめで［この画面に残る］を押した後に保存が終わった：押し直すまで確定の窓を開かない', async () => {
+    const { server, release } = await openInWorkspace(/^PUT \/api\/records\/a-1\/draft$/)
+    type(field('a-1', 'O'), '書き足した所見')
+    await settle()
+    await press(button(card(), '確定へ進む'))
+    await press(nav('患者を探す（F2）'))
+    await press(button(await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' }), 'この画面に残る'))
+    await release()
+    expectNothing(server)
+    expect(field('a-1', 'O').readOnly).toBe(false)
+    await press(button(card(), '確定へ進む'))
+    expect((await screen.findByRole('dialog', { name: '追記を確定する' })).textContent).toContain('書き足した所見')
+  })
+
+  it('別の患者を開く途中（読み出しを待つ間）に［確定へ進む］を押した：前の患者の確定の窓を開かない。開けずに残ったら、もう一度押せば開く', async () => {
+    const { server, release } = await openInWorkspace(/^GET \/api\/patients\/p-2(\?|$)/)
+    await press(button(screen.getByRole('region', { name: '開いている患者' }), '患者ID 0012357'))
+    await press(button(card(), '確定へ進む'))
+    expectNothing(server)
+    await release(new Response('', { status: 500 }))
+    expectNothing(server)
+    await press(button(card(), '確定へ進む'))
+    expect((await screen.findByRole('dialog', { name: '追記を確定する' })).textContent).toContain('前の所見')
+  })
+
+  it('ログアウトの応答を待つ間に［確定へ進む］を押した：確定の窓を開かない', async () => {
+    const { server } = await openInWorkspace(/^$/, () => new Promise<void>(() => undefined))
+    await press(screen.getByRole<HTMLButtonElement>('button', { name: 'ログアウト' }))
+    await press(button(card(), '確定へ進む'))
+    expectNothing(server)
   })
 })
 
