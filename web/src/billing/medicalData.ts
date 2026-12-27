@@ -318,6 +318,19 @@ export type Stop = {
 /** 「下の表『この受付の内容』」と名指しする（すぐ下の「送らない検査」まで入れさせない。HZ-167）。 */
 const enterAllText = { before: '下の表「この受付の内容」を', strong: 'すべて', after: '、レセコンで入れてください。' } as const
 
+/** 「すべてをレセコンで入れる」の終わりの文（14.4 の順4。医師コードの拒否の案内（14.6）でも同じ文にする）。 */
+function enterAllEnding(o: { settled: boolean; requests: number }, condition: string): Ending {
+  // 会計済みの受付では、もうレセコンに入っていることが多い。二重に入れさせない（PR #1020 の臨床安全の R1。HZ-107）
+  const check = o.settled
+    ? 'レセコンで会計に入っているかを確かめてください。入っていないときだけ、'
+    : 'レセコンに、この受付の分がまだ入っていないことを確かめてから、'
+  return {
+    lead: `${o.requests > 0 ? '今日の栄養指導がこれからなら、その記録の確定を待ってください。' : ''}${condition}${check}${enterAllText.before}`,
+    strong: enterAllText.strong,
+    rest: enterAllText.after,
+  }
+}
+
 /**
  * 止まる理由の知らせ（14.4）。先頭の文 → 理由 → 終わりの文1つ。手で入れる案内は、手で入れるしかない理由だけのときに限る
  * （ほかの理由が片付く前に入れると、別の患者の会計に入る（HZ-106）か、後で確定した分が漏れる（HZ-168・HZ-170））。
@@ -345,15 +358,7 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
     ending = { lead: '', strong: 'まだレセコンに入れないでください。', rest: 'ほかの理由が片付いてから［状態を読み直す］を押すと、レセコンで入れる案内が出ます。' }
   } else {
     enterAll = true
-    // 会計済みの受付では、もうレセコンに入っていることが多い。二重に入れさせない（PR #1020 の臨床安全の R1。HZ-107）
-    const check = o.settled
-      ? 'レセコンで会計に入っているかを確かめてください。入っていないときだけ、'
-      : 'レセコンに、この受付の分がまだ入っていないことを確かめてから、'
-    ending = {
-      lead: `${o.requests > 0 ? '今日の栄養指導がこれからなら、その記録の確定を待ってください。' : ''}${onlyDose ? '処方を訂正しないときは、' : ''}${check}${enterAllText.before}`,
-      strong: enterAllText.strong,
-      rest: enterAllText.after,
-    }
+    ending = enterAllEnding(o, onlyDose ? '処方を訂正しないときは、' : '')
   }
 
   let lead: string | null = null
@@ -370,6 +375,30 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
   else if (onlyEmpty) beside = '送るものがありません（上の理由）。'
 
   return { lead, reasons: sorted.map((b) => reasonText(b, onlyDose)), ending, beside, enterAll, hold, onlyEmpty }
+}
+
+// ---- 医師コードの拒否（14.6。#1309） ----
+
+/** レセコンが、知らない医師コードを断ったときの符号（billing-link.md の模擬の約束。ORCA のエラーに倣う）。 */
+const unknownPhysicianCode = '14'
+
+export type PhysicianGuide = {
+  readonly text: string
+  /** すべてをレセコンで入れる案内。送り直しで直るとき・ほかに止まる理由があるときは null。 */
+  readonly ending: Ending | null
+}
+
+/**
+ * 医師コードの誤り（符号14）で拒否された後の、次の手。ほかの拒否では null。
+ * 同じ世代の送り直しは、前に送った時の医師コードのまま送る（対応表を読み直さない。billing-medical-data.md 6.2）ので、対応づけを直しても同じ拒否になる。
+ * 新しい世代（renew）は対応表を読み直す。ほかに止まる理由があるときは、その知らせの終わりの文に任せ、手で入れる案内を重ねない（HZ-106・HZ-168）。
+ */
+export function physicianGuideOf(md: MedicalDataView, o: { renew: boolean; stopped: boolean; settled: boolean; requests: number }): PhysicianGuide | null {
+  if (md.status !== 'rejected' || md.deletion !== null || md.lastAttempt?.outcome !== 'rejected' || md.lastAttempt.errorCode !== unknownPhysicianCode) return null
+  const head = 'レセコンが医師コードを受け付けませんでした（符号 14）。管理者に、担当医の医師コードの対応づけを確かめてもらってください。'
+  if (o.stopped) return { text: head, ending: null }
+  if (o.renew) return { text: `${head}対応づけが直ってから送り直してください（直した後の医師コードで送ります）。`, ending: null }
+  return { text: `${head}対応づけを直しても、この中途データの送り直しは前と同じ医師コードで送るため、また拒否されます。`, ending: enterAllEnding(o, '') }
 }
 
 /** 来院が受理も結び付けもされていない（下見の中身が空で返る。表も0件も出さない。14.2）。 */
