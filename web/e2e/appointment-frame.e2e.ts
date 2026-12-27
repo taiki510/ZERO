@@ -223,7 +223,7 @@ for (const size of [
   const items = () => (who === 'ふつうの日' ? ordinaryDay() : [row(0, { ...longest, hasSameKana: true }), ...ordinaryDay().slice(1)])
   // 最も長い氏名では、1366 の幅で留められるかは氏名の幅しだい（画面の設計④の「覆わない指定」が決める）。どちらになっても全部読めることを確かめる。
   const mustPin = size.mustPin && who === 'ふつうの日'
-  test(`#823・#820・V-58（状態の列）・HZ-010・HZ-201：${size.width}×${size.height}、${who} で、日ごと・「予約日を過ぎて未処理」のどちらの一覧でも、状態の文字は、患者の列（患者ID〜性別）を覆わずに右の端で全部読めるか、「状態の列は右にあります」と出て右へ送ると患者ID・氏名・カナと一緒に全部読める`, async ({ page }) => {
+  test(`#823・HZ-010・HZ-201：${size.width}×${size.height}、${who}（V-58 の状態の列。#820）で、日ごと・「予約日を過ぎて未処理」のどちらの一覧でも、状態の文字は、患者の列（患者ID〜性別）を覆わずに右の端で全部読めるか、「状態の列は右にあります」と出て右へ送ると患者ID・氏名・カナと一緒に全部読める`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
     await serveDays(page, items)
     await openAppointments(page)
