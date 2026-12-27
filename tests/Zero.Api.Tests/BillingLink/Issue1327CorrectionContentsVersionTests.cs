@@ -176,7 +176,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData(RecordChange)]
     [InlineData(RxChange)]
     [InlineData(DiseaseChange)]
@@ -218,7 +217,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CV2_when_the_contents_went_back_to_what_was_sent_the_answer_is_contents_changed_not_nothing_to_resolve(bool deletionRejected)
@@ -250,7 +248,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV3_the_same_key_after_the_first_was_recorded_and_the_contents_changed_returns_200_records_once_and_the_mark_of_the_later_change_stays()
     {
         var x = await SceneAsync();
@@ -285,7 +282,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV3_the_same_key_when_the_first_never_arrived_and_the_contents_changed_is_409_every_time_and_records_nothing()
     {
         // 最初の要求は届いていない（サーバーに鍵の記録がない）。その間に訂正が確定し、［記録されたか確かめる］が同じ鍵・同じ印で届く
@@ -308,7 +304,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV3_two_requests_with_the_same_key_at_the_same_time_record_once_and_two_keys_with_the_same_seen_contents_record_once()
     {
         var x = await SceneAsync();
@@ -334,7 +329,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV4_an_encounter_with_a_reason_not_to_send_still_has_a_version_and_can_be_recorded()
     {
         // 下見の印は、止まる理由があると null になる。使い回すと、この受付で記録できなくなる（画面の設計の1節）
@@ -356,7 +350,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData("削除が拒まれた")]
     [InlineData("削除済みで送り直すものがない")]
     public async Task CV4_an_encounter_without_a_mark_but_needing_a_fix_at_the_receipt_has_a_version_refuses_a_later_change_and_can_be_recorded(string state)
@@ -385,7 +378,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData(null)]
     [InlineData(RxChange)]
     [InlineData(DiseaseChange)]
@@ -420,7 +412,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData(LabChange)]
     [InlineData(NutritionChange)]
     public async Task CV5_an_old_submission_without_lab_and_nutrition_counts_also_refuses_a_later_change_of_those_parts(string change)
@@ -446,7 +437,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV6_unchanged_contents_without_a_mark_and_without_a_rejected_deletion_is_still_409_nothing_to_resolve()
     {
         var x = await SceneAsync();
@@ -460,7 +450,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task CV6_with_an_old_version_a_wrong_patient_a_deleted_generation_and_a_previous_generation_keep_their_own_409()
     {
         var x = await SceneAsync();
@@ -494,7 +483,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Req", "REQ-505-2")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV6_the_version_seen_before_a_new_generation_is_409_contents_changed_for_the_new_generation_even_if_the_contents_are_the_same()
     {
         // 印には、どの送信（世代）を見たかも入る（1節）。別の画面で送り直された後に、前の世代を見た印で今の世代へ「直した」を記録させない
@@ -519,7 +507,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     [InlineData("下見の contentsVersion")]
     [InlineData("同じ患者の本日の別の受付")]
     [InlineData("同じ読み・同じ生年月日の別の患者の受付")]
@@ -588,7 +575,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData("（項目なし）")]
     [InlineData("null")]
     [InlineData("\"\"")]
@@ -655,7 +641,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     public async Task CV9_the_version_is_only_at_the_top_of_the_ledger_answer_is_null_without_a_submission_and_is_stable_until_something_changes()
     {
         // 送信がない受付：項目はあり、値は null
@@ -700,7 +685,6 @@ public sealed class Issue1327CorrectionContentsVersionTests : Issue543ScreenBase
     [Trait("Issue", "1327")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
-    [Trait("Status", "Pending")]
     [InlineData(1327)]
     [InlineData(13271)]
     [InlineData(13272)]

@@ -106,11 +106,15 @@ const changedPartLabels: readonly (readonly [string, string])[] = [
 
 /** 「送った後に変わった：検査の指示、栄養指導の記録（最後の変更 2026/12/17 11:40）」。誰が何を変えたか・記録の中身は出さない（REQ-701）。 */
 export function changedText(changed: ChangedAfterSubmission): string {
-  const known = changedPartLabels.filter(([code]) => changed.parts.includes(code)).map(([, label]) => label)
-  const unknown = changed.parts.filter((p) => !changedPartLabels.some(([code]) => code === p)).map((p) => `不明な部分（${p}）`)
-  const names = [...known, ...unknown]
   const at = changed.lastChangedAt ?? null
-  return `送った後に変わった：${names.length === 0 ? '不明な部分' : names.join('、')}${at === null ? '' : `（最後の変更 ${formatDateTime(at)}）`}`
+  return `送った後に変わった：${changedPartsText(changed)}${at === null ? '' : `（最後の変更 ${formatDateTime(at)}）`}`
+}
+
+/** 送った後に変わった部分の名前（並びは changedPartLabels の順）。names で、部分の名前を場所に合わせて替えられる。 */
+export function changedPartsText(changed: ChangedAfterSubmission, names: Readonly<Record<string, string>> = {}): string {
+  const known = changedPartLabels.filter(([code]) => changed.parts.includes(code)).map(([code, label]) => names[code] ?? label)
+  const unknown = changed.parts.filter((p) => !changedPartLabels.some(([code]) => code === p)).map((p) => `不明な部分（${p}）`)
+  return [...known, ...unknown].join('、') || '不明な部分'
 }
 
 /** 一部だけ登録の、入った部分（billing-link-m3-ui.md 14.6）。drugs は薬・検査・栄養指導の部分を指す（「薬だけ」と書くと、入っている検査をもう一度入れて二重になる）。 */

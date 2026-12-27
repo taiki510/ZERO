@@ -164,6 +164,7 @@ function serve(md: Json, init: { settled?: boolean; others?: Record<'e-2' | 'e-3
           if (fail !== null && fail !== '受付だけ500' && fail !== '対応だけ通信の失敗') return failed(fail)
           const md = mdOf(v)
           return json({
+            correctionContentsVersion: 'ccv-1', // ［レセコンで直した］の前に見た内容の印（#1327）。null なら押せない形になる
             state,
             attempts: [visitAttempt],
             mode: 'submission',
