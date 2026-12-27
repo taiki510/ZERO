@@ -545,11 +545,14 @@ export function MedicalDataSection(props: Props) {
         stopOf(preview.blockers, { turn, conflict: conflict || unsure, settled, requests: preview.nutritionRequestsAwaitingRecord })
       : null
   const requestCount = preview?.nutritionRequestsAwaitingRecord ?? 0
-  /** 医師コードの誤り（符号14）で拒否された後の、次の手（14.6）。送った後に変わっていれば、次の送り直しは新しい世代になる。 */
+  /**
+   * 医師コードの誤り（符号14）で拒否された後の、次の手（14.6）。送った後に内容が変わっていれば、次の送り直しは新しい世代になる。
+   * 拒否された中途データでは、「送った後に変わった」の印は診察の記録の変更にしか付かないので、取消した病名があるかも見る（数は画面に出さない）。
+   */
   const physician =
     md === null || preview === null || missing || visitStop !== null || turn !== 'retry' || unsure || rereading
       ? null
-      : physicianGuideOf(md, { renew: op === 'renew' || changed !== null, stopped: stop !== null, settled, requests: requestCount })
+      : physicianGuideOf(md, { renew: op === 'renew' || changed !== null || (md.cancelledDiseaseCount ?? 0) > 0, stopped: stop !== null, settled, requests: requestCount })
   /** 送り直しても直らないので、すべてをレセコンで入れるよう案内しているか。 */
   const enterByHand = physician !== null && physician.ending !== null
   const day = formatDate(encounter.serviceDate)
