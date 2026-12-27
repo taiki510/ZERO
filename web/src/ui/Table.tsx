@@ -319,8 +319,8 @@ function useStickyEndState(tableRef: RefObject<HTMLTableElement | null>, anyEnd:
 /**
  * stickyEnd の列を留める形を決め、表の data-sticky-end-fit に出す（置いた画面の CSS が、この属性で列の形を変える）。
  * full：今の形。compact：狭める形。次の順で、最初に入る形にする（#1310 の画面の設計1節）。
- *   1. full で、keepClear と preferClear の列を覆わない　2. compact で同じ
- *   3. full で、keepClear の列だけを覆わない　4. compact で同じ　5. 留めない（列は full に戻す）
+ *   1. full で、keepClear と preferClear の列を覆わない。2. compact で同じ。
+ *   3. full で、keepClear の列だけを覆わない。4. compact で同じ。5. 留めない（列は full に戻す）。
  * preferClear の列がない表では、1・2 と 3・4 が同じ条件になる。属性を変えるたびに幅を測り直す（getBoundingClientRect がその場で配置を計算する）。
  */
 function decideStickyEnd(table: HTMLTableElement | null): StickyEndState {
