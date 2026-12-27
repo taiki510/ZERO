@@ -58,8 +58,8 @@ public sealed class AuthTenantAndPoolTests : AuthTestBase
         var browser = NewBrowser();
         using var login = await browser.LoginAsync(aAdmin, Clock.GetUtcNow());
 
-        using var other = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/{b.UserId}", method == "PUT" ? new { } : null);
-        using var nonexistent = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/test-nobody-99", method == "PUT" ? new { } : null);
+        using var other = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/{b.UserId}", method == "PUT" ? AuthApi.EnrollSecondFactorBody : null);
+        using var nonexistent = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/test-nobody-99", method == "PUT" ? AuthApi.EnrollSecondFactorBody : null);
 
         Assert.Equal(HttpStatusCode.NotFound, nonexistent.StatusCode);
         Assert.Equal(nonexistent.StatusCode, other.StatusCode);

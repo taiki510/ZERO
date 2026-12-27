@@ -24,7 +24,7 @@ import {
   uncoveredLine,
 } from './labFollowUp'
 import styles from './MissedLab.module.css'
-import { guideAfterClose, visitConfirmedBlocked } from './nextVisitGuide'
+import { guideAfterClose, visitCancelText, visitConfirmedBlocked, visitNotPickedText, visitRetractText, type VisitConditions } from './nextVisitGuide'
 import { TaskKind } from './parts'
 import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, patientIdText, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
 import type { FailureHandling } from './writeFailure'
@@ -166,7 +166,7 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
 
 // ---- K5 ----
 
-export function RetractDialog({ detail, attempt, send, onCancel, onDone }: { detail: TaskDetail; attempt: ContactEntry; send: Send; onCancel: () => void; onDone: Done }) {
+export function RetractDialog({ detail, attempt, visitConditions, send, onCancel, onDone }: { detail: TaskDetail; attempt: ContactEntry; visitConditions: VisitConditions; send: Send; onCancel: () => void; onDone: Done }) {
   const [reason, setReason] = useState('')
   const [requestId] = useState(() => crypto.randomUUID())
   const reasonRef = useRef<HTMLTextAreaElement>(null)
@@ -189,7 +189,7 @@ export function RetractDialog({ detail, attempt, send, onCancel, onDone }: { det
           {staffText(attempt.recordedBy)} {tokyoDateTime(attempt.recordedAt)}
         </dd>
       </dl>
-      <p>印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{detail.kind !== LAB_KIND && '閉じた作業では、次の抽出で拾い直すきっかけになります。'}</p>
+      <p>印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{detail.kind !== LAB_KIND && visitRetractText(detail, visitConditions)}</p>
       {detail.kind === LAB_KIND && afterRetractText(detail) !== null && <p>{afterRetractText(detail)}</p>}
       <label className="field">
         誤記の理由（必須）
@@ -320,10 +320,10 @@ function bookable(detail: TaskDetail): CareAppointment[] {
 }
 
 /** 選べない閉じ方と、その理由。 */
-function blockedOutcomes(detail: TaskDetail, visitConditionsOff: boolean): Partial<Record<Outcome, string>> {
+function blockedOutcomes(detail: TaskDetail, visitConditions: VisitConditions): Partial<Record<Outcome, string>> {
   const noContact = detail.contacts.every((c) => c.retraction !== null)
   const [confirmed, why] =
-    detail.kind === LAB_KIND ? (['lab_resolved', labResolvedBlocked(detail)] as const) : (['visit_confirmed', visitConfirmedBlocked(detail, visitConditionsOff)] as const)
+    detail.kind === LAB_KIND ? (['lab_resolved', labResolvedBlocked(detail)] as const) : (['visit_confirmed', visitConfirmedBlocked(detail, visitConditions)] as const)
   return { ...(why !== null ? { [confirmed]: why } : {}), ...(noContact ? { unreachable: '選べません：連絡の記録がありません。' } : {}) }
 }
 
@@ -331,7 +331,7 @@ export function CloseDialog({
   detail,
   canManageEnrollment,
   repickAfterClose,
-  visitConditionsOff,
+  visitConditions,
   send,
   onReload,
   onCancel,
@@ -341,8 +341,8 @@ export function CloseDialog({
   canManageEnrollment: boolean
   /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。12.8 の3）。 */
   repickAfterClose: boolean
-  /** 受診中断の条件を1つも使っていないと分かっているか（読めていなければ偽。next-visit-follow-up.md 12.3）。 */
-  visitConditionsOff: boolean
+  /** 受診中断の条件を使っているかの、条件の表示から分かること（next-visit-follow-up.md 12.3）。 */
+  visitConditions: VisitConditions
   send: Send
   onReload: () => void
   onCancel: () => void
@@ -358,7 +358,7 @@ export function CloseDialog({
   const { inner, compact } = useCompact()
   const { sending, error, run, clearError } = useSubmit(send, onDone)
   const outcomes = detail.kind === LAB_KIND ? labOutcomes : visitOutcomes
-  const disabledReason = blockedOutcomes(detail, visitConditionsOff)
+  const disabledReason = blockedOutcomes(detail, visitConditions)
   const first = outcomes.find((o) => disabledReason[o] === undefined)
   const candidates = bookable(detail)
   const chosenAppointment = candidates.find((a) => a.appointmentRef === appointment)
@@ -388,6 +388,7 @@ export function CloseDialog({
   const ending = canManageEnrollment ? endChoice : 'keep'
   const after = detail.kind === LAB_KIND ? afterCloseText(detail, outcome, ending, repickAfterClose) : null
   const guide = guideAfterClose(detail, outcome, ending)
+  const notPicked = guide === null ? visitNotPickedText(detail, visitConditions, outcome, ending) : null
   // 受診中断で、選んだ閉じ方が断られた（422 outcome-not-allowed）。次の閉じ方を選ぶまで知らせを残し、「閉じ方を選んでください」と重ねない（next-visit-follow-up.md 12.3）。
   const refused = detail.kind !== LAB_KIND && error?.clearOutcome === true
   const choose = (o: Outcome) => {
@@ -550,6 +551,11 @@ export function CloseDialog({
             </Notice>
           </div>
         )}
+        {notPicked !== null && (
+          <div className={styles.tight}>
+            <Notice kind="warning">閉じた後：{notPicked}</Notice>
+          </div>
+        )}
         {missing !== null && !sending && !(refused && outcome === null) && <DialogCannot>{missing}。</DialogCannot>}
         {error !== null && (
           <div className={refused ? styles.tight : undefined}>
@@ -584,7 +590,7 @@ const cancelReasons = [
 /** 結果がないまま条件から外れた作業を取り消すときの、メモの文例（12.6）。 */
 const DROPPED_NOTE = '結果がないまま、抽出の条件から外れたため'
 
-export function CancelDialog({ detail, send, onCancel, onDone }: { detail: TaskDetail; send: Send; onCancel: () => void; onDone: Done }) {
+export function CancelDialog({ detail, visitConditions, send, onCancel, onDone }: { detail: TaskDetail; visitConditions: VisitConditions; send: Send; onCancel: () => void; onDone: Done }) {
   const [reason, setReason] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const firstRef = useRef<HTMLInputElement>(null)
@@ -611,7 +617,7 @@ export function CancelDialog({ detail, send, onCancel, onDone }: { detail: TaskD
       <Dialog title="作業を取り消す（取り消せません）" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
         <TaskIdentity detail={detail}>{!compact && <TaskFacts detail={detail} />}</TaskIdentity>
         <Notice kind="warning">
-          取り消しは『この患者に対応が要らない』という意味ではありません。{lab ? afterCancelText(detail) : '次の抽出で条件に当たれば、新しい作業ができます。'}
+          取り消しは『この患者に対応が要らない』という意味ではありません。{lab ? afterCancelText(detail) : visitCancelText(detail, visitConditions)}
         </Notice>
         <DialogBody label="取り消す理由とメモ">
           <div ref={inner}>

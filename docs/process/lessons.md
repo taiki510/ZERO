@@ -174,6 +174,7 @@
 
 開発担当、設計担当、基盤担当（関門の規則 `DatabasePrivilegeRules.cs` に関わる）、コード・セキュリティのレビュー担当が読む。
 
+- 性格の目録（`DatabasePrivilegeRules`）に行を足すときは、名前に `DatabasePrivilege` を含む試験だけでなく `TenantExportTableCoverageTests` も流す。性格を持つ表は書き出しの「決めて書き出さない」の区分に置けず、CI で落ちる（#1312。2026-12-27）。
 - 口の権限を通った後に処理の中で別の操作を確かめて 403 を返すと、口の認可の仕組みの外なので、拒否の記録も監査も残らない（REQ-701 の5）。記録してから断る共通の関数を通し、試験は断った数だけ拒否の記録が増えることを職種ごとに照らす（PR #1226 のセキュリティ S1。2026-12-26）。
 - .NET 10 SDK では `dotnet test` は Microsoft Testing Platform で動く（`global.json`）。`Microsoft.NET.Test.Sdk` や `xunit.runner.visualstudio` を足さない。.NET 10 の公式コンテナに Debian 版はない（ADR-0001）。
 - `#pragma warning disable` を足す前に、外してビルドし、警告が本当に出るかを確かめる（CA2100 は #349 で `src/` に限りエラーとして有効にした。文字列を連結した SQL を `NpgsqlCommand` に渡すと落ちる。出たら、パラメータで渡す形に直すか、呼び出し元が固定の文字列だけであることを grep で確かめて理由つきで抑制する。`tests/` は対象外）。ただし SQL を引数で受ける共通の部品の中で抑制すると、その部品を通る呼び出し側の補間SQLは検出されない。部品に渡すSQLは、レビューで呼び出し元が定数か固定の文字列だけかを見る。理由のコメントは呼び出し元を grep で確かめてから書く（PR #112・#103・#104）。
