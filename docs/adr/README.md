@@ -71,6 +71,7 @@
 | [0064](0064-next-visit-guide-as-service-request-and-extraction.md) | 次回の目安を計画の `ServiceRequest`（`intent = plan`、`FOLLOWUP`）で診療支援層に渡し、「予約がない」の判定は診療支援層で本体と同じ規則で組む。拾った患者は受診中断の作業の3つ目の理由にし、拾い直しは目安の参照と日の組で、「受診を確かめた」は予定か受診を確かめたときだけにする | 提案 | #561（設計メモ `docs/specs/next-visit-follow-up.md`） |
 | [0065](0065-staff-change-approval-and-admin-counting.md) | 職種の変更はすべて申請と決定の組で行い、管理者の付け外しなどの守る変更は兼務を許していても別の管理者の承認を要する。管理者の利用停止は1人で即時にできるが、停止した人も「別の管理者」に数え続ける。申請の後に申請者の状態・職種・資格情報が変わった申請は、二度と承認できない | 提案 | #84（設計メモ `docs/specs/staff-administration.md`。`authorization.md` 7.1節の限界を塞ぐ） |
 | [0066](0066-measurement-item-name-is-immutable.md) | 測定の項目の名前も、単位・桁と同じく、作った後に変えない。版に名前の写しは持たせず、API と DB のトリガーで断る | 提案 | #1244（設計メモ `docs/specs/preinterview.md` 17節。ADR-0043 の決定2に名前を足す） |
+| [0067](0067-screen-user-match-on-every-authenticated-request.md) | 画面が表示している利用者を、認証の要る全部の要求（読みを含む）でヘッダーに申告させ、セッションの利用者（医療機関を含む）と違えば共通の入口で断る。1回のページの読み込みは1人の利用者にだけ結び付ける | 提案 | #1287（設計メモ `docs/specs/session-user-match.md`） |
 
 ## 書き方
 
