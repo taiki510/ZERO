@@ -2,8 +2,9 @@
 // 実装前の受入テスト（questionnaireSaveOutcome.acceptance・questionnaireLockNotice.acceptance）にない場面。架空の患者だけを使う。
 import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import App from '../App'
+import { resetBoundUser } from '../auth/http'
 import type { Session } from '../auth/session'
+import { AppWithReload, expectChangedNotice } from '../auth/userSwitchKit.test'
 import { mainText, otherSaves, sentEntries, settle, squeeze } from './itemsKit.test'
 import {
   answer, asClerk, asNurse, confirmation, group, jst, nurse, once, openQuestionnaire, passMinute, penicillin, problem, questionnaire, reply, save, serve, show, type Call, type Json, type Server,
@@ -145,8 +146,9 @@ describe('REQ-102：確認済みの問診を直すとき、［直す理由を入
   })
 })
 
+// サーバーが利用者を照らすようになり、前の利用者の画面はロック画面にならず、ログイン画面で終わる（session-user-match.md 4.2・8.3。#1287 で期待値が変わった）。
 describe('REQ-204：ロックで書きかけが消えたことを、別の利用者に知らせない（受入テストにない道）', () => {
-  it('別のタブで別の利用者がログインしてロックし、その人が解いた：出さない', async () => {
+  it('別のタブで別の利用者がログインしてロックした：ログイン画面と「利用者が替わった」の知らせになり、書きかけのことは出さない。その人がここでログインしても出さない', async () => {
     const mine = { ...asClerk, tenantCode: 'kakuu-01' } as Session
     const theirs = { ...asNurse, tenantCode: 'kakuu-01' } as Session
     const server = serve({ 'e-1': questionnaire('q-1') })
@@ -157,23 +159,38 @@ describe('REQ-204：ロックで書きかけが消えたことを、別の利用
         locked = false
         return reply(current)
       }
+      if (c.path !== '/api/system/status' && c.headers.get('X-Zero-Screen-User') !== `kakuu-01/${current.userId}`) return problem(401, 'session-user-mismatch')
       if (c.path.startsWith('/api/auth/')) return new Response(null, { status: 204 })
       return locked ? problem(403, 'session-locked') : undefined
     }
-    render(<App />)
-    await screen.findByRole('navigation', { name: '業務の行き先' })
+    const reloadPage = vi.fn()
+    const { unmount } = render(<AppWithReload reloadPage={reloadPage} />)
+    const navigation = () => screen.findByRole('navigation', { name: '業務の行き先' })
+    const nothingSaid = () => expect(document.body.textContent).not.toMatch(/画面のロックで消えています|だるい|春子/)
+    await navigation()
     await openQuestionnaire('e-1')
     await waitFor(() => expect(chief().value).toBe('のどが渇く'))
     type('だるい')
     ;[current, locked] = [theirs, true]
     save()
-    const dialog = await screen.findByRole('dialog', { name: '画面ロック' })
+    await expectChangedNotice()
+    nothingSaid()
+    // ① その人がここでログインしたら、業務画面を描かずに読み込み直す
+    const form = screen.getByRole('form', { name: 'ログイン' })
+    for (const [label, value] of [['医療機関コード', 'kakuu-01'], ['利用者ID', theirs.userId], ['パスワード', '架空の値'], ['ワンタイムコード', '000000']] as const) fireEvent.change(within(form).getByLabelText(label), { target: { value } })
+    fireEvent.click(within(form).getByRole('button', { name: 'ログイン' }))
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1))
     await settle()
-    fireEvent.change(within(dialog).getByLabelText('パスワード'), { target: { value: '架空の値' } })
-    fireEvent.change(within(dialog).getByLabelText('ワンタイムコード'), { target: { value: '000000' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: '再認証' }))
-    await screen.findByRole('navigation', { name: '業務の行き先' })
+    expect(screen.queryByRole('navigation', { name: '業務の行き先' })).toBeNull()
+    nothingSaid()
+    // ② 読み込み直しの代わりに、画面を外し、ページと利用者の結び付きを消して描き直す
+    unmount()
+    resetBoundUser()
+    render(<AppWithReload reloadPage={reloadPage} />)
+    await navigation()
     await settle()
-    expect(document.body.textContent).not.toContain('画面のロックで消えています')
+    expect(screen.getByRole('banner').textContent).toContain(theirs.displayName)
+    nothingSaid()
+    expect(reloadPage).toHaveBeenCalledTimes(1)
   })
 })
