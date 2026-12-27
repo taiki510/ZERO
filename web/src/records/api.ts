@@ -441,6 +441,10 @@ export type RecordVersions = {
   readonly author: StaffRef
   readonly voiding: Voiding | null
   readonly versions: readonly VersionRow[]
+  /** 受付・記録の種類・確定した取消していない追記の件数（版の印刷の窓だけが使う。documents.md 20.11）。応答になければ null で、窓は開かない。 */
+  readonly encounterId: string | null
+  readonly recordType: string | null
+  readonly liveAddendumCount: number | null
   /** 栄養指導の記録だけにある項目（依頼か「依頼なし」と、依頼した医師から見た状態。nutrition-records.md 7.4）。ほかの記録では null。 */
   readonly nutrition: { readonly request: RequestLink | null; readonly readState: string | null } | null
 }
@@ -477,6 +481,9 @@ export function fetchVersions(recordId: string, accessReason: string | null): Pr
       author: staffRef(r.author),
       voiding: voiding(r.voiding),
       versions: list(r.versions).map((x) => versionRow(rec(x))),
+      encounterId: typeof r.encounterId === 'string' ? r.encounterId : null,
+      recordType: typeof r.recordType === 'string' ? r.recordType : null,
+      liveAddendumCount: Array.isArray(r.addenda) ? r.addenda.filter((a) => rec(a).status !== 'voided').length : null,
       nutrition: r.recordType === 'nutrition_guidance' ? { request: parseRequestLink(r.nutritionRequest), readState: typeof r.readStateForViewer === 'string' ? r.readStateForViewer : null } : null,
     }
   })
@@ -489,6 +496,10 @@ export type VersionContent = Soap &
     readonly recordId: string
     /** 栄養指導の時間と形（ほかの記録では null）。 */
     readonly guidance: Guidance | null
+    /** 追記した元の記録の版の番号（追記だけ。版の印刷の窓が使う。documents.md 20.11）。ほかの記録と、応答にないときは null。 */
+    readonly addendumOfVersionNumber: number | null
+    /** 確定の後に変わった患者の登録の項目（医師の読みだけにある。ほかの職種の読みでは null）。 */
+    readonly demographicsChanged: { readonly name: boolean; readonly birthDate: boolean } | null
   }
 
 export type Guidance = { readonly guidanceMinutes: number | null; readonly guidanceForm: string | null }
@@ -497,7 +508,18 @@ export type Guidance = { readonly guidanceMinutes: number | null; readonly guida
 export function fetchVersion(recordId: string, versionId: string, accessReason: string | null): Promise<ApiResult<VersionContent>> {
   return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions/${encodeURIComponent(versionId)}${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
-    return { ...soap(r), ...versionRow(r), quotations: parseQuotations(r.quotations), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID'), guidance: r.recordType === 'nutrition_guidance' ? parseGuidance(r) : null }
+    const changed = r.patientDemographicsChanged
+    const base = typeof r.addendumOf === 'object' && r.addendumOf !== null ? (r.addendumOf as Record<string, unknown>).versionNumber : null
+    return {
+      ...soap(r),
+      ...versionRow(r),
+      quotations: parseQuotations(r.quotations),
+      patientId: str(r.patientId, '患者ID'),
+      recordId: str(r.recordId, '記録ID'),
+      guidance: r.recordType === 'nutrition_guidance' ? parseGuidance(r) : null,
+      addendumOfVersionNumber: typeof base === 'number' ? base : null,
+      demographicsChanged: Array.isArray(changed) ? { name: changed.includes('name'), birthDate: changed.includes('birth_date') } : null,
+    }
   })
 }
 

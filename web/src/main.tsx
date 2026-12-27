@@ -4,6 +4,7 @@ import './ui/tokens.css'
 import './ui/base.css'
 import './index.css'
 import './prescriptions/slipPrint.css'
+import './records/recordPrint.css'
 import App from './App.tsx'
 
 const root = document.getElementById('root')

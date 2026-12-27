@@ -11,6 +11,7 @@ import { expect, test } from './support/test.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
 import { resizeAndSettle } from './support/layout.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
+import { button, main, nav, openPatient, physicianRecord, prepareVisit, sameDay, soap, staffPage, startExamination, uniqueKana } from './support/nutrition.ts'
 
 type Json = Record<string, unknown>
 
@@ -283,6 +284,60 @@ for (const size of sizes) {
     })
   }
 }
+
+// PR #1282 の動作確認 R1 の直しに、開発担当が足した試験。印刷の結果の知らせを上に留めるのは過去の記録の画面だけにし、同じ所に留まる「この作業の患者」を隠さない。
+test('V-16・HZ-006（遅れて届いた印刷の結果の知らせが出たまま）：知らせを閉じずに K2 を開き、最後まで送っても、作業の患者が見える（医師。1366×768 と 1366×660）', async ({ browser, page }) => {
+  await sameDay(page, 120_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const m = doctor.page
+  const v = await prepareVisit(clerk.page, '架空 印刷次郎', '1964-07-08', uniqueKana())
+  await clerk.close()
+  await startExamination(m, v)
+  await physicianRecord(m, v, soap('医師'))
+  await serveCare(m, {})
+
+  // 印刷の応答を待つ間に窓を閉じ、結果の知らせを出す
+  await openPatient(m, v)
+  await button(nav(m), /^過去の記録/).click()
+  await main(m).getByRole('article').first().getByRole('button', { name: /版/ }).first().click()
+  await m.getByRole('region', { name: /^版の一覧/ }).getByRole('row').filter({ hasText: '第1版' }).getByRole('button', { name: 'この版を開く' }).click()
+  await button(m, 'この版を印刷する').click()
+  const dialog = m.getByRole('dialog')
+  await dialog.getByRole('radio', { name: /^紹介・情報提供/ }).check()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await m.route(/\/prints$/, async (route) => {
+    await gate
+    await route.abort('connectionfailed')
+  })
+  await button(dialog, '印刷する').click()
+  await button(dialog, '閉じる').click()
+  await expect(dialog).toHaveCount(0)
+  release()
+  const notice = m.getByText(/記録の版の印刷の結果を、?画面に出しませんでした。/)
+  await expect(notice).toBeVisible()
+
+  for (const size of sizes) {
+    await resizeAndSettle(m, size)
+    await button(nav(m), '継続管理（対応候補）').click()
+    await m.getByRole('table', { name: /開いている作業/ }).locator('tbody tr').first().press('Enter')
+    const header = m.getByRole('region', { name: 'この作業の患者' })
+    await expect(header).toBeVisible()
+    await expect(notice, '場面：知らせが出たまま').toHaveCount(1)
+    await m.getByRole('heading', { name: /閉じた理由|担当と引継ぎの履歴/ }).last().scrollIntoViewIfNeeded()
+    await m.mouse.move(size.width / 2, size.height / 2)
+    await m.mouse.wheel(0, 5000)
+    await expect.poll(() => main(m).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { message: '面を最後まで送った' }).toBeLessThan(2)
+    expect(await main(m).evaluate((el) => el.scrollTop), '場面：面が送られていない').toBeGreaterThan(0)
+    await expectSeen([
+      [`${size.width}×${size.height} 患者ID`, header.getByText(/^0056201$/)],
+      [`${size.width}×${size.height} 氏名`, header.getByText(/^架空川原\s美知恵莉$/)],
+      [`${size.width}×${size.height} 生年月日と年齢`, header.getByText(/1951\/06\/15.*\d+歳/).last()],
+    ])
+  }
+  await doctor.close()
+})
 
 // ---- V-17：K6・K7 ----
 

@@ -43,6 +43,8 @@ export type Quotation = QuotedValue & {
   readonly sourceState: SourceState
   readonly blockedCorrection: boolean
   readonly currentSourceId: string | null
+  /** 同じ検体かもしれない別の報告で、この患者との結び付けの取消があった（医師の、1つの版の読みだけにある項目。ほかの読みでは null）。 */
+  readonly sameSpecimenUnlinkExists: boolean | null
 }
 
 export type PreinterviewCandidate = QuotedValue & {
@@ -129,6 +131,7 @@ export function parseQuotations(value: unknown): Quotation[] {
       sourceState: state === 'current' || state === 'superseded' || state === 'withdrawn' ? state : 'unknown',
       blockedCorrection: r.blockedCorrection === true,
       currentSourceId: optional(r.currentSourceId),
+      sameSpecimenUnlinkExists: typeof r.sameSpecimenUnlinkExists === 'boolean' ? r.sameSpecimenUnlinkExists : null,
     }
   })
 }

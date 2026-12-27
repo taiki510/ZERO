@@ -9,9 +9,14 @@ import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { fieldLabels as nutritionFieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, minutesText, readStateText, requestText } from '../nutritionRecords/text'
-import { Button, Dialog, Notice } from '../ui'
+import { Button, Dialog, formatTime, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
+import { useAlive } from '../prescriptions/slipFlow'
 import { FinalizedQuotations } from './QuotationParts'
+import { RecordPrintDialog, type PrintUse } from './RecordPrintDialog'
+import { purposeText, type PrintPurpose } from './recordPrintApi'
+import { SoapView } from './SoapView'
+import printStyles from './RecordPrint.module.css'
 import { revealBelowHeader } from './reveal'
 import styles from './CorrectionParts.module.css'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
@@ -19,8 +24,6 @@ import {
   fetchRewriteSources,
   fetchVersion,
   fetchVersions,
-  soapFields,
-  soapLabels,
   type RecordVersions,
   type RewriteSource,
   type Soap,
@@ -33,21 +36,6 @@ import {
 export function ReasonHint({ value, maxLength = reasonMaxLength }: { value: string; maxLength?: number }) {
   const left = maxLength - value.length
   return left < maxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
-}
-
-/** 4欄を読むだけで出す。欄の名前は記録の種類で違う（栄養指導の記録は soapLabelsOf('nutrition_guidance')。nutrition-records.md 15.5）。quotations は O の文の後に並べる引用（record-quotations.md 14.2）。 */
-export function SoapView({ soap, quotations, labels = soapLabels }: { soap: Soap; quotations?: ReactNode; labels?: Readonly<Record<SoapField, string>> }) {
-  return (
-    <>
-      {soapFields.map((f) => (
-        <div key={f}>
-          <h5>{labels[f]}</h5>
-          <p className="soap-text">{soap[f] === '' ? '（空）' : soap[f]}</p>
-          {f === 'objective' && quotations}
-        </div>
-      ))}
-    </>
-  )
 }
 
 /**
@@ -90,6 +78,7 @@ export function VersionsPanel({
   onOpenLabReport,
   what = '記録',
   quotationAdvice,
+  print,
 }: {
   recordId: string
   patient: PatientDetail
@@ -102,13 +91,26 @@ export function VersionsPanel({
   what?: '記録' | '追記'
   /** 取り消された検査結果の引用の、次にすること（追記は引用を外せないので、既定の文と違う。#658）。 */
   quotationAdvice?: string
+  /** 版を刷れる職員（医師）の過去の記録だけが渡す（［この版を印刷する］を出す。documents.md 7.4・20.11）。 */
+  print?: PrintUse
 }) {
   const failure = useFailureText()
+  const alive = useAlive()
   const [reason, setReason] = useState<string | null>(accessReason)
   const [state, setState] = useState<VersionsState>({ kind: 'loading' })
   const [now] = useState(() => new Date().toISOString())
   const [opened, setOpened] = useState<{ versionId: string; content: VersionContent | null; message: string | null } | null>(null)
+  /** 刷る窓を開いている版。 */
+  const [printing, setPrinting] = useState<VersionContent | null>(null)
+  const [printedText, setPrintedText] = useState<string | null>(null)
+  // 刷った後の知らせは、入口のボタンの下（画面の外のことがある）に出るので、窓が閉じたらフォーカスを移して見える所に送る（UI-6-9）
+  const printedRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (printedText !== null) printedRef.current?.focus()
+  }, [printedText])
   const headingRef = useRef<HTMLHeadingElement>(null)
+  /** 版を開いた回。後から開いた版の表示を、遅れて届いた前の版の読みで置き換えない（刷る版の取り違えを防ぐ。documents.md 20.13）。 */
+  const openRound = useRef(0)
 
   useEffect(() => {
     let live = true
@@ -144,16 +146,21 @@ export function VersionsPanel({
   }, [])
 
   const open = async (v: VersionRow, usedReason: string | null) => {
+    const mine = ++openRound.current
+    const superseded = () => !alive.current || mine !== openRound.current
+    setPrintedText(null)
     setOpened({ versionId: v.versionId, content: null, message: null })
     try {
       const r = await fetchVersion(recordId, v.versionId, usedReason)
+      if (superseded()) return
       if (!r.ok || r.value.patientId !== patient.patientId || r.value.versionId !== v.versionId) {
         setOpened({ versionId: v.versionId, content: null, message: '読み込めませんでした。' })
         return
       }
       setOpened({ versionId: v.versionId, content: r.value, message: null })
     } catch (error) {
-      setOpened({ versionId: v.versionId, content: null, message: failure(error, '版を読み込めませんでした') })
+      const message = failure(error, '版を読み込めませんでした')
+      if (!superseded()) setOpened({ versionId: v.versionId, content: null, message })
     }
   }
 
@@ -224,6 +231,23 @@ export function VersionsPanel({
               {opened.content !== null && (
                 <>
                   <p className="version-band">{versionBand(opened.content, state.data.versions)}</p>
+                  {print !== undefined && (
+                    <div className={printStyles.entry}>
+                      <Button
+                        onClick={() => {
+                          setPrintedText(null)
+                          setPrinting(opened.content)
+                        }}
+                      >
+                        この版を印刷する
+                      </Button>
+                      {printedText !== null && (
+                        <div ref={printedRef} tabIndex={-1}>
+                          <Notice kind="done">{printedText}</Notice>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <p>
                     診療の日時 {formatDateTime(opened.content.clinicalAt)}
                     {opened.content.guidance !== null && `　時間 ${minutesText(opened.content.guidance.guidanceMinutes)}　${formText(opened.content.guidance.guidanceForm)}`}
@@ -239,8 +263,33 @@ export function VersionsPanel({
           )}
         </>
       )}
+      {print !== undefined && printing !== null && state.kind === 'ok' && (
+        <RecordPrintDialog
+          patient={patient}
+          recordId={recordId}
+          versionId={printing.versionId}
+          versionNumber={printing.versionNumber}
+          accessReason={state.reason}
+          use={print}
+          onOpenLabReport={onOpenLabReport}
+          onClose={() => setPrinting(null)}
+          onPrinted={(purpose, at) => {
+            setPrinting(null)
+            setPrintedText(printedNotice(printing.versionNumber, purpose, at))
+          }}
+          onReread={(data, content) => {
+            setState((cur) => (cur.kind === 'ok' ? { ...cur, data } : cur))
+            setOpened({ versionId: content.versionId, content, message: null })
+          }}
+        />
+      )}
     </section>
   )
+}
+
+/** 刷った後の知らせ。紙が出たか・やめたかは画面では分からないので、「印刷しました」と言い切らない。 */
+function printedNotice(versionNumber: number, purpose: PrintPurpose, at: Date): string {
+  return `第${versionNumber}版の印刷を記録し（目的：${purposeText(purpose)}）、印刷の画面を開きました（${formatTime(at)}）。紙が出たか、氏名と患者番号を確かめてください。紙を出さなかったときも、印刷の記録は残ります。`
 }
 
 /** 確かめの画面の見出しに出す、対象の患者の1行（RC-4）。 */
@@ -262,6 +311,7 @@ export function ReasonField({
   inputRef,
   maxLength = reasonMaxLength,
   oneLine = false,
+  caution,
 }: {
   id: string
   label: string
@@ -273,11 +323,13 @@ export function ReasonField({
   maxLength?: number
   /** 見出し・1行の欄・残りの文字数を横に並べる（高さ 660 の画面で、窓の内容の区画に行を残すため。preinterview.md 15.3）。 */
   oneLine?: boolean
+  /** 欄の名前の括弧の中に続ける注意（訂正の理由だけ。紙と記録に残り、消せないため。documents.md 20.10）。 */
+  caution?: string
 }) {
   return (
     <div className={oneLine ? styles.oneLine : 'reason-field'}>
       <label htmlFor={id}>
-        {label}（{maxLength}文字まで）
+        {label}（{maxLength}文字まで{caution !== undefined && `。${caution}`}）
       </label>
       <textarea id={id} ref={inputRef} rows={oneLine ? 1 : 2} value={value} maxLength={maxLength} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
       <ReasonHint value={value} maxLength={maxLength} />

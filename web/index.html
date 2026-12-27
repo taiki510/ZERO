@@ -8,9 +8,10 @@
   </head>
   <body>
     <div id="root"></div>
-    <!-- 処方箋の印刷（docs/specs/prescription-slips.md 17.8）：印刷のときだけ、この要素だけを紙に出す。空のとき（Ctrl+P など）は下の案内だけを刷る -->
+    <!-- 印刷（処方箋 docs/specs/prescription-slips.md 17.8、記録の版 docs/specs/documents.md 20.11）：印刷のときだけ、中身のある要素だけを紙に出す。どちらも空のとき（Ctrl+P など）は下の案内だけを刷る -->
     <div id="slip-print"></div>
-    <p id="slip-print-refusal">この画面は処方箋ではありません。処方箋は、処方箋の画面の［内容を確かめて印刷する］から印刷してください。</p>
+    <div id="record-print"></div>
+    <p id="slip-print-refusal">この画面は処方箋ではありません。処方箋は、処方箋の画面の［内容を確かめて印刷する］から印刷してください。記録の写しは、過去の記録で版を開き、［この版を印刷する］から印刷してください。</p>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
