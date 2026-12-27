@@ -320,7 +320,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 | 列 | 型 | 制約 |
 | --- | --- | --- |
 | `id` | uuid | 監査の対象にする。空の値を CHECK で拒む |
-| `tenant_id`・`user_id` | uuid NOT NULL → 利用者 | 対象の人。`(tenant_id, id, user_id)` で一意（下の外部キーの参照先） |
+| `tenant_id`・`user_id` | uuid NOT NULL → 利用者 | 対象の人。`(tenant_id, id, user_id, kind)` で一意（下の外部キーの参照先） |
 | `kind` | text NOT NULL | `unlocked`（`--unlock-user`）・`recovered`（`--recover-admin`） |
 | `trusted_source` | cidr NULL | `--trust-source` で認めた接続元。形は `login_source_state.source` と同じ（IPv4 は /32、IPv6 は今の `SourceKey` のとおり。CHECK も同じ条件）。`unlocked` のときだけ値を持てる |
 | `reason` | text NOT NULL | 前後の空白を除いて1〜500文字 |
@@ -328,7 +328,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 - **アプリの利用者（`zero_app`）には SELECT だけを与える。** 書くのは所有者の接続で動くコマンドだけなので、アプリの接続を奪っても、運用者が行ったように見せる行を足せない。読むのは知らせ（9節）と差の一覧（11.2）。
 - 行った人の列は置かない。どの行も運用者のもので、個人は運用の記録に書く（12節）。
-- `second_factor_change` に `operator_action_id` uuid NULL を足し、`(tenant_id, operator_action_id, user_id)` → この表の `(tenant_id, id, user_id)` の外部キーと、`operator_action_id` の部分の一意の索引（1回のコマンドで鍵は1つ）を置く。`ck_second_factor_change_method` は次の3つのどれかに替える。
+- `second_factor_change` に `operator_action_id` uuid NULL と、生成列 `operator_action_kind`（`operator_action_id` があれば、いつも `recovered`。書く側は決められない）を足し、`(tenant_id, operator_action_id, user_id, operator_action_kind)` → この表の `(tenant_id, id, user_id, kind)` の外部キーと、`operator_action_id` の部分の一意の索引（1回のコマンドで鍵は1つ）を置く。**鍵の行が指せるのは、同じ医療機関・同じ人の `recovered` の行だけ**で、`unlocked` の行は指せない（理由は 21.5節の「実装で決めたこと」）。`ck_second_factor_change_method` は次の3つのどれかに替える。
 
   | 行 | `kind` | `changed_by` | `identity_verification_method` | `operator_action_id` |
   | --- | --- | --- | --- | --- |
@@ -597,7 +597,7 @@ REQ-701 の△（職種に許す範囲を広げる・狭める設定）は、変
 - 秘密（仮のパスワード・鍵）の扱いは `--create-initial-admin` と同じ（標準入力で受け、鍵は一度だけ出し、ログに出さない）。
 - **`--unlock-user` は、動いているアプリのメモリには届かない。** なじみの接続元の記憶（認証メモ 12.4）は、起動のときと画面からの解除でしか DB から作り直されない。攻撃者がログインIDごとの枠（L2）を埋め続けているときは、コマンドの後にアプリを起動し直す。コマンドは最後にこの案内を出す。
 - `--trust-source` は、公開アドレスが変わった直後（認証メモ 12.12）のためのもの。解除だけでは、攻撃が続くとまたロックされる。`login_source_state` の `last_success_at` を今の時刻にするので、この列の意味は「成功した、または運用者が認めた時刻」に広がる。認めたことは、解除とは別の符号 `user.source_trusted_by_operator` で監査に残し、アドレスは 5.10 の行に残す。使えるのは1つのアドレスで、範囲は受けない（IPv6 は今の `SourceKey` と同じ上位64ビット）。
-- 使う順番（誰がどの場面でどれを使うか、本人確認の仕方）を `docs/operations/` の手順書に書く（実装D）。
+- 使う順番（誰がどの場面でどれを使うか、本人確認の仕方）は、手順書 `docs/operations/staff-accounts.md` にある。
 
 ## 13. 監査
 
@@ -1283,6 +1283,18 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 | D-15（推奨） | `Issue84OperatorCommandConsoleTests.SA42_the_password_given_to_the_recovery_…` | 断ったときの標準エラーに、渡したパスワードが出ない |
 
 わざと壊して落ちるかを見る箇所（12節の守りごと）：`user.source_trusted_by_operator` を書かない → D-6。すでに止まっている `--suspend` を断る → D-8。未発行を通す → D-9。確かめ直しで、画面に出した状態との比べを外す → D-12。
+
+#### 実装で決めたこと
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 鍵の行（`second_factor_change`）が指せる理由の行を、種類まで DB で縛る（5.10）。`unlocked` の行を指すと外部キーが拒む | `zero_app` は鍵の行を足せる。`--unlock-user` の理由の行は、鍵の行に使われないまま残るので、種類を縛らないと、アプリの接続を奪った人が、自分の入れ替えた鍵を「運用者が作った」ように見せられる。`recovered` の行は、復旧と同じトランザクションで鍵の行に使われ、一意の索引があるので、もう指せない。つまり、アプリの接続では偽の行を1つも足せない | `Issue84OperatorCommandImplementationTests.SA42_a_key_cannot_be_recorded_as_issued_…` |
+| 打ち直しの後の確かめ直しでは、利用状態の版に加えて、職種の版も比べる | 看護師として見せた人に、待つ間に管理者の職種が付くことがある。利用状態の版は動かない | `….SA42_if_the_roles_were_changed_while_…` |
+| 断るときの文に、渡された値（パスワード・利用者ID・理由・アドレス・知らない引数）を入れない。DB の失敗は SQLSTATE だけを出す | 打つ場所を間違えたパスワードが、標準エラーから端末や記録に残る。見つからない人は「`--suspend` の2番目」のように、引数の順番で言う | `….SA42_what_was_typed_never_appears_…`・`….SA42_when_the_database_refuses_…` |
+| 端末に出す氏名と理由は、制御・書式の文字、行と段落の区切り、対にならないサロゲート、割り当てのない文字を `\u{1B}` の形で書く（`OperatorText.Safe`） | 上の表の「制御文字をそのまま出さない」。向きを変える文字や見えない文字でも、同じように隠せる | `….SA42_names_and_reasons_chosen_by_the_staff_…`・`….SA42_only_visible_characters_…` |
+| 引数は、コマンド・医療機関コード・利用者ID の後に、決まった `--名前 値` の組だけを受ける。`--reason` と `--trust-source` は1回まで、`--suspend` は何回でも。値が `--` で始まるものは断る | 値を書き忘れると、次の引数の名前が値になる | `Issue84OperatorCommandCommonTests.SA42_without_a_usable_reason_…` |
+| ロックを待つ上限は60秒（画面の操作は5秒） | 乗っ取った側が要求を送り続けて列を伸ばすだけで、復旧のコマンドが時間切れになりうる | 時間そのものの試験は置いていない。待つことは `….SA42_the_command_waits_for_the_lock_…` |
+| 監査の番号と日時は、コミットの後に読む。読めなくても 0 で終わり、監査の検索で確かめるよう案内する | 復旧で、もう有効になった鍵を出さずに終わるのを防ぐ | 読めない場合の試験は置いていない |
 
 #### 残した未決
 
