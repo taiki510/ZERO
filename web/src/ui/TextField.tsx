@@ -5,8 +5,8 @@ import styles from './TextField.module.css'
 
 type FrameProps = {
   label: string
-  /** 入れる前から出す条件（「7桁の数字」「半角の数字（例：28）」）。 */
-  hint?: string
+  /** 入れる前から出す条件（「7桁の数字」「半角の数字（例：28）」）。後から変えられないことなど、強めて書く語があるときは要素で渡す。 */
+  hint?: ReactNode
   /** 入力の誤りの文（直し方を書く。ui-writing.md 3.2節）。あるときだけ出す。 */
   error?: string | null
   /** 欄の右に出す単位（UI-8-5。単位は欄の外に文字で書く）。 */

@@ -56,7 +56,6 @@ public sealed class Issue531MeasurementItemSettingsTests : RecordsTestBase
     // ---------- 17.5：変えた職員と日時 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-106")]
     public async Task LastChange_is_the_admin_who_added_then_the_admin_who_changed_and_is_kept_when_a_change_is_refused()
     {
@@ -83,7 +82,6 @@ public sealed class Issue531MeasurementItemSettingsTests : RecordsTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-106")]
     public async Task LastChange_comes_from_the_row_with_the_largest_revision_not_the_latest_time_and_is_null_without_history()
     {
@@ -104,7 +102,6 @@ public sealed class Issue531MeasurementItemSettingsTests : RecordsTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-106")]
     [InlineData(Role.Nurse)]
     [InlineData(Role.Physician)]
@@ -131,7 +128,6 @@ public sealed class Issue531MeasurementItemSettingsTests : RecordsTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-106")]
     public async Task LastChange_never_shows_a_staff_member_of_another_clinic()
     {

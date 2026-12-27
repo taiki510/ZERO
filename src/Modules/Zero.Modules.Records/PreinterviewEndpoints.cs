@@ -891,22 +891,26 @@ internal static partial class RecordsEndpoints
 
     // ---- 測定の項目（7.1） ----
 
-    private static object MeasurementItemJson(MeasurementItemRow i) => new
+    private static Dictionary<string, object?> MeasurementItemJson(MeasurementItemRow i) => new()
     {
-        itemId = i.Id.Value,
-        code = i.Code,
-        standardKind = i.StandardKind,
-        name = i.Name,
-        unit = i.Unit,
-        decimalPlaces = i.DecimalPlaces,
-        rangeLow = i.RangeLow is { } low ? MeasurementValue.Format(low, i.DecimalPlaces) : null,
-        rangeHigh = i.RangeHigh is { } high ? MeasurementValue.Format(high, i.DecimalPlaces) : null,
-        displayOrder = i.DisplayOrder,
-        active = i.Active,
-        revision = i.Revision,
+        ["itemId"] = i.Id.Value,
+        ["code"] = i.Code,
+        ["standardKind"] = i.StandardKind,
+        ["name"] = i.Name,
+        ["unit"] = i.Unit,
+        ["decimalPlaces"] = i.DecimalPlaces,
+        ["rangeLow"] = i.RangeLow is { } low ? MeasurementValue.Format(low, i.DecimalPlaces) : null,
+        ["rangeHigh"] = i.RangeHigh is { } high ? MeasurementValue.Format(high, i.DecimalPlaces) : null,
+        ["displayOrder"] = i.DisplayOrder,
+        ["active"] = i.Active,
+        ["revision"] = i.Revision,
     };
 
-    private static async Task<IResult> ListMeasurementItemsAsync(string? includeInactive, RecordsDbContext db, IUnitOfWork unitOfWork, CancellationToken ct)
+    /// <summary>
+    /// 項目の一覧。設定を読める職員（settings.read）にだけ、最後に変えた職員と日時（lastChange）を付ける（17.5。履歴の行がない項目は null）。
+    /// 予診の入力のために読む職員の応答には、欄ごと出さない。
+    /// </summary>
+    private static async Task<IResult> ListMeasurementItemsAsync(string? includeInactive, PreinterviewStore store, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         bool all;
         switch (includeInactive)
@@ -922,9 +926,22 @@ internal static partial class RecordsEndpoints
         }
 
         await unitOfWork.BeginAsync(ct);
-        var items = await db.MeasurementItems.AsNoTracking().Where(i => all || i.Active).OrderBy(i => i.DisplayOrder).ThenBy(i => i.Code).ToListAsync(ct);
+        var items = await store.Db.MeasurementItems.AsNoTracking().Where(i => all || i.Active).OrderBy(i => i.DisplayOrder).ThenBy(i => i.Code).ToListAsync(ct);
+        var rows = items.Select(MeasurementItemJson).ToList();
+        if (await store.CanAsync(Operation.SettingsRead, ct))
+        {
+            var changes = store.Db.MeasurementItemChanges.AsNoTracking();
+            var latest = (await changes.Where(c => !changes.Any(o => o.ItemId == c.ItemId && o.Revision > c.Revision))
+                .Select(c => new { c.ItemId, c.ChangedAt, c.ChangedBy }).ToListAsync(ct)).ToLookup(c => c.ItemId);
+            var names = await StaffRefsAsync(staffDirectory, latest.SelectMany(g => g.Select(c => c.ChangedBy)), ct);
+            foreach (var (row, item) in rows.Zip(items))
+            {
+                row["lastChange"] = latest[item.Id].FirstOrDefault() is { } c ? new { changedAt = c.ChangedAt, changedBy = names(c.ChangedBy) } : null;
+            }
+        }
+
         await unitOfWork.RollbackAsync(ct);
-        return Results.Ok(new { items = items.Select(MeasurementItemJson).ToList() });
+        return Results.Ok(new { items = rows });
     }
 
     private static bool TryReadRange(RequestBody input, string name, int decimalPlaces, out decimal? value)
