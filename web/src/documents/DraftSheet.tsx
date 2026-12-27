@@ -210,9 +210,10 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
             )}
           </div>
         ) : (
-          <TextField {...common} label={`${f.label}の値`} unit={unitLabel(f.unitText)} error={error} value={blank ? '' : value.value} data-focus={f.fieldKey} onChange={(e) => type({ value: e.target.value })} />
+          <div className={styles.value}>
+            <TextField {...common} label={`${f.label}の値`} unit={unitLabel(f.unitText)} error={error} value={blank ? '' : value.value} data-focus={f.fieldKey} onChange={(e) => type({ value: e.target.value })} />
+          </div>
         )}
-        <span className={styles.spacer} />
         {f.valueOrigin !== 'manual' && show}
         {f.source !== null && !blank && (
           <Button variant="quiet" disabled={stopped} onClick={() => removing(f.source!)}>

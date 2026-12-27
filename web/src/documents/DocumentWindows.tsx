@@ -82,8 +82,9 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
           <p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p>
           {draft.notices.length > 0 && (
             <Notice kind="warning">
-              <fieldset className={styles.checks} disabled={phase !== 'confirm'}>
-                <legend>次の知らせを確かめてください（{draft.notices.length}件）。</legend>
+              {/* legend にすると、注意の見出しが1つ目のチェックの行とそろうので、文は外に置いて名前で結ぶ */}
+              <b id="document-notices-title">次の知らせを確かめてください（{draft.notices.length}件）。</b>
+              <fieldset className={styles.checks} disabled={phase !== 'confirm'} aria-labelledby="document-notices-title">
                 {draft.notices.map((n) => {
                   const { fact, confirm } = noticeText(n)
                   return (

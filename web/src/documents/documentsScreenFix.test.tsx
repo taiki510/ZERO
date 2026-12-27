@@ -62,7 +62,7 @@ async function unknownFinalize(d: Desk, effect: boolean): Promise<void> {
   await waitFor(() => expect(finalizeDialog()).toBeNull())
 }
 
-describe('U1 知らせと、その中の操作は、欄と一緒に送られる区画の外に置く（下の欄を書いていても見える。UI-6-9・UI-4-7）', () => {
+describe('HZ-104・HZ-110 U1 知らせと、その中の操作は、欄と一緒に送られる区画の外に置く（下の欄を書いていても見える。UI-6-9・UI-4-7）', () => {
   const outside = (at: HTMLElement | null) => {
     expect(at).not.toBeNull()
     expect(sheet().contains(at)).toBe(true)
@@ -97,7 +97,7 @@ describe('U1 知らせと、その中の操作は、欄と一緒に送られる�
   })
 })
 
-describe('U2 誤りは、共通の欄の形（枠・すぐ下の文・aria-invalid）で出す（VD-5-4）', () => {
+describe('HZ-110 U2 誤りは、共通の欄の形（枠・すぐ下の文・aria-invalid）で出す（VD-5-4）', () => {
   /** 共通の欄（TextField・TextArea）は、誤りの文を aria-describedby で結ぶ。 */
   const described = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => squeeze(document.getElementById(id)?.textContent)).join('|')
   it('値・日付・何回目・長い文：誤りの欄だけが aria-invalid になり、直し方の文が読み上げに結ばれる', async () => {
@@ -296,7 +296,7 @@ describe('U3 押したボタンが消えても、フォーカスを body に落�
   })
 })
 
-describe('U4 確定・破棄した文書を「下書き」と見せない（UI-4-1・UI-4-2）', () => {
+describe('HZ-104 U4 確定・破棄した文書を「下書き」と見せない（UI-4-1・UI-4-2）', () => {
   const doneInExam = async () => {
     await waitFor(() => expect(within(docPane()).queryByText(/第1版を確定しました|確定しました/)).not.toBeNull())
     expect(screen.queryByRole('region', { name: '文書の欄' })).toBeNull()
@@ -374,7 +374,7 @@ describe('U4 確定・破棄した文書を「下書き」と見せない（UI-4
   })
 })
 
-describe('U5・動作確認 R2 手で直した値の候補に［差し込む］を出し、見出しは今の値の由来を書く（20.5）', () => {
+describe('HZ-587 U5・動作確認 R2 手で直した値の候補に［差し込む］を出し、見出しは今の値の由来を書く（20.5）', () => {
   const head = (label: string) => squeeze(within(refPane()).getAllByRole('heading').find((h) => squeeze(h.textContent).includes(label))?.textContent)
   const insertButton = () => within(refPane()).queryByRole('button', { name: /^差し込む：体重 58\.4/ })
   it('差し込んだまま→直した→差し込み直した', async () => {

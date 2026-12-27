@@ -205,8 +205,16 @@
   align-items: flex-start;
 }
 
+/* 誤りの文が長くても、右の操作を動かさない（文は欄の下で折り返す） */
+.value,
+.pressure {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+
 .pressure {
   display: grid;
+  flex-basis: 19em;
   gap: var(--zero-space-half);
 }
 
@@ -355,14 +363,9 @@
 .checks {
   display: grid;
   gap: var(--zero-space-2);
-  margin: 0;
+  margin: var(--zero-space-1) 0 0;
   padding: 0;
   border: 0;
-}
-
-.checks legend {
-  padding: 0;
-  font-weight: var(--zero-font-weight-bold);
 }
 
 .check {

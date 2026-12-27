@@ -71,6 +71,13 @@ const reference = (page: Page) => page.getByRole('region', { name: '参照', exa
 const heading = (page: Page) => page.getByRole('heading', { level: 1, name: /^療養計画書を書く/ })
 const finalizeWindow = (page: Page) => page.getByRole('dialog', { name: '療養計画書を確定する' })
 const check = (page: Page) => button(page, '内容を確かめて確定する')
+/** 書く画面の知らせ（欄と一緒に送られない所にある。UI-6-9）。 */
+const notices = (page: Page) => sheet(page).locator('[data-focus="notice"]')
+/** 最後の欄まで送る。欄の区画が、書ける高さ（2つの欄が見える）を保っていることも見る。 */
+async function toLastField(page: Page, at: string): Promise<void> {
+  await sheet(page).getByText('確定した医師の氏名を載せます').scrollIntoViewIfNeeded()
+  expect.soft(await sheet(page).locator('[data-part="document-fields"]').evaluate((e) => e.clientHeight), `${at}欄の区画の高さ`).toBeGreaterThanOrEqual(160)
+}
 const saved = (page: Page) => expect(sheet(page).getByText(/^保存しました（/)).toBeVisible()
 
 async function writeNew(page: Page, t: Template): Promise<void> {
@@ -164,6 +171,23 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   expect(sources).toHaveLength(1)
   expect(sources[0]!.value ?? null).toBeNull()
   await snap(m, 'document-write')
+  // 差し込んだ値を直すと「差し込み済み」が［差し込む］に替わり、押すと、同じ出所の値に戻る（20.5。数える操作には入れない）
+  await expect(reference(m).getByText('今の値：64.2 kg（差し込み）')).toBeVisible()
+  await sheet(m).getByLabel('体重の値').fill('63.0')
+  await expect(reference(m).getByText('今の値：63.0 kg（手で直した）。差し込むと入れ替わります')).toBeVisible()
+  await expect(reference(m).getByText('差し込み済み')).toHaveCount(0)
+  // 誤りの文が出ても、右の［差し込みを外す］は動かない（押し間違えない）
+  const removeAt = async () => (await button(sheet(m), '差し込みを外す').boundingBox())!
+  const before = await removeAt()
+  await sheet(m).getByLabel('体重の値').fill('ごじゅう')
+  await expect(sheet(m).getByText(/^数字と小数点/)).toBeVisible()
+  await snap(m, 'document-value-error')
+  const now = await removeAt()
+  expect([Math.round(now.x - before.x), Math.round(now.y - before.y)], '誤りの文で［差し込みを外す］が動いた').toEqual([0, 0])
+  await reference(m).getByRole('button', { name: /^差し込む：体重 64\.2 kg/ }).click()
+  await expect(sheet(m).getByLabel('体重の値')).toHaveValue('64.2')
+  await expect(reference(m).getByText('差し込み済み')).toBeVisible()
+  await expect(sheet(m).getByText('手で直した')).toHaveCount(0)
 
   await fillHead(m)
   operations += 1 // 継続
@@ -191,8 +215,17 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   for (const words of ['架空の今回の目標', '架空の前回の行動', '写す直前に打った文', '64.2']) expect(read).toContain(words)
   expect(documentId).not.toBe(previous.documentId)
 
-  // V13：保存の応答が遅れている間に、同じ読みの別の患者を開く。前の患者の内容も、確定の窓も出ない
+  // UI-7-6：候補の［結果を開いて確かめる］で検査結果の画面へ移ると、フォーカスは見出しにある
   await writeNew(m, template)
+  await reference(m).getByRole('tab', { name: '差し込む値' }).click()
+  await reference(m).getByRole('button', { name: /^結果を開いて確かめる：HbA1c/ }).click()
+  await expect(m.getByRole('heading', { name: /^検査結果/ }).first()).toBeFocused()
+  await openExam(m, v)
+  await documentsTab(m).click()
+  await button(orders(m), '続きを書く').click()
+  await expect(heading(m)).toBeVisible()
+
+  // V13：保存の応答が遅れている間に、同じ読みの別の患者を開く。前の患者の内容も、確定の窓も出ない
   await sheet(m).getByLabel('達成の目標').fill('前の患者の書きかけ')
   await fillHead(m)
   await saved(m)
@@ -254,11 +287,40 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
   await expect(sheet(m).getByText('保存できていません').first()).toBeVisible()
   for (const size of SIZES) {
     await m.setViewportSize(size)
-    await expectSeen(`保存の失敗 ${size.height}：`, [['対象の患者', heading(m)], ['［下書きを保存する］', button(m, '下書きを保存する')], ['［内容を確かめて確定する］', check(m)]])
+    await toLastField(m, `保存の失敗 ${size.height}：`)
+    await expectSeen(`保存の失敗 ${size.height}：`, [['対象の患者', heading(m)], ['失敗の知らせ', notices(m).getByRole('alert')], ['保存の状態', sheet(m).getByText('保存できていません', { exact: true })], ['確定できない理由', m.getByText(/^確定できない理由：/)], ['［下書きを保存する］', button(m, '下書きを保存する')], ['［内容を確かめて確定する］', check(m)]])
   }
   await m.unroute(/\/api\/documents\/[^/]+\/draft$/)
   await button(m, '下書きを保存する').click()
   await saved(m)
+
+  // V1：別のタブが先に保存していた間も同じ。知らせと［保存されている内容と見比べる］が見え、フォーカスは知らせ → 左のタブ
+  const other = await m.context().newPage()
+  await other.goto('/')
+  await openExam(other, v)
+  await documentsTab(other).click()
+  await button(orders(other), '続きを書く').click()
+  await sheet(other).getByLabel('行動の目標').fill('別のタブで保存した文')
+  await button(other, '下書きを保存する').click()
+  await saved(other)
+  await other.close()
+  await sheet(m).getByLabel('達成の状況').fill('後から保存しようとした文')
+  await button(m, '下書きを保存する').click()
+  const compare = button(sheet(m), '保存されている内容と見比べる')
+  await expect(compare).toBeVisible()
+  await expect(notices(m)).toBeFocused()
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await toLastField(m, `保存の重なり ${size.height}：`)
+    await expectSeen(`保存の重なり ${size.height}：`, [['対象の患者', heading(m)], ['重なりの知らせ', notices(m).getByRole('status')], ['［保存されている内容と見比べる］', compare], ['確定できない理由', m.getByText(/^確定できない理由：/)]])
+  }
+  await compare.click()
+  await expect(reference(m).getByText('別のタブで保存した文').first()).toBeVisible()
+  await expect(reference(m).getByRole('tab', { selected: true })).toBeFocused()
+  await m.reload()
+  await openExam(m, v)
+  await documentsTab(m).click()
+  await button(orders(m), '続きを書く').click()
 
   await reference(m).getByRole('checkbox', { name: '達成の目標を写す' }).check()
   await button(reference(m), '選んだ欄を写す（1）').click()
@@ -296,9 +358,12 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
   })
   await check(m).click()
   await expect(dialog.getByRole('checkbox')).toHaveCount(3)
+  await snap(m, 'document-notices-finalize')
   for (const size of SIZES) {
     await m.setViewportSize(size)
     await seeWindow(`確定の窓 ${size.height}、開いた直後：`, '確定する')
+    await dialog.getByText('次の内容を確定します。', { exact: false }).scrollIntoViewIfNeeded() // 前の大きさで下まで送ったので、先頭へ戻す（開いた直後と同じ位置）
+    await expectSeen(`確定の窓 ${size.height}、開いた直後：`, [['知らせの見出し', dialog.getByText('次の知らせを確かめてください（3件）。')]])
     await dialog.getByText('確定した医師の氏名を載せます').scrollIntoViewIfNeeded()
     await seeWindow(`確定の窓 ${size.height}、下まで送った後：`, '確定する')
   }
@@ -311,6 +376,13 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
     await seeWindow(`確定の窓 ${size.height}、結果が分からない間：`, '確定されたか確かめる')
   }
   await button(dialog, '閉じる').click()
+  // V1：窓を閉じた後も、結果が分からないことと確かめ直す操作が、最後の欄まで送っても見える
+  await expect(notices(m)).toBeFocused()
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await toLastField(m, `結果が分からない間 ${size.height}：`)
+    await expectSeen(`結果が分からない間 ${size.height}：`, [['対象の患者', heading(m)], ['結果が分からない知らせ', notices(m).getByRole('status')], ['［確定されたか確かめる］', button(sheet(m), '確定されたか確かめる')]])
+  }
   await m.unroute(/\/finalize$/)
   await m.unroute(/\/api\/documents\/[^/?]+\?/)
 
@@ -376,5 +448,60 @@ test('DOC-V4・HZ-593・UI-6-6：本物のサーバーで、写した選択の�
   await expect(m.getByRole('dialog', { name: '画面ロック' })).toBeVisible()
   const left = squeeze(await m.locator('body').innerText())
   for (const words of [v.name, v.number, '架空の前回の目標', 'ロックの後に打った文']) expect(left, `ロック画面に「${words}」が残った`).not.toContain(squeeze(words))
+  await doctor.close()
+})
+
+test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確認 Q1）：様式を選ぶ欄とボタンの間でフォーカスが移る。確定の窓を閉じた後に確定できたと分かると「文書」の面に戻って知らせる。破棄した文書は行に残らない', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
+  const m = doctor.page
+  const v = await prepareVisit(clerk.page, '架空 終了花子', '1964-05-06', uniqueKana())
+  const code = `E${suffix()}`
+  await apiOk(admin.page, 'POST', '/api/admin/lab-result-sources', { code, name: `架空検査センター ${code}`, format: 'zero-fictional-v1', active: true })
+  const template = await addTemplate(admin.page, (await sourceIds(admin.page))[0]!) // 開発用の種の様式と合わせて2つ以上
+  for (const s of [admin, clerk]) await s.close()
+  await startExamination(m, v)
+  await openExam(m, v)
+  await documentsTab(m).click()
+  const make = button(orders(m), '療養計画書を作る')
+  await make.click()
+  const picker = orders(m).getByLabel('作る文書の様式')
+  await expect(picker).toBeFocused()
+  await expect(picker).toHaveValue('')
+  await expect(button(orders(m), 'この様式で作る')).toBeDisabled()
+  await button(orders(m), 'やめる').click()
+  await expect(make).toBeFocused()
+
+  // 確定の応答が遅れている間に窓を閉じる。確定できたと分かったら、面に戻って知らせる
+  await writeNew(m, template)
+  await sheet(m).getByLabel('達成の目標').fill('架空の目標')
+  await fillHead(m)
+  await expect(check(m)).not.toHaveAttribute('aria-disabled', 'true')
+  await check(m).click()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await m.route(/\/finalize$/, async (route) => {
+    const response = await route.fetch()
+    await gate
+    await route.fulfill({ response })
+  })
+  await button(finalizeWindow(m), '確定する').click()
+  await button(finalizeWindow(m), '閉じる').click()
+  await expect(notices(m)).toBeFocused()
+  await expect(notices(m)).toContainText('確定の結果を待っています')
+  release()
+  await expect(orders(m).getByText(/療養計画書 第1版を確定しました/)).toBeVisible()
+  await expect(orders(m).getByText('確定　第1版')).toBeVisible()
+  await m.unroute(/\/finalize$/)
+
+  // 破棄した文書は、行に残らない（確定した文書の行だけが残る）
+  await writeNew(m, template)
+  await button(sheet(m), '下書きを破棄する').click()
+  const discard = m.getByRole('dialog')
+  await discard.getByLabel(/^破棄の理由/).fill('架空の破棄の理由')
+  await button(discard, '下書きを破棄する').click()
+  await expect(orders(m).getByText(/療養計画書の下書きを破棄しました/)).toBeVisible()
+  await expect(orders(m).getByText('療養計画書', { exact: true })).toHaveCount(1)
+  await expect(orders(m).getByText('確定　第1版')).toBeVisible()
   await doctor.close()
 })
