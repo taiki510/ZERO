@@ -846,8 +846,8 @@ describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing
     try {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '会計済みにする' }))
       // 2回の読み直しがどちらも返ってから確かめる（途中の、一度置いたフォーカスを合格にしない）。
-      await waitFor(() => expect(answered).toBe(2), { timeout: 3000 })
-      await waitFor(() => expect(document.activeElement).toBe(within(settlementRegion()).getByRole('button', { name: '会計の結果を照会する' })), { timeout: 2000 })
+      await waitFor(() => expect(answered).toBe(2))
+      await waitFor(() => expect(document.activeElement).toBe(within(settlementRegion()).getByRole('button', { name: '会計の結果を照会する' })))
     } finally {
       spy.mockRestore()
     }

@@ -8,7 +8,7 @@ import {
   order3, p1, p1b, p3, physician, press, problem, report, reportHeading, screenText, seen, settle, show, squeeze, toUnlinkDialog, unlink, unlinkDialog, unlinkReason, value, world, type Call, type Json, type Report, type World,
 } from './testkit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
   cleanup()

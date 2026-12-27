@@ -436,7 +436,7 @@ function passLeaveDialog(): void {
   if (discard !== null) fireEvent.click(discard)
 }
 /** 受付一覧で行を選び、選んだ行の操作を押す。理由を選ぶ窓が出たら「その他」で開く。 */
-export async function openFromReception(e: EncounterKey, action: '問診を開く' | '診察画面を開く'): Promise<void> {
+export async function openFromReception(e: EncounterKey, action: '問診を開く' | '診察画面を開く' | '患者を開く'): Promise<void> {
   fireEvent.click(nav().getByRole('button', { name: '受付一覧' }))
   passLeaveDialog()
   fireEvent.click(await screen.findByRole('row', { name: new RegExp(visits[e].time) }))

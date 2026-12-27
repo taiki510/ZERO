@@ -3,6 +3,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-reverted-notice
 import type { Browser, Locator, Page } from '@playwright/test'
 import { apiOk, sameDay, staffPage, uniqueKana } from './support/nutrition.ts'
+import { layoutSettled } from './support/layout.ts'
 import { lines } from './support/prescriptionSlips.ts'
 import { expect, test } from './support/test.ts'
 
@@ -213,10 +214,13 @@ for (const size of sizes) {
     const dialog = d.getByRole('dialog', { name: '記録を取消にする' })
     await dialog.getByLabel(/取消の理由/).fill('架空の理由')
     await dialog.getByRole('button', { name: '取消にする' }).click()
+    // 取消の後、画面は読み直しを終えてから知らせまで面を送り、フォーカスを移す。その前に次へ進むと、測る間に面が動く（#714）
+    await expect(d.locator('button:focus').filter({ hasText: /^(処方の面を開く|受付一覧に戻る)$/ }), `${at}取消の後のフォーカス`).toBeVisible()
     await d.getByRole('button', { name: 'この受付に新しい記録を書く' }).click()
     await expect(record(d).getByLabel(soapLabels[0])).toBeFocused()
     await expectHeadFolded(d)
     await expectNotice(d, /この受付は「診察終了」から戻されています/, at)
+    await layoutSettled(d)
     // 取消の完了の知らせの分は、記録の面の中を送る
     await record(d).getByLabel(soapLabels[0]).evaluate((el) => el.closest('[data-record-editor]')!.scrollIntoView({ block: 'start' }))
     await expectSoapLines(d, size, at)

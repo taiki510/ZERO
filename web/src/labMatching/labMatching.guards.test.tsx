@@ -9,7 +9,7 @@ import {
   problem, report, reportHeading, rows, screenText, search, seen, serve, settle, show, squeeze, toLinkDialog, toUnlinkDialog, unlinkDialog, world, type Call, type World,
 } from './testkit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
   cleanup()

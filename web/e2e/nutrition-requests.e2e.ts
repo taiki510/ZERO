@@ -8,6 +8,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -126,24 +127,6 @@ async function expectOnTop(item: Locator, what: string): Promise<void> {
     return hit !== null && (el === hit || el.contains(hit))
   })
   expect(onTop, `${what}が覆われていない`).toBe(true)
-}
-/**
- * 画面の大きさを変えた後、配置の測り直しが済むまで待つ（#714）。
- * 診察画面は、段の高さと操作の行の留め方を ResizeObserver で測り直す。これは次の描画のときに動くので、大きさを変えた直後は前の大きさの配分のままである。
- * 欄・面・操作の行の位置が、続けて5回の描画で変わらなくなるのを待つ。合否は見ない（覆われたまま落ち着けば、後の確かめが落ちる）。
- */
-async function layoutSettled(field: Locator): Promise<void> {
-  await field.evaluate(async (el) => {
-    const area = el.closest('[role="tabpanel"]')!
-    const places = () => JSON.stringify([el, area, ...area.querySelectorAll('button')].map((n) => n.getBoundingClientRect()))
-    let last = ''
-    for (let same = 0; same < 5; ) {
-      await new Promise(requestAnimationFrame)
-      const now = places()
-      same = now === last ? same + 1 : 0
-      last = now
-    }
-  })
 }
 async function openList(page: Page): Promise<void> {
   const place = nav(page).getByRole('button', { name: /^栄養指導の一覧/ })
@@ -290,10 +273,9 @@ test('V-26（処方の確定は置かない）：依頼の下書きがある診�
   const pane = orders(doctor.page).getByRole('tabpanel')
   for (const size of sizes) {
     const at = `${size.width}×${size.height}：`
-    await doctor.page.setViewportSize(size)
+    await resizeAndSettle(doctor.page, size)
     const purpose = pane.getByLabel(/依頼の目的/)
     await expect(purpose).toHaveValue('架空の目的の1行目\n架空の目的の2行目')
-    await layoutSettled(purpose)
     // 欄の上の端から2行分の下までが画面の中にあり、覆われていない
     const { where, ...seen } = await purpose.evaluate((el) => {
       const r = el.getBoundingClientRect()

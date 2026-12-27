@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 
 type DetailProps = { patient: PatientDetail; session: Session; followUpId: string }

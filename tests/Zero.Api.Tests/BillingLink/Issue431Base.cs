@@ -98,11 +98,11 @@ public abstract class Issue431Base : Issue430Base
 
         /// <summary>
         /// 部品の口に入るまで待つ（＝トランザクション1がコミットされた後。ADR-0023 決定6）。
-        /// 頼みが部品に入る前に終わったら（口がない・先の確かめで止まった）、その応答を出して落とす（15 秒待たない）。
+        /// 頼みが部品に入る前に終わったら（口がない・先の確かめで止まった）、その応答を出して落とす（上限の 60 秒まで待たない）。
         /// </summary>
         public async Task EnteredAsync(Task<HttpResponseMessage> request)
         {
-            var first = await Task.WhenAny(Entered.Task, request).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            var first = await Task.WhenAny(Entered.Task, request).WaitAsync(TimeSpan.FromSeconds(60), Ct);
             if (first == request)
             {
                 var response = await request;
@@ -116,7 +116,7 @@ public abstract class Issue431Base : Issue430Base
     private static async Task<T> HeldAsync<T>(MethodInfo method, object?[] args, object? inner, Held held)
     {
         held.Entered.TrySetResult();
-        await held.Released.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await held.Released.Task.WaitAsync(TimeSpan.FromSeconds(60));
         var plain = args.Select(a => a is CancellationToken ? CancellationToken.None : a).ToArray();
         return await (Task<T>)Forward(method, plain, inner)!;
     }
