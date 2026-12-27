@@ -1,0 +1,161 @@
+/*
+ * 患者の画面（探す A・登録 B1/B2・基本情報 C・訂正の確かめ待ち G・同一人物の疑いの一覧 H）の器（#820 の画面の設計1節）。
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、見出しの行と下の帯は動かさず、中身の区画（.area）だけを送る（UI-3-7）。
+ * 余白と、高さの低い画面での詰め方は、受付一覧・予約一覧（AppointmentListScreen.module.css）と同じ値にする。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* 登録の入力（form）を、器の残りの高さいっぱいに置く */
+.fill {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 見出しの行（留める） */
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title:focus-visible,
+.focusable:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.muted {
+  color: var(--zero-color-text-muted);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+}
+
+/* 動かさない区画（検索の行、件数と条件、知らせ） */
+.fixed {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  background: var(--zero-color-surface);
+}
+
+.fixed p {
+  margin: 0;
+}
+
+.notices {
+  flex: none;
+  padding: 0 var(--zero-space-4);
+}
+
+/* 中身の区画：残りの高さを取り、ここだけを送る */
+.area {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+/* 一覧の表の区画。行の高さを、選んだときの高さ（「選択中」と中身の2段）にそろえ、選んで下の行がずれないようにする（HZ-010） */
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + var(--zero-space-2));
+}
+
+.list tbody td {
+  height: calc((var(--zero-font-size-body) + var(--zero-font-size-sub)) * var(--zero-line-height-dense));
+}
+
+.padded {
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+/* 下に留めた帯。上に 2px の濃い線 */
+.band {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 選んだ行の患者。どの行でも2行分の高さを取り、行を移ってもボタンの位置を変えない（UI-2-6） */
+.bandIdentity {
+  min-height: calc(var(--zero-font-size-heading-2) * var(--zero-line-height-dense) * 2);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-5);
+  align-items: center;
+  min-height: var(--zero-control-height);
+}
+
+.bandActions p {
+  margin: 0;
+}
+
+/* 印を、識別の文と同じ行に続ける */
+.inlineMarks {
+  display: inline-block;
+  margin-left: var(--zero-space-2);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+@media (max-height: 800px) {
+  .head {
+    padding-block: var(--zero-space-half);
+  }
+
+  .fixed {
+    padding-block: var(--zero-space-1);
+  }
+
+  .band {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-1);
+  }
+}

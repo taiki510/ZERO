@@ -1,11 +1,16 @@
 // 画面A：患者を探す（docs/specs/patients-ui.md 4.1節。REQ-203、NFR-027 の5・6）。
+// 器（#820 の画面の設計5節）：見出しの行 → 検索の行 → 件数と条件 → 結果の表（ここだけを送る）→ 選んだ行の帯。
+// 開くボタンは行ごとに置かず、選んだ患者の識別を大きく出した帯の［患者を開く］だけにする（隣の行を押す誤りを、押す前に読める形で減らす。HZ-001）。
 // 探すのは Enter か［探す］のときだけ。患者IDで1件だけ出ても自動では開かず、結果の行にフォーカスを移す（UI-3-11）。
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { searchPatients, type IdentityRow, type SearchQuery } from './api'
-import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate } from './format'
-import { useFailureText } from './env'
-import { Notice } from '../ui'
-import { PatientRowsTable } from './ui'
+import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate, sexLabels } from './format'
+import { identityText, useFailureText } from './env'
+import { Button, Notice, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
+import { RowIdentityMarks } from './RowIdentityMarks'
+import { BandIdentity } from './BandIdentity'
+import frame from './PatientFrame.module.css'
+import styles from './SearchScreen.module.css'
 
 type Props = {
   onOpen: (row: IdentityRow) => void
@@ -26,6 +31,15 @@ type Outcome =
   | { kind: 'done'; rows: readonly IdentityRow[]; truncated: boolean; condition: string }
   | { kind: 'failed'; message: string }
 
+const columns: Column<IdentityRow>[] = [
+  { key: 'patientNumber', header: '患者ID', noWrap: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
+  { key: 'name', header: '氏名', cell: (row) => row.name },
+  { key: 'kana', header: 'カナ', cell: (row) => row.nameKana },
+  { key: 'birth', header: '生年月日（年齢）', noWrap: true, cell: (row) => formatBirth(row.birthDate, row.age) },
+  { key: 'sex', header: '性別', noWrap: true, cell: (row) => sexLabels[row.sex] },
+  { key: 'marks', header: '印', cell: (row) => (row.hasSameKana || row.hasActiveIdentityLink ? <RowIdentityMarks row={row} /> : '―') },
+]
+
 export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = null }: Props) {
   const [number, setNumber] = useState(initialPatientNumber ?? '')
   const [kana, setKana] = useState('')
@@ -37,6 +51,10 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
   const kanaRef = useRef<HTMLInputElement>(null)
   const birthRef = useRef<HTMLInputElement>(null)
   const failure = useFailureText()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
+  /** 探した回。先に頼んだ検索の応答が後から届いたら捨てる（帯と開く患者を、後に頼んだ検索のままにする。UI-6-12・HZ-001）。 */
+  const asked = useRef(0)
 
   useEffect(() => {
     numberRef.current?.focus()
@@ -90,6 +108,7 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
     }
     if (Object.keys(found).length === 0 && condition.length === 0) found.search = '条件を1つ以上入れてください'
     setErrors(found)
+    const round = ++asked.current
     if (Object.keys(found).length > 0) {
       setOutcome({ kind: 'idle' })
       ;(found.patientNumber ? numberRef : found.kana ? kanaRef : found.birthDate ? birthRef : numberRef).current?.focus()
@@ -98,6 +117,7 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
     setOutcome({ kind: 'searching' })
     try {
       const result = await searchPatients(query)
+      if (asked.current !== round) return
       if (!result.ok) {
         if (result.problem.status === 400 && Object.keys(result.problem.errors).length > 0) {
           const server = result.problem.errors
@@ -108,67 +128,112 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
         setOutcome({ kind: 'failed', message: '探せませんでした。時間をおいて、もう一度［探す］を押してください。' })
         return
       }
-      setOutcome({ kind: 'done', rows: result.value.results, truncated: result.value.truncated, condition: condition.join('、') })
+      const rows = result.value.results
+      setOutcome({ kind: 'done', rows, truncated: result.value.truncated, condition: condition.join('、') })
+      // 結果が出たら、最初の行を選んでフォーカスを移す（自動では開かない。UI-3-11）
+      setSelectedId(rows[0]?.patientId ?? null)
+      setFocusTarget(rows[0] === undefined ? null : { key: rows[0].patientId, n: round })
     } catch (error) {
+      if (asked.current !== round) return
       setOutcome({ kind: 'failed', message: failure(error, '探せませんでした').replace('もう一度試してください', 'もう一度［探す］を押してください') })
     }
   }
 
+  const rows = outcome.kind === 'done' ? outcome.rows : []
+  const selected = rows.find((row) => row.patientId === selectedId) ?? null
+
   return (
-    <section aria-labelledby="search-title">
-      <h1 id="search-title">患者を探す</h1>
-      {notice !== null && <Notice kind="warning">{notice}</Notice>}
-      <form ref={formRef} className="search-form" onSubmit={(e) => void submit(e)} noValidate>
-        <div className="search-fields">
-          <label>
-            患者ID
-            <input ref={numberRef} className="id-input" value={number} inputMode="numeric" onChange={(e) => setNumber(e.target.value)} aria-invalid={Boolean(errors.patientNumber)} />
-          </label>
-          <label>
-            カナ（先頭から）
-            <input ref={kanaRef} value={kana} onChange={(e) => setKana(e.target.value)} onBlur={fixKana} aria-invalid={Boolean(errors.kana)} />
-          </label>
-          <label>
-            生年月日
-            <input ref={birthRef} value={birth} onChange={(e) => setBirth(e.target.value)} aria-invalid={Boolean(errors.birthDate)} />
-            <span className="field-echo">{birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : ''}</span>
-          </label>
-          <label>
-            電話番号
-            <input value={phone} inputMode="tel" onChange={(e) => setPhone(e.target.value)} aria-invalid={Boolean(errors.phone)} />
-          </label>
-          <button type="submit" className="primary">
-            探す
-          </button>
+    <section aria-labelledby="search-title" className={frame.screen}>
+      <ZeroLook>
+        <div className={frame.head}>
+          <h1 id="search-title" className={frame.title}>
+            患者を探す
+          </h1>
         </div>
-        <p className="field-hint">
-          条件は1つ以上。複数入れると、すべてに合う患者を出します。カナはひらがな・半角で入れるとカタカナに直します。生年月日は 19800101 か 1980/01/01 の形で入れます。
-        </p>
-        {Object.entries(errors)
-          .filter(([, message]) => message !== '')
-          .map(([key, message]) => (
-            <p key={key} className="field-error" role="alert">
-              {message}
+        <form ref={formRef} className={frame.fixed} onSubmit={(e) => void submit(e)} noValidate aria-label="患者を探す条件">
+          {notice !== null && <Notice kind="warning">{notice}</Notice>}
+          <div className={styles.fields}>
+            <TextField label="患者ID" numeric ref={numberRef} value={number} inputMode="numeric" size={9} error={errors.patientNumber} onChange={(e) => setNumber(e.target.value)} />
+            <TextField label="カナ（先頭から）" ref={kanaRef} value={kana} size={24} error={errors.kana} onChange={(e) => setKana(e.target.value)} onBlur={fixKana} />
+            <TextField
+              label="生年月日"
+              ref={birthRef}
+              value={birth}
+              size={14}
+              error={errors.birthDate}
+              hint={birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : undefined}
+              onChange={(e) => setBirth(e.target.value)}
+            />
+            <TextField label="電話番号" value={phone} inputMode="tel" size={16} error={errors.phone} onChange={(e) => setPhone(e.target.value)} />
+            <span className={styles.submit}>
+              <Button type="submit" variant="primary">
+                探す
+              </Button>
+            </span>
+          </div>
+          {errors.search && (
+            <p className={styles.error} role="alert">
+              {errors.search}
             </p>
-          ))}
-      </form>
-      <div className="search-results">
-        {outcome.kind === 'idle' && <p>条件を入れて［探す］を押してください。</p>}
-        {outcome.kind === 'searching' && <p role="status">探しています…</p>}
-        {outcome.kind === 'failed' && <Notice kind="error">{outcome.message}</Notice>}
-        {outcome.kind === 'done' && outcome.rows.length === 0 && <p role="status">条件に合う患者はいません（条件：{outcome.condition}）。</p>}
-        {outcome.kind === 'done' && outcome.rows.length > 0 && (
-          <>
+          )}
+          <p className={styles.hint}>
+            条件は1つ以上。複数入れると、すべてに合う患者を出します。カナはひらがな・半角で入れるとカタカナに直します。生年月日は 19800101 か 1980/01/01 の形で入れます。
+          </p>
+        </form>
+        {rows.length > 0 && outcome.kind === 'done' && (
+          <div className={`${frame.fixed} ${styles.count}`}>
             <p role="status">
-              {outcome.rows.length}人見つかりました（{outcome.condition}）。行を選んで Enter で開きます。
+              {rows.length}人見つかりました（{outcome.condition}）。行を選んで Enter で開きます。
             </p>
-            {outcome.truncated && (
-              <Notice kind="warning">51件以上あります。先頭の50件だけを出しています。条件を足して絞り込んでください。</Notice>
-            )}
-            <PatientRowsTable caption="検索の結果" rows={outcome.rows} onOpen={onOpen} focusFirst />
-          </>
+            {outcome.truncated && <Notice kind="warning">51件以上あります。先頭の50件だけを出しています。条件を足して絞り込んでください。</Notice>}
+          </div>
         )}
-      </div>
+        <div className={`${frame.area} ${frame.list}`}>
+          {outcome.kind === 'idle' && <p className={frame.message}>条件を入れて［探す］を押してください。</p>}
+          {outcome.kind === 'searching' && (
+            <p role="status" className={frame.message}>
+              探しています…
+            </p>
+          )}
+          {outcome.kind === 'failed' && (
+            <div className={frame.padded}>
+              <Notice kind="error">{outcome.message}</Notice>
+            </div>
+          )}
+          {outcome.kind === 'done' && rows.length === 0 && (
+            <p role="status" className={frame.message}>
+              条件に合う患者はいません（条件：{outcome.condition}）。
+            </p>
+          )}
+          {rows.length > 0 && (
+            <Table
+              caption="検索の結果。↑↓ で行を選び、Enter で患者を開きます"
+              captionHidden
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.patientId}
+              rowLabel={identityText}
+              emptyText=""
+              selectedKey={selectedId}
+              onSelect={(row) => setSelectedId(row.patientId)}
+              onRowFocus={(row) => setSelectedId(row.patientId)}
+              onOpen={onOpen}
+              focusRequest={focusTarget}
+              onFocusRequestHandled={() => setFocusTarget(null)}
+            />
+          )}
+        </div>
+        {selected !== null && (
+          <section aria-label="選んだ行の操作" className={frame.band}>
+            <BandIdentity row={selected} />
+            <div className={frame.bandActions}>
+              <Button variant="primary" onClick={() => onOpen(selected)}>
+                患者を開く
+              </Button>
+            </div>
+          </section>
+        )}
+      </ZeroLook>
     </section>
   )
 }

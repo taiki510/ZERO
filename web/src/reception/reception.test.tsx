@@ -491,7 +491,8 @@ describe('画面R2：受付を作る（REQ-103 の2〜4・6・7、visit-flow.md 
     fireEvent.click(within(panel).getByRole('button', { name: '受付する' }))
 
     const done = await screen.findByText(/受付しました/)
-    expect(done.textContent).toBe('完了：受付しました：患者ID 0012340 架空　太郎　内科　担当 架空 一郎　再診　10:42')
+    expect(done.textContent).toBe('受付しました：患者ID 0012340 架空　太郎　内科　担当 架空 一郎　再診　10:42')
+    expect(done.closest('[role="status"]')?.textContent).toMatch(/^完了受付しました/)
     expect(screen.queryByRole('region', { name: /受付を作る/ })).toBeNull()
     const sent = calls.filter((c) => c.url === '/api/encounters' && c.method === 'POST')
     expect(sent.length).toBe(1)

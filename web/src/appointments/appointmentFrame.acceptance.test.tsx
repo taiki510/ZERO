@@ -1054,17 +1054,19 @@ describe('#823 患者の基本情報の中の予約：共通部品のボタン�
   }
   const chosen = () => screen.getByRole('group', { name: '選んだ予約の操作' })
 
-  it('選んだ予約の帯は一覧の帯と同じ割り当て（左端が主・右端が重い）。予約を作る段が開いている間は左端も通常にし、［予約する］だけを主な操作の形にする', async () => {
+  it('受け付けるボタンは「本日」の札に主な操作の形で置き、選んだ予約の帯は通常と右端の重い操作だけにする（#820 で受付の操作を「本日」の札へ移した）。予約を作る段が開いている間は受け付けるボタンも通常にし、［予約する］だけを主な操作の形にする', async () => {
     await openPatient([appt(taro)])
     const shape = () => within(chosen()).getAllByRole('button').map((b) => [b.textContent, b.className])
-    expect(shape()).toEqual([['この予約で受け付ける', buttonClass('primary')], ['来院せずにする', buttonClass('normal')], ['予約を取り消す', buttonClass('heavy')]])
+    const accept = () => within(screen.getByRole('region', { name: /^本日/ })).getByRole('button', { name: 'この予約で受け付ける' }).className
+    expect(accept()).toBe(buttonClass('primary'))
+    expect(shape()).toEqual([['来院せずにする', buttonClass('normal')], ['予約を取り消す', buttonClass('heavy')]])
     const create = screen.getByRole('button', { name: '予約を作る' })
     expect(create.className).toBe(buttonClass('normal'))
     press(create)
     const panel = await screen.findByRole('region', { name: /予約を作る/ })
     expect(within(panel).getByRole('button', { name: '予約する' }).className).toBe(buttonClass('primary'))
     expect(within(panel).getByRole('button', { name: 'やめる' }).className).toBe(buttonClass('normal'))
-    expect(shape()[0]).toEqual(['この予約で受け付ける', buttonClass('normal')])
+    expect(accept()).toBe(buttonClass('normal'))
   })
 
   it('UI-5-1：患者の基本情報から開いた［来院せずにする］の窓も、一覧から開いた窓と同じ形（患者の枠・載せ替え後の見た目）で、開いている患者を出す', async () => {
