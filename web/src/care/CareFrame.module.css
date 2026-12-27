@@ -1,0 +1,421 @@
+/*
+ * 継続管理の一覧（K1）と集計から開いた一覧（K10）の器（#825 の画面の設計 2節）。一覧の型（experience-design.md 4節）：
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、①見出しの行 ②知らせ は動かさず、③の区画だけがスクロールする。
+ * 値は web/src/ui/tokens.css の変数だけを使う。作業の詳細（K2）は CareTask.module.css。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① 見出しの行。待つ間の文が2行に折れても高さが変わらないよう、補足の字の2行分の高さをいつも取る（終わったときに表が動かない） */
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-4);
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) * 2 + var(--zero-space-1));
+  padding: 0 var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head p {
+  margin: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+}
+
+.lastRun {
+  white-space: nowrap;
+}
+
+/* 待つ間の文。ボタンは右の端に寄せてあるので、文が出ても消えても位置が変わらない */
+.status {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.headActions {
+  flex: none;
+  display: flex;
+  gap: var(--zero-space-2);
+  margin-left: auto;
+}
+
+/* ② 知らせ */
+.notices {
+  flex: none;
+  padding: 0 var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.notices:focus-visible,
+.region:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* ③ スクロールする区画 */
+.region {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.padded {
+  padding: 0 var(--zero-space-4);
+}
+
+.region p {
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.region h2 {
+  margin: var(--zero-space-2) 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.region h2:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 抽出の条件：見出しを文の左に置き、表の行に高さを残す（V-15） */
+.conditions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--zero-space-3);
+  align-items: baseline;
+  padding-top: var(--zero-space-1);
+  line-height: var(--zero-line-height-dense);
+}
+
+.conditions h2,
+.conditions ul {
+  margin: 0;
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 同じ画面の中の節へ移る文字のボタン（［説明を見る］・［見る］） */
+.jump {
+  min-height: calc(var(--zero-font-size-body) * var(--zero-line-height-dense));
+  padding: 0 var(--zero-space-half);
+  border: 0;
+  background: transparent;
+  color: var(--zero-color-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.jump:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 別の欄の件数：読み込みの間も行の高さを空けておき、下の絞り込みを動かさない（読み直しで押し損じない） */
+.otherCounts {
+  min-height: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-1));
+}
+
+.otherCounts > span {
+  margin-right: var(--zero-space-2);
+}
+
+/* 絞り込み。閉じた日の誤りの文が出ても、ボタンは上の端のそろいのまま動かない */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  margin: var(--zero-space-1) 0;
+}
+
+/* つながった切り替え（LabPendingScreen の .seg と同じ形）。選んでいるものは淡い強調の地・太字・下の太い線（色だけにしない）。件数はボタンのすぐ右に添える */
+.seg {
+  display: inline-flex;
+  overflow: hidden;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+}
+
+.choice + .choice {
+  border-left: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.choice[data-chosen='true'] {
+  background: var(--zero-color-accent-subtle);
+  box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent);
+}
+
+.choice button {
+  position: relative;
+  min-height: var(--zero-control-height-small);
+  padding: 0 var(--zero-space-2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 太字にしても幅が変わらないよう、見えない太字の文字で幅を取っておく（選び替えで隣のボタンが動かない） */
+.choice button::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice button[aria-pressed='true'] {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice button:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 件数の幅は、読み込みの間も空けておく（前の件数は出さない） */
+.count {
+  min-width: calc(var(--zero-font-size-sub) * 3);
+  padding-right: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+}
+
+.kindFilter {
+  display: inline-flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+/* ［閉じた作業］と閉じた日。欄と誤りの文の幅を先に取り、出ても消えても［閉じた作業］の位置と行の折れ方を変えない */
+.closed {
+  display: flex;
+  gap: var(--zero-space-3);
+  align-items: flex-start;
+  width: calc(var(--zero-font-size-sub) * 24);
+  margin-left: auto;
+}
+
+.closedDate {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.closedDate input {
+  width: calc(var(--zero-font-size-body) * 7.5);
+}
+
+/*
+ * 表（V-15：1366×768 で3行以上、1366×660 で2行以上）。列の幅を先に決め、長い文は列の中で折り返す。
+ * 幅を中身に任せると、印の長い文の行があるときに表が右へはみ出し、注意の印が見えなくなる。
+ * 列の見出しは、包み（区画）の上の端に留まる。そのため表を横に流す包みは置かない。
+ */
+.table table {
+  table-layout: fixed;
+}
+
+.table th:nth-child(1) {
+  width: 28%;
+}
+
+.table th:nth-child(2) {
+  width: 19%;
+}
+
+.table th:nth-child(3),
+.table th:nth-child(4) {
+  width: 8.5%;
+}
+
+.table th:nth-child(5) {
+  width: 7%;
+}
+
+.table th:nth-child(6) {
+  width: 9%;
+}
+
+/* K10（集計から開いた一覧）：「作った日」の列を足すぶん、患者と理由の列を狭める */
+.table.withCreated th:nth-child(1) {
+  width: 24%;
+}
+
+.table.withCreated th:nth-child(2) {
+  width: 18%;
+}
+
+.table.withCreated th:nth-child(5) {
+  width: 8.5%;
+}
+
+.table.withCreated th:nth-child(6) {
+  width: 7%;
+}
+
+.table.withCreated th:nth-child(7) {
+  width: 9%;
+}
+
+.table td {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * 「選択中」は先頭のますの右上に重ね、その場所を氏名の行にいつも空けておく。
+ * 部品のとおり下に1段足すと、選んだときに下の行がずれ、続けて押した2回目が隣の患者の行に当たる（HZ-010）。
+ */
+.table td:first-child {
+  position: relative;
+}
+
+.table tr[aria-selected='true'] > td:first-child > span:last-child {
+  position: absolute;
+  top: var(--zero-table-cell-padding-y);
+  right: var(--zero-space-1);
+}
+
+.selectedRoom {
+  float: right;
+  width: calc(var(--zero-font-size-sub) * 3 + var(--zero-space-1));
+  height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+}
+
+/* 氏名（押すと作業を開く）：18px の太字、語の切れ目で折る（VD-6-2） */
+.name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--zero-color-accent);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+  text-align: left;
+  text-decoration: underline;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* 氏名の代わりの文（氏名を出せない患者）は、氏名の大きさにしない */
+.nameless {
+  font-size: var(--zero-font-size-body);
+  word-break: normal;
+}
+
+.patientMarks {
+  display: inline-flex;
+  margin-left: var(--zero-space-2);
+}
+
+/* 短い値（カナ・生年月日・性別・患者ID・括弧書き）：途中で折らない */
+.unbroken {
+  white-space: nowrap;
+}
+
+/* 印の文は長いので、括弧の中でも折り返す（折り返さないと右へはみ出して読めない） */
+.marks .unbroken,
+.marks [data-mark] {
+  white-space: normal;
+}
+
+.marks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  align-items: flex-start;
+}
+
+/* 予定の状態：途中で折らずに次の行へ送り、列より長い言葉（「誤って入れた予定」など）だけを列の中で折り返す */
+.whole {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* 患者ID・日時：等幅の字体と数字（VD-3-1） */
+.number {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表の下の節（説明・台帳の要確認・閉じた後も残っている患者） */
+.section {
+  margin-top: var(--zero-space-4);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+/* 説明の文は畳まず、2列に並べて高さを詰める */
+.limits {
+  columns: 2;
+  column-gap: var(--zero-space-6);
+  margin: var(--zero-space-1) 0;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.limits li {
+  break-inside: avoid;
+}
+
+/* 1件ずつの行：文の右に、その件の操作。［登録を終える］は右の端に離す（UI-2-6） */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: center;
+  padding: var(--zero-space-1) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+}
+
+.rowText {
+  flex: 1 1 0;
+  min-width: calc(var(--zero-font-size-body) * 24);
+}
+
+.rowEnd {
+  margin-left: var(--zero-space-5);
+}

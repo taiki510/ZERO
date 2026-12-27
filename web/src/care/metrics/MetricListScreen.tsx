@@ -4,8 +4,9 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { UnauthorizedError } from '../../auth/session'
 import { ForbiddenError } from '../../patients/api'
 import { PatientsEnvContext } from '../../patients/env'
-import { Button, Notice } from '../../ui'
+import { Button, Notice, ZeroLook } from '../../ui'
 import type { TaskRow } from '../api'
+import frame from '../CareFrame.module.css'
 import type { OpenTaskRequest } from '../CareListScreen'
 import { TaskTable } from '../TaskTable'
 import { tokyoParts } from '../text'
@@ -27,7 +28,8 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
   const env = useContext(PatientsEnvContext)
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [selected, setSelected] = useState<string | null>(focusTaskId)
-  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
+  /** K2 から戻ったとき、開いた行へフォーカスを移す求め（読めたときに出し、表が当てたら空に戻す）。 */
+  const [focusRequest, setFocusRequest] = useState<{ key: string; n: number } | null>(null)
   const title = useRef<HTMLParagraphElement>(null)
   const focused = useRef(false)
   // 開いた直後は、押した元のボタンが消えているので、何の数かの1行目に置く（UI-7-6）。作業から戻ったときも、行を当てるまでここに置く。
@@ -41,7 +43,12 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
     fetchDrill(drill)
       .then((r) => {
         if (readSeq.current !== mine) return
-        setState(r.ok && matchesDrill(drill, r.value) ? { kind: 'ok', rows: r.value.list.items, readAt: new Date().toISOString() } : { kind: 'failed' })
+        const ok = r.ok && matchesDrill(drill, r.value)
+        setState(ok ? { kind: 'ok', rows: r.value.list.items, readAt: new Date().toISOString() } : { kind: 'failed' })
+        if (!ok || focusTaskId === null || focused.current) return
+        focused.current = true
+        // 読み込みを待つ間に別の所へ移っていたら、動かさない。行がなければ、置いてある1行目のまま。
+        if (document.activeElement === title.current || document.activeElement === document.body) setFocusRequest({ key: focusTaskId, n: 1 })
       })
       .catch((e: unknown) => {
         if (readSeq.current !== mine) return
@@ -49,21 +56,11 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
         if (e instanceof UnauthorizedError) env.onUnauthorized()
         else if (e instanceof ForbiddenError) env.onForbidden()
       })
-  }, [drill, env])
+  }, [drill, env, focusTaskId])
 
   useEffect(() => {
     read()
   }, [read])
-
-  useLayoutEffect(() => {
-    if (focusTaskId === null || focused.current || state.kind !== 'ok') return
-    focused.current = true
-    // 読み込みを待つ間に別の所へ移っていたら、動かさない。
-    if (document.activeElement !== title.current && document.activeElement !== document.body) return
-    const row = rowRefs.current.get(focusTaskId)
-    if (row !== undefined) row.focus()
-    else title.current?.focus()
-  }, [state, focusTaskId])
 
   const rows = state.kind === 'ok' ? state.rows : []
   // 読み出した時刻の日付（描画の中で今の時刻を読まない）。
@@ -71,12 +68,18 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
   const open = (row: TaskRow) => onOpenTask({ taskId: row.taskId, kind: row.kind, expectedKey: row.patient.patientKey, sameKana: null, name: row.patient.name })
 
   return (
-    <section aria-labelledby="care-metric-list-title" className="care-list">
-      <div className="care-head">
-        <h1 id="care-metric-list-title">集計から開いた作業</h1>
-        <Button onClick={onBack}>集計に戻る</Button>
+    <section aria-labelledby="care-metric-list-title" className={frame.screen}>
+      <ZeroLook>
+      <div className={frame.head}>
+        <h1 id="care-metric-list-title" className={frame.title}>
+          集計から開いた作業
+        </h1>
+        <span className={frame.headActions}>
+          <Button onClick={onBack}>集計に戻る</Button>
+        </span>
       </div>
-      <div className={styles.what}>
+      {/* 何の数か。ここまでは動かさず、下の区画だけがスクロールする */}
+      <div className={`${styles.what} ${frame.notices}`}>
         <p ref={title} tabIndex={-1} className={styles.whatTitle}>
           {drillTitle(drill, state.kind === 'ok' ? rows.length : null)}
         </p>
@@ -87,6 +90,7 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
           </>
         )}
       </div>
+      <div className={`${frame.region} ${frame.padded}`}>
       {state.kind === 'loading' && <p role="status">一覧を読み込んでいます…</p>}
       {state.kind === 'failed' && (
         <Notice kind="error">
@@ -112,13 +116,16 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
             mode="status"
             selected={selected}
             onSelect={setSelected}
-            rowRefs={rowRefs}
+            focusRequest={focusRequest}
+            onFocusRequestHandled={() => setFocusRequest(null)}
             onOpen={open}
             sameKana={() => false}
             labOff={false}
           />
         </>
       )}
+      </div>
+      </ZeroLook>
     </section>
   )
 }
