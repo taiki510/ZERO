@@ -304,6 +304,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [stalled, setStalled] = useState(false)
   /** 状態の列を右の端に留めているか（留まっていなければ、見出しの行で右にあることを知らせる。#965）。 */
   const [statusPinned, setStatusPinned] = useState(true)
+  /** 右の端に留めた状態の列が、会計連携の列に掛かっているか（掛かっていれば、見出しの行で知らせる。#1310）。 */
+  const [billingCovered, setBillingCovered] = useState(false)
   /**
    * 一覧の応答の順（13節・14.5。HZ-165）：人の口の読みと自動の読み直しに、頼んだ順の番号を振る。後に頼んだ応答を当てた後は、先に頼んだ応答を捨てる。
    */
@@ -548,25 +550,37 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       ),
     },
     { key: 'waiting', header: '待ち', noWrap: true, cell: (row) => (list === null ? '―' : waitingText(row, list.serverNow)) },
-    // 患者ID・氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）。
+    // 患者ID と氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）。
     // 患者ID〜生年月日（年齢）は、右の端に留める状態の列に覆わせない（keepClear。入らない幅では状態の列を留めない。PR #872 の S2）
     { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, keepClear: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
     {
+      // 氏名とカナは1つの列にまとめる（会計連携を横に送らずに読める場所に置く幅を空けるため。#1310）。上から氏名・カナ・取り違えの印。
+      // どちらも省略せず、全角12字で折り返す（取り違え防止の手がかりなので字は落とさない。VD-6-2、#965）
       key: 'name',
-      header: '氏名',
+      header: '氏名・カナ',
       sticky: true,
       keepClear: true,
       cell: (row) => (
         <>
-          <span className={styles.nowrap}>{row.name}</span>
+          <span className={styles.person}>{row.name}</span>
+          <span className={styles.person}>{row.nameKana}</span>
           <RowIdentityMarks row={row} />
         </>
       ),
     },
-    // カナは省略せず、全角12字で折り返す（長いカナの日にも状態の列と両方が区画に入るように。#965。取り違え防止の手がかりなので字は落とさない）
-    { key: 'kana', header: 'カナ', sticky: true, keepClear: true, cell: (row) => <span className={styles.kana}>{row.nameKana}</span> },
     { key: 'birth', header: '生年月日（年齢）', noWrap: true, keepClear: true, cell: (row) => formatBirth(row.birthDate, row.age) },
     { key: 'sex', header: '性別', noWrap: true, keepClear: true, cell: (row) => sexLabels[row.sex] },
+    {
+      key: 'billing',
+      header: '会計連携',
+      // 性別のすぐ右に置き、できれば右の端に留めた状態の列に覆わせない（1366 の幅で横に送らずに読めるように。#1310）
+      preferClear: true,
+      cell: (row) => {
+        const billing = billingCell(row)
+        // 要対応の文は注意の印（5.4節）。それ以外の文（未送信・受理・―など）は素の文字のまま。この列だけ文で折り返してよい
+        return <span className={styles.billing}>{billing.attention ? <Mark kind="caution">{billing.text}</Mark> : billing.text}</span>
+      },
+    },
     { key: 'department', header: '診療科', noWrap: true, cell: (row) => row.department.name },
     { key: 'physician', header: '担当医', noWrap: true, cell: (row) => physicianName(row) },
     { key: 'visit', header: '来院', noWrap: true, cell: (row) => visitKindLabels[row.visitKind] },
@@ -587,15 +601,6 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             {marks.length > 0 && <span className={styles.marks}>{marks}</span>}
           </span>
         )
-      },
-    },
-    {
-      key: 'billing',
-      header: '会計連携',
-      cell: (row) => {
-        const billing = billingCell(row)
-        // 要対応の文は注意の印（5.4節）。それ以外の文（未送信・受理・―など）は素の文字のまま。この列だけ文で折り返してよい
-        return <span className={styles.billing}>{billing.attention ? <Mark kind="caution">{billing.text}</Mark> : billing.text}</span>
       },
     },
   ]
@@ -669,6 +674,12 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             {list !== null && items.length > 0 && !statusPinned && (
               <span className={[styles.headItem, styles.pinNote].join(' ')} data-testid="status-column-note">
                 状態の列は右にあります（横に送ると見えます）
+              </span>
+            )}
+            {/* 会計連携の文が途中で切れて「受理」だけに読めることがあるので、掛かっているあいだは知らせる（#1310、HZ-107） */}
+            {list !== null && items.length > 0 && billingCovered && (
+              <span className={[styles.headItem, styles.pinNote].join(' ')} data-testid="billing-column-note">
+                会計連携の列の一部が状態の列に隠れています（横に送ると見えます）
               </span>
             )}
             {/* 処方箋の対応（prescription-slips.md 17.9）：前の日の受付の分も数えるので、今日の一覧の行の数とは合わない。0件でも出す。
@@ -800,7 +811,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               caption="本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます"
               captionHidden
               columns={columns}
-              onStickyEndChange={setStatusPinned}
+              onStickyEndChange={(pinned, covering) => {
+                setStatusPinned(pinned)
+                setBillingCovered(covering)
+              }}
               rows={items}
               rowKey={(row) => row.encounterId}
               rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${labels[row.status]}`}

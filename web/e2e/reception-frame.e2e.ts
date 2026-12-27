@@ -485,7 +485,7 @@ test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が�
   const after = await listViewport(page)
   const visibleX = (b: Box) => b.x >= after.x - 1 && b.x + b.width <= after.x + after.width + 1
   const r = bodyRows(page).nth(1)
-  for (const [label, index] of [['患者ID', 2], ['氏名', 3], ['カナ', 4]] as const) {
+  for (const [label, index] of [['患者ID', 2], ['氏名・カナ', 3]] as const) {
     const box = await boxOf(r.locator('td').nth(index))
     expect(visibleX(box), `右端まで送ると「${label}」の列が一覧の区画から外れる（R1。HZ-010）`).toBe(true)
   }

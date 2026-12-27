@@ -32,6 +32,12 @@ export type Column<T> = {
    * 表の左の端から、この印の付いたいちばん右の列の右の端までと、stickyEnd の列とが区画に両方入るときだけ、stickyEnd の列を留める。
    */
   keepClear?: boolean
+  /**
+   * 右の端に留める列（stickyEnd）に、できれば覆わせない列（行の状態の文など、横に送らずに読めるとよい列。#1310）。keepClear のように
+   * 「覆うくらいなら留めない」とはしない：覆わずに入る形（full・compact）があればそれを選び、なければ keepClear の列だけを守って留める。
+   * 覆っているあいだは onStickyEndChange の covering で知らせるので、画面は「一部が隠れています」などを出すこと（文が途中で切れて別の意味に読めるため）。
+   */
+  preferClear?: boolean
 }
 
 type Props<T> = {
@@ -68,8 +74,11 @@ type Props<T> = {
   focusRequest?: { key: string; n: number } | null
   /** focusRequest を当て終えた（行にフォーカスを移した、またはその行が表になかった）。 */
   onFocusRequestHandled?: () => void
-  /** stickyEnd の列を留めているかが変わった（描き始めにも知らせる）。留めないとき、画面は「状態の列は右にあります」などを出せる（#965）。 */
-  onStickyEndChange?: (pinned: boolean) => void
+  /**
+   * stickyEnd の列を留めているかが変わった（描き始めにも知らせる）。留めないとき、画面は「状態の列は右にあります」などを出せる（#965）。
+   * covering は、留めた列が、横に送る前の位置で preferClear の列に掛かっているか（#1310）。
+   */
+  onStickyEndChange?: (pinned: boolean, covering: boolean) => void
 }
 
 /** 表。見出しの行は上に留める。表は面（Panel）の上に置く（2.7節）。 */
@@ -78,14 +87,15 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   const tableRef = useRef<HTMLTableElement>(null)
   const lefts = useStickyLefts(tableRef, columns, rows)
   const hasStickyEnd = columns.some((c) => c.stickyEnd === true)
-  const endPinned = useStickyEndPinned(tableRef, hasStickyEnd, rows, columns)
+  const endState = useStickyEndState(tableRef, hasStickyEnd, rows, columns)
+  const endPinned = endState !== 'none'
   const stickyChangeRef = useRef(onStickyEndChange)
   useLayoutEffect(() => {
     stickyChangeRef.current = onStickyEndChange
   })
   useLayoutEffect(() => {
-    if (hasStickyEnd) stickyChangeRef.current?.(endPinned)
-  }, [hasStickyEnd, endPinned])
+    if (hasStickyEnd) stickyChangeRef.current?.(endState !== 'none', endState === 'covering')
+  }, [hasStickyEnd, endState])
   const interactive = onSelect !== undefined || onOpen !== undefined
   const move = (index: number) => {
     const to = Math.max(0, Math.min(rows.length - 1, index))
@@ -129,6 +139,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
               data-sticky={c.sticky === true ? c.key : undefined}
               data-sticky-end={c.stickyEnd === true ? 'true' : undefined}
               data-keep-clear={c.keepClear === true ? 'true' : undefined}
+              data-prefer-clear={c.preferClear === true ? 'true' : undefined}
             >
               {c.header}
             </th>
@@ -265,6 +276,9 @@ function measureStickyLefts(table: HTMLTableElement | null, set: (update: (prev:
   })
 }
 
+/** stickyEnd の列の留め方。none：留めない。clear：留めて、preferClear の列も覆っていない。covering：留めて、preferClear の列に掛かっている。 */
+type StickyEndState = 'none' | 'clear' | 'covering'
+
 /**
  * 右の端に留める列（stickyEnd）を、今の幅で留めてよいか。区画の見える幅（clientWidth。縦のスクロールバーを除く）に、
  * 表の左の端から keepClear のいちばん右の列の右の端までと、stickyEnd の列とが両方入るときだけ留める（HZ-010。PR #872 の S2）。
@@ -273,11 +287,11 @@ function measureStickyLefts(table: HTMLTableElement | null, set: (update: (prev:
  * （画面の幅・ブラウザの拡大・縦のスクロールバーが出た・消えた）に測り直す。留めても外しても列の幅は変わらず、狭める形は測るたびに
  * full から決め直すので、測り直しで行き来しない。
  */
-function useStickyEndPinned(tableRef: RefObject<HTMLTableElement | null>, anyEnd: boolean, rows: readonly unknown[], columns: readonly unknown[]): boolean {
-  const [pinned, setPinned] = useState(false)
+function useStickyEndState(tableRef: RefObject<HTMLTableElement | null>, anyEnd: boolean, rows: readonly unknown[], columns: readonly unknown[]): StickyEndState {
+  const [state, setState] = useState<StickyEndState>('none')
   // 行や列が変わったら測る（中身が変わると列の幅が変わる）
   useLayoutEffect(() => {
-    if (anyEnd) setPinned(decideStickyEnd(tableRef.current) !== 'none')
+    if (anyEnd) setState(decideStickyEnd(tableRef.current))
   }, [tableRef, anyEnd, rows, columns])
   useLayoutEffect(() => {
     const table = tableRef.current
@@ -288,7 +302,7 @@ function useStickyEndPinned(tableRef: RefObject<HTMLTableElement | null>, anyEnd
       if (frame !== null) cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         frame = null
-        setPinned(decideStickyEnd(table) !== 'none')
+        setState(decideStickyEnd(table))
       })
     })
     observer.observe(table)
@@ -299,20 +313,27 @@ function useStickyEndPinned(tableRef: RefObject<HTMLTableElement | null>, anyEnd
       if (frame !== null) cancelAnimationFrame(frame)
     }
   }, [tableRef, anyEnd])
-  return anyEnd && pinned
+  return anyEnd ? state : 'none'
 }
 
 /**
  * stickyEnd の列を留める形を決め、表の data-sticky-end-fit に出す（置いた画面の CSS が、この属性で列の形を変える）。
- * full：今の形で入る。compact：狭める形でなら入る。none：狭めても入らない（留めない。列は今の形（full）に戻す）。
- * 属性を変えるたびに幅を測り直す（getBoundingClientRect がその場で配置を計算する）。
+ * full：今の形。compact：狭める形。次の順で、最初に入る形にする（#1310 の画面の設計1節）。
+ *   1. full で、keepClear と preferClear の列を覆わない　2. compact で同じ
+ *   3. full で、keepClear の列だけを覆わない　4. compact で同じ　5. 留めない（列は full に戻す）
+ * preferClear の列がない表では、1・2 と 3・4 が同じ条件になる。属性を変えるたびに幅を測り直す（getBoundingClientRect がその場で配置を計算する）。
  */
-function decideStickyEnd(table: HTMLTableElement | null): 'full' | 'compact' | 'none' {
+function decideStickyEnd(table: HTMLTableElement | null): StickyEndState {
   if (table === null) return 'none'
-  table.dataset.stickyEndFit = 'full'
-  if (stickyEndFits(table)) return 'full'
-  table.dataset.stickyEndFit = 'compact'
-  if (stickyEndFits(table)) return 'compact'
+  for (const guard of ['prefer', 'keep'] as const) {
+    for (const fit of ['full', 'compact'] as const) {
+      table.dataset.stickyEndFit = fit
+      const m = measureStickyEnd(table)
+      if (m === null || (guard === 'prefer' ? Math.max(m.keepRight, m.preferRight) : m.keepRight) + m.endWidth > m.areaWidth - m.reserve) continue
+      // 掛かっているかは、今の見え方で答える（まだ出ていないスクロールバーの見込みは入れない。出れば測り直す）
+      return m.preferRight + m.endWidth > m.areaWidth ? 'covering' : 'clear'
+    }
+  }
   table.dataset.stickyEndFit = 'full'
   return 'none'
 }
@@ -325,29 +346,33 @@ function scrollArea(table: HTMLElement): HTMLElement | null {
   return null
 }
 
+/** 区画の中身の左の端から測った、守る列の右の端（keepRight・preferRight）と、stickyEnd の列の幅、区画の見える幅、スクロールバーの見込み。 */
+type StickyEndMeasure = { keepRight: number; preferRight: number; endWidth: number; areaWidth: number; reserve: number }
+
 /**
  * 列は本来の位置（留める前の位置）で測る：見出しの行のますの幅を左から足す。
  * 留めた列は描く位置が横の送りで動くので、描いた位置は使わない（送るたびに答えが変わらないように）。
  */
-function stickyEndFits(table: HTMLTableElement | null): boolean {
-  if (table === null) return false
+function measureStickyEnd(table: HTMLTableElement): StickyEndMeasure | null {
   const area = scrollArea(table)
-  if (area === null) return false
-  let x = 0
-  let keepRight = 0
+  if (area === null) return null
+  // 表が区画の中身のどこから始まるか（今の横の送りによらない）
+  const areaLeft = area.getBoundingClientRect().left + area.clientLeft
+  const tableStart = table.getBoundingClientRect().left - areaLeft + area.scrollLeft
+  let x = tableStart
+  let keepRight = tableStart
+  let preferRight = tableStart
   let endWidth: number | null = null
   for (const th of Array.from(table.tHead?.rows[0]?.cells ?? [])) {
     const width = th.getBoundingClientRect().width
     x += width
     if (th.dataset.keepClear === 'true') keepRight = x
+    if (th.dataset.preferClear === 'true') preferRight = x
     if (th.dataset.stickyEnd === 'true') endWidth = width
   }
-  if (endWidth === null) return false
-  // 表が区画の中身のどこから始まるか（今の横の送りによらない）
-  const areaLeft = area.getBoundingClientRect().left + area.clientLeft
-  const tableStart = table.getBoundingClientRect().left - areaLeft + area.scrollLeft
+  if (endWidth === null) return null
   // 縦のスクロールバーがまだ出ていなければ、あとで出ても（行が高くなるなど）覆わないよう、1本ぶんを見込む（#965）
-  return tableStart + keepRight + endWidth <= area.clientWidth - scrollbarReserve(area)
+  return { keepRight, preferRight, endWidth, areaWidth: area.clientWidth, reserve: scrollbarReserve(area) }
 }
 
 let probedScrollbarWidth: number | null = null
