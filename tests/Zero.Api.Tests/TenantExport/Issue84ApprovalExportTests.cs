@@ -186,6 +186,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
     /// <summary>今の書き出しから申請・決定と承認の項目を除き、足す前の形の版に直す。</summary>
     private static void MakeVersionBeforeApproval(string folder)
     {
+        Issue345FormatVersionTests.MakeVersion38(folder); // 後の版で足した登録した人（#84 の実装C、版39）を先に除き、申請と承認だけの違いにする（実装Cの PR で足した）
         foreach (var file in new[] { RequestFile, DecisionFile }) File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
         {

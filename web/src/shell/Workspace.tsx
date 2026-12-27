@@ -82,7 +82,7 @@ import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
 import { getFollowUpCount, type FollowUpCount } from '../labFollowUps/listApi'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type CarePatient, type PatientKey } from '../care/api'
-import { visitConditionsOff } from '../care/nextVisitGuide'
+import { visitConditionsState, type VisitConditions } from '../care/nextVisitGuide'
 import { fetchUnreadCount } from '../nutritionRecords/api'
 import { NutritionReadScreen } from '../nutritionRecords/NutritionReadScreen'
 import { DocumentWriteScreen } from '../documents/DocumentWriteScreen'
@@ -487,8 +487,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [careSourceKind, setCareSourceKind] = useState<string | null>(null)
   /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。missed-lab-follow-up.md 12.8 の3）。 */
   const [careRepick, setCareRepick] = useState(false)
-  /** 受診中断の条件を1つも使っていないと分かっているか（読めていなければ偽。next-visit-follow-up.md 12.3）。 */
-  const [careVisitOff, setCareVisitOff] = useState(false)
+  /** 受診中断の条件を使っているか（最初と、読み直しに失敗した後は「分からない」。next-visit-follow-up.md 12.3）。 */
+  const [careVisitConditions, setCareVisitConditions] = useState<VisitConditions>('unknown')
   /** 患者を探す画面に入れておく患者ID（K2 の［本体で患者を開く］。URL に載せず、画面の中の状態で渡す。12.2）。 */
   const [searchPrefill, setSearchPrefill] = useState<{ number: string; n: number } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
@@ -1691,13 +1691,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     let live = true
     fetchConditions()
       .then((r) => {
-        if (!live || !r.ok) return
+        if (!live) return
+        if (!r.ok) {
+          setCareVisitConditions('unknown')
+          return
+        }
         setCareSourceKind(r.value.sourceKind)
         setCareRepick(r.value.repickAfterCloseDays !== null)
-        setCareVisitOff(visitConditionsOff(r.value))
+        setCareVisitConditions(visitConditionsState(r.value))
       })
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) onUnauthorized()
+        else if (live) setCareVisitConditions('unknown')
       })
     return () => {
       live = false
@@ -2433,7 +2438,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   repickAfterClose={careRepick}
                   canReadLabResults={can(PERM.history)}
                   canReadLabOrders={can(PERM.specimenCollectView)}
-                  visitConditionsOff={careVisitOff}
+                  visitConditions={careVisitConditions}
                   canViewAppointments={can(PERM.appointments)}
                   booksNutritionOnly={can(PERM.bookNutrition) && !can(PERM.createEncounter)}
                   onOpenTask={openCareTask}

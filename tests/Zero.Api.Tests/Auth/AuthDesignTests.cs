@@ -61,7 +61,7 @@ public sealed class AuthDesignTests : AuthTestBase
         using var login = await browser.LoginAsync(admin, Clock.GetUtcNow());
 
         Clock.Advance(TimeSpan.FromMinutes(9));
-        using var business = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-nobody-99", new { }); // 業務のAPI（404 でも操作）
+        using var business = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-nobody-99", AuthApi.EnrollSecondFactorBody); // 業務のAPI（404 でも操作）
         Assert.Equal(HttpStatusCode.NotFound, business.StatusCode);
         Clock.Advance(TimeSpan.FromMinutes(9));
 
@@ -347,7 +347,7 @@ public sealed class AuthDesignTests : AuthTestBase
         var adminBrowser = NewBrowser();
         using var adminLogin = await adminBrowser.LoginAsync(admin, Clock.GetUtcNow());
 
-        using var replace = await adminBrowser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, new { });
+        using var replace = await adminBrowser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, AuthApi.EnrollSecondFactorBody);
         Clock.Advance(TimeSpan.FromSeconds(31));
         using var withOldKey = await NewBrowser().LoginAsync(user, Clock.GetUtcNow());
 

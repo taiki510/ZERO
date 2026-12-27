@@ -53,7 +53,11 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
         public int Serial { get; set; }
         public int Held { get; set; }            // 今日の予約だけが理由で、当たらなかった回数
         public int PickedAfterAbsence { get; set; } // 決まった列の翌日に、当たって作業か欄にいた回数
+        public HashSet<string> Done { get; } = []; // 乱数の列で、1回以上成功した操作
     }
+
+    /// <summary>乱数の列で、種ごとに1回以上成功していなければならない操作（当てはまる予約がなく何もしなかったものは数えない）。</summary>
+    private static readonly string[] Required = ["受診", "閉じる", "作業の取り消し", "来院せず", "予約の取り消し", "誤登録"];
 
     private async Task PutAsync(Run r, Person p, Booking b) => await PutSourceAsync(r.C, Appt(b.Id, p.Number, b.Date, b.Status));
 
@@ -65,9 +69,10 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
         return booking;
     }
 
-    private async Task<string> SetStatusAsync(Run r, Person p, Func<Booking, bool> which, string status)
+    private async Task<string> SetStatusAsync(Run r, Person p, Func<Booking, bool> which, string status, string? operation = null)
     {
         if (p.Bookings.LastOrDefault(which) is not { } booking) return "（当てはまる予約なし）";
+        if (operation is not null) r.Done.Add(operation);
         booking.Status = status;
         await PutAsync(r, p, booking);
         return $"{D(booking.Date)} を {status}";
@@ -84,30 +89,25 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
             case 2 or 3:
                 return $"予約 {D((await BookAsync(r, p, r.Random.Next(1, 5))).Date)}";
             case 4 or 5:
-                return await SetStatusAsync(r, p, b => b.Date <= today && b.Status == "booked", "noshow");
+                return await SetStatusAsync(r, p, b => b.Date <= today && b.Status == "booked", "noshow", "来院せず");
             case 6:
-                return await SetStatusAsync(r, p, b => b.Status == "booked", "cancelled");
+                return await SetStatusAsync(r, p, b => b.Status == "booked", "cancelled", "予約の取り消し");
             case 7:
-                return await SetStatusAsync(r, p, b => b.Counted, "entered-in-error");
+                return await SetStatusAsync(r, p, b => b.Counted, "entered-in-error", "誤登録");
             case 8:
                 return await SetStatusAsync(r, p, b => b.Date == today && b.Status == "booked", r.Random.Next(2) == 0 ? "arrived" : "fulfilled"); // 受診の記録がまだない
             case 9:
-                await SetStatusAsync(r, p, b => b.Date == today && b.Counted, "fulfilled");
-                await PutSourceAsync(r.C, VisitResource($"enc-{p.Number}-{++r.Serial}", p.Number, today));
-                p.Visits.Add(today);
+                await VisitAsync(r, p);
                 return "受診";
             case 10 or 11 when await OpenTaskOrNullAsync(r.C, p.Number, VisitKind) is { } task:
             {
                 if (r.Random.Next(4) == 0)
                 {
-                    Clock.Advance(TimeSpan.FromSeconds(1));
-                    Assert.Equal(HttpStatusCode.OK, (await CancelTaskAsync(r.C, task, No(p.Number), r.C.NurseA)).StatusCode);
+                    await CancelAsync(r, p, task);
                     return "作業の取り消し";
                 }
 
-                var outcome = (bool)(await DetailAsync(r.C, task))["visitConfirmable"]! ? "visit_confirmed" : "other";
-                await CloseOkAsync(r.C, task, p.Number, outcome);
-                return $"閉じる {outcome}";
+                return $"閉じる {await CloseTaskAsync(r, p, task)}";
             }
 
             default:
@@ -182,6 +182,68 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
         r.PickedAfterAbsence++;
     }
 
+    /// <summary>乱数の列で1回も起きなかった操作を、決まった列で起こす（照らしは緩めない）。起こせなければ、ここか最後の照らしで落ちる。</summary>
+    private async Task DoMissingAsync(Run r)
+    {
+        var p = r.People[0];
+        foreach (var operation in Required.Except(r.Done).ToList())
+        {
+            r.Log.AppendLine(CultureInfo.InvariantCulture, $"決まった列：{operation}");
+            switch (operation)
+            {
+                case "受診":
+                    await VisitAsync(r, p);
+                    break;
+                case "閉じる" or "作業の取り消し":
+                    // 受診してから日数がたつと、新しい作業ができる（開いた作業があればそのまま）。
+                    await VisitAsync(r, p);
+                    foreach (var upcoming in p.Bookings.Where(b => b.Counted && b.Date > Today()).ToList())
+                    {
+                        upcoming.Status = "cancelled";
+                        await PutAsync(r, p, upcoming);
+                    }
+
+                    AdvanceDays(Days);
+                    await ExtractAndCheckAsync(r);
+                    var task = await OpenVisitTaskAsync(r.C, p.Number);
+                    if (operation == "閉じる") await CloseTaskAsync(r, p, task);
+                    else await CancelAsync(r, p, task);
+                    break;
+                default:
+                    var status = operation switch { "来院せず" => "noshow", "予約の取り消し" => "cancelled", _ => "entered-in-error" };
+                    var booking = await BookAsync(r, p, 0);
+                    await SetStatusAsync(r, p, b => b == booking, status, operation);
+                    break;
+            }
+
+            await ExtractAndCheckAsync(r);
+        }
+    }
+
+    private async Task VisitAsync(Run r, Person p)
+    {
+        var today = Today();
+        await SetStatusAsync(r, p, b => b.Date == today && b.Counted, "fulfilled");
+        await PutSourceAsync(r.C, VisitResource($"enc-{p.Number}-{++r.Serial}", p.Number, today));
+        p.Visits.Add(today);
+        r.Done.Add("受診");
+    }
+
+    private async Task CancelAsync(Run r, Person p, Guid task)
+    {
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.OK, (await CancelTaskAsync(r.C, task, No(p.Number), r.C.NurseA)).StatusCode);
+        r.Done.Add("作業の取り消し");
+    }
+
+    private async Task<string> CloseTaskAsync(Run r, Person p, Guid task)
+    {
+        var outcome = (bool)(await DetailAsync(r.C, task))["visitConfirmable"]! ? "visit_confirmed" : "other";
+        await CloseOkAsync(r.C, task, p.Number, outcome);
+        r.Done.Add("閉じる");
+        return outcome;
+    }
+
     [Theory]
     [InlineData(1177)]
     [InlineData(11771)]
@@ -216,7 +278,9 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
                 if (r.Random.Next(3) > 0) await ExtractAndCheckAsync(r);
             }
 
+            await DoMissingAsync(r);
             Assert.Equal(Patients, r.PickedAfterAbsence);
+            Assert.Empty(Required.Except(r.Done)); // どの操作も、乱数の列で実際に起きた
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

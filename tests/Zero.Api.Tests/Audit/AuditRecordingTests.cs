@@ -169,7 +169,7 @@ public sealed class AuditRecordingTests : AuditTestBase
         var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎", enrolSecondFactor: kind != "enrol");
         var path = AuthApi.EnrollSecondFactor + "/" + user.UserId;
 
-        using var response = kind == "remove" ? await admin.SendAsync(HttpMethod.Delete, path) : await admin.SendAsync(HttpMethod.Put, path, new { });
+        using var response = kind == "remove" ? await admin.SendAsync(HttpMethod.Delete, path) : await admin.SendAsync(HttpMethod.Put, path, AuthApi.EnrollSecondFactorBody);
         Assert.True(response.IsSuccessStatusCode, $"{kind} が {(int)response.StatusCode}");
 
         var action = kind switch

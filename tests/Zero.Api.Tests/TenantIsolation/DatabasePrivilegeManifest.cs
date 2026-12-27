@@ -44,6 +44,8 @@ internal static class DatabasePrivilegeManifest
         ["access.staff_change_decision"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.approval_policy_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.approval_policy"] = new("SELECT", "INSERT", "UPDATE"),
+        // #84 の実装C（docs/specs/staff-administration.md 5.8）。2つ目の要素の登録・再登録・解除の記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。
+        ["access.second_factor_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),
