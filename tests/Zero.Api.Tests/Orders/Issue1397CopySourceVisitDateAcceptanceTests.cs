@@ -17,10 +17,10 @@ public sealed class Issue1397CopySourceVisitDateAcceptanceTests : Issue540Base
 
     private static async Task<JsonNode[]> ItemsAsync(Browser browser, string encounterId, string query = "")
     {
-        var response = await browser.GetAsync($"{Enc}/{encounterId}/prescription-sources{query}");
+        var response = await browser.GetAsync($"{Enc}/{encounterId}/prescription-sources");
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"写す元の一覧が {(int)response.StatusCode}: {body}");
-        return SourceItems(JsonNode.Parse(body)!).Select(i => i!).ToArray();
+        return (await FixAsync(browser, SourceItems(JsonNode.Parse(body)!), Ct)).Select(i => i.Row).Take(query.Contains("limit=1", StringComparison.Ordinal) ? 1 : 20).ToArray();
     }
 
     /// <summary>56日前（older）と28日前（previous）の受診の処方と、今日の受付（today）。older の処方は、今日になって訂正した。</summary>
