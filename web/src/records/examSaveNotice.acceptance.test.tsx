@@ -53,7 +53,7 @@ function serve(kind: Kind) {
     'e-2': { recordId: 'r-2', versionNumber: 1, revision: 1, soap: { ...blank, subjective: '次の患者の訴え' }, reason: '' },
   }
   const plans: Plan[] = []
-  const puts: { readonly recordId: string; readonly soap: Soap }[] = []
+  const puts: { readonly recordId: string; readonly soap: Soap; readonly clinicalAt: string }[] = []
   /** 記録の作成・破棄・確定の、次の答えの差し替え。 */
   const refuse: { create?: () => Response; discard?: () => Response; finalize?: () => Response } = {}
   const discarded = new Set<string>()
@@ -97,7 +97,7 @@ function serve(kind: Kind) {
     if (what === 'draft') {
       const plan = plans.shift()
       const soap: Soap = { subjective: String(body.subjective), objective: String(body.objective), assessment: String(body.assessment), plan: String(body.plan) }
-      puts.push({ recordId, soap })
+      puts.push({ recordId, soap, clinicalAt: String(body.clinicalAt) })
       await plan?.wait
       if (plan?.fail !== undefined) {
         watch.answered(null)
@@ -331,6 +331,28 @@ describe('#1361 受入条件2：まだ保存できていない内容があるの
     expect(four().objective).toBe('架空の所見と続き')
     await waitAutosave()
     expect(server.drafts['e-1']?.soap.objective).toBe('架空の所見と続き')
+    expectSaved()
+  })
+
+  it.each(['訂正の理由', '診療の日時'])('待つ間に書いた続きが4欄でなく%sでも同じ：続きが残るうちは消さず、保存できたら消える', async (what) => {
+    const server = serve('訂正の下書き')
+    await open()
+    vi.useFakeTimers()
+    server.failNext()
+    type('objective', '直した所見')
+    await pressSave()
+    if (what === '診療の日時') fireEvent.click(screen.getByRole('button', { name: '直す' }))
+    const release = server.hold()
+    await pressSave()
+    if (what === '訂正の理由') fireEvent.change(document.getElementById('correction-reason')!, { target: { value: '直した理由' } })
+    else fireEvent.change(screen.getByLabelText('診療の日時（日本時間）'), { target: { value: '2026-12-12T09:50' } })
+    await release()
+    expect(server.drafts['e-1']).toMatchObject({ soap: { objective: '直した所見' }, reason: '前の理由' })
+    expectFailed()
+    await waitAutosave()
+    expect(server.puts).toHaveLength(3)
+    if (what === '訂正の理由') expect(server.drafts['e-1']?.reason).toBe('直した理由')
+    else expect(new Date(server.puts[2].clinicalAt).toISOString()).toBe('2026-12-12T00:50:00.000Z')
     expectSaved()
   })
 
