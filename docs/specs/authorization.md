@@ -68,7 +68,7 @@
 
 ## 4. 医師だけの操作（REQ-701 の2）
 
-`PhysicianOnlyOperations`（コードの定数）：`order.confirm`（処方・検査・処置・病名の確定）、`order.nutrition_request.confirm`、`record.physician.write`、`verbal_order.confirm`。検査結果の確認（REQ-604）は REQ-701 の2の一覧にないので入れない（表のとおり医師以外は「×」。tenant-settings.md 11節の6）。
+`PhysicianOnlyOperations`（コードの定数）：`order.confirm`（処方・検査・処置・病名の確定）、`order.nutrition_request.confirm`、`record.physician.write`、`verbal_order.confirm`、`document.write`（文書の作成・確定・訂正・取消・破棄。#550、`documents.md` 8節）。一覧の正本は、要求は REQ-701 の2、実装はコードの定数（`PermissionTable.cs`）で、この節はその写し。検査結果の確認（REQ-604）は REQ-701 の2の一覧にないので入れない（表のとおり医師以外は「×」。tenant-settings.md 11節の6）。
 
 区分 Permission の設定の定義は、起動時に `PermissionSettings.EnsureSafe` が確かめ、違えば起動しない（T-F3）：操作が医師だけの操作でない、表の書く操作にある、候補の職種がその行の「△」の職種に限られる、キーが `staff.` で始まり重ならない、1つの操作を2つの定義が変えない。
 
@@ -86,7 +86,7 @@
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision |
 | `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。同じキーへの同時の変更は行のロック（`FOR UPDATE`）で1つずつにし、後の要求は 409 |
 
-職種を空にして無権限にする操作は、このAPIでは受け付けない（利用停止と無効化は `POST …/usage`。#84）。権限付与の申請と承認（NFR-009）は #84 で作る。それまでは管理者1人で職種を変えられ、変更は 2.2 の記録に残る。
+職種を空にして無権限にする操作は、このAPIでは受け付けない（利用停止と無効化は `POST …/usage`。#84）。職種の変更は、どれも申請と決定の組で行う（NFR-009、ADR-0065。#84 の実装B）。別の管理者が承認するまで職種は変わらず、変わったときは 2.2 の記録に残る。申請した管理者が自分で承認できるのは、兼務を許した医療機関だけで、その範囲は `staff-administration.md` 4.4 の表で決まる（ほかに数える管理者がいる間は、管理者の職種の付け外しと、自分に医師・管理者の職種を付けることは、兼務を許していても別の管理者の承認が要る）。
 
 `NotFoundResults.NotFound()`（Kernel）は、要求ごとの追跡ID（traceId）を含まない固定の本文にした。別の医療機関の職員を指したときと存在しない職員を指したときで、本文が1バイトも変わらないようにするため（受入テストが本文の完全一致を求める）。
 
@@ -131,10 +131,9 @@
 ## 10. 未決・後続
 
 - T-F6（医師でもほかの条件で拒む：口頭指示の追認は指示した医師だけ、患者単位の認可）：M3 の指示・記録のチケットで、3節の4段目に足す。
-- 権限付与の申請と承認（NFR-009）、職員の登録・無効化、唯一の管理者の復旧経路：#84。設計は `staff-administration.md`（ADR-0065）。
+- 職員・権限の一覧と知らせ、安全設定の変更と権限の設定の承認、画面：#84 の残り（実装E〜G）。設計は `staff-administration.md` 21節（ADR-0065）。
 - 拒否の記録・職種の変更・権限の設定の変更を監査ログ（連鎖）に積む：#86。
 - 設定のモジュール（ADR-0014）ができたら、2.4 と `/api/settings` を移す。
 - `PhysicianOnlyOperations`・`PermissionTable`（`PermissionTable.cs`）と `Operation.cs` のファイルを関門のファイルの一覧に入れるか（tenant-settings.md 11節の8、PR #125 のセキュリティレビュー R-2）：基盤担当と PM への提案のまま（関門の変更なので、このPRでは触れない）。
 - 拒否の記録 `access.authorization_denial` は、ログインした利用者なら 403 になる要求を繰り返すだけで行を増やせる。#86 で監査ログに移すときに、保存の期間か回数の上限を決める（PR #125 のセキュリティレビュー R-3）。
-- 管理者は1人で、自分にも他人にも医師・管理者の職種を付けられる（PR #125 のセキュリティレビュー R-1、臨床安全レビューの申し送り1）。#84 の申請と承認で塞ぐ。それまでは実患者使用前の関門の「権限の試験」の対象。
 - 画面の出し分けに渡す `permissions` は、設定を読まずに決まる操作の名前と `access.admin` だけ（「△」で広げた操作は入らない）。画面がこれを使い始めるときに見直す。
