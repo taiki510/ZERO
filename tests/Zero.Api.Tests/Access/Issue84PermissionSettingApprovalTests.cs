@@ -34,7 +34,7 @@ public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySetti
         var id = await RequestSettingAsync(w.Tenant, w.A, Key, "nurse");
 
         Assert.Equal(HttpStatusCode.Forbidden, await TryRegisterPatientAsync(nurse, 1)); // まだ広がっていない
-        using (var own = await StaffApproval.ApproveAsync(w.A, id)) await AssertForbiddenAsync(own, "申請した人の承認");
+        using (var own = await StaffApproval.ApproveAsync(w.A, id)) await StaffUsage.AssertProblemAsync(own, HttpStatusCode.Conflict, "needs-another-admin"); // 6.4：409 と、拒否の記録
         Assert.Equal(1, await DeniedCountAsync(w.Tenant, ApproveOperation, w.AStaff));
         Assert.Equal("/0", await ValueAsync(w.A));
         Assert.Empty(await PermissionChangesAsync(w.Tenant));
@@ -268,10 +268,11 @@ public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySetti
 
         using (var response = await SecuritySettings.PutAsync(nurse, Key, NurseNames, 0)) await AssertForbiddenAsync(response, "看護師が自分の範囲を広げる");
         Assert.Equal(1, await DeniedCountAsync(w.Tenant, SettingsOperation, nurseStaff));
-        foreach (var value in new object[] { new[] { "clerk" }, new[] { "admin" }, new[] { "nurse", "nurse" }, new[] { "nobody" }, "nurse", true })
+        // 表で「×」の職種（管理栄養士・管理者）、正しい職種との混ぜ書き、重なり、知らない職種、型の違い
+        foreach (var value in new object[] { new[] { "dietitian" }, new[] { "admin" }, new[] { "nurse", "dietitian" }, new[] { "nurse", "admin" }, new[] { "nurse", "nurse" }, new[] { "nobody" }, new[] { "NURSE" }, "nurse", true, 1, new { nurse = true } })
         {
             using var response = await SecuritySettings.PutAsync(w.A, Key, value, 0);
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{System.Text.Json.JsonSerializer.Serialize(value)} が {(int)response.StatusCode}");
         }
 
         using (var noReason = await SecuritySettings.PutAsync(w.A, Key, NurseNames, 0, " ")) Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
@@ -283,6 +284,22 @@ public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySetti
         var id = await RequestSettingAsync(w.Tenant, w.A, Key, "nurse"); // 対照。看護師は、自分の範囲が広がる申請を承認も却下もできない
         using (var response = await StaffApproval.ApproveAsync(nurse, id)) await AssertForbiddenAsync(response, "看護師の承認");
         Assert.Empty(await DecisionsAsync(w.Tenant));
+    }
+
+    [Fact]
+    public async Task SA62_a_role_that_is_allowed_from_the_start_is_accepted_and_widens_nobody()
+    {
+        // 患者の登録は、医事職員にはもともとできる（表の「○」）。その職種だけの値も受け付け、広げるのは候補（「△」）の職種だけ（authorization.md 4節）
+        var w = await TwoAdminsAsync();
+        var (nurse, _) = await WorkingNurseAsync(w.Tenant);
+        var (clerk, _) = await LoggedInAsync(w.Tenant, "test-clerk-01", Role.Clerk);
+
+        await ChangeSettingByTwoAsync(w.Tenant, w.A, w.B, Key, "clerk");
+
+        Assert.Equal("[\"clerk\"]", Assert.Single(await PermissionChangesAsync(w.Tenant)).New);
+        Assert.Equal(HttpStatusCode.Forbidden, await TryRegisterPatientAsync(nurse, 1));
+        Assert.Equal(HttpStatusCode.Created, await TryRegisterPatientAsync(clerk, 1));
+        Assert.EndsWith("/1", await ValueAsync(w.A), StringComparison.Ordinal);
     }
 
     [Fact]

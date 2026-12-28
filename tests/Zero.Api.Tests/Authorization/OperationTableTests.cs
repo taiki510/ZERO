@@ -76,13 +76,18 @@ public sealed class OperationTableTests : AuthzTestBase
         var row = Req701Table.Find(operationId);
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (admin, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (approver, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         var (browser, _) = await LoggedInAsync(tenant, "test-" + RoleNames.Of(role) + "-01", role);
 
         using var before = await CallAsync(browser, operationId);
         await AssertForbiddenAsync(before, "設定を足す前");
 
-        using var save = await PutSettingAsync(admin, row.SettingKey!, new[] { RoleNames.Of(role) });
-        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        // 広げるのは、別の管理者が承認したとき（#84 の実装F）。申請しただけでは、まだ拒まれる。
+        using var requested = await PutSettingAsync(admin, row.SettingKey!, new[] { RoleNames.Of(role) });
+        using var waiting = await CallAsync(browser, operationId);
+        await AssertForbiddenAsync(waiting, "申請しただけで、承認される前");
+        Assert.DoesNotContain(operationId, ProbeHits);
+        await ApproveSettingAsync(requested, approver);
 
         // 次の操作から効く（REQ-701 の3）。ログインし直さない。
         using var after = await CallAsync(browser, operationId);

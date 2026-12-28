@@ -1419,7 +1419,7 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 
 **残る限界**：時計が元と先でずれている取り込み、取り込みより前と偽った行（11.2）、ほかのモジュールの設定の履歴と監査（22節の10）は照らさない。運用者が作った職員で、職種の変更の履歴が1つもない人の職種を、版番号を変えずに DB で直接書き換えた場合は、`current_mismatch` でなく、前回の写しとの差（`changed`・`physician`）にだけ出る（作ったときの職種の履歴がないため）。
 
-**受入テストと設計の食い違い**（実装は設計のとおりにした。試験はテスト担当が直す）：自分の申請を承認しようとしたとき、6.4 の表は 409 `needs-another-admin`（と拒否の記録）だが、`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` は 403 を求める。権限の設定に、もともと許された職種だけを送ったとき、`authorization.md` 2.4 と今ある `PhysicianOnlyTests` は受け付けるが、`….SA62_people_without_the_permission_and_invalid_values_…` は 400 を求める。
+**受入テストを設計に合わせて直したこと**（実装は変えていない。テスト担当が直した）：自分の申請の承認は、6.4 の表のとおり 409 `needs-another-admin`（と拒否の記録）。`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` は、はじめ 403 を求めていた。権限の設定に、もともと許された職種だけを送ったときは、`authorization.md` 4節のとおり受け付け、だれの範囲も広げない（`….SA62_a_role_that_is_allowed_from_the_start_…`）。`….SA62_people_without_the_permission_and_invalid_values_…` は、はじめこれに 400 を求めていた。
 
 **受入テストを書いた時点で決めていなかったこと**（答えは上の表）
 
