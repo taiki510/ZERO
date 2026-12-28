@@ -155,6 +155,15 @@ describe('HZ-599 件数の保管役：始めた順で当てる', () => {
     b.settle(b.begin(), 'failed')
     expect(shown(b)).toBe('failed')
   })
+  it('最後に始めた読みが失敗した後に、前の読みの数が遅れて届いても、「読めない」のまま（古い「未交付 0件」に戻さない）', () => {
+    const b = new CountsBoard('p-1', null, false)
+    const [old, next] = [b.begin(), b.begin()]
+    b.settle(next, 'failed')
+    b.settle(old, { counts: counts(0) })
+    expect(shown(b)).toBe('failed')
+    b.settle(b.begin(), { counts: counts(1) })
+    expect(shown(b)).toBe(1)
+  })
 })
 
 describe('HZ-110 ロックの前の保存（documents.md 28節）', () => {
