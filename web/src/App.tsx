@@ -11,7 +11,11 @@
 // 1回のページの読み込みは、1人の利用者にだけ結び付ける（#1287、docs/specs/session-user-match.md 4節）。別のタブで別の利用者がログインすると
 // Cookie が全部のタブで入れ替わるので、サーバーに断られたか、問い合わせの答えで気づいたら、ログイン画面に移して知らせる。
 // このページで別の利用者がログインしたら、業務画面を描かずにページを読み込み直す。
+//
+// ページを離れてブラウザの記憶（bfcache）に入るときは、業務画面を見えなくする。「進む」などで記憶から復元されたら、セッションを確かめ、
+// 同じ利用者のときだけ見せる（#1402、web-shell.md 2.3節）。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { bindUser, isBoundToAnother, loginRound, onUserSwitched } from './auth/http'
 import {
   askSessionState,
@@ -26,12 +30,12 @@ import {
   type Session,
   type SessionState,
 } from './auth/session'
-import { AuthFrame } from './shell/AuthFrame'
-import authStyles from './shell/AuthFrame.module.css'
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
+import { CheckingScreen } from './shell/CheckingScreen'
 import { LockScreen, type LockReason } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
 import type { PatientRef } from './shell/PatientBanner'
+import { ScreenVeil } from './shell/ScreenVeil'
 import { activityReportIntervalMs, useIdleTimer } from './shell/useIdleTimer'
 import { Workspace } from './shell/Workspace'
 
@@ -44,7 +48,8 @@ type AppState =
   // このページに結び付いた利用者と違う人がログインし、ページの読み込み直しを待っている。ここからほかの状態には移らない
   | { kind: 'reloading' }
   // questionnaireLost：問診の画面に、保存していない入力がある状態でロックした（あったかどうかだけ。患者も中身も持たない。questionnaire-intake.md 17.16 の Q3）。
-  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean }
+  // veiled：記憶に入って離れたか、記憶から復元されて確かめている間。業務画面は残っているが見えない（ScreenVeil）。
+  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean; veiled?: true }
   | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason; questionnaireLost?: boolean }
   | { kind: 'passwordChange'; user: PendingUser }
 
@@ -75,24 +80,49 @@ function App({ reloadPage = reloadThisPage }: Props) {
     questionnaireDirty.current = dirty
   }, [])
 
-  useEffect(() => {
+  // いまのセッションを尋ね、答えた状態の画面にする。起動時と、記憶から復元されたときに使う。
+  // 前に尋ねた分は取り消し、遅れて届いた答えも使わない（離れる前の答えで見せない）。
+  const asking = useRef<AbortController | null>(null)
+  const confirmSession = useCallback((expiredNotice?: string) => {
+    asking.current?.abort()
     const controller = new AbortController()
+    asking.current = controller
+    const askedIn = loginRound()
+    const stale = () => controller.signal.aborted || askedIn !== loginRound()
     fetchSessionState(controller.signal)
       .then((server) => {
+        if (stale()) return
+        const answered = userOf(server)
+        const another = isBoundToAnother(answered)
         // 画面を出す前に結び付ける（業務画面は、出した直後から読みを送る）。
-        bindUser(userOf(server))
-        if (server.kind === 'active') setState({ kind: 'active', session: server.session, patient: null })
-        else if (server.kind === 'locked') setState({ kind: 'locked', user: server.user, patient: null, reason: 'server' })
-        else setState({ kind: 'passwordChange', user: server.user })
+        bindUser(answered)
+        const questionnaireLost = questionnaireDirty.current
+        setState((current) => {
+          if (current.kind === 'loggedOut') return current
+          // 離れている間に、別のタブで別の利用者がログインした。その人の業務画面には切り替えない（session-user-match.md 4.2）。
+          const shown = current.kind === 'active' ? current.session : current.kind === 'locked' ? current.user : null
+          if (another || (shown !== null && isAnotherUser(shown, answered))) return userSwitched
+          // 画面がロックしていれば、サーバーがどう答えてもロックのまま（再認証で解く）
+          if (current.kind === 'locked') return current
+          if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost }
+          if (server.kind === 'passwordChange') return { kind: 'passwordChange', user: server.user }
+          return current.kind === 'active' ? { ...current, veiled: undefined } : { kind: 'active', session: server.session, patient: null }
+        })
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setState(
-          error instanceof UnauthorizedError ? { kind: 'loggedOut' } : { kind: 'loggedOut', notice: serverUnavailableNotice },
-        )
+        if (stale()) return
+        const expired = error instanceof UnauthorizedError
+        setState((current) => {
+          if (current.kind === 'loggedOut' || (current.kind === 'locked' && !expired)) return current
+          return { kind: 'loggedOut', notice: expired ? expiredNotice : serverUnavailableNotice }
+        })
       })
-    return () => controller.abort()
   }, [setState])
+
+  useEffect(() => {
+    confirmSession()
+    return () => asking.current?.abort()
+  }, [confirmSession])
 
   // 業務画面で 401（失効）を受けた。業務画面にいるときだけ働く：消えた画面の遅れた 401 で、先に出した知らせ（利用者が替わった、など）や
   // ロック画面を上書きしない。
@@ -240,7 +270,8 @@ function App({ reloadPage = reloadThisPage }: Props) {
   // 業務画面のタブに戻ったとき、利用者が替わっていないかを確かめる（書き始める前に気づけるように。4.2）。
   // visibilitychange と focus は続けて起きるので、答えを待つ間は、同じログインの回では重ねて送らない。
   const askedRound = useRef<number | null>(null)
-  const active = state.kind === 'active'
+  const veiled = state.kind === 'active' && state.veiled === true
+  const active = state.kind === 'active' && !veiled
   useEffect(() => {
     if (!active) return undefined
     const onReturn = () => {
@@ -259,6 +290,39 @@ function App({ reloadPage = reloadThisPage }: Props) {
     }
   }, [active, checkSession])
 
+  // ページがブラウザの記憶に入る・記憶から復元されるとき（web-shell.md 2.3節）。離れている間に、別のタブで利用者が替わりうる。
+  // 離れるときに見えなくするのは、復元の最初の1コマから出さないため。描画を次の番に回すと、その前にページが止まるので flushSync を使う。
+  // 復元されたら尋ね直し、見せるのは「同じ利用者で、業務画面に進める」と答えが届いたときだけ（confirmSession）。
+  // ログイン画面には患者も利用者も出ていないので、そのままにする。
+  const { kind } = state
+  useEffect(() => {
+    if (kind === 'loggedOut') return undefined
+    const hide = () => {
+      asking.current?.abort()
+      flushSync(() =>
+        setState((current) => {
+          if (current.kind === 'active') return { ...current, veiled: true }
+          return current.kind === 'passwordChange' ? { kind: 'checking' } : current
+        }),
+      )
+    }
+    const onHide = (event: PageTransitionEvent) => {
+      if (event.persisted) hide()
+    }
+    const onShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      hide()
+      if (kind === 'reloading') reloadPage()
+      else confirmSession(sessionExpiredNotice)
+    }
+    window.addEventListener('pagehide', onHide)
+    window.addEventListener('pageshow', onShow)
+    return () => {
+      window.removeEventListener('pagehide', onHide)
+      window.removeEventListener('pageshow', onShow)
+    }
+  }, [kind, confirmSession, reloadPage, setState])
+
   // このタブで開いている患者を覚える（同じ利用者がロックを解いたときに開き直す）。
   const handlePatientChange = useCallback((patient: PatientRef | null) => {
     setState((current) => (current.kind === 'active' && current.patient !== patient ? { ...current, patient } : current))
@@ -271,13 +335,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
   switch (state.kind) {
     case 'checking':
     case 'reloading':
-      return (
-        <AuthFrame>
-          <div className={authStyles.card}>
-            <p role="status">ログインの状態を確かめています…</p>
-          </div>
-        </AuthFrame>
-      )
+      return <CheckingScreen />
     case 'loggedOut':
       return (
         <LoginScreen
@@ -308,19 +366,22 @@ function App({ reloadPage = reloadThisPage }: Props) {
       )
     case 'active':
       return (
-        <Workspace
-          key={state.session.userId}
-          session={state.session}
-          patient={state.patient}
-          onUnauthorized={handleUnauthorized}
-          onForbidden={handleForbidden}
-          onPatientChange={handlePatientChange}
-          questionnaireLost={state.questionnaireLost === true}
-          onQuestionnaireDirtyChange={handleQuestionnaireDirty}
-          // 帯1の「ロック」は、自動ロックと同じ経路（画面をロックし、サーバーに1回だけ知らせる。authentication.md 3.4節）。
-          onLock={handleManualLock}
-          onLogout={handleLogout}
-        />
+        <>
+          <Workspace
+            key={state.session.userId}
+            session={state.session}
+            patient={state.patient}
+            onUnauthorized={handleUnauthorized}
+            onForbidden={handleForbidden}
+            onPatientChange={handlePatientChange}
+            questionnaireLost={state.questionnaireLost === true}
+            onQuestionnaireDirtyChange={handleQuestionnaireDirty}
+            // 帯1の「ロック」は、自動ロックと同じ経路（画面をロックし、サーバーに1回だけ知らせる。authentication.md 3.4節）。
+            onLock={handleManualLock}
+            onLogout={handleLogout}
+          />
+          {veiled && <ScreenVeil />}
+        </>
       )
   }
 }
