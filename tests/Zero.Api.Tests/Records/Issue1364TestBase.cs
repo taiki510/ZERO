@@ -70,6 +70,10 @@ public abstract class Issue1364TestBase : Issue540Base
         return (s, m, (await RegisterOkAsync(s.Clerk, Person(1))).Id);
     }
 
+    /// <summary>受付の時刻（診療の日時の既定の値）。</summary>
+    protected async Task<DateTimeOffset> AcceptedAtAsync(string encounterId) =>
+        (DateTimeOffset)(DateTime)(await ScalarAdminAsync("SELECT accepted_at FROM reception.encounter WHERE id = @i", ("i", Guid.Parse(encounterId))))!;
+
     protected static Task<string> VisitAsync(Setup s, string patientId, bool diabetes = false) =>
         CreateOkAsync(s.Clerk, CreateBody(patientId, s, diabetes ? s.Diabetes : s.Internal));
 
@@ -110,8 +114,7 @@ public abstract class Issue1364TestBase : Issue540Base
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = soap.PatientId, ["encounterId"] = soap.EncounterId, ["baseVersionId"] = soap.VersionId,
         }));
         var version = (int)started["versionNumber"]!;
-        var at = (DateTimeOffset)(DateTime)(await ScalarAdminAsync("SELECT accepted_at FROM reception.encounter WHERE id = @i", ("i", Guid.Parse(soap.EncounterId))))!;
-        var body = SaveBody(soap.PatientId, soap.EncounterId, (int)started["revision"]!, "架空の訴え", "架空の所見", "架空の評価", plan, at, version);
+        var body = SaveBody(soap.PatientId, soap.EncounterId, (int)started["revision"]!, "架空の訴え", "架空の所見", "架空の評価", plan, await AcceptedAtAsync(soap.EncounterId), version);
         body["correctionReason"] = "架空の理由：計画の書き誤り";
         return (version, (int)(await OkAsync(SaveAsync(physician, soap.RecordId, body)))["revision"]!);
     }
@@ -148,9 +151,24 @@ public abstract class Issue1364TestBase : Issue540Base
         return new Soap(id, (string)version["versionId"]!, original.PatientId, original.EncounterId);
     }
 
-    /// <summary>処方の下書き（1行、補足つき。確定しない）。</summary>
-    protected static async Task<(string Rx, int Revision)> RxDraftAsync(Browser physician, MasterIds m, string patientId, string encounterId, string note = "")
+    /// <summary>
+    /// 「診察終了」の受付を「診察中」に戻す。記録を確定した受付には処方を作れない（409）が、状態を戻した受付や、2件目の記録を書く受付では、記録の確定の後にも処方が作られるため。
+    /// 状態の戻しの API は今日の受付だけなので、管理用の接続で今の状態だけを変える（遷移の履歴は足さない。前の受診の読みは受付の状態のうち取消だけを見る。7.3）。
+    /// </summary>
+    protected Task ReopenAsync(string encounterId) =>
+        InReplicaAsync(["UPDATE reception.encounter_state SET status = 'in_examination' WHERE encounter_id = @e AND status = 'examination_finished'"], ("e", Guid.Parse(encounterId)));
+
+    /// <summary>処方を1件確定する。記録を確定した後の受付でも作れるように、先に受付の状態を戻す。</summary>
+    protected new async Task<(string PrescriptionId, string VersionId)> FinalizedRxAsync(Setup s, MasterIds m, string patientId, string encounterId, string amount = "1.5")
     {
+        await ReopenAsync(encounterId);
+        return await OrdersTestBase.FinalizedRxAsync(s, m, patientId, encounterId, amount);
+    }
+
+    /// <summary>処方の下書き（1行、補足つき。確定しない）。</summary>
+    protected async Task<(string Rx, int Revision)> RxDraftAsync(Browser physician, MasterIds m, string patientId, string encounterId, string note = "")
+    {
+        await ReopenAsync(encounterId);
         var (rx, revision) = await CreateRxOkAsync(physician, encounterId, patientId);
         return (rx, await SaveRxOkAsync(physician, rx, patientId, encounterId, revision, StandardLine(m, 1, "1.5", note)));
     }

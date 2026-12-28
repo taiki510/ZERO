@@ -215,16 +215,21 @@ public sealed class Issue1364AccessAcceptanceTests : Issue1364TestBase
         foreach (var path in new[] { $"{Rx}/{rx}/versions", $"{Rec}/{soap.RecordId}/versions" })
         {
             var before = await ViewsAsync(s.Tenant);
+            var recorded = await ReasonViewsAsync(s, p);
             using var refused = await s.Physician.GetAsync(path);
             await AssertRefusedAsync(refused, HttpStatusCode.Forbidden);
             Assert.Equal(ProblemOf("access-reason-required"), await ProblemTypeAsync(refused));
             await OkAsync(s.Physician.GetAsync($"{path}?accessReason={Reason}"));
             Assert.Equal((before.Viewed, before.WithoutVisit + 1, before.WithoutVisitDenied + 1), await ViewsAsync(s.Tenant));
-            Assert.Equal(1L, await CountAsync("""
-                SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action = 'patient.viewed_without_appointment' AND outcome = 'succeeded' AND access_reason = @r AND target_id = @i
-                """, ("t", s.Tenant.Id), ("r", Reason), ("i", Guid.Parse(path.Split('/')[3]))));
+            Assert.Equal(recorded + 1, await ReasonViewsAsync(s, p));
         }
     }
+
+    /// <summary>選んだ理由つきの「受付なしの閲覧」のうち、その患者のもの（版の口の対象の種類は、処方と記録で違うので問わない）。</summary>
+    private Task<long> ReasonViewsAsync(Setup s, string patientId) => CountAsync("""
+        SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'patient.viewed_without_appointment' AND outcome = 'succeeded'
+          AND access_reason = @r AND patient_id = @p
+        """, ("t", s.Tenant.Id), ("r", Reason), ("p", Guid.Parse(patientId)));
 
     /// <summary>受付・記録・処方の表の、その医療機関の全行（読むだけで何も変わらないことを、中身で比べる）。</summary>
     private async Task<string> ClinicalRowsAsync(TestTenant tenant)

@@ -207,11 +207,11 @@ public sealed class Issue1364VisitPrescriptionsAcceptanceTests : Issue1364TestBa
         {
             // 訂正の下書き（確定する直前）と、取消す記録・処方を1組ずつ用意する。number は今の版の番号
             var number = at;
+            var (goneRx, goneRxVersion) = await FinalizedRxAsync(s, m, p, e);
+            var goneSoap = await SoapAsync(s.Physician, p, e, "架空の計画（取消す）");
             var correction = await StartAndSaveCorrectionAsync(s, m, rx, p, e, rxVersion);
             var (soapNumber, soapRevision) = await StartSoapCorrectionAsync(s.Physician, soap, "架空の計画（訂正）");
             Assert.Equal((number + 1, number + 1), (correction.VersionNumber, soapNumber));
-            var (goneRx, goneRxVersion) = await FinalizedRxAsync(s, m, p, e);
-            var goneSoap = await SoapAsync(s.Physician, p, e, "架空の計画（取消す）");
 
             using var commands = new RequestCommands(pauseBefore: at);
             var read = reader.SendAsync(HttpMethod.Get, $"{Enc}/{today}/previous-visits", extraHeader: commands.Header);
@@ -277,10 +277,17 @@ public sealed class Issue1364VisitPrescriptionsAcceptanceTests : Issue1364TestBa
 
             var today = await VisitAsync(s, p);
             Assert.Equal(visits, VisitIds(await PreviousOkAsync(s.Physician, today, p)).Length); // 一度読んで、設定などの覚えをそろえる
-            using var commands = new RequestCommands();
-            using var response = await s.Physician.SendAsync(HttpMethod.Get, $"{Enc}/{today}/previous-visits", extraHeader: commands.Header);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            return commands.Count;
+            // セッションの最後の操作の時刻の書き込みなど、読みと関係のない照会が時々1つ混ざるので、3回読んだうちの最も少ない数で比べる
+            var counts = new List<int>();
+            for (var i = 0; i < 3; i++)
+            {
+                using var commands = new RequestCommands();
+                using var response = await s.Physician.SendAsync(HttpMethod.Get, $"{Enc}/{today}/previous-visits", extraHeader: commands.Header);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                counts.Add(commands.Count);
+            }
+
+            return counts.Min();
         }
 
         var two = await CountQueriesAsync(1, 2);

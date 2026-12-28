@@ -94,24 +94,33 @@ public sealed class Issue1364OrderIndependenceTests : Issue1364TestBase
         string[] kinds = ["受付", "受付", "記録確定", "記録確定", "処方確定", "処方確定", "記録訂正", "処方訂正", "記録取消", "処方取消", "記録下書き", "処方下書き", "受付取消", "日を進める"];
         for (var step = 0; step < Steps; step++)
         {
-            var kind = Pick(kinds);
             var which = random.Next(2);
             var (p, visits) = patients[which];
             var open = visits.Where(v => !v.Cancelled).ToList();
             var soaps = open.SelectMany(v => v.Soaps.Where(i => !i.Gone).Select(i => (Visit: v, Item: i))).ToList();
+            // 記録の確定は、同じ受付に処方の下書き（新しいもの）があると止まり、自分の記録の下書きは受付に1件まで（今の口の決まり）
+            var writable = open.Where(v => v.SoapDrafts == 0).ToList();
+            var finalizable = writable.Where(v => v.RxDrafts == 0).ToList();
+            var correctable = soaps.Where(x => x.Visit.RxDrafts == 0).ToList();
             var rxs = open.SelectMany(v => v.Rxs.Where(i => !i.Gone).Select(i => (Visit: v, Item: i))).ToList();
             // 同じ日の受付は診療科を分けた2つまで。当てはまる対象がない操作は、受付を作るか日を進める操作に替える（飛ばして数を減らさない）
             var today = visits.Where(v => v.Day == day).ToList();
-            var possible = kind switch
+            bool Possible(string k) => k switch
             {
                 "受付" => today.Count < 2,
-                "記録確定" or "処方確定" or "記録下書き" or "処方下書き" => open.Count > 0,
-                "記録訂正" or "記録取消" => soaps.Count > 0,
+                "処方確定" or "処方下書き" => open.Count > 0,
+                "記録確定" => finalizable.Count > 0,
+                "記録下書き" => writable.Count > 0,
+                "記録訂正" => correctable.Count > 0,
+                "記録取消" => soaps.Count > 0,
                 "処方訂正" or "処方取消" => rxs.Count > 0,
                 "受付取消" => today.Exists(v => !v.Cancelled && v.Untouched),
                 _ => true,
             };
-            if (!possible) kind = today.Count < 2 ? "受付" : "日を進める";
+            // どの操作も1回は行うように、まだ行っていない操作ができるなら、4回に1回はそこから選ぶ
+            var untried = kinds.Distinct().Where(k => !done.ContainsKey(k) && Possible(k)).ToList();
+            var kind = untried.Count > 0 && random.Next(4) == 0 ? Pick(untried) : Pick(kinds);
+            if (!Possible(kind)) kind = today.Count < 2 ? "受付" : "日を進める";
             log.Add($"{kind}({which})");
             switch (kind)
             {
@@ -128,17 +137,17 @@ public sealed class Issue1364OrderIndependenceTests : Issue1364TestBase
                     gone.Cancelled = true;
                     break;
                 case "記録確定":
-                    var e = Pick(open);
+                    var e = Pick(finalizable);
                     var soap = await SoapAsync(s.Physician, p, e.Id, "架空の計画");
                     e.Soaps.Add(new Item(soap.RecordId, soap.VersionId));
                     break;
                 case "記録下書き":
-                    e = Pick(open);
+                    e = Pick(writable);
                     await SoapDraftAsync(s.Physician, p, e.Id, "架空の下書き");
                     e.SoapDrafts++;
                     break;
                 case "記録訂正":
-                    var (visit, item) = Pick(soaps);
+                    var (visit, item) = Pick(correctable);
                     item.Version = (await CorrectSoapAsync(s.Physician, new Soap(item.Id, item.Version, p, visit.Id), "架空の計画（訂正）")).VersionId;
                     item.Number++;
                     break;
