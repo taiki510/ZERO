@@ -273,7 +273,7 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
             </p>
           )}
           {live.length > 0 && detail.hasSameKana && (
-            <p className={styles.text}>同じ読みの患者がいます。受付の時刻・診療科・担当医が、来院した方の話と合うかを確かめてください。</p>
+            <p className={styles.text}>同じ読みの患者がいます。受付の時刻・診療科・担当医が、来院した方の話と合うかを確かめてください。合わなければ、受付一覧で確かめてください。</p>
           )}
           {encounters?.kind === 'failed' && (
             <Notice kind="warning">

@@ -4,7 +4,7 @@ import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@te
 import { describe, expect, it, vi } from 'vitest'
 import { encounterScreens } from '../reception/openActions'
 import {
-  AGAIN, FAILED, TODAY, acceptButtons, appointmentTable, appointmentsOf, appt, bookedReads, card, deferred, diabetes, enc, encounterTable, enterOn, fakeServer, fakeTimeouts, fill, findPanel, flat, heading, internal, jiro, json,
+  AGAIN, FAILED, TODAY, acceptButtons, appointmentTable, appointmentsOf, appt, bookedReads, card, clerkPermissions, deferred, diabetes, enc, encounterTable, enterOn, fakeServer, fakeTimeouts, fill, findPanel, flat, heading, internal, jiro, json,
   lineOf, nav, openFromList, openPanel, openPatient, pass, press, problem, queryPanel, renderWorkspace, sends, settle, stopClock, submit, todayOf, todayReads, type Json,
 } from './todayEncountersKit.test'
 
@@ -229,6 +229,18 @@ describe('#1302 7.1・7.3：受け付けた後・画面を離れた後', () => {
     await screen.findByLabelText('患者ID')
     await settle()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('#1302 9.7：見る権限だけで、受け付ける権限のない職員', () => {
+  it('受付を読めなかった知らせで、できない操作（受け付ける）を頼まない', async () => {
+    fakeServer({ today: () => json({}, 500) })
+    renderWorkspace(clerkPermissions.filter((p) => p !== 'appointment.manage'))
+    await openPatient(jiro)
+    await waitFor(() => expect(flat(card())).toContain('受付一覧で確かめてください。'))
+    expect(flat(card())).toContain('受付が既にあるかどうかは分かっていません。')
+    expect(flat(card())).not.toContain('受け付けて')
+    expect(acceptButtons()).toHaveLength(0)
   })
 })
 
