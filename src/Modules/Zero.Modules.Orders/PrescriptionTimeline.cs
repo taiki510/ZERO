@@ -9,7 +9,7 @@ namespace Zero.Modules.Orders;
 /// <summary>
 /// 過去の記録の時系列に足す、前回の処方の一覧（REQ-302 の5、#448。prescriptions.md 4.2・7.4節、record-history.md 3節）。
 /// 患者の今の確定版だけを、受診の新しい順に返す（並び・期間・件数の切り方は <see cref="OrderVisits"/>。確定の日時では並べない。#1397）。どの受診のものかは
-/// serviceDate・acceptedAt・department（受付の値）、確定した日時は finalizedAt。clinicalAt は、時系列を並べ合わせるための受付の時刻。（訂正された古い版は出ない。訂正した版は「第N版」の印で出す）。取消した処方は今の確定版の照会が除き、
+/// serviceDate・acceptedAt・department（受付の値）、確定した日時は finalizedAt。clinicalAt は、時系列を並べ合わせるための受付の時刻。訂正された古い版は出ない（訂正した版は「第N版」の印で出す）。取消した処方は今の確定版の照会が除き、
 /// 要求の IncludeVoided が真のときだけ、取消した版を cancellation の印つきで出す（prescriptions.md 15.7。#540）。訂正の下書きがある処方には correctionInProgress を付ける。受付ではなく患者で読むので、受付をまたいだ前回の処方が出る。
 /// 読みの権限は広げない：処方を読める職員（order.confirm.view。今は医師だけ）にだけ返し、ほかの職種には空を返す（prescriptions.md 13節の15）。
 /// 下書きは出さない（処方の下書きは受付の画面の中のもの）。
