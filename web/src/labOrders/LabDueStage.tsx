@@ -12,7 +12,8 @@ import { contentLineOf, groupBySpecimen, orderedOnText, progressText, sortDue } 
 
 type View = { phase: 'loading' } | { phase: 'failed'; message: string } | { phase: 'ok'; items: readonly DueLab[]; at: string }
 
-export function LabDueStage({ encounterId, patient }: { encounterId: string; patient: PatientDetail }) {
+/** onRead：最初の読みが終わった（失敗も含む。段の高さが決まった）。予診の画面が、開いた直後のフォーカスを決めるのに使う（#1362）。 */
+export function LabDueStage({ encounterId, patient, onRead }: { encounterId: string; patient: PatientDetail; onRead?: () => void }) {
   const failure = useFailureText()
   const [view, setView] = useState<View>({ phase: 'loading' })
   const seq = useRef(0)
@@ -43,8 +44,9 @@ export function LabDueStage({ encounterId, patient }: { encounterId: string; pat
   useEffect(() => {
     void (async () => {
       await load()
+      if (alive.current) onRead?.()
     })()
-  }, [load])
+  }, [load, onRead])
 
   // 「指示の日 本日（…）」の今日は、読んだ時刻の日（日本時間）。
   // 日本時間の「YYYY-MM-DD」。日時の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
