@@ -686,7 +686,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                   <ul className={styles.entries}>
                     {detail.assignments.map((a, i) => (
                       <li key={i}>
-                        {tokyoDateTime(a.changedAt)}
+                        {tokyoDateTime(a.changedAt)}{'　'}
                         {a.kind === 'handoff' ? `引継ぎ：${staffText(a.from)} → ${staffText(a.to)}` : a.kind === 'auto' ? `自動で割り当て（主担当）：${staffText(a.to)}` : `割り当て：${staffText(a.to)}`}
                         （{staffText(a.changedBy)}）{a.memo !== null && <div className={styles.note}>メモ：{a.memo}</div>}
                       </li>

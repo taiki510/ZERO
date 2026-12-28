@@ -26,7 +26,12 @@
   margin: 0;
 }
 
-.checks {
+.before h2 {
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.before .checks {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   gap: var(--zero-space-half) var(--zero-space-3);

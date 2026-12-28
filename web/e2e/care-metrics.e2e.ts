@@ -6,6 +6,7 @@
 // ヘッドレスの Chromium はスクロールバーを描かないので、スクロールバーが幅を取る場合はここでは確かめない。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e care-metrics
 import type { Locator, Page } from '@playwright/test'
+import { cellsOverflowing } from './support/cells.ts'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
@@ -331,5 +332,6 @@ for (const { size, rows } of [
     })
     expect(seen, '入りきった行の数').toBeGreaterThanOrEqual(rows)
     console.log(`V-54 ${at(size)}：入りきった行 ${seen}`)
+    expect.soft(await cellsOverflowing(body), '列の外へはみ出した文字').toEqual([])
   })
 }

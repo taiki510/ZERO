@@ -8,6 +8,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e missed-lab
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
+import { cellsOverflowing } from './support/cells.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
 import { resizeAndSettle } from './support/layout.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
@@ -195,28 +196,6 @@ for (const { size, rows } of [
   })
 }
 
-/** 文字が自分の列（ます）の右の端からはみ出しているます。はみ出すと、隣の列の文字に重なって読めない（PR #1076 の M1）。行の終わりに残る空白は見えないので測らない。 */
-async function cellsOverflowing(rows: Locator): Promise<string[]> {
-  return rows.evaluateAll((trs) =>
-    trs.flatMap((tr, i) =>
-      Array.from(tr.children).flatMap((td, column) => {
-        let right = 0
-        const texts = document.createTreeWalker(td, NodeFilter.SHOW_TEXT)
-        for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
-          for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
-            const range = document.createRange()
-            range.setStart(node, word.index)
-            range.setEnd(node, word.index + word[0].length)
-            for (const r of range.getClientRects()) right = Math.max(right, r.right)
-          }
-        }
-        const over = right - td.getBoundingClientRect().right
-        return over > 0 ? [`${i + 1}行目の${column + 1}列目「${td.textContent}」が ${Math.round(over)}px`] : []
-      }),
-    ),
-  )
-}
-
 test('V-15：K1 の表で、日付と曜日のある最後の予定・担当・括弧書きの文字が、画面の幅 1366〜1920 のどれでも隣の列に重ならない（看護師）', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   const items = busyList()
@@ -325,11 +304,19 @@ test('V-16・HZ-006（遅れて届いた印刷の結果の知らせが出たま�
     const header = m.getByRole('region', { name: 'この作業の患者' })
     await expect(header).toBeVisible()
     await expect(notice, '場面：知らせが出たまま').toHaveCount(1)
-    await m.getByRole('heading', { name: /閉じた理由|担当と引継ぎの履歴/ }).last().scrollIntoViewIfNeeded()
+    const last = m.getByRole('heading', { name: /閉じた理由|担当と引継ぎの履歴/ }).last()
+    await last.scrollIntoViewIfNeeded()
     await m.mouse.move(size.width / 2, size.height / 2)
     await m.mouse.wheel(0, 5000)
-    await expect.poll(() => main(m).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { message: '面を最後まで送った' }).toBeLessThan(2)
-    expect(await main(m).evaluate((el) => el.scrollTop), '場面：面が送られていない').toBeGreaterThan(0)
+    // 送るのは、節を入れた区画（#825 から、本体の全体でなく作業の詳細の中の区画がスクロールする）
+    const pane = () =>
+      last.evaluate((heading) => {
+        let el = heading.parentElement as HTMLElement
+        while (el.parentElement !== null && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement
+        return { left: el.scrollHeight - el.clientHeight - el.scrollTop, top: el.scrollTop }
+      })
+    await expect.poll(async () => (await pane()).left, { message: '面を最後まで送った' }).toBeLessThan(2)
+    expect((await pane()).top, '場面：面が送られていない').toBeGreaterThan(0)
     await expectSeen([
       [`${size.width}×${size.height} 患者ID`, header.getByText(/^0056201$/)],
       [`${size.width}×${size.height} 氏名`, header.getByText(/^架空川原\s美知恵莉$/)],

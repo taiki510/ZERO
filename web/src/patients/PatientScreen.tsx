@@ -41,8 +41,7 @@ export type CompareRequest = {
 
 type Props = {
   detail: PatientDetail
-  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。 */
-  /** 基本情報を読み直す。others：この画面の訂正でなく、ほかの職員の訂正を読んだだけ（帯2の文が変わる）。 */
+  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。others：この画面の訂正でなく、ほかの職員の訂正を読んだだけ（帯2の文が変わる）。 */
   reload: (cause?: 'corrected' | 'others') => Promise<void>
   /** 枠が残す知らせ（「登録しました。患者ID …」など）。 */
   notices: readonly ReactNode[]

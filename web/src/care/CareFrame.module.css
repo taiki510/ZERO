@@ -229,7 +229,7 @@
   display: flex;
   gap: var(--zero-space-3);
   align-items: flex-start;
-  width: calc(var(--zero-font-size-sub) * 24);
+  width: calc(var(--zero-font-size-sub) * 30);
   margin-left: auto;
 }
 
@@ -247,6 +247,11 @@
  * 幅を中身に任せると、印の長い文の行があるときに表が右へはみ出し、注意の印が見えなくなる。
  * 列の見出しは、包み（区画）の上の端に留まる。そのため表を横に流す包みは置かない。
  */
+/* 列が7つあるので、ますの左右の余白を刻み1に狭め（Table の口）、狭めた分を最後の列（印の長い文）に回して行を低くする。 */
+.table {
+  --zero-table-cell-padding-x: var(--zero-space-1);
+}
+
 .table table {
   table-layout: fixed;
 }

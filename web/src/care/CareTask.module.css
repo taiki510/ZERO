@@ -272,7 +272,7 @@
 
 .radios > legend {
   float: left;
-  min-width: calc(var(--zero-font-size-body) * 10);
+  min-width: calc(var(--zero-font-size-body) * 12.5);
   padding: 0;
   font-weight: var(--zero-font-weight-bold);
 }
