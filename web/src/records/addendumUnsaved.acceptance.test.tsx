@@ -5,6 +5,7 @@ import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import {
   addendum, button, correcting, dialog, draftCard, expectAllWritesNameTheirOwnRecord, field, finalizedCard, focusNotOnBody, json, me, must, newDraft, noDialog, noticeWithFocus, openHistory, original, originalCard, patient, press, reasonOf,
   Server, settle, type, type Addendum, type World,
@@ -344,6 +345,7 @@ describe('#658 画面X：離れる前の窓に、残っているものを全部�
     await press(button(d, 'この画面に残る'))
     expect(field('a-9', 'S').value).toBe(typed)
     expect(screen.getByRole<HTMLInputElement>('combobox', { name: '病名' }).value).toBe('2型糖尿病')
+    await expectAsks('病名の入れかけと追記の書きかけ') // #1363：移る前に止まる入力があるので、再読み込みでも確かめが出る
   })
 })
 
@@ -467,5 +469,19 @@ describe('#658 画面H：追記の訂正を書きかけたまま、患者・画�
     await press(button(screen.getByRole('banner'), 'ログアウト'))
     await press(button(await dialog(logoutTitle), '入力を捨ててログアウトする'))
     expect(onLogout).toHaveBeenCalledTimes(1)
+  })
+
+  it('#1363 受入条件1・2・HZ-110：追記の訂正の書きかけがあるあいだだけ、再読み込み・閉じる・戻るでブラウザの確かめが出る。捨てて移った後は出ない', async () => {
+    await openWorkspaceHistory(correction())
+    await expectNoAsk('過去の記録を開いただけ')
+    type(reasonOf('a-1'), reason)
+    await expectAsks('追記の訂正の書きかけ（理由だけ）')
+    type(reasonOf('a-1'), '')
+    await expectNoAsk('理由を元に戻した後')
+    type(field('a-1', 'O'), objective)
+    await expectAsks('追記の訂正の書きかけ（O の欄）')
+    await press(nav('受付一覧'))
+    await press(button(await dialog(moveTitle), '入力を捨てて移る'))
+    await expectNoAsk('捨てて移った後')
   })
 })

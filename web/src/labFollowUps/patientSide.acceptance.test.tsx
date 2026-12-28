@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import { LabFollowUpsScreen } from './LabFollowUpsScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -1503,6 +1504,44 @@ describe('UI-3-8 連絡の試みの書きかけを、確かめなしに消さな
       expect(note().value).toBe('夕方にかけ直す')
     }
     expect(posts(calls)).toEqual([])
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：結果への対応で、連絡の試みの入力・結果不明があるあいだだけ、ブラウザの確かめが出る', () => {
+  const start = async (w: World) => {
+    const calls = serve(w)
+    show(nurse)
+    await openLf2('f-1')
+    await expectNoAsk('結果への対応を開いただけ')
+    return calls
+  }
+  const note = () => within(lf2()).getByLabelText<HTMLTextAreaElement>('メモ')
+  const enter = () => {
+    fireEvent.change(note(), { target: { value: '夕方にかけ直す' } })
+    fireEvent.change(within(lf2()).getByLabelText('結果'), { target: { value: 'not_reached' } })
+  }
+  const one = () => world({ reports: [report('r-1', p1)], followUps: [followUp('f-1', p1, 'r-1')] })
+
+  it('入力すると出て、記録し終えたら出ない', async () => {
+    await start(one())
+    enter()
+    await expectAsks('連絡の試みの書きかけ')
+    expect(note().value).toBe('夕方にかけ直す')
+    fireEvent.click(button(lf2(), '連絡の試みを記録する'))
+    await screen.findByText(/記録しました（10:10）/)
+    await expectNoAsk('連絡の試みを記録した後')
+  })
+
+  it('応答が届かず、記録できたか分からない間は出たまま', async () => {
+    const w = one()
+    const calls = await start(w)
+    enter()
+    w.on = (m) => (m === 'POST' ? networkDown() : undefined)
+    fireEvent.click(button(lf2(), '連絡の試みを記録する'))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    await settle()
+    await expectAsks('連絡の試みの結果不明')
   })
 })
 

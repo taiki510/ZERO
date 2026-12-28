@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, describe, expect, it as vitestIt, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from "../testing/leaveSite.test";
 import { settleTestBody, trackTestBody } from '../testing/leftoverTestBody'
 
 /** 本体を trackTestBody で包む it。時間切れになった本体が、後の試験の画面と act に残らないようにする（#707。afterEach で終わりを待つ）。 */
@@ -1047,6 +1048,26 @@ describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.
     expect(
       posts(calls).filter((c) => c.url === "/api/appointments"),
     ).toHaveLength(0);
+  });
+
+  it("#1363 受入条件1・2・HZ-110：［予約を作る］の段に入力があるあいだだけ、再読み込み・閉じる・戻るでブラウザの確かめが出る（段を開いただけ・捨てて移った後は出ない）", async () => {
+    fakeServer();
+    renderWorkspace();
+    await openByNumber(taro);
+    click("予約を作る");
+    const step = await screen.findByRole("region", { name: /予約を作る/ });
+    await expectNoAsk("予約を作る段を開いただけ");
+    fireEvent.change(within(step).getByLabelText(/開始/), {
+      target: { value: "10:00" },
+    });
+    await expectAsks("予約を作る段の入力");
+    nav(/患者を探す/);
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "入力を捨てて移る",
+      }),
+    );
+    await expectNoAsk("捨てて移った後");
   });
 
   it("13.2・UI-3-8（#387 で足した）：［予約を作る］の段を開いただけで何も入れていなければ、知らせを出さずに別の患者に切り替わり、段は閉じる", async () => {
