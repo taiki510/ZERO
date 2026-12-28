@@ -1,15 +1,18 @@
 // 画面K2：継続管理の作業の詳細（docs/specs/care-followup.md 12.5〜12.8）。
 // 患者の取り違えの守り（HZ-006・HZ-007）：開くたびに内容を消して読み直し、読みは「開いた回」の印で、最後に頼んだものだけを当てる。
 // 応答の作業の ID・患者の鍵が頼んだものと違えば中身を出さない。書き込みの本文の patientKey と expectedVersion は、いま描いている応答から取る。
-// 本体の「開いている患者」（帯2）とは別の物なので、この画面に入るときに本体の患者は閉じてあり、作業の患者は上に留めた見出しに出す（12.2 の案C）。
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+// 本体の「開いている患者」（帯2）とは別の物なので、この画面に入るときに本体の患者は閉じてあり、作業の患者は上の動かない枠に出す（12.2 の案C）。
+// 置き場（#825 の画面の設計 3節）：①作業の患者 ②見出しの行 ③知らせ は動かず、④の区画だけがスクロールし、⑤操作の帯は下に留まる。
+import { useCallback, useContext, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { parseDateInput, parseTimeInput } from '../appointments/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, Notice } from '../ui'
+import { Button, Mark, Notice, Panel, TextArea, TextField, ZeroLook } from '../ui'
 import { assignTask, fetchStaffCandidates, fetchTask, recordContact, type CarePatient, type ContactEntry, type PatientKey, type StaffCandidate, type TaskDetail } from './api'
 import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTaskDialogs'
 import type { OpenTaskRequest } from './CareListScreen'
+import styles from './CareTask.module.css'
 import { kindLabel, LAB_KIND, ownerText, taskHeading } from './labFollowUp'
 import { BeforeContact, LabOrders, LabMark } from './LabSections'
 import { visitMarkText, type VisitConditions } from './nextVisitGuide'
@@ -92,18 +95,24 @@ const results = [
 ] as const
 
 /** checkedAt：未来の日時の確かめに使う「いま」（欄を変えたときに取る。描画の中で時計を読まない）。 */
-type ContactForm = { date: string; time: string; method: string; result: string | null; note: string; requestId: string; checkedAt: number }
+type ContactForm = { /** 欄の文字（2026/12/22・17:12）。 */ date: string; time: string; method: string; result: string | null; note: string; requestId: string; checkedAt: number }
 
 function newContactForm(): ContactForm {
   const now = tokyoParts(new Date().toISOString())
-  return { date: now?.date ?? '', time: now?.time ?? '', method: 'phone', result: null, note: '', requestId: crypto.randomUUID(), checkedAt: Date.now() }
+  return { date: now === null ? '' : slashDate(now.date), time: now?.time ?? '', method: 'phone', result: null, note: '', requestId: crypto.randomUUID(), checkedAt: Date.now() }
 }
 
-/** 日本時間の日付と時刻を、オフセットつきの日時にする。 */
+/** 日本時間の日付と時刻の欄を、オフセットつきの日時にする。どちらかを読めなければ null。 */
 function attemptedAtOf(form: ContactForm): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date) || !/^\d{2}:\d{2}$/.test(form.time)) return null
-  const iso = `${form.date}T${form.time}:00+09:00`
-  return Number.isNaN(new Date(iso).getTime()) ? null : iso
+  const date = parseDateInput(form.date)
+  const time = parseTimeInput(form.time)
+  return date === null || time === null ? null : `${date}T${time}:00+09:00`
+}
+
+/** フォーカスを移してよいか：押したボタンか body にあるとき（または、いま消した欄にあったとき）だけ。ほかへ移っていたら奪わない（UI-7-6）。 */
+const focusFree = (from: HTMLElement | null) => {
+  const active = document.activeElement
+  return active === null || active === document.body || active === from || (from !== null && from.contains(active))
 }
 
 export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditions, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
@@ -115,41 +124,39 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const [replaced, setReplaced] = useState<string | null>(null)
   const [contact, setContact] = useState<ContactForm | null>(null)
   const [contactSending, setContactSending] = useState(false)
-  const [contactFieldError, setContactFieldError] = useState<string | null>(null)
+  /** サーバーが未来の日時として断った（端末の時計が進んでいるとき）。日か時刻を直すまで欄に出す。 */
+  const [contactRefusedAsFuture, setContactRefusedAsFuture] = useState(false)
+  /** 欄を離れたときに読めなかったか。読める値に直したら誤りは消える。 */
+  const [contactWrong, setContactWrong] = useState({ date: false, time: false })
   const [dialog, setDialog] = useState<DialogState>(null)
-  /** 「この作業の患者」を留める位置（帯1・帯2の高さ。帯の高さは中身で変わるので測る）。#666 から帯は枠の固定の行で本体の区画だけがスクロールするので、.workspace-header は見つからず 0（本体の上端）になる。 */
-  const [stickTop, setStickTop] = useState(0)
-  useEffect(() => {
-    const header = document.querySelector('.workspace-header')
-    if (header === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setStickTop(header.getBoundingClientRect().height))
-    observer.observe(header) // 見始めたときにも1回呼ばれる
-    return () => observer.disconnect()
-  }, [])
   /** ダイアログを開いたボタン（閉じたらフォーカスを戻す。UI-7-6）。 */
   const opener = useRef<HTMLElement | null>(null)
   /** K2 の見出し。戻す先のボタンが無くなったときのフォーカスの置き場（UI-7-6）。 */
   const heading = useRef<HTMLHeadingElement>(null)
+  const futureId = useId()
   /** 「次回の目安」の節の見出し。節の［読み直す］が読めて消えたときのフォーカスの置き場。 */
   const guideHeading = useRef<HTMLHeadingElement>(null)
-  /** 最後にフォーカスを戻す先として覚えたボタンが、「次回の目安」の節の［読み直す］か。 */
-  const returnedToGuide = useRef(false)
-  /** フォーカスを戻したボタン。実行の後の読み直しで消えたら（誤記の印・閉じる・取り消す）、見出しに移す。 */
-  const returnedTo = useRef<HTMLElement | null>(null)
+  /** ③の知らせの包み。操作の結果でボタンや書式が消えるときのフォーカスの置き場。 */
+  const notices = useRef<HTMLDivElement>(null)
+  /** フォーカスのあるボタンと、読み直しでそれが消えたときに移す先（誤記の印・閉じる・取り消すは画面の見出し。節の［読み直す］は節の見出し）。 */
+  const returnedTo = useRef<{ el: HTMLElement; to: RefObject<HTMLElement | null> } | null>(null)
+  /** 次の知らせが出たら、フォーカスをその知らせに移す（値は、押したボタンか、消える書式）。 */
+  const toNotice = useRef<HTMLElement | null>(null)
+  const dialogNow = useRef<DialogState>(null)
   const openDialog = (state: DialogState, from: HTMLElement) => {
     opener.current = from
     returnedTo.current = null
-    returnedToGuide.current = false
     setDialog(state)
   }
   useEffect(() => {
+    dialogNow.current = dialog
     if (dialog !== null) return
     const el = opener.current
     opener.current = null
     if (el === null) return
     if (el.isConnected) {
       el.focus()
-      returnedTo.current = el
+      returnedTo.current = { el, to: heading }
     } else heading.current?.focus()
   }, [dialog])
   const readSeq = useRef(0)
@@ -167,6 +174,10 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const contactInFlight = useRef(false)
   const firstContactField = useRef<HTMLInputElement>(null)
   const contactButton = useRef<HTMLButtonElement>(null)
+  const contactForm = useRef<HTMLFieldSetElement>(null)
+  const contactActions = useRef<HTMLDivElement>(null)
+  /** 記録に失敗した知らせが③に出て④が低くなった後も、［記録する］とメモが見えるように送る。 */
+  const showContactActions = useRef(false)
 
   const handleThrown = useCallback(
     (e: unknown): boolean => {
@@ -238,20 +249,27 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
     void load(true)
   }, [load])
 
-  // 戻したボタンが読み直しで消え、フォーカスがページの先頭に落ちたら、見出しに置く（UI-7-6。PR #615 の画面の確認の必須2）。
+  // 覚えたボタンが読み直しで消え、フォーカスがページの先頭に落ちたら、決めた先に置く（UI-7-6。PR #615 の画面の確認の必須2）。
   useEffect(() => {
-    const el = returnedTo.current
-    if (el === null || el.isConnected) return
+    const kept = returnedTo.current
+    if (kept === null || kept.el.isConnected) return
     returnedTo.current = null
-    const target = (returnedToGuide.current ? guideHeading.current : null) ?? heading.current
-    returnedToGuide.current = false
-    if (document.activeElement === null || document.activeElement === document.body) target?.focus()
+    if (focusFree(null)) (kept.to.current ?? heading.current)?.focus()
   }, [view])
+
+  // 操作の結果の知らせに移す（［自分に割り当てる］は割り当てると消える。書式は患者の食い違いで閉じる）。
+  useEffect(() => {
+    if (notice === null) return
+    const from = toNotice.current
+    toNotice.current = null
+    if (from !== null && focusFree(from)) notices.current?.focus()
+    if (showContactActions.current && focusFree(contactForm.current)) contactActions.current?.scrollIntoView?.({ block: 'nearest' })
+    showContactActions.current = false
+  }, [notice])
 
   /** 「次回の目安」の節の［読み直す］。読めるとボタンが消えるので、節の見出しにフォーカスを移す（待つ間にほかへ移っていれば移さない）。 */
   const reloadGuide = (button: HTMLElement) => {
-    returnedTo.current = button
-    returnedToGuide.current = true
+    returnedTo.current = { el: button, to: guideHeading }
     void load(false)
   }
 
@@ -287,27 +305,58 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const patient = detail?.patient ?? null
   const isOpen = detail !== null && detail.status === 'open'
 
+  /**
+   * ［連絡を記録する］。閉じているときだけ新しい書式（新しい clientRequestId。12.6）を作る。書いている間に押したら、その書式へ戻るだけにし、
+   * 入力・欄の誤り・失敗の知らせ・clientRequestId を変えない（同じ連絡を2件残さない）。送っている間は何もしない（#825 の相談への答えの1節）。
+   */
   const openContact = () => {
-    setNotice(null)
-    setContactFieldError(null)
-    setContact(newContactForm()) // 開くたびに新しい clientRequestId（12.6）
-    window.setTimeout(() => firstContactField.current?.focus(), 0)
+    if (contactInFlight.current) return
+    if (contact === null) {
+      setNotice(null)
+      setContactRefusedAsFuture(false)
+      setContactWrong({ date: false, time: false })
+      setContact(newContactForm())
+    }
+    window.setTimeout(() => {
+      contactForm.current?.scrollIntoView?.({ block: 'start' })
+      firstContactField.current?.focus({ preventScroll: true })
+    }, 0)
   }
 
   const contactAt = contact === null ? null : attemptedAtOf(contact)
-  const contactFuture = contact !== null && contactAt !== null && new Date(contactAt).getTime() > contact.checkedAt + 60000
+  const contactTooLate = contact !== null && contactAt !== null && new Date(contactAt).getTime() > contact.checkedAt + 60000
+  const contactFuture = contactTooLate || contactRefusedAsFuture
+  const contactDateWrong = contact !== null && contactWrong.date && parseDateInput(contact.date) === null
+  const contactTimeWrong = contact !== null && contactWrong.time && parseTimeInput(contact.time) === null
   const edit = (patch: Partial<ContactForm>) => setContact((c) => (c === null ? c : { ...c, ...patch, checkedAt: Date.now() }))
+  const editWhen = (patch: Partial<Pick<ContactForm, 'date' | 'time'>>) => {
+    setContactRefusedAsFuture(false)
+    edit(patch)
+  }
+  /** 日・時刻の欄を離れた：読めたら決まりの形にそろえ、読めなければ欄の下に誤りを出す。 */
+  const leaveDate = () => {
+    if (contact === null) return
+    const date = parseDateInput(contact.date)
+    setContactWrong((w) => ({ ...w, date: date === null }))
+    if (date !== null && slashDate(date) !== contact.date) edit({ date: slashDate(date) })
+  }
+  const leaveTime = () => {
+    if (contact === null) return
+    const time = parseTimeInput(contact.time)
+    setContactWrong((w) => ({ ...w, time: time === null }))
+    if (time !== null && time !== contact.time) edit({ time })
+  }
   const contactNoteMissing = contact !== null && (contact.method === 'other' || contact.result === 'other') && contact.note.trim() === ''
-  const contactReady = contact !== null && contact.result !== null && contactAt !== null && !contactFuture && !contactNoteMissing && !contactSending
+  const contactReady = contact !== null && contact.result !== null && contactAt !== null && !contactTooLate && !contactNoteMissing
 
   const submitContact = async () => {
     if (detail === null || contact === null || !contactReady || contactInFlight.current || contactAt === null || contact.result === null) return
     contactInFlight.current = true
     setContactSending(true)
-    setContactFieldError(null)
+    setContactRefusedAsFuture(false)
     const drawn = detail.patient
     const form = contact
-    const summary = `${form.time} ${methodLabel(form.method)}・${resultLabel(form.result)}`
+    const summary = `${contactAt.slice(11, 16)} ${methodLabel(form.method)}・${resultLabel(form.result)}`
     try {
       const failure = await send(
         () =>
@@ -325,31 +374,59 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
         detail.kind,
       )
       if (failure === null) {
+        const free = focusFree(contactForm.current)
         setContact(null)
-        contactButton.current?.focus()
+        if (free) contactButton.current?.focus()
         return
       }
-      if (failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
-      if (failure.field === 'attemptedAt') setContactFieldError(failure.message)
-      if (failure.action !== 'keep') setContact(null) // patient-mismatch では入力と clientRequestId を捨てる（押し直しの道を作らない）
+      if (failure.action !== 'keep') {
+        toNotice.current = contactForm.current
+        setContact(null) // patient-mismatch では入力と clientRequestId を捨てる（押し直しの道を作らない）
+      }
+      if (failure.message !== '') {
+        showContactActions.current = failure.action === 'keep'
+        setNotice({ kind: failure.kind, text: failure.message })
+      }
+      if (failure.field === 'attemptedAt') setContactRefusedAsFuture(true)
     } finally {
       contactInFlight.current = false
       setContactSending(false)
     }
   }
 
+  /** ［自分に割り当てる］：割り当てられたら知らせへ。断られたらボタンに残し、読み直しで消えたときだけ知らせへ。 */
+  const noticeAfterSelf = (button: HTMLElement) => {
+    toNotice.current = button
+  }
+  const keepSelf = (button: HTMLElement) => {
+    toNotice.current = null
+    returnedTo.current = { el: button, to: notices }
+  }
+
+  /** 窓の結果。入力を残す失敗のほかは閉じ、理由を③に出す。 */
+  const dialogDone = (failure: FailureHandling | null) => {
+    if (failure !== null && failure.action === 'keep') return
+    setDialog(null)
+    if (failure !== null && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
+  }
+
   const [loadingCandidates, setLoadingCandidates] = useState(false)
-  /** K3 を開く前に担当の候補を読む（候補のないダイアログを出さない）。 */
+  const candidatesInFlight = useRef(false)
+  /** K3 を開く前に担当の候補を読む（候補のないダイアログを出さない）。待つ間もフォーカスをボタンに残す（disabled にしない。UI-7-9）。 */
   const openAssign = async (from: HTMLElement) => {
+    if (candidatesInFlight.current) return
+    candidatesInFlight.current = true
     setNotice(null)
     setLoadingCandidates(true)
     try {
       const r = await fetchStaffCandidates()
+      if (!alive.current || dialogNow.current !== null) return // 待つ間に画面を離れた・ほかの窓を開いた
       if (r.ok) openDialog({ kind: 'assign', candidates: r.value }, from)
       else setNotice({ kind: 'error', text: '担当の候補を読み込めませんでした。もう一度押してください。' })
     } catch (e) {
       if (!handleThrown(e)) setNotice({ kind: 'error', text: '担当の候補を読み込めませんでした。通信を確かめて、もう一度押してください。' })
     } finally {
+      candidatesInFlight.current = false
       setLoadingCandidates(false)
     }
   }
@@ -361,324 +438,311 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   }
   const operations = detail !== null && canHandle && view.kind === 'ok'
 
+  const writing = contact !== null && operations && isOpen
+  const canTakeSelf = detail !== null && (detail.assignee === null || !detail.assignee.valid)
+
   return (
-    <div className="care-task">
-      {changed !== null && (
-        <p role="status" className="care-changed">
-          {changed}
-        </p>
-      )}
-      {replaced !== null && (
-        <p role="status" className="care-changed">
-          {replaced}
-        </p>
-      )}
-      {view.kind === 'ok' && patient !== null && detail !== null && (
-        <PatientHeader detail={detail} contactOpen={contact !== null && operations && isOpen} onOpenOther={openOther} patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} top={stickTop} />
-      )}
-      <div className="care-task-head">
-        <h1 ref={heading} tabIndex={-1}>
-          {taskHeading(detail?.kind ?? kind)}{detail !== null && `　状態：${title}`}
-        </h1>
-        <button type="button" onClick={onBack}>
-          一覧に戻る
-        </button>
-      </div>
-      {view.kind === 'loading' && <p role="status">作業を読み込んでいます…</p>}
-      {view.kind === 'mismatch' && <Notice kind="error">作業の患者を確かめられませんでした。一覧に戻って開き直してください。</Notice>}
-      {view.kind === 'notFound' && <Notice kind="error">この作業は見つかりません（ほかの医療機関の作業か、ない作業です）。一覧に戻ってください。</Notice>}
-      {view.kind === 'failed' && (
-        <>
-          <Notice kind="error">作業を読み込めませんでした。［読み直す］を押してください（作業が空なのではありません）。</Notice>
-          <button type="button" onClick={() => void load(true)}>
-            読み直す
-          </button>
-        </>
-      )}
-      {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
+    <div className={styles.screen}>
+      <ZeroLook>
+        {/* ① この作業の患者 */}
+        {view.kind === 'ok' && patient !== null && detail !== null && (
+          <PatientHeader detail={detail} contactOpen={writing} onOpenOther={openOther} patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} />
+        )}
 
-      {detail !== null && patient !== null && (
-        <>
-          {operations && isOpen && (
-            <div className="care-actions">
-              <div className="care-actions-common">
-                {(detail.assignee === null || !detail.assignee.valid) && (
-                  <AssignSelfButton detail={detail} send={send} setNotice={setNotice} />
-                )}
-                <button type="button" onClick={(e) => void openAssign(e.currentTarget)} disabled={loadingCandidates}>
-                  {detail.assignee === null ? '担当を決める' : '引き継ぐ'}
-                </button>
-                <button type="button" ref={contactButton} onClick={openContact} aria-expanded={contact !== null}>
-                  連絡を記録する
-                </button>
-              </div>
-              <span className="spacer" />
-              <div className="care-actions-heavy">
-                <button type="button" className="danger" onClick={(e) => openDialog({ kind: 'close' }, e.currentTarget)}>
-                  作業を閉じる
-                </button>
-                <button type="button" className="outline" onClick={(e) => openDialog({ kind: 'cancel' }, e.currentTarget)}>
-                  作業を取り消す
-                </button>
-              </div>
-            </div>
+        {/* ② 見出しの行 */}
+        <div className={styles.head}>
+          <h1 ref={heading} tabIndex={-1} className={styles.title}>
+            {taskHeading(detail?.kind ?? kind)}{detail !== null && `　状態：${title}`}
+          </h1>
+          <Button onClick={onBack}>一覧に戻る</Button>
+        </div>
+
+        {/* ③ 知らせ */}
+        {(changed !== null || replaced !== null || notice !== null) && (
+          <div ref={notices} tabIndex={-1} className={styles.notices}>
+            {changed !== null && <p role="status">{changed}</p>}
+            {replaced !== null && <p role="status">{replaced}</p>}
+            {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
+          </div>
+        )}
+
+        {/* ④ スクロールする区画 */}
+        <div className={styles.region}>
+          {view.kind === 'loading' && <p role="status">作業を読み込んでいます…</p>}
+          {view.kind === 'mismatch' && <Notice kind="error">作業の患者を確かめられませんでした。一覧に戻って開き直してください。</Notice>}
+          {view.kind === 'notFound' && <Notice kind="error">この作業は見つかりません（ほかの医療機関の作業か、ない作業です）。一覧に戻ってください。</Notice>}
+          {view.kind === 'failed' && (
+            <>
+              <Notice kind="error">作業を読み込めませんでした。［読み直す］を押してください（作業が空なのではありません）。</Notice>
+              <span className={styles.alone}>
+                <Button
+                  onClick={() => {
+                    heading.current?.focus() // 押したボタンは消える（UI-7-6）
+                    void load(true)
+                  }}
+                >
+                  読み直す
+                </Button>
+              </span>
+            </>
           )}
 
-          {lab && isOpen && (
-            <BeforeContact
-              detail={detail}
-              sourceKind={sourceKind}
-              canReadLabResults={canReadLabResults}
-              canReadLabOrders={canReadLabOrders}
-              onOpenInMain={onOpenInMain}
-              onOpenUnmatched={onOpenUnmatched !== null ? () => onOpenUnmatched(detail.patient) : null}
-            />
-          )}
+          {detail !== null && patient !== null && (
+            <>
+              {lab && isOpen && (
+                <BeforeContact
+                  detail={detail}
+                  sourceKind={sourceKind}
+                  canReadLabResults={canReadLabResults}
+                  canReadLabOrders={canReadLabOrders}
+                  onOpenInMain={onOpenInMain}
+                  onOpenUnmatched={onOpenUnmatched !== null ? () => onOpenUnmatched(detail.patient) : null}
+                />
+              )}
 
-          <section aria-labelledby="care-s1" className="care-section">
-            <h2 id="care-s1">拾った理由と抽出の後の印</h2>
-            <ul>
-              {detail.triggers.map((t, i) => (
-                <li key={i}>{t}</li>
-              ))}
-            </ul>
-            {lab ? <LabMark detail={detail} /> : detail.matchStateText !== null && <p>{visitMarkText(detail)}</p>}
-          </section>
+              <Panel title="拾った理由と抽出の後の印">
+                <ul>
+                  {detail.triggers.map((t, i) => (
+                    <li key={i}>{t}</li>
+                  ))}
+                </ul>
+                {lab ? <LabMark detail={detail} /> : detail.matchStateText !== null && <p>{visitMarkText(detail)}</p>}
+              </Panel>
 
-          {lab && <LabOrders detail={detail} sourceKind={sourceKind} onReload={() => void load(false)} />}
+              {lab && <LabOrders detail={detail} sourceKind={sourceKind} onReload={() => void load(false)} />}
 
-          <NextVisitSection detail={detail} canOpenMainList={sourceKind === 'zero' && canViewAppointments} headingRef={guideHeading} onReload={reloadGuide} />
+              <NextVisitSection detail={detail} canOpenMainList={sourceKind === 'zero' && canViewAppointments} headingRef={guideHeading} onReload={reloadGuide} />
 
-          <section aria-labelledby="care-s2" className="care-section">
-            <h2 id="care-s2">連絡先と予定の経過</h2>
-            <NutritionHandoff detail={detail} nutritionOnly={sourceKind === 'zero' && booksNutritionOnly} />
-            <dl className="care-facts">
-              <dt>電話番号</dt>
-              <dd>
+              <Panel title="連絡先と予定の経過">
+                <NutritionHandoff detail={detail} nutritionOnly={sourceKind === 'zero' && booksNutritionOnly} />
+                <dl className={styles.facts}>
+                  <dt>電話番号</dt>
+                  <dd>
+                    {!patient.readable ? (
+                      UNKNOWN_SOURCE
+                    ) : detail.phone !== null ? (
+                      <span className={styles.number}>{detail.phone}</span>
+                    ) : sourceKind === 'zero' ? (
+                      '電話番号は本体の患者の画面で確かめてください'
+                    ) : (
+                      '連携元に電話番号の記録がありません'
+                    )}
+                    {sourceStateText(patient) !== null && (
+                      <>
+                        {'　'}
+                        <Mark kind="caution">{sourceStateText(patient) ?? ''}</Mark>
+                      </>
+                    )}
+                  </dd>
+                  <dt>最終受診日</dt>
+                  <dd>{!patient.readable ? UNKNOWN_SOURCE : detail.lastVisitDate === null ? '受診なし（400日以内）' : slashDate(detail.lastVisitDate)}</dd>
+                  <dt>主担当（台帳）</dt>
+                  <dd>{detail.enrollment?.primaryStaff == null ? 'なし' : staffText(detail.enrollment.primaryStaff)}</dd>
+                </dl>
+                <h3>予定の経過（古い順）</h3>
                 {!patient.readable ? (
-                  UNKNOWN_SOURCE
-                ) : detail.phone !== null ? (
-                  <span className="patient-number">{detail.phone}</span>
-                ) : sourceKind === 'zero' ? (
-                  '電話番号は本体の患者の画面で確かめてください'
+                  <p>
+                    {UNKNOWN_SOURCE} <Button onClick={() => void load(false)}>予約を読み直す</Button>
+                  </p>
+                ) : detail.appointments.length === 0 ? (
+                  <p>予定なし（400日以内）</p>
                 ) : (
-                  '連携元に電話番号の記録がありません'
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th scope="col">日時</th>
+                        <th scope="col">状態</th>
+                        <th scope="col">取り消しの理由</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detail.appointments.map((a) => (
+                        <tr key={a.appointmentRef}>
+                          <td>{appointmentWhen(a)}</td>
+                          <td>{appointmentStatusLabel(a.status)}</td>
+                          <td>{a.cancelReason ?? ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
-                {sourceStateText(patient) !== null && <strong className="tag care-attention">{sourceStateText(patient)}</strong>}
-              </dd>
-              <dt>最終受診日</dt>
-              <dd>{!patient.readable ? UNKNOWN_SOURCE : detail.lastVisitDate === null ? '受診なし（400日以内）' : slashDate(detail.lastVisitDate)}</dd>
-              <dt>主担当（台帳）</dt>
-              <dd>{detail.enrollment?.primaryStaff == null ? 'なし' : staffText(detail.enrollment.primaryStaff)}</dd>
-            </dl>
-            <h3>予定の経過（古い順）</h3>
-            {!patient.readable ? (
-              <p>
-                {UNKNOWN_SOURCE}{' '}
-                <button type="button" onClick={() => void load(false)}>
-                  予約を読み直す
-                </button>
-              </p>
-            ) : detail.appointments.length === 0 ? (
-              <p>予定なし（400日以内）</p>
-            ) : (
-              <table className="care-appointments">
-                <thead>
-                  <tr>
-                    <th scope="col">日時</th>
-                    <th scope="col">状態</th>
-                    <th scope="col">取り消しの理由</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detail.appointments.map((a) => (
-                    <tr key={a.appointmentRef}>
-                      <td>{appointmentWhen(a)}</td>
-                      <td>{appointmentStatusLabel(a.status)}</td>
-                      <td>{a.cancelReason ?? ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
+              </Panel>
 
-          <section aria-labelledby="care-s3" className="care-section">
-            <h2 id="care-s3">連絡の記録（新しい順）</h2>
-            {detail.otherOpenTasks.map((t) => (
-              <p key={t.taskId}>「{kindLabel(t.kind)}」の作業の連絡は、その作業に記録されています。</p>
-            ))}
-            {contact !== null && operations && isOpen && (
-              <fieldset className="care-contact-form">
-                <legend>
-                  {patient.readable && patient.name !== null ? `${patient.name}さん（患者ID ${patientIdText(patient.patientKey)}）` : `患者ID ${patientIdText(patient.patientKey)} の患者（氏名を読めません）`}
-                  への連絡を記録する
-                </legend>
-                <div className="form-row">
-                  <label>
-                    試みた日
-                    <input ref={firstContactField} type="date" value={contact.date} onChange={(e) => edit({ date: e.target.value })} />
-                  </label>
-                  <label>
-                    時刻
-                    <input type="time" value={contact.time} onChange={(e) => edit({ time: e.target.value })} />
-                  </label>
-                  <span className="field-hint">今の日時が入っています。未来の日時は入れられません。</span>
-                </div>
-                {(contactFuture || contactFieldError !== null) && <p className="field-error">未来の日時は入れられません。</p>}
-                {contactAt === null && <p className="field-error">試みた日と時刻を入れてください。</p>}
-                <fieldset>
-                  <legend>方法</legend>
-                  {methods.map((m) => (
-                    <label key={m.code} className="choice">
-                      <input type="radio" name="care-method" checked={contact.method === m.code} onChange={() => edit({ method: m.code })} />
-                      {m.label}
-                    </label>
-                  ))}
-                </fieldset>
-                <fieldset>
-                  <legend>結果（既定はありません）</legend>
-                  {results.map((r) => (
-                    <label key={r.code} className="choice">
-                      <input type="radio" name="care-result" checked={contact.result === r.code} onChange={() => edit({ result: r.code })} />
-                      {r.label}
-                    </label>
-                  ))}
-                </fieldset>
-                <label className="field">
-                  メモ（方法か結果が「その他」のときは入れてください）
-                  <textarea value={contact.note} onChange={(e) => edit({ note: e.target.value })} rows={2} maxLength={2000} />
-                </label>
-                {contact.result === null && <p className="field-hint">結果を選ぶと記録できます。</p>}
-                {contactNoteMissing && <p className="field-error">メモを入れてください（「その他」を選んだときは必須です）。</p>}
-                {contactSending && <p role="status">記録しています…</p>}
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    disabled={contactSending}
-                    onClick={() => {
-                      setContact(null)
-                      contactButton.current?.focus()
-                    }}
-                  >
-                    やめる
-                  </button>
-                  <button type="button" className="primary" disabled={!contactReady} onClick={() => void submitContact()}>
-                    記録する
-                  </button>
-                </div>
-              </fieldset>
-            )}
-            {detail.contacts.length === 0 ? (
-              <p>連絡の記録はまだありません。</p>
-            ) : (
-              <ul className="care-contacts">
-                {[...detail.contacts].reverse().map((c) => (
-                  <li key={c.attemptId} className={c.retraction !== null ? 'care-retracted' : undefined}>
-                    {c.retraction !== null && (
-                      <p className="care-retracted-band">
-                        誤記の印あり（理由：{c.retraction.reason}、印：{staffText(c.retraction.recordedBy)} {tokyoDateTime(c.retraction.recordedAt)}）
+              <Panel title="連絡の記録（新しい順）">
+                {detail.otherOpenTasks.map((t) => (
+                  <p key={t.taskId}>「{kindLabel(t.kind)}」の作業の連絡は、その作業に記録されています。</p>
+                ))}
+                {writing && (
+                  <fieldset ref={contactForm} className={styles.form}>
+                    <legend>
+                      {patient.readable && patient.name !== null ? `${patient.name}さん（患者ID ${patientIdText(patient.patientKey)}）` : `患者ID ${patientIdText(patient.patientKey)} の患者（氏名を読めません）`}
+                      への連絡を記録する
+                    </legend>
+                    <div className={styles.when}>
+                      <TextField
+                        ref={firstContactField}
+                        label="試みた日"
+                        hint="例：2026/12/22"
+                        error={contactDateWrong ? '試みた日は 2026/12/22 の形で入れてください。' : null}
+                        invalid={contactFuture}
+                        describedBy={contactFuture ? futureId : undefined}
+                        value={contact.date}
+                        onChange={(e) => editWhen({ date: e.target.value })}
+                        onBlur={leaveDate}
+                      />
+                      <TextField
+                        label="時刻"
+                        hint="24時間制。例：09:55"
+                        error={contactTimeWrong ? '時刻は 24時間制の 09:55 の形で入れてください。' : null}
+                        invalid={contactFuture}
+                        describedBy={contactFuture ? futureId : undefined}
+                        value={contact.time}
+                        onChange={(e) => editWhen({ time: e.target.value })}
+                        onBlur={leaveTime}
+                      />
+                      <span className={styles.hint}>今の日時が入っています。未来の日時は入れられません。</span>
+                    </div>
+                    {contactFuture && (
+                      <p id={futureId} className={styles.error}>
+                        未来の日時は入れられません。
                       </p>
                     )}
-                    <div>
-                      {tokyoDateTime(c.attemptedAt)}　{methodLabel(c.method)}・{resultLabel(c.result)}　記録：{staffText(c.recordedBy)} {tokyoDateTime(c.recordedAt)}
+                    <fieldset className={styles.radios}>
+                      <legend>方法</legend>
+                      {methods.map((m) => (
+                        <label key={m.code}>
+                          <input type="radio" name="care-method" checked={contact.method === m.code} onChange={() => edit({ method: m.code })} />
+                          {m.label}
+                        </label>
+                      ))}
+                    </fieldset>
+                    <fieldset className={styles.radios}>
+                      <legend>結果（既定はありません）</legend>
+                      {results.map((r) => (
+                        <label key={r.code}>
+                          <input type="radio" name="care-result" checked={contact.result === r.code} onChange={() => edit({ result: r.code })} />
+                          {r.label}
+                        </label>
+                      ))}
+                    </fieldset>
+                    <TextArea
+                      label="メモ（方法か結果が「その他」のときは入れてください）"
+                      error={contactNoteMissing ? 'メモを入れてください（「その他」を選んだときは必須です）。' : null}
+                      value={contact.note}
+                      onChange={(e) => edit({ note: e.target.value })}
+                      rows={2}
+                      maxLength={2000}
+                    />
+                    <div ref={contactActions} className={styles.formActions}>
+                      <Button
+                        disabled={contactSending}
+                        onClick={() => {
+                          setContact(null)
+                          contactButton.current?.focus()
+                        }}
+                      >
+                        やめる
+                      </Button>
+                      <span className={styles.spacer} />
+                      {contact.result === null && <span className={styles.hint}>結果を選ぶと記録できます。</span>}
+                      {/* 送っている間も、押したボタンからフォーカスを落とさない（disabled にしない。UI-7-9） */}
+                      <Button variant="primary" disabled={!contactReady} aria-disabled={contactSending || undefined} aria-busy={contactSending || undefined} onClick={() => void submitContact()}>
+                        {contactSending ? '記録しています…' : '記録する'}
+                      </Button>
                     </div>
-                    {c.note !== null && <div className="care-note">{c.note}</div>}
-                    {operations && c.retraction === null && (
-                      <button type="button" onClick={(e) => openDialog({ kind: 'retract', attempt: c }, e.currentTarget)}>
-                        誤記の印を付ける（{tokyoDateTime(c.attemptedAt)}の記録）
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+                  </fieldset>
+                )}
+                {detail.contacts.length === 0 ? (
+                  <p>連絡の記録はまだありません。</p>
+                ) : (
+                  <ul className={styles.entries}>
+                    {[...detail.contacts].reverse().map((c) => (
+                      <li key={c.attemptId} className={c.retraction !== null ? styles.retracted : undefined}>
+                        {c.retraction !== null && (
+                          <p className={styles.retractedBand}>
+                            誤記の印あり（理由：{c.retraction.reason}、印：{staffText(c.retraction.recordedBy)} {tokyoDateTime(c.retraction.recordedAt)}）
+                          </p>
+                        )}
+                        <div>
+                          {tokyoDateTime(c.attemptedAt)}　{methodLabel(c.method)}・{resultLabel(c.result)}　記録：{staffText(c.recordedBy)} {tokyoDateTime(c.recordedAt)}
+                        </div>
+                        {c.note !== null && <div className={styles.note}>{c.note}</div>}
+                        {operations && c.retraction === null && (
+                          <Button onClick={(e) => openDialog({ kind: 'retract', attempt: c }, e.currentTarget)}>{`誤記の印を付ける（${tokyoDateTime(c.attemptedAt)}の記録）`}</Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
 
-          <section aria-labelledby="care-s4" className="care-section">
-            <h2 id="care-s4">担当と引継ぎの履歴</h2>
-            <p>
-              担当：{detail.assignee === null ? '担当なし' : detail.assignee.valid ? staffText(detail.assignee) : `${staffText(detail.assignee)}（無効：作業を扱えない職員）`}
-            </p>
-            {detail.assignments.length === 0 ? (
-              <p>割当・引継ぎの記録はまだありません。</p>
-            ) : (
-              <ul>
-                {detail.assignments.map((a, i) => (
-                  <li key={i}>
-                    {tokyoDateTime(a.changedAt)}
-                    {a.kind === 'handoff' ? `引継ぎ：${staffText(a.from)} → ${staffText(a.to)}` : a.kind === 'auto' ? `自動で割り当て（主担当）：${staffText(a.to)}` : `割り当て：${staffText(a.to)}`}
-                    （{staffText(a.changedBy)}）{a.memo !== null && <div className="care-note">メモ：{a.memo}</div>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+              <Panel title="担当と引継ぎの履歴">
+                <p>
+                  担当：{detail.assignee === null ? '担当なし' : detail.assignee.valid ? staffText(detail.assignee) : `${staffText(detail.assignee)}（無効：作業を扱えない職員）`}
+                </p>
+                {detail.assignments.length === 0 ? (
+                  <p>割当・引継ぎの記録はまだありません。</p>
+                ) : (
+                  <ul className={styles.entries}>
+                    {detail.assignments.map((a, i) => (
+                      <li key={i}>
+                        {tokyoDateTime(a.changedAt)}
+                        {a.kind === 'handoff' ? `引継ぎ：${staffText(a.from)} → ${staffText(a.to)}` : a.kind === 'auto' ? `自動で割り当て（主担当）：${staffText(a.to)}` : `割り当て：${staffText(a.to)}`}
+                        （{staffText(a.changedBy)}）{a.memo !== null && <div className={styles.note}>メモ：{a.memo}</div>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
 
-          {!isOpen && (
-            <section aria-labelledby="care-s5" className="care-section">
-              <h2 id="care-s5">閉じた理由</h2>
-              <p>
-                {title}　閉じた職員：{staffText(detail.closedBy)}　日時：{detail.closedAt === null ? '不明' : tokyoDateTime(detail.closedAt)}
-              </p>
-              {detail.closeNote !== null && <p className="care-note">メモ：{detail.closeNote}</p>}
-            </section>
+              {!isOpen && (
+                <Panel title="閉じた理由">
+                  <p>
+                    {title}　閉じた職員：{staffText(detail.closedBy)}　日時：{detail.closedAt === null ? '不明' : tokyoDateTime(detail.closedAt)}
+                  </p>
+                  {detail.closeNote !== null && <p className={styles.note}>メモ：{detail.closeNote}</p>}
+                </Panel>
+              )}
+            </>
           )}
+        </div>
 
-          {dialog?.kind === 'assign' && (
-            <AssignDialog
-              detail={detail}
-              candidates={dialog.candidates}
-              onCancel={() => setDialog(null)}
-              send={send}
-              onDone={(failure) => {
-                if (failure === null || failure.action !== 'keep') setDialog(null)
-                if (failure !== null && failure.action !== 'keep' && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
-              }}
-            />
-          )}
-          {dialog?.kind === 'retract' && (
-            <RetractDialog
-              detail={detail}
-              attempt={dialog.attempt}
-              visitConditions={visitConditions}
-              send={send}
-              onCancel={() => setDialog(null)}
-              onDone={(failure) => {
-                if (failure === null || failure.action !== 'keep') setDialog(null)
-                if (failure !== null && failure.action !== 'keep' && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
-              }}
-            />
-          )}
-          {dialog?.kind === 'close' && (
-            <CloseDialog
-              detail={detail}
-              canManageEnrollment={canManageEnrollment}
-              repickAfterClose={repickAfterClose}
-              visitConditions={visitConditions}
-              send={send}
-              onReload={() => void load(false)}
-              onCancel={() => setDialog(null)}
-              onDone={(failure) => {
-                if (failure === null || failure.action !== 'keep') setDialog(null)
-                if (failure !== null && failure.action !== 'keep' && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
-              }}
-            />
-          )}
-          {dialog?.kind === 'cancel' && (
-            <CancelDialog
-              detail={detail}
-              visitConditions={visitConditions}
-              send={send}
-              onCancel={() => setDialog(null)}
-              onDone={(failure) => {
-                if (failure === null || failure.action !== 'keep') setDialog(null)
-                if (failure !== null && failure.action !== 'keep' && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
-              }}
-            />
-          )}
-        </>
+        {/* ⑤ 操作の帯。主な操作（primary）は1つだけ：書式を開いている間は書式の［記録する］ */}
+        {detail !== null && operations && isOpen && (
+          <div className={styles.actions}>
+            {canTakeSelf && <AssignSelfButton detail={detail} primary={!writing} send={send} setNotice={setNotice} onSend={noticeAfterSelf} onFailed={keepSelf} />}
+            <Button onClick={(e) => void openAssign(e.currentTarget)} aria-disabled={loadingCandidates || undefined}>
+              {detail.assignee === null ? '担当を決める' : '引き継ぐ'}
+            </Button>
+            <Button ref={contactButton} variant={canTakeSelf || writing ? 'normal' : 'primary'} onClick={openContact}>
+              連絡を記録する
+            </Button>
+            <span className={styles.spacer} />
+            <Button variant="heavy" onClick={(e) => openDialog({ kind: 'close' }, e.currentTarget)}>
+              作業を閉じる
+            </Button>
+            <Button onClick={(e) => openDialog({ kind: 'cancel' }, e.currentTarget)}>作業を取り消す</Button>
+          </div>
+        )}
+      </ZeroLook>
+
+      {detail !== null && dialog?.kind === 'assign' && <AssignDialog detail={detail} candidates={dialog.candidates} onCancel={() => setDialog(null)} send={send} onDone={dialogDone} />}
+      {detail !== null && dialog?.kind === 'retract' && (
+        <RetractDialog detail={detail} attempt={dialog.attempt} visitConditions={visitConditions} send={send} onCancel={() => setDialog(null)} onDone={dialogDone} />
       )}
+      {detail !== null && dialog?.kind === 'close' && (
+        <CloseDialog
+          detail={detail}
+          canManageEnrollment={canManageEnrollment}
+          repickAfterClose={repickAfterClose}
+          visitConditions={visitConditions}
+          send={send}
+          onReload={() => void load(false)}
+          onCancel={() => setDialog(null)}
+          onDone={dialogDone}
+        />
+      )}
+      {detail !== null && dialog?.kind === 'cancel' && <CancelDialog detail={detail} visitConditions={visitConditions} send={send} onCancel={() => setDialog(null)} onDone={dialogDone} />}
     </div>
   )
 }
@@ -686,11 +750,27 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
 export type Send = (request: () => Promise<ApiResult<null>>, button: string, patient: CarePatient, success: string, taskKind: string) => Promise<FailureHandling | null>
 
 /** ［自分に割り当てる］（軽い操作。確かめを出さず、結果を K2 に残す。12.5）。自分の職員IDは担当の候補の isCurrentUser から取る（セッションに職員IDがないため）。 */
-function AssignSelfButton({ detail, send, setNotice }: { detail: TaskDetail; send: Send; setNotice: (n: { kind: 'done' | 'error' | 'warning'; text: string } | null) => void }) {
+function AssignSelfButton({
+  detail,
+  primary,
+  send,
+  setNotice,
+  onSend,
+  onFailed,
+}: {
+  detail: TaskDetail
+  primary: boolean
+  send: Send
+  setNotice: (n: { kind: 'done' | 'error' | 'warning'; text: string } | null) => void
+  /** 割り当てるとこのボタンは消えるので、完了の知らせにフォーカスを移してもらう（UI-7-6）。 */
+  onSend: (button: HTMLElement) => void
+  /** 断られた：ボタンは残ることが多い。読み直しで消えたときだけ知らせに移す。 */
+  onFailed: (button: HTMLElement) => void
+}) {
   const env = useContext(PatientsEnvContext)
   const [sending, setSending] = useState(false)
   const inFlight = useRef(false)
-  const click = async () => {
+  const click = async (button: HTMLElement) => {
     if (inFlight.current) return
     inFlight.current = true
     setSending(true)
@@ -709,6 +789,7 @@ function AssignSelfButton({ detail, send, setNotice }: { detail: TaskDetail; sen
         return
       }
       const staffId = me.staffId
+      onSend(button)
       const failure = await send(
         () => assignTask(detail.taskId, { patientKey: detail.patient.patientKey, expectedVersion: detail.version, toStaffId: staffId }),
         '自分に割り当てる',
@@ -716,16 +797,18 @@ function AssignSelfButton({ detail, send, setNotice }: { detail: TaskDetail; sen
         '自分に割り当てました。',
         detail.kind,
       )
-      if (failure !== null && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
+      if (failure === null) return
+      onFailed(button)
+      if (failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
     } finally {
       inFlight.current = false
       setSending(false)
     }
   }
   return (
-    <button type="button" className="primary" disabled={sending} onClick={() => void click()}>
+    <Button variant={primary ? 'primary' : 'normal'} aria-disabled={sending || undefined} onClick={(e) => void click(e.currentTarget)}>
       自分に割り当てる
-    </button>
+    </Button>
   )
 }
 
@@ -740,7 +823,7 @@ function statusTitle(d: TaskDetail): string {
   return `対応済み（${outcomeLabel(d.outcome)}）`
 }
 
-/** 「この作業の患者」の見出し（帯2と同じ項目・同じ順。上に留める。UI-3-1・12.5）。 */
+/** 「この作業の患者」の枠（帯2と同じ項目・同じ順。④の区画の外に置き、いつも見せる。UI-3-1・12.5、HZ-006）。 */
 function PatientHeader({
   detail,
   contactOpen,
@@ -750,13 +833,11 @@ function PatientHeader({
   sourceKind,
   flash,
   onOpenInMain,
-  top,
 }: {
   detail: TaskDetail
   /** 連絡の記録を書いている間は、もう一方の作業を開けない（入力を失わないように。12.4）。 */
   contactOpen: boolean
   onOpenOther: (to: { taskId: string; kind: string }) => void
-  top: number
   patient: CarePatient
   sameKana: boolean | null
   sourceKind: string | null
@@ -765,55 +846,43 @@ function PatientHeader({
 }) {
   const state = sourceStateText(patient)
   const sourceName = sourceKind === 'zero' ? '本体' : sourceKind === 'fixture' ? '架空の連携元' : '不明'
-  const openMain: ReactNode =
-    sourceKind === 'zero' && onOpenInMain !== null ? (
-      <button type="button" onClick={() => onOpenInMain(patient.patientKey.value)}>
-        本体で患者を開く
-      </button>
-    ) : null
   return (
-    <section aria-label="この作業の患者" className={flash ? 'care-patient-header care-patient-header-changed' : 'care-patient-header'} style={{ top }}>
-      <p className="care-patient-header-label">この作業の患者</p>
-      {patient.readable ? (
-        <div className="care-patient-fields">
-          <span>
-            患者ID <span className="patient-number care-patient-id">{patientIdText(patient.patientKey)}</span>
-          </span>
-          <strong className="care-patient-name">{patient.name ?? '氏名なし'}</strong>
-          {state !== null && <strong className="tag care-attention">{state}</strong>}
-          <span>{patient.kana ?? 'カナなし'}</span>
-          <span>{birthText(patient)}</span>
-          <span>{genderLabel(patient.gender)}</span>
-        </div>
-      ) : (
-        <div className="care-patient-fields">
-          <span>
-            患者ID <span className="patient-number care-patient-id">{patientIdText(patient.patientKey)}</span>
-          </span>
-          <Notice kind="warning">
-            連携元からこの患者を読めませんでした（氏名・予定・受診・連絡先は分かりません）。理由：{unreadableText(patient.unreadableReason)}
-          </Notice>
-        </div>
+    <section aria-label="この作業の患者" className={flash ? `${styles.patient} ${styles.patientChanged}` : styles.patient}>
+      <div className={styles.fields}>
+        <span className={styles.patientLabel}>この作業の患者</span>
+        <span>
+          患者ID <span className={styles.patientId}>{patientIdText(patient.patientKey)}</span>
+        </span>
+        {patient.readable && (
+          <>
+            <strong className={styles.patientName}>{patient.name ?? '氏名なし'}</strong>
+            {state !== null && <Mark kind="caution">{state}</Mark>}
+            <span>{patient.kana ?? 'カナなし'}</span>
+            <span>{birthText(patient)}</span>
+            <span>{genderLabel(patient.gender)}</span>
+          </>
+        )}
+      </div>
+      {!patient.readable && (
+        <Notice kind="warning">
+          連携元からこの患者を読めませんでした（氏名・予定・受診・連絡先は分かりません）。理由：{unreadableText(patient.unreadableReason)}
+        </Notice>
       )}
-      <div className="care-patient-marks">
+      <div className={styles.marks}>
         {detail.otherOpenTasks.map((t) => (
           <span key={t.taskId}>
             <span>
               ほかに開いている作業：{kindLabel(t.kind)}（{ownerText(t)}）
             </span>{' '}
-            <Button
-              disabled={contactOpen}
-              disabledReason="連絡の記録を書いています。記録するか、やめてから開いてください"
-              onClick={() => onOpenOther(t)}
-            >
+            <Button disabled={contactOpen} disabledReason="連絡の記録を書いています。記録するか、やめてから開いてください" onClick={() => onOpenOther(t)}>
               {`${kindLabel(t.kind)}の作業を開く`}
             </Button>
           </span>
         ))}
-        {sameKana === true && <span className="tag">同じ読みの患者がいます</span>}
+        {sameKana === true && <Mark kind="identity">同じ読みの患者がいます</Mark>}
         {sameKana === null && <span>同じ読みの患者の確かめ：この開き方ではしていません</span>}
         <span>連携元：{sourceName}</span>
-        {openMain}
+        {sourceKind === 'zero' && onOpenInMain !== null && <Button onClick={() => onOpenInMain(patient.patientKey.value)}>本体で患者を開く</Button>}
       </div>
     </section>
   )
