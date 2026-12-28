@@ -243,6 +243,16 @@
   align-items: flex-start;
 }
 
+/*
+ * 日・時刻の欄：誤りの文の1行の高さと幅を、いつも空けておく。欄を離れた瞬間に文が出て、押そうとした結果や次の欄が動くと、
+ * 1回目が外れ、押し直しが「方法」に当たって「電話」が「対面」に変わる（K1 の閉じた日と同じ考え方）。誤りの欄は枠が太くなり少し高くなるので、その分も空ける。
+ */
+.when > div {
+  align-content: start;
+  width: calc(var(--zero-font-size-sub) * 24);
+  min-height: calc((var(--zero-font-size-body) + var(--zero-font-size-sub) * 2) * var(--zero-line-height-dense) + var(--zero-control-height) + var(--zero-border-width-strong) + var(--zero-space-half) * 3);
+}
+
 .when input {
   width: calc(var(--zero-font-size-body) * 7.5);
 }
@@ -252,7 +262,10 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 右の説明は、幅が足りなければその場で折り返す（下の段に落として書式を高くしない） */
 .when > .hint {
+  flex: 1 1 0;
+  min-width: calc(var(--zero-font-size-sub) * 12);
   margin-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-2));
 }
 

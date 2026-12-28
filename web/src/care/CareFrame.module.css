@@ -256,6 +256,14 @@
   table-layout: fixed;
 }
 
+/*
+ * ↑ で行を戻ったとき、選んだ行の氏名が、上に留まる列の見出しの下に隠れない分（見出し1行の高さ。UI-3-10）。
+ * 区画の scroll-padding にすると、［説明を見る］・［見る］で寄せる見出しの位置まで下がるので、行の側に置く。
+ */
+.table tbody tr {
+  scroll-margin-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + var(--zero-table-cell-padding-y) * 2 + var(--zero-border-width-strong));
+}
+
 .table th:nth-child(1) {
   width: 28%;
 }
