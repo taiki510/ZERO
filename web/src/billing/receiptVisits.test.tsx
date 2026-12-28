@@ -172,7 +172,7 @@ describe('#429 画面L1：レセコンの受付の一覧（billing-link-m3-ui.md
     fakeServer()
     await openL1()
     expect(within(rowOf('RS0001')).getByText('合う')).toBeTruthy()
-    expect(within(rowOf('RS0002')).getByText('要対応：合わない').className).toContain('billing-attention')
+    expect(within(rowOf('RS0002')).getByText('要対応：合わない').closest('[data-mark="caution"]')).not.toBeNull()
     expect(within(rowOf('RS0009')).getByText('要対応：患者番号の対応づけが要る')).toBeTruthy()
     expect(within(rowOf('RS0009')).getByText('―')).toBeTruthy()
     expect(within(rowOf('RS0001')).getByText('要対応：ZERO の受付なし')).toBeTruthy()

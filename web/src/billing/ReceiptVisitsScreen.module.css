@@ -1,0 +1,244 @@
+/*
+ * レセコンの受付（画面L1）。受付一覧・予約一覧と同じ一覧の型（#822 の画面の設計5節、visual-design.md 6節）。
+ * 上から ①見出しの行 ②日付の行 ③知らせ ④一覧 ⑤選んだ行の帯。④の区画だけがスクロールする。値は AppointmentListScreen.module.css にそろえる。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① 見出しの行 */
+.head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.headLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.headItem {
+  white-space: nowrap;
+}
+
+.attention {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.asOf {
+  color: var(--zero-color-text-muted);
+  white-space: nowrap;
+}
+
+/* ② 日付の行 */
+.filters {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-2);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* ラベルの文字の高さを、隣の欄にそろえる */
+.dateLabel {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--zero-control-height);
+}
+
+.dateField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+}
+
+/* 日付の欄：2026/12/06 が入る幅。数字の幅をそろえる */
+.date {
+  box-sizing: border-box;
+  width: calc(var(--zero-font-size-body) * 7.5);
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.date:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.date[aria-invalid='true'] {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+}
+
+/* 幅を数えない（文の長さでボタンの位置を動かさない） */
+.dateError {
+  width: 0;
+  white-space: nowrap;
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ③ 知らせ */
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+/* ④ 一覧 */
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  /* ↑ で行を移ったとき、選んだ行が留めた列の見出しの下に隠れない分（列の見出しは2段に折れることがある） */
+  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) * 2 + var(--zero-space-2));
+  background: var(--zero-color-surface);
+}
+
+/* 行の高さを選んだときの高さにそろえておく（選んで行が伸びると、続けて押した2回目が隣の患者の行に当たる。HZ-010） */
+.list tbody td {
+  height: calc((var(--zero-font-size-body) + var(--zero-font-size-sub)) * var(--zero-line-height-dense));
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+.number {
+  font-family: var(--zero-font-mono);
+}
+
+.line {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.part {
+  overflow-wrap: anywhere;
+}
+
+/* カナ：省略せず全角12字で折り返す（受付一覧と同じ。VD-6-2） */
+.kana {
+  display: block;
+  width: max-content;
+  max-width: calc(var(--zero-font-size-body) * 12);
+  overflow-wrap: anywhere;
+}
+
+/* ZERO の患者の1段（患者IDと氏名、カナと生年月日）。長い氏名とカナは省略せず折り返す */
+.name {
+  display: block;
+  width: max-content;
+  max-width: calc(var(--zero-font-size-body) * 17);
+  overflow-wrap: anywhere;
+}
+
+/* 要対応の印：列の中で折り返してよい（全部の文字を出す） */
+.list [data-mark='caution'] {
+  width: max-content;
+  max-width: calc(var(--zero-font-size-sub) * 15);
+  white-space: normal;
+}
+
+/* ⑤ 選んだ行の帯：本体の下に留める */
+.band {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 1段目がレセコンの受付、2段目が ZERO の患者。どの行でも2段の高さを取り、行を移ってもボタンの位置を変えない */
+.bandIdentity {
+  min-height: calc(var(--zero-font-size-heading-2) * var(--zero-line-height-dense) * 2);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandIdentity p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
+  margin: 0;
+}
+
+.bandActions {
+  display: flex;
+  align-items: center;
+  min-height: var(--zero-control-height);
+}
+
+/* 高さの低い画面では、受付一覧と同じく余白を刻みの半分にして一覧へ回す */
+@media (max-height: 800px) {
+  .head {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+
+  .filters,
+  .band {
+    padding-block: var(--zero-space-half);
+  }
+
+  .band {
+    gap: var(--zero-space-half);
+  }
+}
+
+@media (max-height: 700px) {
+  .head,
+  .band {
+    gap: 0;
+  }
+
+  .band {
+    padding-top: 0;
+  }
+
+  .date,
+  .dateLabel {
+    min-height: var(--zero-control-height-small);
+  }
+}

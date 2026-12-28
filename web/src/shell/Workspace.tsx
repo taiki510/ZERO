@@ -1817,10 +1817,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })()
       : null
 
+  /** 列の現在の項目：照らし合わせの画面（L2）は［レセコンの受付］から入る下の画面なので、その項目を現在にする（V-01。#822）。 */
+  const currentNav: View = view === 'receiptMatch' ? 'receiptVisits' : view
   const navItem = (target: View, label: ReactNode, permission: string) =>
     can(permission) ? (
       <li>
-        <button type="button" className={styles.navItem} aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
+        <button type="button" className={styles.navItem} aria-current={currentNav === target ? 'page' : undefined} onClick={() => go(target)}>
           {label}
         </button>
       </li>
@@ -2204,8 +2206,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (

@@ -1,15 +1,31 @@
 // 会計連携の設定の画面：レセコンの受付の持ち主（billing_link.receipt_visit_owner。ADR-0035 決定1、ADR-0014 の安全設定、
 // billing-link-m3.md 4.3）。#429 の受入条件1 の「設定の画面に、zero のときは ORCA の受付画面で受付を作らない運用にすることを出す」。
 // 設定のモジュール（ADR-0014）の画面ができるまでの仮の置き場所。変えるのは管理者（settings.update）で、理由を残す。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFailureText } from '../patients/env'
-import { Notice } from '../ui'
+import { Button, Notice, Panel, TextArea, ZeroLook } from '../ui'
+import styles from './BillingSettingsScreen.module.css'
+import { focusLost } from './focus'
 import { ownerGuidance, ownerLabels } from './receiptFormat'
 import { fetchBillingSettings, putReceiptVisitOwner, type BillingSettings, type ReceiptVisitOwner } from './receiptVisitsApi'
 
 const REASON_MAX = 500
 
-
+/** 画面の枠：見出しは留め、中身だけをスクロールする。読み込み中・読めなかったときも見出しを出す（何の画面かを見失わない。experience-design.md 7節の V-01、3.5。#819）。 */
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <section aria-labelledby="billing-settings-title" className={styles.screen}>
+      <ZeroLook>
+        <div className={styles.head}>
+          <h1 id="billing-settings-title">会計連携の設定</h1>
+        </div>
+        <div className={styles.body}>
+          <div className={styles.column}>{children}</div>
+        </div>
+      </ZeroLook>
+    </section>
+  )
+}
 
 export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
   const failureText = useFailureText()
@@ -19,6 +35,11 @@ export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
   const [reason, setReason] = useState('')
   const [sending, setSending] = useState(false)
   const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string } | null>(null)
+  const messageRef = useRef<HTMLDivElement>(null)
+  // 変えた後は［設定を変える］が押せなくなる。フォーカスがどこにもなければ、結果の知らせへ移す（UI-7-6）。
+  useEffect(() => {
+    if (message !== null && focusLost()) messageRef.current?.focus()
+  }, [message])
 
   useEffect(() => {
     let live = true
@@ -37,23 +58,31 @@ export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
     }
   }, [n, failureText])
 
-  // 読み込み中・読み込めなかったときも画面の見出しは出す（何の画面かを見失わない。experience-design.md 7節の V-01。
-  // 管理者のログインの直後の行き先になったので（3.5。#819）、読めなかったときもこの画面にいることが分かるようにする）。
-  if (settings === 'loading' || 'error' in settings) {
+  if (settings === 'loading') {
     return (
-      <section aria-labelledby="billing-settings-title">
-        <h1 id="billing-settings-title">会計連携の設定</h1>
-        {settings === 'loading' ? <p role="status">会計連携の設定を読み込んでいます…</p> : <Notice kind="error">{settings.error}</Notice>}
-      </section>
+      <Frame>
+        <p role="status" className={styles.text}>
+          会計連携の設定を読み込んでいます…
+        </p>
+      </Frame>
+    )
+  }
+  if ('error' in settings) {
+    return (
+      <Frame>
+        <Notice kind="error">{settings.error}</Notice>
+      </Frame>
     )
   }
 
   const trimmed = reason.trim()
   const target = choice ?? settings.receiptVisitOwner
   const changing = target !== settings.receiptVisitOwner
+  const tooLong = trimmed.length > REASON_MAX
+  const cannot = !changing || trimmed === '' ? '変える先を選び、理由を入れると押せます。' : tooLong ? `理由を${REASON_MAX}文字までに短くすると押せます。` : null
 
   const save = async () => {
-    if (sending || !changing || trimmed === '' || trimmed.length > REASON_MAX) return
+    if (sending || cannot !== null) return
     setSending(true)
     setMessage(null)
     try {
@@ -78,39 +107,46 @@ export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
   }
 
   return (
-    <section aria-labelledby="billing-settings-title">
-      <h1 id="billing-settings-title">会計連携の設定</h1>
-      <h2>レセコンの受付の持ち主</h2>
-      <p>
-        今の設定：<strong>{ownerLabels[settings.receiptVisitOwner]}</strong>
-      </p>
-      <Notice kind="info">{ownerGuidance[settings.receiptVisitOwner]}</Notice>
-      <p className="field-hint">
-        設定を変えても、既に送信か結び付けのある受付は、その時の形のまま進みます（ADR-0035 決定7）。変える日は、その日の受付をどちらで作ったかを医事職員と確かめてください。
-      </p>
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
-      {canUpdate && (
-        <fieldset>
-          <legend>持ち主を変える（管理者）</legend>
-          {(['zero', 'receipt_system'] as const).map((o) => (
-            <div className="form-row" key={o}>
-              <input type="radio" id={`owner-${o}`} name="billing-owner" checked={target === o} disabled={sending} onChange={() => setChoice(o)} />
-              <label htmlFor={`owner-${o}`}>{ownerLabels[o]}</label>
+    <Frame>
+      <Panel title="レセコンの受付の持ち主" variant="card">
+        <div className={styles.card}>
+          <p className={styles.text}>
+            今の設定：<strong>{ownerLabels[settings.receiptVisitOwner]}</strong>
+          </p>
+          <p className={styles.text}>{ownerGuidance[settings.receiptVisitOwner]}</p>
+          <p className={styles.text}>
+            設定を変えても、既に送信か結び付けのある受付は、その時の形のまま進みます（ADR-0035 決定7）。変える日は、その日の受付をどちらで作ったかを医事職員と確かめてください。
+          </p>
+          {canUpdate && (
+            <>
+              <fieldset className={styles.choices} disabled={sending}>
+                <legend>持ち主を変える（管理者）</legend>
+                {(['zero', 'receipt_system'] as const).map((o) => (
+                  <label className={styles.choice} key={o}>
+                    <input type="radio" name="billing-owner" checked={target === o} onChange={() => setChoice(o)} />
+                    {ownerLabels[o]}
+                  </label>
+                ))}
+              </fieldset>
+              {changing && <Notice kind="warning">{ownerGuidance[target]}</Notice>}
+              <TextArea label={`変える理由*（${REASON_MAX}文字まで）`} fill rows={2} value={reason} disabled={sending} error={tooLong ? `${REASON_MAX}文字までで入れてください（今は${trimmed.length}文字）。` : null} onChange={(e) => setReason(e.target.value)} />
+            </>
+          )}
+          {/* 知らせはボタンのすぐ上（#822 の画面の設計6節。UI-6-9） */}
+          {message !== null && (
+            <div ref={messageRef} tabIndex={-1} className={styles.message}>
+              <Notice kind={message.kind}>{message.text}</Notice>
             </div>
-          ))}
-          {changing && <Notice kind="warning">{ownerGuidance[target]}</Notice>}
-          <div className="form-row">
-            <label htmlFor="billing-owner-reason">変える理由*（{REASON_MAX}文字まで）</label>
-            <textarea id="billing-owner-reason" rows={2} cols={40} value={reason} disabled={sending} onChange={(e) => setReason(e.target.value)} />
-          </div>
-          <div className="form-actions">
-            <span className="spacer" />
-            <button type="button" disabled={sending || !changing || trimmed === '' || trimmed.length > REASON_MAX} onClick={() => void save()}>
-              {sending ? '変えています…' : '設定を変える'}
-            </button>
-          </div>
-        </fieldset>
-      )}
-    </section>
+          )}
+          {canUpdate && (
+            <div>
+              <Button variant="primary" busy={sending} busyText="変えています…" disabled={cannot !== null} disabledReason={cannot ?? undefined} onClick={() => void save()}>
+                設定を変える
+              </Button>
+            </div>
+          )}
+        </div>
+      </Panel>
+    </Frame>
   )
 }
