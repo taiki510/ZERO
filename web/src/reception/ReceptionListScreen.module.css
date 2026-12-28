@@ -139,6 +139,32 @@
   background: var(--zero-color-surface);
 }
 
+/*
+ * どの行も選んでいないときは、区画がフォーカスを持つ（#1363）。留めた見出しと列（Table の sticky）は区画の枠より上に描かれ、
+ * 区画そのものの枠では途切れるので、区画と同じ大きさの箱を上に重ねて枠を描く。
+ */
+.listArea {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.list:focus {
+  outline: none;
+}
+
+.list:focus + .listRing {
+  position: absolute;
+  inset: 0;
+  z-index: 4; /* 留めた見出し（3）より上 */
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(var(--zero-focus-width) * -1);
+  pointer-events: none;
+}
+
 .message {
   margin: 0;
   padding: var(--zero-space-3) var(--zero-space-4);

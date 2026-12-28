@@ -5,6 +5,7 @@ import { staffName } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { ReasonDeclinedError, useAlive, type WithReason } from '../prescriptions/slipFlow'
+import { useUnsavedInput } from '../shell/unsaved'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDateTime, formatTime, Mark, Notice, PatientNumber, TextArea, TextField } from '../ui'
 import { ReasonField } from './CorrectionParts'
 import {
@@ -269,6 +270,8 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
   const locked = phase !== 'edit' || asking
   const cannot = items.kind === 'ok' ? cannotCorrect(rows, inputs, confirmed, reason) : '項目を読み込むと、訂正できます。'
   const dirty = reason !== '' || rows.some((r) => inputOf(r, inputs) !== r.before)
+  // 送っている間と、記録できたか分からない間も、結果が分かるまでは入力があるものとする（#1363）
+  useUnsavedInput(dirty && phase !== 'ended')
 
   const change = (r: DiffRow, text: string) => {
     setInputs((c) => ({ ...c, [r.id]: text }))
