@@ -60,6 +60,7 @@ import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
 import { LeavingContext, type Leaving } from './leaving'
 import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
+import { UnsavedContext, unsavedInputs, useBrowserLeavePrompt, type HoldUnsaved } from './unsaved'
 import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
@@ -389,6 +390,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 画面を離れた後に届いた、文書の書き込みの結果（null は作成）。どの患者のものかは、描くときに見る（HZ-006）。 */
   const [documentLate, setDocumentLate] = useState<{ token: number; late: LateWrite | null } | null>(null)
   const documentFlush = useRef<(() => Promise<boolean>) | null>(null)
+  /** 文書を書く画面の、離れると失われる入力。画面の中の移動は保存してから調べるので、これはブラウザの確かめに使う（#1363）。 */
+  const [documentDirty, setDocumentDirty] = useState(false)
   const clearDocumentsBack = useCallback(() => setDocumentsBack(null), [])
   const registerDocumentFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     documentFlush.current = flush
@@ -489,8 +492,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [receiptList, setReceiptList] = useState<{ date: string | null; select: string | null; n: number }>({ date: null, select: null, n: 0 })
   /** 画面L2 で照らし合わせているレセコンの受付と、一覧の日付。開くたびに n を進め、確かめの印などを作り直す（4.1）。 */
   const [receiptMatch, setReceiptMatch] = useState<{ row: ReceiptVisitRow; date: string; n: number } | null>(null)
-  /** 受付一覧を開いたときに選ぶ受付（予約一覧の［受付一覧で見る］）。 */
+  /**
+   * 受付一覧を開いたときに選ぶ受付（［受付一覧で見る］）。null なら、開いていた受付（openEncounterId）を選ぶ。
+   * 左の列・［受付一覧に戻る］で一覧へ戻るときは null に戻し、前の［受付一覧で見る］の受付を選ばない（#1363、HZ-015）。
+   */
   const [receptionSelect, setReceptionSelect] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
+  /**
+   * 受付一覧の行の［患者を開く］［次の予約を取る］で開いた回の、その行の受付。左の列の「この受付」には出さず、一覧へ戻ったときに選ぶだけに使う。
+   * token は患者を開いた回の印で、別の患者・別の回には当てない（HZ-015）。
+   */
+  const [openedRow, setOpenedRow] = useState<{ token: number; encounterId: string } | null>(null)
   /**
    * 継続管理の一覧（K1）を開く回。mode が extract なら抽出してから読む（左の列から開いたとき）、list なら一覧だけを読む（［一覧に戻る］）。
    * focus は前に開いた作業（その行にフォーカスを置く。12.3）。
@@ -686,7 +697,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     async (
       patientId: PatientId,
       identity: string,
-      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; bookFrom?: GuideSource; encounterId?: string },
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; bookFrom?: GuideSource; encounterId?: string; rowEncounterId?: string },
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
@@ -730,6 +741,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
         keepEncounterScreens(after?.encounterId ?? null)
+        setOpenedRow(after?.rowEncounterId === undefined ? null : { token, encounterId: after.rowEncounterId })
         // 前に開いていた栄養指導の依頼は捨てる（これから開く依頼は、開けた後に openNutritionRequest が当てる）。
         setNutritionOpen(null)
         setNutritionRecord(null)
@@ -987,8 +999,40 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setFollowUpCount(next)
   }, [])
 
+  /** 離れると失われる入力。画面の中の移動（guard）とブラウザの確かめが、同じ答えを使う（unsaved.ts。#1363）。 */
+  const register = reg === null ? 'none' : reg.phase === 'unknown' ? 'unknown' : hasInput(reg) || compare ? 'input' : 'none'
+  const hasPatient = opened !== null
+  const unsaved = useMemo(
+    () =>
+      unsavedInputs({
+        view,
+        hasPatient,
+        exam: examDirty,
+        document: documentDirty,
+        nutrition: nutritionDirty,
+        register,
+        history: historyDirty,
+        questionnaire: questionnaireDirty,
+        followUp: followUpDirty !== false,
+        templates: templatesDirty,
+        questionnaireItems: questionnaireItemsDirty,
+        measurementItems: measurementItemsDirty !== null,
+        preinterview: preinterviewDirty,
+        patient: patientDirty,
+        insurance: insuranceDirty,
+      }),
+    [view, hasPatient, examDirty, documentDirty, nutritionDirty, register, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, preinterviewDirty, patientDirty, insuranceDirty],
+  )
+  /** 閉じる前に確かめる入力がある窓の数（予診の訂正・テンプレート）。 */
+  const [unsavedWindows, setUnsavedWindows] = useState(0)
+  const holdUnsaved = useCallback<HoldUnsaved>(() => {
+    setUnsavedWindows((n) => n + 1)
+    return () => setUnsavedWindows((n) => n - 1)
+  }, [])
+  useBrowserLeavePrompt(unsaved.size > 0 || unsavedWindows > 0)
+
   /**
-   * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
+   * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめるかどうかは unsaved で決める（印を直接読まない）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
    * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
@@ -997,7 +1041,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       leaveMark.current++
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
-      if (view === 'exam' && examDirty && examFlush.current !== null) {
+      if (unsaved.has('exam') && examFlush.current !== null) {
         const flushed = leaving.begin()
         void examFlush.current().finally(flushed).then((left) => {
           if (left.length === 0) {
@@ -1030,7 +1074,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 栄養指導の記録（N）も、診察画面と同じく先に保存し、終わってから移る。保存できなければ確かめる（nutrition-records.md 15.2・15.5。HZ-110）。
-      if (view === 'nutritionRecord' && nutritionDirty && nutritionFlush.current !== null) {
+      if (unsaved.has('nutrition') && nutritionFlush.current !== null) {
         void nutritionFlush.current().then((saved) => {
           if (saved) {
             setNutritionDirty(false)
@@ -1048,7 +1092,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      if (reg !== null && reg.phase === 'unknown') {
+      if (unsaved.has('registerUnknown') && reg !== null) {
         const { body } = validateForm(reg.form)
         setLeavePrompt({
           action,
@@ -1067,7 +1111,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      if (reg !== null && (hasInput(reg) || compare)) {
+      if (unsaved.has('register')) {
         setLeavePrompt({
           action,
           message: compare ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
@@ -1080,7 +1124,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 過去の記録（画面H）の追記の下書きの書きかけ（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
-      if (view === 'history' && historyDirty && opened !== null) {
+      if (unsaved.has('history') && opened !== null) {
         const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
         setLeavePrompt({
           action,
@@ -1093,7 +1137,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 画面Q（問診）の書き写しの書きかけ（自動では保存しない。questionnaire-intake.md 17.11、UI-3-8）。
-      if (view === 'questionnaire' && questionnaireDirty && opened !== null) {
+      if (unsaved.has('questionnaire') && opened !== null) {
         const input = `${opened.detail.name}さんの問診に、保存していない入力があります。`
         setLeavePrompt({
           action,
@@ -1107,7 +1151,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 結果への対応（LF2）の連絡の試みの書きかけ（自動では保存しない。PR #1047 の臨床安全 E2）。
-      if (view === 'labFollowUps' && followUpDirty !== false && opened !== null) {
+      if (unsaved.has('followUp') && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
         setLeavePrompt({
           action,
@@ -1124,7 +1168,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       // 画面 TP の自分・医療機関のテンプレートと、問診の項目の設定（画面QS）の、保存していない入力（患者に結び付かない入力。#547・#992・#546、UI-3-8）。
       // ここでは印を消さない。移った先が開かず画面に残ったら、次に離れるときも確かめる（画面が消えれば、画面が印を消す）。
-      if (((view === 'recordTemplates' || view === 'facilityTemplates') && templatesDirty) || (view === 'questionnaireItems' && questionnaireItemsDirty)) {
+      if (unsaved.has('settings')) {
         const where = target === undefined ? '別の画面' : target
         setLeavePrompt({
           action,
@@ -1134,7 +1178,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 測定の項目の設定（画面MS）の書きかけ。どの項目かを文に出す（患者に結び付かない入力。preinterview.md 15.9）。印は、画面が消えたときに画面が消す。
-      if (view === 'measurementItems' && measurementItemsDirty !== null) {
+      if (unsaved.has('measurementItems')) {
         setLeavePrompt({ action, message: `${measurementItemsDirty}入力を捨てて${action === 'logout' ? 'ログアウトしますか' : `${target ?? '別の画面'}を開きますか`}。`, proceed })
         return
       }
@@ -1146,7 +1190,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       // 画面Cの入力（基本情報・受付・予約）と、節Iの入力の段・ダイアログ。
-      if ((patientDirty || insuranceDirty) && opened !== null) {
+      if (unsaved.has('patient') && opened !== null) {
         setLeavePrompt({
           action,
           message:
@@ -1166,7 +1210,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       proceed()
       }
       // 予診の書きかけ（予診は自動では保存しない。#993）。残りの入力（基本情報・保険）の確かめは、この後に続ける。
-      if (view === 'preinterview' && preinterviewDirty && opened !== null) {
+      if (unsaved.has('preinterview') && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
         setLeavePrompt({
           action,
@@ -1177,7 +1221,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, nutritionDirty, preinterviewDirty, leaving],
+    [unsaved, reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, measurementItemsDirty, leaving],
   )
 
   /**
@@ -1217,6 +1261,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           setSearchPrefill(null)
         }
         if (next !== 'search') setSearchNotice(null)
+        if (next === 'reception' && view !== 'reception') setReceptionSelect((r) => ({ id: null, n: r.n }))
         // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
         if (next === 'nutritionList') setNutritionOpen(null)
         if (next === 'nutritionUnread') setNutritionUnreadVisit((n) => n + 1)
@@ -1250,8 +1295,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 保存していない入力があれば、切り替える前に、閉じる患者と開く患者の両方を氏名で知らせる（UI-3-8）。
    */
   const openFromList = useCallback(
-    (patientId: PatientId, identity: string, name: string | null) => {
-      guard(() => void openPatient(patientId, identity), name !== null ? `${name}さん` : identity)
+    (patientId: PatientId, identity: string, name: string | null, rowEncounterId?: string) => {
+      guard(() => void openPatient(patientId, identity, { rowEncounterId }), name !== null ? `${name}さん` : identity)
     },
     [guard, openPatient],
   )
@@ -1674,9 +1719,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }
 
   /** ［次の予約を取る］（next-visit-guide.md 14.5）：患者を開く口をそのまま通し、開いた回の画面Cで、行の受付の目安から予約を作る段を開く。 */
-  const openBookNext = (row: IdentityRow & { readonly encounterId: string }) => {
+  const openBookNext = (row: IdentityRow & { readonly encounterId: string }, rowEncounterId?: string) => {
     const source: GuideSource = { encounterId: row.encounterId, patientId: row.patientId, patientNumber: row.patientNumber, name: row.name }
-    guard(() => void openPatient(row.patientId, identityText(row), { bookFrom: source }), `${row.name}さん`)
+    guard(() => void openPatient(row.patientId, identityText(row), { bookFrom: source, rowEncounterId }), `${row.name}さん`)
   }
 
   /** ［受付一覧で見る］：受付一覧を開き、その受付の行を選ぶ。 */
@@ -1898,6 +1943,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const slipsHere = opened !== null && slips !== null && slips.patientId === opened.ref.patientId
   const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : questionnaireHere ? questionnaire : billingHere ? billing : slipsHere ? slips : null
   const hereTime = hereEncounter !== null && encounterTime !== null && encounterTime.encounterId === hereEncounter.encounterId && encounterTime.patientId === hereEncounter.patientId ? encounterTime.acceptedAt : null
+  /**
+   * 職員が開いていた受付（受付一覧へ戻ったときに選ぶ行）。左の列の「この受付」と同じ受付にする：同じ患者の別の受付の画面へ移った後は、
+   * 移った先の受付。受付を通らずに患者を開いたとき・患者を閉じたときは null（どの行も選ばない。#1363、HZ-015）。
+   */
+  const openEncounterId = hereEncounter?.encounterId ?? (opened !== null && openedRow?.token === opened.token ? openedRow.encounterId : null)
   const encounterHeading =
     hereTime === null
       ? '受付（読み込んでいます）'
@@ -2005,6 +2055,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     <PermissionProvider permissions={session.permissions}>
       <StatusLabelsProvider>
       <LeavingContext.Provider value={leaving}>
+      <UnsavedContext.Provider value={holdUnsaved}>
       <PatientsEnvContext.Provider value={env}>
         <div className={styles.frame}>
         <header className={styles.header}>
@@ -2301,14 +2352,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               (can(PERM.reception) ? (
                 <ReceptionListScreen
                   key={receptionSelect.n}
-                  initialSelect={receptionSelect.id}
-                  onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
+                  initialSelect={receptionSelect.id ?? openEncounterId}
+                  onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name, row.encounterId)}
                   onSearch={() => go('search')}
                   onOpenExam={openExam}
                   onOpenPreinterview={openPreinterview}
                   onOpenBilling={openBilling}
                   onOpenQuestionnaire={openQuestionnaire}
-                  onBookNext={openBookNext}
+                  onBookNext={(row) => openBookNext(row, row.encounterId)}
                   onReread={loadOpenCorrections}
                   slips={showsSlips ? { count: slipCount, onReread: loadSlipCount, onOpenAttention: () => go('slipAttention'), onOpen: openSlips } : null}
                 />
@@ -2420,6 +2471,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onReopenPatient={() => reopenDocumentPatient(documentHere.encounterId, documentHere.from)}
                   registerFlush={registerDocumentFlush}
                   lockGuard={documentLock}
+                  onDirtyChange={setDocumentDirty}
                 />
               ) : (
                 denied
@@ -3019,6 +3071,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           </Dialog>
         )}
       </PatientsEnvContext.Provider>
+      </UnsavedContext.Provider>
       </LeavingContext.Provider>
       </StatusLabelsProvider>
     </PermissionProvider>

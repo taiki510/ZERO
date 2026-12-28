@@ -8,7 +8,7 @@ import type { LockGuard } from './lockGuard'
 import styles from './documents.module.css'
 import { DiscardDialog, FinalizeDialog, PendingFinalize } from './DocumentWindows'
 import { emptyRequired } from './draftInput'
-import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, REASON_KEY, type SessionEnv, type SessionState } from './draftSession'
+import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, losesOnLeave, REASON_KEY, type SessionEnv, type SessionState } from './draftSession'
 import { DraftSheet } from './DraftSheet'
 import { ReferencePane } from './ReferencePane'
 import { CONFLICT, DRAFT_UNREAD, isCopyable, visitText } from './text'
@@ -28,9 +28,11 @@ type Props = {
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /** ロックの前の保存と、消えた入力の知らせ（App が持つ。28節）。 */
   lockGuard: LockGuard
+  /** 離れると失われる入力があるか（再読み込み・閉じる・戻るのブラウザの確かめに使う。#1363）。 */
+  onDirtyChange: (dirty: boolean) => void
 }
 
-export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, back, onOpenResult, onReopenPatient, registerFlush, lockGuard }: Props) {
+export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, back, onOpenResult, onReopenPatient, registerFlush, lockGuard, onDirtyChange }: Props) {
   const [session] = useState(() => new DraftSession(documentId, target, accessReason))
   const s = useSyncExternalStore(session.subscribe, session.get)
   const [picked, setPicked] = useState<RefTab | null>(null)
@@ -45,6 +47,9 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
       session.close()
     }
   }, [session, registerFlush])
+  const loses = losesOnLeave(s)
+  useLayoutEffect(() => onDirtyChange(loses), [onDirtyChange, loses])
+  useLayoutEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   useEffect(() => lockGuard.register(session.saveBeforeLock), [lockGuard, session])
   const dirty = isDirty(s)

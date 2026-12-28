@@ -20,7 +20,16 @@ public interface ITenantDirectory
     /// authentication.md 12.4節）。医療機関で分けない表なので、いまの医療機関が未設定のままで引ける。
     /// </summary>
     Task<IReadOnlyList<(TenantId Id, TenantCode Code)>> ListActiveAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 医療機関のコードと表示名（#84 の実装E。職員の一覧と CSV の見出しに、どの医療機関のものかを出す）。いまの医療機関のIDだけを渡す
+    /// （医療機関で分けない表なので、行単位のセキュリティは効かない）。
+    /// </summary>
+    Task<TenantIdentity> GetIdentityAsync(TenantId id, CancellationToken cancellationToken);
 }
+
+/// <summary>医療機関のコードと表示名。</summary>
+public sealed record TenantIdentity(TenantCode Code, string DisplayName);
 
 internal sealed class TenantDirectory(TenancyDbContext db) : ITenantDirectory
 {
@@ -45,5 +54,11 @@ internal sealed class TenantDirectory(TenancyDbContext db) : ITenantDirectory
             .Select(t => new { t.Id, t.Code })
             .ToListAsync(cancellationToken);
         return rows.Select(r => (r.Id, r.Code)).ToList();
+    }
+
+    public async Task<TenantIdentity> GetIdentityAsync(TenantId id, CancellationToken cancellationToken)
+    {
+        var row = await db.Tenants.AsNoTracking().Where(t => t.Id == id).Select(t => new { t.Code, t.DisplayName }).SingleAsync(cancellationToken);
+        return new TenantIdentity(row.Code, row.DisplayName);
     }
 }
