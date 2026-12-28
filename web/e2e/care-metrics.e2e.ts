@@ -6,8 +6,10 @@
 // ヘッドレスの Chromium はスクロールバーを描かないので、スクロールバーが幅を取る場合はここでは確かめない。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e care-metrics
 import type { Locator, Page } from '@playwright/test'
+import { cellsOverflowing } from './support/cells.ts'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { namesHiddenGoingUp } from './support/rowNames.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
 
 type Json = Record<string, unknown>
@@ -331,5 +333,18 @@ for (const { size, rows } of [
     })
     expect(seen, '入りきった行の数').toBeGreaterThanOrEqual(rows)
     console.log(`V-54 ${at(size)}：入りきった行 ${seen}`)
+    expect.soft(await cellsOverflowing(body), '列の外へはみ出した文字').toEqual([])
+  })
+}
+
+// PR #1349 の画面の確認の U1 の直しに、開発担当が足した試験（K10 は K1 と同じ表の部品と CSS を使う）。
+for (const size of [tall, low]) {
+  test(`#825・HZ-010（K10 で ↑ で戻る）：最後の行まで送ってから ↑ で先頭まで戻る間、${at(size)} で、選んだ行の氏名が列の見出しに隠れない（医師）`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await openMetrics(page, metrics(labPartly, 14))
+    await page.getByRole('button', { name: '受診中断、期間の終わりに開いていた作業7件の一覧を開く' }).click()
+    const table = page.getByRole('table', { name: /集計から開いた作業/ })
+    await expect(table.locator('tbody tr')).toHaveCount(7)
+    expect(await namesHiddenGoingUp(page, table)).toEqual([])
   })
 }

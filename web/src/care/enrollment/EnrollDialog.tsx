@@ -27,6 +27,7 @@ import {
   type EnrollFailure,
   type Item,
 } from './enrollmentText'
+import { limited } from './limited'
 import { PatientIdentity } from './PatientIdentity'
 import { useStaffCandidates } from './useStaffCandidates'
 
@@ -44,18 +45,8 @@ export type EnrollClosed = {
 type Check = { kind: 'checking' } | { kind: 'failed'; text: string } | { kind: 'read'; lookup: SourceLookup; changed: readonly Item[] }
 type Sending = 'idle' | 'sending' | 'unknown' | 'refused'
 
-/** 応答を待つ上限。これを過ぎたら「登録できたか分かりません」にする（止まった通信で窓を閉じられないままにしない）。 */
-const SEND_LIMIT_MS = 30_000
-/** 開いたボタンの二度押しの2回目が、描いたばかりの［台帳に登録する］に当たらないよう、描いた後に押せなくしておく間（11.7 の4）。 */
+/** 開いたボタンや［もう一度確かめる］の二度押しの2回目が、描いたばかりの［台帳に登録する］に当たらないよう、描いた後に押せなくしておく間（11.7 の4）。 */
 const ARM_MS = 500
-
-function limited<T>(promise: Promise<T>): Promise<T> {
-  let timer = 0
-  const limit = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new NetworkError()), SEND_LIMIT_MS)
-  })
-  return Promise.race([promise, limit]).finally(() => window.clearTimeout(timer))
-}
 
 export function EnrollDialog({ detail, patientKey, openedByPointer, onClose }: { detail: PatientDetail; patientKey: PatientKey; openedByPointer: boolean; onClose: (result: EnrollClosed) => void }) {
   const failureText = useFailureText()
@@ -126,7 +117,8 @@ export function EnrollDialog({ detail, patientKey, openedByPointer, onClose }: {
 
   const focusTitle = () => content.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>('h2')?.focus()
 
-  const recheck = () => {
+  const recheck = (byPointer: boolean) => {
+    if (byPointer) setArmed(false) // 読めた後に、窓を開いたときと同じ間を置く（#825）
     sent.current = null
     setSending('idle')
     setCheck({ kind: 'checking' })
@@ -216,7 +208,7 @@ export function EnrollDialog({ detail, patientKey, openedByPointer, onClose }: {
 
   const missing = usable && needsAck && !ack && !locked && !blocked ? '登録できない理由：患者を確かめたチェックが入っていません。' : null
   const again = (
-    <Button onClick={recheck} disabled={sending === 'sending'}>
+    <Button onClick={(e) => recheck(e.detail > 0)} disabled={sending === 'sending'}>
       もう一度確かめる
     </Button>
   )
