@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：参照の面の前回の記録・処方の状態ごとの表示（#1364）</title>
+<link rel="stylesheet" href="pv.css">
+</head>
+<body>
+<!-- docs/specs/record-history.md 6.6 の状態ごとの表示。1366 の幅の参照の面と同じ幅（430px）で並べた台紙。値・氏名はすべて架空。外部から何も読み込まない。 -->
+<div class="pv-sheet">
+  <section><h2>1. 読み込み中</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><p role="status">前回の記録と処方を読み込んでいます…</p></div></div></section>
+  <section><h2>2. 読めなかった（初めての読み）</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><div class="notice error"><b>エラー</b><span>前回の記録と処方を読み込めませんでした。前回がないという意味ではありません。書いている記録はそのままです。［読み直す］を押してください。</span></div><p><button class="quiet">読み直す</button></p></div></div></section>
+  <section><h2>3. 読み直せなかった（前の内容を残す）</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><div class="notice caution"><b>注意</b><span>読み直せませんでした。下は 10:12 時点の内容で、その後の訂正・取消は出ていません。</span></div><p class="pv-asof"><span class="mark caution">古い表示</span>10:12 時点の内容<span class="spacer"></span><button class="quiet">読み直す</button></p><h4 class="pv-head">処方　前回（2026/11/14）<span class="state confirmed">確定</span></h4><ol class="pv-rx">
+                <li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li>
+                <li>架空降圧薬Y錠 5　1回量 1錠（製剤量）　1日1回 朝食後　28日分</li>
+              </ol></div></div></section>
+  <section><h2>4. 前の受診がない</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><p class="pv-asof">10:12 時点の内容<span class="spacer"></span><button class="quiet">読み直す</button></p><p>この受付より前の受診は、ZERO にはありません。</p></div></div></section>
+  <section><h2>5. 前回の受診に、処方だけがない</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><p class="pv-asof">10:12 時点の内容<span class="spacer"></span><button class="quiet">読み直す</button></p><h4 class="pv-head">処方　前回より前（2026/10/17）<span class="state confirmed">確定</span></h4><p>前回の受診（2026/11/14 糖尿病内科）に、確定した処方はありません。</p><p class="pv-by">院外処方　確定：架空 一郎 2026/10/17 10:21</p><ol class="pv-rx">
+                <li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li>
+                <li>架空降圧薬Y錠 5　1回量 1錠（製剤量）　1日1回 朝食後　28日分</li>
+              </ol><h4 class="pv-head">記録　前回（2026/11/14）<span class="state confirmed">確定</span></h4><p class="pv-by">書いた職員：架空 次郎　確定：架空 次郎 2026/11/14 11:02</p><p><button class="quiet">S・O・A も見る</button></p><dl class="pv-soap"><dt>P</dt><dd>（記載なし）</dd></dl></div></div></section>
+  <section><h2>6. 前回の受診に、確定した医師の記録も処方もない（取消・下書きがある）</h2><div class="pane"><div class="content"><h3 class="group">前回から（本日でない）</h3><p class="pv-asof">10:12 時点の内容<span class="spacer"></span><button class="quiet">読み直す</button></p><div class="notice caution"><b>注意</b><span>前回の受診（2026/11/28 内科）に、確定した医師の記録・処方はありません（取消した記録 1件、架空 次郎の下書き・未確定）。</span></div><h4 class="pv-head">処方　前回より前（2026/11/14）<span class="state confirmed">確定</span></h4><ol class="pv-rx">
+                <li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li>
+                <li>架空降圧薬Y錠 5　1回量 1錠（製剤量）　1日1回 朝食後　28日分</li>
+              </ol></div></div></section>
+  <section><h2>7. 処方が訂正中</h2><div class="pane"><div class="content"><h4 class="pv-head">処方　前回（2026/11/14）<span class="state confirmed">訂正あり（第2版）</span><button class="quiet">古い版を見る</button></h4><p class="pv-caution"><span class="mark caution">訂正中</span><span>訂正する前の内容です。（架空 次郎が第3版を下書き中）</span></p><p class="pv-by">院外処方　確定：架空 次郎 2026/11/16 09:12</p><ol class="pv-rx">
+                <li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li>
+                <li>架空降圧薬Y錠 5　1回量 1錠（製剤量）　1日1回 朝食後　28日分</li>
+              </ol></div></div></section>
+  <section><h2>8. 記録に訂正の下書き・追記がある</h2><div class="pane"><div class="content"><h4 class="pv-head">記録　前回（2026/11/14）<span class="state confirmed">確定</span><span class="state confirmed">追記あり（1件）</span></h4><p class="pv-caution"><span class="mark caution">訂正中</span><span>訂正する前の内容です。（架空 次郎が第2版を下書き中）</span></p><p class="pv-by">書いた職員：架空 次郎　確定：架空 次郎 2026/11/14 11:02</p><dl class="pv-soap"><dt>P</dt><dd>処方継続。
+次回 HbA1c。
+間食の時間を記録してもらう。4週後。</dd></dl><div class="pv-addendum"><p class="pv-by">追記　書いた職員：架空 次郎　確定：2026/11/20 17:30　<span class="state confirmed">確定</span></p><dl class="pv-soap"><dt>P</dt><dd>電話で相談あり。次回に薬の飲み忘れを確かめる。</dd></dl></div></div></div></section>
+  <section><h2>9. 本日、先の受付がある</h2><div class="pane"><div class="content"><h3 class="group">本日（2026/12/12）</h3><h4 class="pv-head">処方　本日 先の受付（09:10 内科）<span class="state confirmed">確定</span></h4><p class="pv-by">院外処方　確定：架空 次郎 2026/12/12 09:31</p><ol class="pv-rx"><li>架空外用薬Z軟膏 0.1%　投与総量 2本（製剤量）　1日2回 塗布</li></ol><h4 class="pv-head">記録　本日 先の受付（09:10 内科）<span class="state confirmed">確定</span></h4><p class="pv-by">書いた職員：架空 次郎　確定：架空 次郎 2026/12/12 09:33</p><dl class="pv-soap"><dt>P</dt><dd>1週間で変わらなければ再診。</dd></dl></div></div></section>
+  <section><h2>10. 前の日の受付を開いている（前回まで）</h2><div class="pane"><div class="content"><div class="pv-top"><p class="pv-asof">10:12 時点の内容<span class="spacer"></span><button class="quiet">読み直す</button></p><p class="sub">この受付（2026/11/14 09:40。本日ではありません）より前の受診です。新しい順に出しています。</p><div class="notice caution"><b>注意</b><span>この受付より後にも受診があります（ここには出していません）。左の列の［過去の記録］で見てください。</span></div></div><ol class="pv-visits">                <li class="pv-visit">
+                  <div class="pv-bar"><div><h3>前回（2026/10/17（土））　糖尿病内科</h3><div class="pv-marks">処方 <span class="state confirmed">確定</span> 記録 <span class="state confirmed">確定</span></div></div><button class="quiet" aria-expanded="false">開く</button></div>
+                </li></ol></div></div></section>
+  <section><h2>11. 続きを読めなかった（前回まで）</h2><div class="pane"><div class="content"><ol class="pv-visits">                <li class="pv-visit">
+                  <div class="pv-bar"><div><h3>2024/03/09（土）　糖尿病内科</h3><div class="pv-marks">処方 <span class="state confirmed">確定</span> 記録 <span class="state confirmed">確定</span></div></div><button class="quiet" aria-expanded="false">開く</button></div>
+                </li></ol><div class="notice error"><b>エラー</b><span>これより前の受診を読み込めませんでした。まだ続きがあります。もう一度［これより前の受診を出す］を押してください。</span></div><p class="pv-more"><button>これより前の受診を出す</button></p></div></div></section>
+  <section><h2>12. 権限なし（処方を読めない職種に、この面を出すことになったとき）</h2><div class="pane"><div class="content"><div class="notice caution"><b>注意</b><span>処方は、あなたの職種ではここに出ません（処方がないという意味ではありません）。</span></div></div></div></section>
+</div>
+</body>
+</html>
