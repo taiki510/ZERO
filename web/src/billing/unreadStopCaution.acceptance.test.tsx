@@ -1,6 +1,6 @@
 // #1330（リスクA）の実装前の受入テスト：台帳の読み直しに失敗しても、「レセコンに入れないで」の注意と、送っている間の窓・同じ鍵の確かめ直しが消えないこと（HZ-107・HZ-106）。
 // 実装より先に、実装者とは別に qa が書いた。架空の患者だけを使う。
-// 照らしたもの：#1330 の受入条件とコメント2件、docs/specs/billing-link-m3-ui.md 14.4・14.5・14.11、docs/specs/diseases-ui.md 14.16、ui-guidelines.md の UI-5-11・UI-7-6。
+// 照らしたもの：#1330 の受入条件とコメント3件（送信が 409 で断られ、続く読み直しも失敗する場面は、PM の決定で範囲に入れた）、docs/specs/billing-link-m3-ui.md 14.4・14.5・14.11、docs/specs/diseases-ui.md 14.16、ui-guidelines.md の UI-5-11・UI-7-6。
 // もとの場面（中途データの送信・削除が不明・送信中）は unreadPendingLedger.acceptance.test.tsx（#1326）。ここは、その残りの場面。
 // 名前の頭が【回帰】の試験は、実装の前から通る（注意を残す場面を広げすぎないため・前からある守りを外さないための確かめ）。
 // 器への載せ替え（#822）の後も使えるよう、節は番号でなく見出しの語で探し、文は設計にある要の所だけを照らす。
@@ -769,6 +769,231 @@ describe('#1330 受入条件4：操作を送っている間に台帳の読み直
   })
 })
 
+// ---- 送信が 409 で断られた後 ----
+
+/** ほかの操作が既に送っている・レセコンに既にあるときの注意（「手で直したり入れたりしないで」の形でもよい）。 */
+const NOT_BY_HAND = /レセコンにも?[^。]{0,12}手で入れないで|レセコンの中途データを手で直したり入れたりしないで/
+/** 断られた後に台帳を読めないとき、書いてはいけない文。ZERO が送らなかったこと自体は事実なので、CLAIM と違って「1つも送っていません」を止めない。 */
+const REFUSED_CLAIM = /何も変えていません|削除していません|(状態|内容)を読み直しました|結果が分かっている|未送信|レセコンで入れてください/
+type Refusal = {
+  readonly caution: RegExp
+  /** ほかの職員などが送った分がありうるので「1つも送っていません」と書けない（14.5）。 */
+  readonly others: boolean
+}
+/** サーバーが 409 で伝えた事実（最後に読めた台帳より新しい）。 */
+const refusals = {
+  'visit-cancellation-unsettled': { caution: NOT_ENTER_VISIT, others: false },
+  'patient-link-changed': { caution: NOT_ENTER_MIXUP, others: false },
+  'already-submitted': { caution: NOT_BY_HAND, others: true },
+  'submission-in-progress': { caution: NOT_BY_HAND, others: true },
+  'already-accepted': { caution: NOT_BY_HAND, others: true },
+  'inquiry-required': { caution: NOT_BY_HAND, others: true },
+  'receipt-medical-data-exists': { caution: NOT_BY_HAND, others: false },
+} satisfies Record<string, Refusal>
+type RefusalType = keyof typeof refusals
+const FIRST = '最初の送信（未送信）'
+const RETRY = '拒否の後の送り直し'
+const REPLACE = '削除の後の、新しい内容の送信'
+/**
+ * 送る操作と、その口が実際に返す 409 の組（MedicalDataOperations の SubmitCoreAsync・RetryAsync、BillingOperations の ResendRefusal）。
+ * 「別の職員が先に送っていた」は、最初の送信では already-submitted、送り直しでは相手の結果によって submission-in-progress・already-accepted・inquiry-required になる。
+ */
+const refusedSends: readonly (readonly [string, RefusalType])[] = [
+  [FIRST, 'visit-cancellation-unsettled'],
+  [FIRST, 'patient-link-changed'],
+  [FIRST, 'already-submitted'],
+  [FIRST, 'receipt-medical-data-exists'],
+  [RETRY, 'patient-link-changed'],
+  [RETRY, 'submission-in-progress'],
+  [RETRY, 'already-accepted'],
+  [RETRY, 'inquiry-required'],
+  [RETRY, 'receipt-medical-data-exists'],
+  [REPLACE, 'visit-cancellation-unsettled'],
+  [REPLACE, 'patient-link-changed'],
+  [REPLACE, 'receipt-medical-data-exists'],
+]
+/** 409 の種類ごとに1組。 */
+const refusedOnce = refusedSends.filter(([, type], i) => refusedSends.findIndex((x) => x[1] === type) === i)
+
+/** 断られて台帳も読めない間の画面：中途データの節に、断られた理由に合う注意が残り、前に読んだ状態・表・送る操作は出さない。 */
+function expectRefusedHeld(type: RefusalType, at = '') {
+  const { caution, others } = refusals[type]
+  const el = section()
+  expect(dialog(), `${at}：窓が残っている`).toBeNull()
+  expect(el, `${at}：中途データの節がない（断られた理由も注意も、節ごと消えた）`).not.toBeNull()
+  expect(norm(el), `${at}：注意がない`).toMatch(caution)
+  expect(norm(el), `${at}：状態の文字`).toContain('状態を読めません')
+  expect(page(), at).not.toMatch(REFUSED_CLAIM)
+  if (others) expect(page(), at).not.toContain('1つも送っていません')
+  // 「受理」は、サーバーが「レセコンが受け付けている」と答えたときのほかは、前に読んだ状態か、分からないことの言い切りになる
+  if (type !== 'already-accepted') expect(page(), at).not.toContain('受理')
+  expect(screen.queryByRole('table'), `${at}：前に読んだ表が残っている`).toBeNull()
+  for (const name of [...OPERATIONS, SENT_CHECK]) expect(button(name), `${at}：［${name}］が出ている`).toBeNull()
+  expect(screen.getAllByRole('button', { name: RELOAD }), `${at}：［状態を読み直す］は1つだけ`).toHaveLength(1)
+}
+
+/** 開いている受付で送信し、答えが 409、続く台帳の読み直しが失敗する。 */
+async function refuse(s: Server, op: Op, type: string, how: Failure = '500') {
+  const count = writes(s).length
+  await press(op.open)
+  await screen.findByRole('dialog')
+  s.replies.push({
+    on: '/',
+    reply: () => {
+      s.fail = how
+      return problem(409, type)
+    },
+  })
+  await pressIn(op.run)
+  await waitFor(() => expect(writes(s)).toHaveLength(count + 1))
+  await waitFor(() => expect(dialog()).toBeNull())
+  await readFailed()
+}
+async function sendRefused(name: string, type: string, how: Failure = '500', others: Parameters<typeof serve>[1] = {}) {
+  const s = serve(sending[name].now, others)
+  await openBilling()
+  expect(page(), '前提：送る前に読めた画面には注意がない').not.toMatch(ANY_CAUTION)
+  await refuse(s, sending[name], type, how)
+  return s
+}
+
+describe('#1330 PM の決定（2026-12-28）：送信が 409 で断られ、続く台帳の読み直しも失敗したら、最後に読めた台帳に注意がなくても、断られた理由に合う「レセコンに入れないで」が残る（HZ-107・HZ-106）', () => {
+  it.each(refusedSends.flatMap(([name, type]) => (['500', '通信の失敗'] as const).map((how) => [name, type, how] as const)))(
+    '%s が 409 %s で断られ、読み直しも失敗（%s）：節に注意が残り、前に読んだ状態・表・操作は出さない。フォーカスは節の中。続けて失敗しても残り、自分から送り直さない',
+    async (name, type, how) => {
+      const s = await sendRefused(name, type, how)
+      expectRefusedHeld(type, '断られた直後')
+      await waitFor(() => expect(section()!.contains(document.activeElement), 'フォーカスが節の外にある').toBe(true))
+      for (const again of ['500', '404'] as const) {
+        await reloadFailing(s, again)
+        expectRefusedHeld(type, `続けて失敗（${again}）`)
+        await waitFor(() => expect(section()!.contains(document.activeElement), 'フォーカスが節の外にある').toBe(true))
+      }
+      expect(writes(s)).toHaveLength(1)
+    },
+  )
+
+  it.each(refusedOnce)('%s を送っている間に読み直しが失敗し、その後に 409 %s が届いても、注意が残る', async (name, type) => {
+    const { s, answer } = await sendAndFail(sending[name])
+    const reads = s.ledgerReads
+    answer(problem(409, type))
+    await waitFor(() => expect(dialog()).toBeNull())
+    await waitFor(() => expect(s.ledgerReads).toBeGreaterThan(reads))
+    await readFailed()
+    await settle()
+    expectRefusedHeld(type)
+    await waitFor(() => expect(section()!.contains(document.activeElement), 'フォーカスが節の外にある').toBe(true))
+    expect(writes(s)).toHaveLength(1)
+  })
+
+  it.each<[string, RefusalType, string, Now, RegExp | null]>([
+    [FIRST, 'visit-cancellation-unsettled', '取消の結果待ちのまま', scenes['取消の結果待ち（不明）'].now({}), NOT_ENTER_VISIT],
+    [FIRST, 'visit-cancellation-unsettled', 'レセコンの受付が取消済み', known['レセコンの受付が取消済み（取消の送信の結果）'], null],
+    [FIRST, 'patient-link-changed', '患者番号の対応が変わったまま', scenes['患者番号の対応が変わった'].now({}), NOT_ENTER_MIXUP],
+    [FIRST, 'patient-link-changed', '対応が元に戻った', known['未送信'], null],
+    [FIRST, 'already-submitted', '別の職員の送信が不明', { md: { status: 'unknown', submissionId: 's-md-1', lastAttempt: attempt('unknown') } }, NOT_ENTER],
+    [FIRST, 'already-submitted', '別の職員の送信が受理', known['受理'], null],
+    [RETRY, 'submission-in-progress', 'まだ送信中', { md: { status: 'sending', submissionId: 's-md-1' } }, NOT_ENTER],
+    [RETRY, 'submission-in-progress', 'また拒否された', known['拒否'], null],
+    [RETRY, 'already-accepted', '受理', known['受理'], null],
+  ])('%s が 409 %s で断られ、読み直しも失敗 → 読み直せて「%s」と分かった：台帳の状態に替わる。その後にまた失敗したときは、読めた台帳の状態で決まる（断られたときの注意を持ち越さない）', async (name, type, _next, next, caution) => {
+    const s = await sendRefused(name, type)
+    expectRefusedHeld(type)
+    await reloadOk(s, next)
+    expect(norm(section())).not.toContain('状態を読めません')
+    if (caution === null) expect(page()).not.toMatch(ANY_CAUTION)
+    await reloadFailing(s)
+    if (caution === null) expectNothingHeld('読めた後の失敗')
+    else expectHeld(caution, '読めた後の失敗')
+    expect(writes(s)).toHaveLength(1)
+  })
+
+  // ZERO から送ったものではない中途データのことは、台帳を読めても分からない。読めた後にまた失敗したときの扱いは設計に書かれていないので、求めない。
+  it('最初の送信が 409 receipt-medical-data-exists で断られ、読み直しも失敗 → 読み直せた：台帳の状態に替わり、レセコンに既にあることの知らせは消えない', async () => {
+    const s = await sendRefused(FIRST, 'receipt-medical-data-exists')
+    expectRefusedHeld('receipt-medical-data-exists')
+    await reloadOk(s)
+    expect(within(section()!).getByText('未送信')).toBeTruthy()
+    expect(norm(section())).not.toContain('状態を読めません')
+    expect(norm(section())).toMatch(/既にあります|手で入れないで/)
+  })
+
+  it.each(refusedOnce)('%s が 409 %s で断られて注意が残っている間に、読み直した受付が別の患者のものだったら、何も残さない。続けて失敗しても戻さない（HZ-106）', async (name, type) => {
+    const s = await sendRefused(name, type)
+    expectRefusedHeld(type)
+    s.fail = null
+    s.visits['e-1'].patientId = 'p-2'
+    await reload()
+    await waitFor(() => expect(page()).toContain('この受付は、開いている患者のものではありません。'))
+    expectNothingHeld()
+    await reloadFailing(s)
+    expectNothingHeld('続けて失敗')
+  })
+
+  it.each(refusedOnce.flatMap(([name, type]) => [[name, type, '別の患者の受付', /試験\s花子/, '内科'] as const, [name, type, '同じ患者の、同じ日の別の受付', /架空\s太郎/, '皮膚科'] as const]))(
+    '%s が 409 %s で断られて注意が残っている間に、受付一覧から%sを開いたら、注意も断られた理由も持ち越さない（最初の読みが失敗しても、読めた後の失敗でも。HZ-106）',
+    async (name, type, _to, person, department) => {
+      const s = await sendRefused(name, type, '500', { others: { 'e-2': { md: sentMd }, 'e-3': { md: sentMd } } })
+      expectRefusedHeld(type)
+      await openFromList(person, department)
+      await waitFor(() => expect(screen.getByRole('heading', { name: /^会計連携/ })).toBeTruthy())
+      await readFailed()
+      expectNothingHeld('最初の読みの失敗')
+      s.fail = null
+      await reload()
+      await waitFor(() => expect(section()).not.toBeNull())
+      await contentsRead()
+      expect(within(section()!).getByText('受理')).toBeTruthy()
+      expect(page()).not.toMatch(ANY_CAUTION)
+      expect(page()).not.toMatch(/送っていません|既にあります/)
+      await reloadFailing(s)
+      expectNothingHeld('受理と読めた後の失敗')
+    },
+  )
+
+  it.each(refusedOnce)('%s が 409 %s で断られた後の読み直しが、別の患者の受付を開いた後に遅れて失敗しても、その画面に注意も失敗も出さない（HZ-106）', async (name, type) => {
+    const s = await sendRefused(name, type, '500', { others: { 'e-3': { md: sentMd } } })
+    expectRefusedHeld(type)
+    const gate = held<void>()
+    s.gate = gate.promise
+    const reads = s.ledgerReads
+    await reload()
+    await waitFor(() => expect(s.ledgerReads).toBe(reads + 1))
+    s.gate = null
+    s.fail = null
+    await openFromList(/試験\s花子/, '内科')
+    await waitFor(() => expect(norm(section())).toContain('受理'))
+    await contentsRead()
+    gate.release()
+    await settle()
+    expect(norm(section())).toContain('受理')
+    expect(page()).not.toMatch(ANY_CAUTION)
+    expect(page()).not.toMatch(READ_FAILED)
+  })
+
+  it.each<[string, string]>([
+    [FIRST, 'contents-changed'],
+    [FIRST, 'lab-claim-code-missing'],
+    [FIRST, 'medical-data-empty'],
+    [RETRY, 'source-changed-since-submission'],
+  ])('【広げすぎの防止】【回帰】%s が、「入れないで」に当たらない 409 %s で断られ、読み直しも失敗：「入れないで」を残さない。前に読んだ状態・表・操作も出さない', async (name, type) => {
+    const s = await sendRefused(name, type)
+    for (const at of ['断られた直後', '続けて失敗']) {
+      expect(page(), at).not.toMatch(ANY_CAUTION)
+      expect(page(), at).not.toMatch(REFUSED_CLAIM)
+      expect(screen.queryByRole('table'), at).toBeNull()
+      for (const n of [...OPERATIONS, SENT_CHECK]) expect(button(n), `${at}：［${n}］が出ている`).toBeNull()
+      if (at === '断られた直後') await reloadFailing(s, '通信の失敗')
+    }
+    expect(writes(s)).toHaveLength(1)
+  })
+
+  it('「入れないで」に当たらない 409（contents-changed）で断られ、読み直しも失敗したときも、フォーカスは body に落ちない（UI-7-6）', async () => {
+    await sendRefused(FIRST, 'contents-changed')
+    await focusUsable()
+  })
+})
+
 describe('#1330 の申し送り：読み直しの失敗の順番', () => {
   it.each<[string, () => Reply, Failure]>([
     ['200（照会しても不明のまま）', () => json({ ...sentMd, deletion: 'unknown', serverNow }), '500'],
@@ -958,7 +1183,7 @@ describe('#1330 の申し送り：注意を残さない受付でも、読み直�
   })
 })
 
-describe('#1330 順番を入れ替えても：台帳を読めない間、注意は「最後に読めたときに出ていた」か「送った結果をまだ読めていない」ときだけ、必ず残る（HZ-107・HZ-106）', () => {
+describe('#1330 順番を入れ替えても：台帳を読めない間、注意は「最後に読めたときに出ていた」か「送った結果をまだ読めていない」か「注意の要る理由で断られた」ときだけ、必ず残る（HZ-107・HZ-106）', () => {
   it.each([1330, 13300, 107, 106])('種 %i', async (seed) => {
     const random = mulberry32(seed)
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]
@@ -966,18 +1191,21 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
     const steps: string[] = []
     /** 読めない間に残すはずの注意。なければ null。 */
     let caution: RegExp | null = null
+    /** 断られた後、まだ台帳を読めていないときの 409 の種類。 */
+    let refused: RefusalType | null = null
     let shown = true
     let sendable = true
     const done = new Set<string>()
     await openBilling()
     const at = () => `種 ${seed}：${steps.join(' → ')}`
-    const kinds = ['読めて取消の結果待ち', '読めて患者番号の対応が変わった', '読めて中途データが不明', '読めて注意なし', '読み直しの失敗', '送っている間の失敗の後に200', '別の患者の受付が返る'] as const
+    const kinds = ['読めて取消の結果待ち', '読めて患者番号の対応が変わった', '読めて中途データが不明', '読めて注意なし', '読み直しの失敗', '送っている間の失敗の後に200', '409で断られて読み直しも失敗', '別の患者の受付が返る'] as const
+    const sends: readonly string[] = ['送っている間の失敗の後に200', '409で断られて読み直しも失敗']
     // どの操作も選ばれるまで続ける（選ばれない操作があるまま通らないように、最後にも数える）
     for (let i = 0; i < 60 && (i < 16 || done.size < kinds.length); i++) {
       // まだ選ばれていない操作を、半分の割合で優先する。送信は「未送信」を読めた直後にしかできないので、できないときは先に「未送信」を読む
       const rest = kinds.filter((k) => !done.has(k))
       const wanted = rest.length > 0 && random() < 0.5 ? pick(rest) : pick(kinds)
-      const prepare: boolean = wanted === '送っている間の失敗の後に200' && !sendable
+      const prepare: boolean = sends.includes(wanted) && !sendable
       const kind: (typeof kinds)[number] = prepare ? '読めて注意なし' : wanted
       const how = pick(failures)
       s.visits['e-1'].patientId = 'p-1'
@@ -996,6 +1224,7 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
         steps.push(kind === '読めて中途データが不明' ? kind : `${kind}（${kind === '読めて注意なし' ? name : state}）`)
         await reloadOk(s, next)
         caution = expected
+        refused = null
         sendable = kind === '読めて注意なし' && name === '未送信'
         shown = true
       } else if (kind === '別の患者の受付が返る') {
@@ -1005,10 +1234,18 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
         await reload()
         await waitFor(() => expect(page(), at()).toContain('この受付は、開いている患者のものではありません。'))
         caution = null
+        refused = null
         shown = false
       } else if (kind === '読み直しの失敗') {
         steps.push(`${kind}（${how}）`)
         await reloadFailing(s, how)
+        shown = false
+      } else if (kind === '409で断られて読み直しも失敗') {
+        // receipt-medical-data-exists は、読み直せた後の扱いが設計に書かれていないので入れない
+        const type = pick(['visit-cancellation-unsettled', 'patient-link-changed', 'already-submitted'] as const)
+        steps.push(`${kind}（${type}・${how}）`)
+        await refuse(s, sending[FIRST], type, how)
+        refused = type
         shown = false
       } else {
         steps.push(`${kind}（${how}）`)
@@ -1025,13 +1262,15 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
         answer.release(json({ status: 'unknown', submissionId: 's-md-1', serverNow }))
         await waitFor(() => expect(dialog(), at()).toBeNull())
         caution = NOT_ENTER
+        refused = null
         shown = false
       }
       done.add(kind)
       if (shown) {
         expect(norm(section()), at()).not.toContain('状態を読めません')
         if (caution === null) expect(page(), at()).not.toMatch(ANY_CAUTION)
-      } else if (caution === null) expectNothingHeld(at())
+      } else if (refused !== null) expectRefusedHeld(refused, at())
+      else if (caution === null) expectNothingHeld(at())
       else expectHeld(caution, at())
     }
     expect([...done].sort(), at()).toEqual([...kinds].sort())
