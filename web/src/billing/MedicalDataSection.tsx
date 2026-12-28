@@ -380,14 +380,17 @@ export function MedicalDataSection(props: Props) {
   // ---- フォーカス（body に落とさない。UI-7-6） ----
 
   const focusTarget = useRef<Target | null>(null)
-  const [, setFocusTick] = useState(0)
+  /** 頼んだ回数と、描いた画面が知っている回数。頼みと同じ描画に出る知らせ・ボタンを探すので、まだ描いていない頼みは、前の描画の遅れた効果に使い切らせない。 */
+  const focusAsked = useRef(0)
+  const [focusTick, setFocusTick] = useState(0)
   const focusOn = useCallback((target: Target) => {
     focusTarget.current = target
-    setFocusTick((n) => n + 1)
+    focusAsked.current++
+    setFocusTick(focusAsked.current)
   }, [])
   useEffect(() => {
     const target = focusTarget.current
-    if (target === null) return
+    if (target === null || focusTick !== focusAsked.current) return
     const el = document.getElementById(ids[target])
     if (el !== null && !(el instanceof HTMLButtonElement && el.disabled)) {
       if (mayFocus(el)) el.focus()
@@ -415,10 +418,11 @@ export function MedicalDataSection(props: Props) {
       return
     }
     // すすめない操作しかない（会計済みの未送信、一部だけ登録・内容を読めないときの削除）：開いた直後の Enter で窓を開かせず、節の見出しに置く（14.11。#822）
-    const discouraged = settled ? md !== null && sendTurnOf(md) !== null : md?.status === 'partial' || view.kind === 'error' || view.kind === 'mismatch'
+    const discouraged = settled ? md !== null && sendTurnOf(md) !== null : md?.status === 'partial' || (md !== null && md.submissionId !== null && (view.kind === 'error' || view.kind === 'mismatch'))
     const stopped = document.getElementById(ids.stop)
     if (stopped !== null) stopped.focus()
-    else if (discouraged) title?.focus()
+    // 見出しに置いたフォーカスを渡されたときだけ（ほかの節の操作の途中で body に落ちたものは、その節が置き直す）
+    else if (discouraged && active?.id === 'billing-title') title?.focus()
   })
 
   // 台帳を読み直せなかった・読み直せたときに、押していたボタンが消えて（押せなくなって）body に落ちたフォーカスを、残した知らせ・確かめ直しに置く（UI-7-6）。
