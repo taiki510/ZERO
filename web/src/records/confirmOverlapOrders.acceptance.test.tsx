@@ -268,7 +268,7 @@ describe('#1322 2つの指示の確定へ続けて進んだ（UI-5-11。窓を2�
     expect(s.server.posts(/\/finalize$/)).toEqual([])
   })
 
-  it.each(pairs)('$0.name の確定を待つ間に、$1.name のタブへ移った：見えない所に確定の窓を開かず、移った先の指示を確定できる', async (a, b) => {
+  it.each(pairs.map(([a, b]) => ({ from: a.name, to: b.name, a, b })))('$from の確定を待つ間に、$to のタブへ移った：見えない所に確定の窓を開かず、移った先の指示を確定できる', async ({ a, b }) => {
     const { server, release } = await waiting(a, 'list', false)
     await openTab(b.tab)
     await release()
