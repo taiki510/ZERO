@@ -270,10 +270,12 @@ internal static partial class LabResultsEndpoints
         var me = store.CurrentStaff.Value;
         var today = await store.ImportDateAsync(ct);
         var summaries = await store.LiveReportSummariesAsync(null, null, ct);
-        var reviewers = await staffDirectory.GetStaffOperationStatesAsync(summaries.Select(s => StaffId.From(s.ReviewerStaffId)).Distinct().ToList(),
-            Operation.LabResultConfirm, ct);
+        // 確認する医師が確認できるか：操作を持ち、今ログインできる（登録しただけの医師・仮のパスワードの期限が切れた医師は、確認できない。staff-administration.md 15節）。
+        var reviewerIds = summaries.Select(s => StaffId.From(s.ReviewerStaffId)).Distinct().ToList();
+        var allowed = await staffDirectory.GetStaffOperationStatesAsync(reviewerIds, Operation.LabResultConfirm, ct);
+        var canLogIn = await staffDirectory.GetLoginStatesAsync(reviewerIds, ct);
         PendingRow Row(LiveReportSummary s) => new(s, s.ReviewState == "reviewed" && s.Blocked is { } b ? b.LatestAt : s.PendingSince,
-            reviewers.GetValueOrDefault(StaffId.From(s.ReviewerStaffId)));
+            allowed.GetValueOrDefault(StaffId.From(s.ReviewerStaffId)) && canLogIn.GetValueOrDefault(StaffId.From(s.ReviewerStaffId)));
         var mine = summaries.Where(s => s.ReviewState != "reviewed" && (s.ReviewerStaffId == me || s.ReviewedByMe)).Select(Row)
             .OrderByDescending(r => r.Summary.HasUrgentFlag).ThenBy(r => r.PendingSince).ThenBy(r => r.Summary.ReportId).ToList();
         var all = summaries.Where(s => s.ReviewState != "reviewed" || s.Blocked is not null).Select(Row)
