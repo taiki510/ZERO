@@ -37,7 +37,8 @@ export function DocumentSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate
   const headingRef = useRef<HTMLHeadingElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const activeButtons = useRef(new Map<string, HTMLButtonElement>())
+  /** 最後に押した［使わない様式にする］［また使う］。確かめの窓が閉じると、フォーカスはここへ戻る。 */
+  const pressed = useRef<HTMLButtonElement | null>(null)
   const editButtons = useRef(new Map<string, HTMLButtonElement>())
 
   /** 一覧を読む。読めなければ null（前に読めた一覧は、変えられない形で残す）。後から始めた読みがあれば、応答を使わない。 */
@@ -66,16 +67,17 @@ export function DocumentSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate
   useLayoutEffect(() => onDirtyChange(dirty), [onDirtyChange, dirty])
   useLayoutEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
-  const say = (kind: Message['kind'], lines: readonly string[], get: () => HTMLElement | null | undefined) => {
+  /** 様式が多いと、押した行と知らせは一緒に見えない。どの結果でも、フォーカスを知らせへ移して見せる（UI-6-9・UI-4-7）。 */
+  const say = (kind: Message['kind'], lines: readonly string[]) => {
     replacedAt.current = performance.now()
     setMessage({ kind, lines })
-    focus.move(get)
+    focus.move(() => messageRef.current)
   }
 
   const change = async (t: Template, active: boolean) => {
     if (inFlight.current) return
     inFlight.current = true
-    focus.mark()
+    focus.mark(pressed.current)
     setMessage(null)
     setSending(t.templateId)
     const r = await outcomeOf(changeTemplate(t.templateId, { expectedRevision: t.revision, active }))
@@ -84,20 +86,18 @@ export function DocumentSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate
     const list = r.kind === 'unauthorized' ? null : await load()
     if (!alive.current) return
     const now = list?.find((x) => x.templateId === t.templateId)
-    const top = () => messageRef.current
-    const row = () => activeButtons.current.get(t.templateId) ?? messageRef.current
     const state = (on: boolean) => (on ? '使っている' : '使わない')
-    if (r.kind === 'ok') say('done', [active ? `「${t.name}」を、また使えるようにしました。` : `「${t.name}」を、使わない様式にしました。`], row)
+    if (r.kind === 'ok') say('done', [active ? `「${t.name}」を、また使えるようにしました。` : `「${t.name}」を、使わない様式にしました。`])
     else if (r.kind === 'forbidden') {
       denied(r)
-      say('error', [noPermission, `「${t.name}」は変えていません。`], top)
+      say('error', [noPermission, `「${t.name}」は変えていません。`])
     } else if (denied(r)) setMessage(null)
     else if (r.kind === 'unknown') {
-      if (now?.active === active) say('info', [`「${now.name}」は、今「${state(active)}」になっています。`], row)
-      else say('warning', [`「${t.name}」を変えられたか、確かめられませんでした。`, now === undefined ? '［読み直す］を押して、今の状態を確かめてください。' : `読み直したところ、まだ「${state(now.active)}」です。変えるときは、もう一度押してください。`], top)
-    } else if (r.kind === 'refused' && r.type === 'template-name-taken') say('error', [`「${t.name}」は、使わないままです。同じ種類に、同じ名前の様式を使っています。どちらかの名前を直してから、もう一度［また使う］を押してください。`], top)
-    else if (now !== undefined && now.active === active) say('info', [`「${now.name}」は、先に変えられていて、今「${state(active)}」です。もう一度押さなくてかまいません。`], row)
-    else say('warning', [`「${t.name}」は、先に変えられていました。あなたの操作では変えていません。`, now === undefined ? '今の一覧を確かめてください。' : `今は、名前「${now.name}」・第${now.versionNumber}版・「${state(now.active)}」です。確かめてから、もう一度押してください。`], top)
+      if (now?.active === active) say('info', [`「${now.name}」は、今「${state(active)}」になっています。`])
+      else say('warning', [`「${t.name}」を変えられたか、確かめられませんでした。`, now === undefined ? '［読み直す］を押して、今の状態を確かめてください。' : `読み直したところ、まだ「${state(now.active)}」です。変えるときは、もう一度押してください。`])
+    } else if (r.kind === 'refused' && r.type === 'template-name-taken') say('error', [`「${t.name}」は、使わないままです。同じ種類に、同じ名前の様式を使っています。どちらかの名前を直してから、もう一度［また使う］を押してください。`])
+    else if (now !== undefined && now.active === active) say('info', [`「${now.name}」は、先に変えられていて、今「${state(active)}」です。もう一度押さなくてかまいません。`])
+    else say('warning', [`「${t.name}」は、先に変えられていました。あなたの操作では変えていません。`, now === undefined ? '今の一覧を確かめてください。' : `今は、名前「${now.name}」・第${now.versionNumber}版・「${state(now.active)}」です。確かめてから、もう一度押してください。`])
     inFlight.current = false
     setSending(null)
   }
@@ -138,9 +138,10 @@ export function DocumentSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate
                 直す
               </Button>
               <Button
-                ref={keep(activeButtons, t.templateId)} variant="quiet" className={styles.apart} disabled={sending !== null || reading} busy={sending === t.templateId} busyText="変えています…"
+                variant="quiet" className={styles.apart} disabled={sending !== null || reading} busy={sending === t.templateId} busyText="変えています…"
                 onClick={(e) => {
                   if (!takesPress(replacedAt, e.detail)) return
+                  pressed.current = e.currentTarget
                   if (t.active) setAsking(t)
                   else void change(t, true)
                 }}

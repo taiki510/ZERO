@@ -17,7 +17,7 @@ export function useAlive() {
 
 /**
  * 操作の結果でフォーカスを移す（押したボタンは、結果で消えるか押せなくなる。UI-7-6）。
- * 待つ間に職員がほかの欄や窓へ移っていたら、奪わない。
+ * 待つ間に職員がほかの欄や窓へ移っていたら、奪わない。確かめの窓から送るときは、窓が閉じてフォーカスの戻るボタンを mark に渡す（戻っただけで、職員が移したのではない）。
  */
 export function useResultFocus() {
   const pressed = useRef<Element | null>(null)
@@ -28,7 +28,7 @@ export function useResultFocus() {
     const lost = at === null || at === document.body || (at as HTMLButtonElement).disabled === true
     if (lost || at === pressed.current) target.get()?.focus()
   }, [target])
-  return useMemo(() => ({ mark: () => void (pressed.current = document.activeElement), move: (get: () => HTMLElement | null | undefined) => setTarget({ get }) }), [])
+  return useMemo(() => ({ mark: (button: Element | null = document.activeElement) => void (pressed.current = button), move: (get: () => HTMLElement | null | undefined) => setTarget({ get }) }), [])
 }
 
 /** 401 はログインへ、403 はセッションを問い直す。どちらでもなければ false。 */

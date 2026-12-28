@@ -16,6 +16,8 @@ const hbA = { sourceId: 'src-a', itemCode: 'HBA1C' }
 const hbB = { sourceId: 'src-b', itemCode: 'HBA1C' }
 /** 同じ符号 HBA1C が、検査会社ごとに違う検査（HbA1c と尿たんぱく）を指す欄。 */
 const twoCompanies = () => usual().map((t) => (t.templateId === 't-care' ? { ...t, fields: [identity(), lab('f_lab', '調べた値', 'mg/dL', hbA, hbB)] } : t))
+/** フォーカスのある要素の文（知らせの枠なら、その全部）。ボタンや入力の文は数えない。 */
+const focused = () => (document.activeElement?.matches('div') === true ? squeeze(document.activeElement.textContent) : '')
 /** ブラウザの「閉じる・再読み込み」の確かめが出るか。 */
 const asksBeforeUnload = () => {
   const e = new Event('beforeunload', { cancelable: true })
@@ -247,6 +249,23 @@ describe('欄の表の操作', () => {
     save()
     await seen('「初回・継続」の欄は、療養計画書だけで使えます。この欄を外してください。')
     expect(server.templates).toEqual([])
+    // 欄の表の下の文は画面の外のことがある。いつも見える知らせにも出し、そこへフォーカスを移す（UI-6-9）
+    await waitFor(() => expect(focused()).toContain(squeeze('まだ保存していません。「初回・継続」の欄は')))
+    // 種類を戻せば直ったので、「外してください」を残さない
+    choose(main(), '種類', '療養計画書')
+    unsaid('この欄を外してください')
+  })
+
+  it('検査会社を選ばずに［欄を足す］：検査会社の欄を誤りの形にして、そこへフォーカスを移す（UI-6-9）', async () => {
+    await open()
+    await openEditor()
+    const dialog = await startField('value', '架空の検査')
+    choose(dialog, '何を載せるか', '検査結果')
+    press(dialog, '欄を足す')
+    const company = within(await fieldDialog()).getByRole('combobox', { name: /^検査会社/ })
+    expect(company.getAttribute('aria-invalid')).toBe('true')
+    await says(await fieldDialog(), '検査会社を選んでから、検査の項目を選んでください。')
+    await waitFor(() => expect(document.activeElement).toBe(company))
   })
 
   it('同じ言葉の選択肢を2つ入れると、窓で止める', async () => {
@@ -292,6 +311,36 @@ describe('書きかけを失わない（UI-3-8・HZ-110）', () => {
     expect(box(area('渡し方'), '渡し方の名前').value).toBe('架空の方法')
     // 直していた様式の［直す］へ戻る
     expect(document.activeElement?.textContent).toBe('直す')
+  })
+})
+
+describe('結果の知らせは、押した行が下にあっても見えるように、フォーカスを受ける（UI-6-9・UI-4-7）', () => {
+  const methodRow = () => [...area('渡し方').querySelectorAll('tr')].find((r) => squeeze(r.textContent).startsWith('郵送'))!
+  it.each([
+    ['済んだ', null, '「郵送」を、使わないようにしました。'],
+    ['応答が届かない', offline, '「郵送」を変えられたか、確かめられませんでした。'],
+    ['断られた', () => problem(500, 'internal-error'), '「郵送」を変えられたか、確かめられませんでした。'],
+    ['断られた（4xx）', () => problem(404, 'not-found'), '「郵送」は変えていません。'],
+  ] as const)('渡し方の［使わない］：%s', async (_, reply, text) => {
+    const server = await open()
+    await says(() => area('渡し方'), '郵送')
+    if (reply !== null) once(server, 'PATCH', methodPatch, reply)
+    press(methodRow(), '使わない')
+    await says(() => area('渡し方'), text)
+    await waitFor(() => expect(focused()).toContain(squeeze(text)))
+  })
+
+  it('様式を「使わない」にした・「また使う」にした', async () => {
+    await open()
+    const row = () => [...main().querySelectorAll('tr')].find((r) => squeeze(r.textContent).startsWith(squeeze(careName)))!
+    press(row(), '使わない様式にする')
+    press(await screen.findByRole('dialog', { name: '使わない様式にする' }), '使わない様式にする')
+    await seen(`「${careName}」を、使わない様式にしました。`)
+    await waitFor(() => expect(focused()).toContain(squeeze('使わない様式にしました。')))
+    await settle(1200)
+    press(row(), 'また使う')
+    await seen(`「${careName}」を、また使えるようにしました。`)
+    await waitFor(() => expect(focused()).toContain(squeeze('また使えるようにしました。')))
   })
 })
 

@@ -34,7 +34,6 @@ export function HandoverMethodsPanel({ canUpdate, onDirtyChange }: { canUpdate: 
   const messageRef = useRef<HTMLDivElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
-  const buttons = useRef(new Map<string, HTMLButtonElement>())
 
   const load = useCallback(async (): Promise<readonly SettingMethod[] | null> => {
     const mine = ++readNumber.current
@@ -57,10 +56,10 @@ export function HandoverMethodsPanel({ canUpdate, onDirtyChange }: { canUpdate: 
     })()
   }, [load])
 
-  const say = (kind: Message['kind'], lines: readonly string[], get: () => HTMLElement | null | undefined = () => messageRef.current) => {
+  const say = (kind: Message['kind'], lines: readonly string[]) => {
     replacedAt.current = performance.now()
     setMessage({ kind, lines })
-    focus.move(get)
+    focus.move(() => messageRef.current)
   }
   const start = (what: string) => {
     if (inFlight.current) return false
@@ -82,16 +81,16 @@ export function HandoverMethodsPanel({ canUpdate, onDirtyChange }: { canUpdate: 
     const list = r.kind === 'unauthorized' ? null : await load()
     if (!alive.current) return
     const now = list?.find((x) => x.methodId === m.methodId)
-    const button = () => buttons.current.get(m.methodId) ?? messageRef.current
+    // 渡し方が多いと、押した行と知らせは一緒に見えない。どの結果でも、フォーカスを知らせへ移して見せる（UI-6-9・UI-4-7）
     const state = active ? '使っている' : '使わない'
-    if (r.kind === 'ok') say('done', [active ? `「${m.label}」を、また使えるようにしました。` : `「${m.label}」を、使わないようにしました。前の交付の記録は変わりません。`], button)
+    if (r.kind === 'ok') say('done', [active ? `「${m.label}」を、また使えるようにしました。` : `「${m.label}」を、使わないようにしました。前の交付の記録は変わりません。`])
     else if (r.kind === 'forbidden') {
       denied(r)
       say('error', [noPermission])
     } else if (denied(r)) setMessage(null)
-    else if (now?.active === active) say('info', [`「${m.label}」は、今「${state}」になっています。`], button)
-    else if (r.kind === 'unknown') say('warning', [`「${m.label}」を変えられたか、確かめられませんでした。`, now === undefined ? '［読み直す］を押して、今の状態を確かめてください。' : `読み直したところ、まだ「${now.active ? '使っている' : '使わない'}」です。変えるときは、もう一度押してください。`], button)
-    else say('error', [`「${m.label}」は変えていません。一覧を読み直しました。今の状態を確かめてください。`], button)
+    else if (now?.active === active) say('info', [`「${m.label}」は、今「${state}」になっています。`])
+    else if (r.kind === 'unknown') say('warning', [`「${m.label}」を変えられたか、確かめられませんでした。`, now === undefined ? '［読み直す］を押して、今の状態を確かめてください。' : `読み直したところ、まだ「${now.active ? '使っている' : '使わない'}」です。変えるときは、もう一度押してください。`])
+    else say('error', [`「${m.label}」は変えていません。一覧を読み直しました。今の状態を確かめてください。`])
     finish()
   }
 
@@ -142,10 +141,6 @@ export function HandoverMethodsPanel({ canUpdate, onDirtyChange }: { canUpdate: 
               <span className={styles.sub}>いつも使います（渡し方がなくならないように）</span>
             ) : (
               <Button
-                ref={(el) => {
-                  if (el === null) buttons.current.delete(m.methodId)
-                  else buttons.current.set(m.methodId, el)
-                }}
                 variant="quiet" disabled={sending !== null || reading} busy={sending === m.methodId} busyText="変えています…"
                 onClick={(e) => {
                   if (takesPress(replacedAt, e.detail)) void change(m, !m.active)

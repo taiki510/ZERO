@@ -273,7 +273,11 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
       if (kindWrong !== null) return kindRef.current?.focus()
       if (nameWrong !== null) return nameRef.current?.focus()
       if (titleWrong !== null) return paperRef.current?.focus()
-      if (fieldsWrong !== null) return
+      if (fieldsWrong !== null) {
+        // 直す欄は表の中で、面を上へ送っていると見えない。いつも見える知らせに出す（UI-6-9）
+        focus.mark()
+        return say('error', [`まだ保存していません。${fieldsWrong}`])
+      }
     }
     inFlight.current = true
     focus.mark()
@@ -433,6 +437,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
                   ref={kindRef} label="種類" hint="保存した後は変えられません。" value={kind} disabled={locked} error={checked ? kindWrong : null}
                   onChange={(e) => {
                     setKind(e.target.value)
+                    if (fieldsWrong !== null) setMessage(null) // 種類を戻して直したときに、「外してください」を残さない
                     if (draft.fields.length === 0) setDraft((d) => ({ ...d, fields: [identityField()] }))
                   }}
                 >
@@ -463,11 +468,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
                     </div>
                   )}
                   <Table caption="紙に載せる欄" captionHidden columns={columns} rows={draft.fields} rowKey={(f) => f.fieldKey} rowLabel={(f) => f.label} emptyText="欄がありません。" />
-                  {checked && fieldsWrong !== null && (
-                    <p role="alert" className={styles.error}>
-                      {fieldsWrong}
-                    </p>
-                  )}
+                  {checked && fieldsWrong !== null && <p className={styles.error}>{fieldsWrong}</p>}
                   <div className={styles.line}>
                     <Button disabled={locked || draft.fields.length >= maxFields} disabledReason={draft.fields.length >= maxFields ? `欄は${maxFields}までです。` : undefined} onClick={() => setEditing('new')}>
                       欄を足す

@@ -168,6 +168,8 @@ function LabItems({ input, catalog, errors, find, onFind, onChange }: { input: F
   const source = catalog?.sources.find((s) => s.sourceId === input.sourceId)
   const units = commonUnits(input.labItems, catalog) ?? []
   const choosing = input.labItems.length > 0 && (units.length > 1 || (units.length === 1 && input.unit !== units[0]))
+  /** 項目を選ぶには、先に検査会社を選ぶ。誤りの形とフォーカスも、その欄に付ける。 */
+  const noCompany = errors.labItems !== undefined && input.labItems.length === 0 && catalog !== null && source === undefined
   const word = find.normalize('NFKC').trim().toLowerCase()
   const items = (source?.items ?? []).filter((i) => word === '' || [i.itemCode, ...i.names].some((t) => t.normalize('NFKC').toLowerCase().includes(word)))
   return (
@@ -202,7 +204,7 @@ function LabItems({ input, catalog, errors, find, onFind, onChange }: { input: F
       )}
       {catalog !== null && catalog.sources.length === 0 && <p>検査会社がまだありません。左の「検査会社」で足し、検査結果を取り込むと、ここで選べます。</p>}
       {catalog !== null && (
-        <SelectField label="検査会社" value={input.sourceId} onChange={(e) => onChange({ ...input, sourceId: e.target.value })}>
+        <SelectField label="検査会社" value={input.sourceId} error={noCompany ? `検査会社を選んでから、${errors.labItems}` : null} onChange={(e) => onChange({ ...input, sourceId: e.target.value })}>
           <option value="">選んでください</option>
           {catalog.sources.filter((s) => s.active || input.labItems.some((l) => l.sourceId === s.sourceId) || s.sourceId === input.sourceId).map((s) => (
             <option key={s.sourceId} value={s.sourceId}>
@@ -211,7 +213,7 @@ function LabItems({ input, catalog, errors, find, onFind, onChange }: { input: F
           ))}
         </SelectField>
       )}
-      {errors.labItems !== undefined && (
+      {errors.labItems !== undefined && !noCompany && (
         <p role="alert" className={styles.error}>
           {errors.labItems}
         </p>
