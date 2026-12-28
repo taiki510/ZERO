@@ -80,6 +80,8 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const [ledger, setLedger] = useState<Ledger | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  /** 読み込みが（失敗も含めて）終わった回数。終わるたびに、落ちたフォーカスを見る。 */
+  const [loadsEnded, setLoadsEnded] = useState(0)
   /** 台帳を読み終えた回数（中途データの下見を、台帳と一緒に読み直すため）。 */
   const [readCount, setReadCount] = useState(0)
   /** 来院の側に置く操作がなく、中途データの節へフォーカスを渡した回数（billing-link-m3-ui.md 14.11）。 */
@@ -175,7 +177,10 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       const text = failure(error, '会計連携の状態を読み込めませんでした')
       setLoadError(text === '' ? null : text)
     } finally {
-      if (alive.current && seq.current === mine) setLoading(false)
+      if (alive.current && seq.current === mine) {
+        setLoading(false)
+        setLoadsEnded((n) => n + 1)
+      }
     }
   }, [encounterId, patient.patientId, failure])
 
@@ -241,16 +246,15 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   // 読み直しが失敗した・失敗から読み直せたときに、押したボタンや窓が消えて body に落ちたフォーカスを置き直す（UI-7-6。#1330）。
   // 中途データの節に残した注意があれば、先に節がそこへ置いている（子の効果が先に走る）。開いたときの置き場は、上の開いたときの効果が決める。
   const failed = loadError !== null
-  const readSeen = useRef({ loading, failed })
+  const loadSeen = useRef({ loadsEnded, failed })
   useEffect(() => {
-    const before = readSeen.current
-    readSeen.current = { loading, failed }
-    // 読み終えたときだけ（読み込みの始まりと終わりが1回の描画にまとまることがあるので、結果の変わり目でも見る）
-    if (loading || (!before.loading && before.failed === failed) || !(failed || before.failed)) return
-    if (!focusLost() || dialogOpen()) return
+    const before = loadSeen.current
+    if (loading || before.loadsEnded === loadsEnded) return
+    loadSeen.current = { loadsEnded, failed }
+    if (!(failed || before.failed) || !focusLost() || dialogOpen()) return
     if (failed) reloadRef.current?.focus()
     else if (focused.current) focusNext()
-  }, [loading, failed, focusNext])
+  }, [loading, loadsEnded, failed, focusNext])
 
   // 確かめの画面の中：送信の間は「送信しています…」、結果が分からないときはその文にフォーカスを置く（押せなくなったボタンに残さない。UI-7-6）。
   const confirmPhase = confirm?.phase ?? null
