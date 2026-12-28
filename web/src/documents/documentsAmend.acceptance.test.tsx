@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   acknowledgePost, box, button, cancelPost, checkButton, correctionPost, detailText, discardPost, doctor, documentsLabel, expectStopped, finalizeDialog, finalizePost, fixedPlan, focusKept, focusText, HANDOVER, inWin, itemText, json, know, lastSent, LITERAL, locked, mainText, nurse,
-  OLD, open, openDocuments, openSelected, openWin, other, page, patientRead, pause, plan, pressable, PRINT, problem, saveButton, savePut, SECRET, select, sheet, shut, sourceOf, squeeze, tap, textOf, type, waitPage, win, withValues, writing,
+  OLD, open, openDocuments, openSelected, openWin, other, page, patientRead, pause, plan, pressable, PRINT, problem, row, saveButton, savePut, SECRET, select, sheet, shut, sourceOf, squeeze, tap, textOf, type, waitPage, win, withValues, writing,
 } from './documentsCounterKit.test'
 import type { Call, Counter, Doc, Extra, Json } from './documentsCounterKit.test'
 
@@ -140,10 +140,22 @@ describe('HZ-589・HZ-104 DOC-V5 訂正の版の確定：訂正の理由と、�
     expect(c.fact(c.find('doc-1')).versions).toHaveLength(1)
   })
 
-  it('取り違えの値を外す訂正：第1版の「別の患者の値だった」は、書く画面と確定の窓にも出る', async () => {
-    await start((x) => { sourceOf(x, 'a-nov').state = 'unlinked' })
+  it('別の患者の値を外す訂正：書く画面の HbA1c の欄に「別の患者の値だった」が出て、外して確定する窓に、渡した紙が戻らないことが出る。第2版に前の値が残らない', async () => {
+    const c = await start((x) => { sourceOf(x, 'a-nov').state = 'unlinked' })
     await beginCorrection()
-    await waitFor(() => expect(squeeze(sheet().textContent)).toContain('別の患者の値だった'))
+    await waitFor(() => expect(squeeze(row('HbA1c').textContent)).toContain('別の患者の値だった'))
+    fireEvent.click(within(row('HbA1c')).getByRole('button', { name: /差し込みを外す$/ }))
+    await waitFor(() => expect(c.find('doc-1').cells.hba1c?.source ?? null).toBeNull())
+    await waitFor(() => expect(locked(box('HbA1c'))).toBe(false))
+    type(correctionReason(), '別の患者の検査結果だったため')
+    fireEvent.click(checkButton())
+    await waitFor(() => expect(win(/の訂正を確定する/)).not.toBeNull())
+    const d = win(/の訂正を確定する/)
+    expect(textOf(d)).toContain(squeeze('第1版は 2026/12/10 に渡しています。渡した紙は戻りません。第2版は未交付になります。'))
+    await tap(inWin(d, '確定する'))
+    await waitFor(() => expect(c.fact(c.find('doc-1')).versions).toHaveLength(2))
+    const [first, second] = c.fact(c.find('doc-1')).versions
+    expect([first!.cells.hba1c?.value, second!.cells.hba1c?.value ?? '']).toEqual(['7.4', ''])
   })
 })
 

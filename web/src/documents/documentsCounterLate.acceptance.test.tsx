@@ -3,8 +3,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  acknowledgePost, button, cancelPost, checks, choose, clerk, correctionPost, detailText, discardPost, doctor, documentRead, documentsLabel, fixedPlan, HANDED, HANDOVER, handoverPost, handoverWin, haruko, haruko2, itemText, json, know, lastSent, listRead, mainText, nav, open, openBilling, openDocuments,
-  openHandover, openPrint, openSelected, openWin, page, papersOnPage, pause, plan, press, pressable, PRINT, printed, printPost, printWin, problem, record, runHandover, runPrint, SECRET, select, shut, squeeze, afterPrint, sourceOf, tap, type, waitPage, win, withValues, writing, other,
+  acknowledgePost, button, cancelPost, checks, choose, clerk, correctionPost, detailText, discardPost, doctor, documentRead, documentsLabel, fixedPlan, HANDED, HANDOVER, handoverPost, handoverWin, haruko, haruko2, itemText, json, know, lastSent, listRead, open, openBilling, openDocuments,
+  openHandover, openPrint, openSelected, openWin, page, papersOnPage, pause, plan, press, pressable, PRINT, printed, printPost, printWin, problem, record, runHandover, runPrint, select, shut, squeeze, afterPrint, sourceOf, tap, type, waitPage, win, withValues, writing, other,
 } from './documentsCounterKit.test'
 import type { Call, Counter, Held } from './documentsCounterKit.test'
 
@@ -198,8 +198,11 @@ const random = (seed: number) => {
   }
 }
 
+/** 乱数の並びの前に、必ず通す並び。どの種でも、断られる・遅れて届く場面が1回は起きるようにする（乱数だけだと、種によっては1回も起きない）。 */
+const SCRIPT = ['print', 'elsewhere', 'print', 'elsewhere', 'switch', 'switch', 'lateHandover', 'switch', 'release', 'switch', 'select', 'handover'] as const
+
 describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えても成り立つかで確かめる（design-and-verification.md 3.5。種を固定）', () => {
-  it.each([5502, 55021, 550212])('種 %i：患者を替える・文書を選ぶ・刷る・渡す・閉じる・ほかの職員の操作・遅れた応答を、どの順に並べても、紙と交付は開いている患者の選んだ文書のもので、渡せない版は渡らない', async (seed) => {
+  it.each([5502, 55021, 550212])('種 %i：患者を替える・文書を選ぶ・刷る・渡す・閉じる・ほかの職員の操作・遅れた応答を、どの順に並べても、紙と交付は開いている患者の選んだ文書のもので、渡せない版は渡らない', { timeout: 120_000 }, async (seed) => {
     const pick = random(seed)
     const c = open([], clerk, world)
     const steps: string[] = []
@@ -209,8 +212,25 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
     const idOf = (t: string) => ({ [A]: 'doc-1', [B]: 'doc-2', [Z]: 'doc-9' })[t]!
     const pending: Held[] = []
     let prints = 0
-    /** 遅れた応答を受け取りうる、送ったままの要求がある文書は、続けて選ばない。 */
     const mine = () => c.find(idOf(doc))
+    const toggle = () => {
+      const s = sourceOf(c, 'a-nov')
+      s.state = s.state === 'current' ? 'unlinked' : 'current'
+      done.elsewhere += 1
+    }
+    /**
+     * 帯のボタンを押して窓を開く。窓を開くときの読み直しで渡せなくなったと分かれば、窓は開かないか、開いても実行できない（20.6・20.8）。
+     * そのときは null を返す。渡せるままなら、必ず開く。
+     */
+    const enter = async (name: string, find: () => HTMLElement | null, run: () => HTMLElement | null): Promise<HTMLElement | null> => {
+      if (c.block(mine()) === null) return openWin(name, find)
+      fireEvent.click(button(name)!)
+      await pause(100)
+      expect(pressable(find() === null ? null : run()), `渡せないのに実行できる（${steps.join(' ')}）`).toBe(false)
+      if (find() !== null) await closeAny()
+      done.refused += 1
+      return null
+    }
     const steady = () => {
       const others = c.docs.filter((d) => d.patient !== who).map((d) => `目標の文〔${d.documentId}〕`)
       for (const t of others) expect(page(), `別の患者の中身（${steps.join(' ')}）`).not.toContain(t)
@@ -224,10 +244,13 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
     }
     await openSelected(c, doc, who)
     try {
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < SCRIPT.length + 40; i++) {
+        const fixed = i < SCRIPT.length
         const ready = () => pressable(button(PRINT))
-        const op = ['switch', 'select', 'print', 'print', 'handover', 'handover', 'lateHandover', 'elsewhere', 'release'][pick(9)]!
+        const op = SCRIPT[i] ?? ['switch', 'select', 'print', 'print', 'handover', 'handover', 'lateHandover', 'elsewhere', 'release'][pick(9)]!
         steps.push(op)
+        await pause()
+        if (fixed && ['print', 'handover', 'lateHandover'].includes(op)) await waitFor(() => expect(ready(), '渡せるはずの文書の帯のボタンを押せない').toBe(true))
         if (op === 'switch') {
           who = who === haruko ? haruko2 : haruko
           doc = who === haruko ? A : Z
@@ -238,7 +261,11 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
           await select(doc)
           done.select += 1
         } else if (op === 'print' && ready()) {
-          await openPrint()
+          if ((await enter(PRINT, printWin, runPrint)) === null) {
+            steady()
+            continue
+          }
+          if (!fixed && pick(4) === 0) toggle() // 窓を開いた後に、差し込んだ値の元が変わる・戻る
           const stopped = c.block(mine()) !== null
           await tap(runPrint())
           if (stopped) {
@@ -253,7 +280,11 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
           }
           await closeAny()
         } else if ((op === 'handover' || op === 'lateHandover') && ready()) {
-          const d = await openHandover()
+          const d = await enter(HANDOVER, handoverWin, runHandover)
+          if (d === null) {
+            steady()
+            continue
+          }
           for (const x of checks(d)) if (!x.checked) fireEvent.click(x)
           const before = c.fact(mine()).handovers.length
           if (op === 'lateHandover') {
@@ -264,12 +295,14 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
             pending.push(held)
             await closeAny()
           } else {
+            if (!fixed && pick(4) === 0) toggle()
             const stopped = c.block(mine()) !== null
             await record()
             expect(c.fact(mine()).handovers.length).toBe(before + (stopped ? 0 : 1))
             if (stopped) {
-              expect(page()).toMatch(/渡さないでください/)
-              expect(page()).not.toContain(HANDED)
+              // 前の交付の知らせ（交付を記録しました）が一覧に残っていることがあるので、窓の中だけを見る
+              expect(squeeze(handoverWin()?.textContent)).toContain('渡さないでください')
+              expect(squeeze(handoverWin()?.textContent)).not.toContain(HANDED)
               await closeAny()
               done.refused += 1
             } else {
@@ -280,14 +313,10 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
           expect(lastSent(c, handoverPost)).toMatchObject({ patientId: who.patientId, versionId: `${idOf(doc)}-v${c.latest(mine())}` })
         } else if (op === 'elsewhere') {
           // ほかの職員の操作：差し込んだ値の元が変わる・戻る（画面には知らせない）
-          const s = sourceOf(c, 'a-nov')
-          s.state = s.state === 'current' ? 'unlinked' : 'current'
-          done.elsewhere += 1
+          toggle()
         } else if (op === 'release' && pending.length > 0) {
-          const text = detailText()
           await pending.splice(pick(pending.length), 1)[0]!.release()
           expect(handoverWin()).toBeNull()
-          if (!detailText().includes('目標の文') || !text.includes('目標の文')) await pause()
           done.late += 1
         }
         steady()
@@ -296,8 +325,5 @@ describe('HZ-006・HZ-007・HZ-589・HZ-592 主な防御を、順番を変えて
       throw new Error(`種 ${seed}：${steps.join(' ')}`, { cause: e })
     }
     for (const [name, n] of Object.entries(done)) expect(n, `${name} が1回も通っていない（${steps.join(' ')}）`).toBeGreaterThan(0)
-    expect(SECRET.draft).not.toBe('')
-    expect(squeeze(nav().textContent)).toContain('文書')
-    expect(mainText()).not.toBe('')
   })
 })

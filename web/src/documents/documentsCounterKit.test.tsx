@@ -469,11 +469,11 @@ export const afterPrint = async () => {
 export const nav = () => screen.getByRole('navigation', { name: '業務の行き先' })
 export const documentsItem = () => within(nav()).queryAllByRole('button').find((b) => squeeze(b.textContent).startsWith('文書')) ?? null
 export const documentsLabel = () => squeeze(documentsItem()?.textContent)
-/** 受付一覧の、その時刻の行を選んで開く。 */
+/** 受付一覧の、その時刻の行を選んで開く。氏名は場面の中で変わる（改姓）ので、患者IDで探す。 */
 async function openRow(p: Person, time: string, button: string): Promise<void> {
   fireEvent.click(within(await screen.findByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   const row = await waitFor(() => {
-    const found = screen.getAllByRole('row').find((r) => r.textContent!.includes(p.name) && r.textContent!.includes(time))
+    const found = screen.getAllByRole('row').find((r) => r.textContent!.includes(p.patientNumber.padStart(7, '0')) && r.textContent!.includes(time))
     expect(found, `受付一覧に ${time} の行がない`).toBeDefined()
     return found!
   })
@@ -598,6 +598,9 @@ export async function printThrough(): Promise<HTMLElement> {
   await waitFor(() => expect(printed.length, '印刷の画面が開かない').toBeGreaterThan(0))
   await afterPrint()
   await waitFor(() => expect(handoverWin(), '印刷の後、交付の窓に替わらない').not.toBeNull())
+  // 窓の中身を作る前の読み直しと、渡し方の読みが終わるまで待つ（この後に場面を変える試験が、読みの途中に割り込まないように）
+  await waitFor(() => expect(within(handoverWin()!).queryAllByRole('radio').length, '渡し方が出ない').toBeGreaterThan(0))
+  await pause()
   return handoverWin()!
 }
 export const choose = (d: HTMLElement | null, label: string | RegExp) => fireEvent.click(within(d!).getByRole('radio', { name: typeof label === 'string' ? new RegExp(`^\\s*${label}`) : label }))
@@ -685,6 +688,12 @@ describe('#550 E2b 受入テストの部品（偽のサーバー）', () => {
     const all = JSON.stringify([c.list('p-1'), ...c.docs.map((d) => c.document(d))])
     for (const hidden of [SECRET.draft, SECRET.reason, SECRET.cancel, 'HbA1c', 'unlinked', 'needsAttention', '目標の文']) expect(all, hidden).not.toContain(hidden)
     expect(versionIdOf(c.find('doc-1'))).toBe('doc-1-v1')
+  })
+
+  it('改姓した患者も、受付一覧から患者IDで見つけて開ける', async () => {
+    open([], clerk, (c) => c.rename('p-1', '仮名 春子', 'カメイ ハルコ'))
+    await openBilling()
+    expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain('仮名 春子')
   })
 
   it('医師・看護師・医事職員は受付一覧から会計連携を、管理栄養士・管理者は検索から患者を開ける', async () => {
