@@ -1112,10 +1112,12 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     await expect(confirm).toHaveCount(0)
     await expect(form).not.toContainText('の外です')
     await expect(page.getByText('範囲の外の値があります')).toHaveCount(0)
+    await page.waitForTimeout(1_200) // 答えのすぐ後の押しは、2度押しの2回目として受けない（#1362 の画面の設計 2.3）。間を置く
     expect((await send(submit)).status()).toBe(422)
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
 
     // 3. 測り直して確かめた値として保存する。確かめの印は、範囲の外の脈拍にだけ付けて送る。
+    await page.waitForTimeout(1_200) // 上と同じ
     const saved = await send(confirm)
     expect(saved.status()).toBe(201)
     const sent = saved.request().postDataJSON() as { measurements: { itemId: string; confirmOutOfRange: boolean }[] }
