@@ -1,8 +1,8 @@
-// 代表症例 CASE-01（糖尿病の再診）を、今の版で通せる場面（1〜5・7・9）だけ画面に当てて数える（#272。T-02 で予約からの受付と医師Bを足した。#396。場面2の資格確認は #667、場面3の予診は #531、場面5の引用は #535）。
+// 代表症例 CASE-01（糖尿病の再診）の場面1〜11 を画面に当てて数える（#272。T-02 で予約からの受付と医師B。#396。場面2の資格確認は #667、場面3の予診は #531、場面5の引用は #535。場面4・5の確認と対応、場面6〜9・11 は T-05 の #553）。
 // 症例：docs/requirements/representative-cases.md の CASE-01。数え方と、数えた結果の置き場：docs/requirements/case-comparison.md。
-// 合否で判断するもの（R1、R2、R3、R5、R9 の前半、S1 の書き込む向きと、S1 の引用する向き。症例の3節の3）と、R12（場面9の後に会計済みまで。#542）は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
+// 合否で判断するもの（R1〜R12 と、S1 の書き込む向き・引用する向き・写す向き（写す元の候補が1件だけ））は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
 // R13（操作の記録）・S2（職種の範囲）と、S1 の医師Aと医師Bを分けた判定は、流した後に DB で確かめる（case-comparison.md の4.3）。
-// S1 の写す向き（前回の処方）は、ここでは確かめない（web/e2e/prescription-mixups.e2e.ts と API の試験）。
+// 前回の受診（D-28）は過去の日付で置けないので、本日の別の受付（内科）で代える（preparePreviousVisit）。写す向きの S1 の「P1' の処方が候補に出ない」は、P1' に受付を作らない条件のためここでは置けない（web/e2e/prescription-mixups.e2e.ts と API の試験）。
 // 前回の検査結果（D-27。P1 は HbA1c 7.4%、P1' は 8.3%）は、準備として API で入れる（数えない）。その前の値（D-56・D-84）と P1' の前回の記録・処方は置いていない。
 // 医師A＝dev-doctor、医師B＝dev-doctor-b（開発用の初期データの2人目の医師。#396）、看護師A＝dev-nurse。操作の記録で職員を分けるため、どれも利用者IDを固定してログインする。
 //
@@ -83,7 +83,7 @@ async function expectP1Preinterview(article: Locator, row: Preinterview, values:
 }
 
 /** 準備（数えない。医師で）：受付に、開発用の架空のマスタの錠の薬1行・28日分の院外の処方を作って確定する。 */
-async function finalizeOutsidePrescription(page: Page, patientId: string, encounterId: string): Promise<void> {
+async function finalizeOutsidePrescription(page: Page, patientId: string, encounterId: string): Promise<string> {
   const ok = async (method: string, path: string, body?: unknown) => {
     const r = await api(page, method, path, body)
     expect(r.status, `${method} ${path} ${JSON.stringify(r.json)}`).toBeLessThan(400)
@@ -102,7 +102,47 @@ async function finalizeOutsidePrescription(page: Page, patientId: string, encoun
       usageReleaseId: usage.releaseId, usageCode: usage.code, duration: { kind: 'days', value: '28' }, note: '',
     }],
   })
-  await ok('POST', `${path}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedRevision: saved.revision, acknowledgedNoteLines: [] })
+  const done = await ok('POST', `${path}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedRevision: saved.revision, acknowledgedNoteLines: [] })
+  return String(done.versionId)
+}
+
+/**
+ * 固定する条件の「前回の受診（D-28）」の代わり（準備。数えない）：過去の日付の受付は画面からも API からも作れないので、本日の別の受付（内科）に、
+ * 病名（2型糖尿病・高血圧症）、院外の処方1剤の確定、確定した記録を置く。場面6の「前回の処方を写す」の元になる。受付の作成は医事職員、残りは医師A。
+ */
+async function preparePreviousVisit(clerk: Page, patientId: string, doctorA: string): Promise<string> {
+  const options = await api(clerk, 'GET', '/api/reception/options')
+  const internal = (options.json.departments as { id: string; name: string }[]).find((d) => d.name === '内科')
+  expect(internal, '内科がない').toBeDefined()
+  const encounter = await api(clerk, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(), patientId, departmentId: internal!.id, attendingPhysician: doctorA, visitKind: 'return', identityLinkAcknowledged: false, sameDayReason: '架空の前回の受診の代わり',
+  })
+  expect(encounter.status, JSON.stringify(encounter.json)).toBe(201)
+  return String(encounter.json.encounterId)
+}
+
+async function finishPreviousVisit(doctor: Page, patientId: string, encounterId: string): Promise<string> {
+  const ok = async (method: string, path: string, body?: unknown) => {
+    const r = await api(doctor, method, path, body)
+    expect(r.status, `${method} ${path} ${JSON.stringify(r.json)}`).toBeLessThan(400)
+    return r.json
+  }
+  await ok('POST', `/api/encounters/${encounterId}/start-examination`, { patientId })
+  for (const [query, primary] of [['糖尿病', true], ['高血圧', false]] as const) {
+    const found = ((await ok('GET', `/api/order-masters/diseases?q=${encodeURIComponent(query)}&limit=20`)).items as { releaseId: string; code: string }[])[0]
+    if (found === undefined) throw new Error(`架空の病名のマスタに「${query}」がない`)
+    await ok('POST', `/api/encounters/${encounterId}/diseases`, {
+      requestId: crypto.randomUUID(), patientId,
+      disease: { name: { coded: true, releaseId: found.releaseId, code: found.code }, modifiers: [], startedOn: '2026-01-01', suspected: false, primary, outcome: { kind: 'none' } },
+    })
+  }
+  const versionId = await finalizeOutsidePrescription(doctor, patientId, encounterId)
+  const detail = await ok('GET', `/api/encounters/${encounterId}`)
+  const own = { patientId, encounterId }
+  const record = await ok('POST', `/api/encounters/${encounterId}/records`, { requestId: crypto.randomUUID(), patientId, recordType: 'physician_soap' })
+  const saved = await ok('PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の前回の訴え', objective: '', assessment: '', plan: '4週後、次回 栄養指導' })
+  await ok('POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
+  return versionId
 }
 
 /** P1・P1' の氏名の、保存と表示・紙の形（語の間は全角の空白1つ。patients.md 4.3）。登録は半角の空白で送る。空白をそろえない照らし（紙の生の文字など）にはこちらを使う。 */
@@ -330,7 +370,7 @@ async function expectNoP1PreinterviewOnP1x(page: Page, p1x: Prepared): Promise<v
   await expect(page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()).toBeVisible()
 }
 
-test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約からの受付、資格確認、予診、予診と検査結果の引用、記録の確定、会計連携の受理、会計の結果と会計済み、処方箋の印刷と交付まで完結する（R1、R2、R3（PI-14）、R5、R9 の前半、R12、S1 の書き込む向きと引用する向き。処方を写す向きは含まない）。操作の数を出す', async ({ page, browser }) => {
+test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資格確認、予診、検査結果の確認と対応、引用、指示（処方の写し・検査・栄養指導の依頼・次回の目安）、確定、栄養指導の記録、会計連携と会計済み、処方箋、次の予約まで完結する（R1〜R12、S1。R13・S2 は流した後に DB で確かめる）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
   // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
@@ -477,6 +517,11 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await expect(page.getByRole('row').filter({ hasText: p1x.number })).toHaveCount(0)
   await logout(page)
 
+  // 前回の受診の代わりの受付（準備。数えない）。場面1の後に作る（同じ日の2つ目の受付になるので、先に作ると場面1の操作が変わる）。
+  const previousClerk = await newTerminal(browser, 'dev-clerk')
+  const previousEncounter = await preparePreviousVisit(previousClerk.page, p1.patientId, fixed.doctorA)
+  await previousClerk.close()
+
   // 医師Bの端末で P1' の画面を開いておく（準備。数えない）。場面7の確定まで開いたままにする。
   const otherTerminal = await openOtherTerminal(browser, p1x)
   await expectNoP1PreinterviewOnP1x(otherTerminal.page, p1x)
@@ -486,9 +531,12 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
 
   // ---- 場面4・5・7：医師A。患者の検索から P1 を開いて経過を見て、受付一覧から P1 の診察画面を開き、診察を始め、記録を書いて確定する ----
   // 症例では、検索の結果に P1 と P1' が並び、開いた P1 の前回の記録・検査結果を見て、検査結果を「確認済み」にする。
-  // この試験は、検査結果の確認（場面4）と対応の記録「受診時に説明」（場面5）を手順に入れていない。
+  // 検査結果の「確認済み」（場面4）と対応の記録「受診時に説明」（場面5）は、診察を始めて記録を書き始めた後にまとめて行う。
   // 今の版では診察画面は受付一覧から開くので、検索で P1 を開いた後に受付一覧へ移る。
   await loginByScreen(page, 'dev-doctor', { exact: true })
+  const previousVersion = await finishPreviousVisit(page, p1.patientId, previousEncounter)
+  // R4 の前の状態：P1 に未確認の検査結果がある（後で 0 件になることを確かめる）
+  expect((await api(page, 'GET', `/api/patients/${p1.patientId}/lab-results`)).json.pendingCount, 'R4：確認の前').toBe(1)
   await meter.scene('4 経過を見る（P1 を探して開き、診察画面を開く）', '医師A')
   await meter.key('F2')
   await meter.ready(page.getByLabel('カナ（先頭から）'))
@@ -505,7 +553,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await meter.ready(page.getByRole('heading', { name: new RegExp(`患者ID ${p1.number}`) }).first())
   await expect(page.getByRole('banner')).toContainText(p1.number)
   await meter.click(nav.getByRole('button', { name: '受付一覧' }))
-  const p1Row = page.getByRole('row').filter({ hasText: p1.number })
+  const p1Row = page.getByRole('row').filter({ hasText: p1.number }).filter({ hasText: '糖尿病内科' })
   await meter.ready(p1Row)
   await meter.click(p1Row)
   await meter.key('Enter')
@@ -536,8 +584,27 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
     await meter.ready(button('引用済み'))
   }
 
-  await meter.scene('5の続き 前回の検査結果を引用し、O・A・P を書く', '医師A')
+  await meter.scene('4の確認と5の対応 前回の検査結果を確認済みにし、受診時に説明を記録する', '医師A')
   await meter.click(page.getByRole('tab', { name: /^検査結果/ }))
+  const confirmLab = page.getByRole('article', { name: /^検査結果 採取/ }).getByRole('button', { name: '確認済みにする' })
+  await meter.ready(confirmLab)
+  await meter.click(confirmLab)
+  const confirmWindow = page.getByRole('dialog', { name: '検査結果を確認済みにする' })
+  await meter.ready(confirmWindow)
+  await expect(confirmWindow).toContainText(p1.number)
+  await meter.click(confirmWindow.getByRole('button', { name: '確認済みにする', exact: true }))
+  const followUp = page.getByRole('dialog', { name: '検査結果を確認済みにしました' })
+  await meter.ready(followUp)
+  // 一覧から選ぶ操作は、マウスで開く・選ぶの2回と数える（case-comparison.md の3.1）。ブラウザの選択の欄は開いた一覧を操作できないので、欄を押す1回を数え、選ぶ1回は selectOption で行って足す
+  const kind = followUp.getByRole('combobox', { name: /対応の種類/ })
+  await meter.click(kind)
+  await meter.select(kind, '受診時に説明')
+  await meter.click(followUp.getByRole('checkbox', { name: /いま説明した/ }))
+  await meter.click(followUp.getByRole('button', { name: '説明したと記録する', exact: true }))
+  await expect(followUp).toHaveCount(0)
+  await meter.ready(page.getByText(/説明したと記録しました（\d\d:\d\d）。/).first())
+
+  await meter.scene('5の続き 前回の検査結果を引用し、O・A・P を書く', '医師A')
   const collected = daysBefore(fixed.today, 27).replaceAll('-', '/')
   const report = page.getByRole('article', { name: `検査結果 採取 ${collected}` })
   const quoteLab = report.getByRole('button', { name: 'O欄に引用　HbA1c（NGSP） 7.4 %', exact: true })
@@ -581,9 +648,75 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await meter.type(page.getByLabel('P（計画）'), '処方は継続。次回 採血。栄養指導を依頼。4週後に再診')
   // 下書きの保存は押さない。［内容を確かめて確定する］が、保存していない変更を先に保存してから確かめの窓を開く（ExamScreen の openConfirm）。
 
-  // 場面10の準備（数えない。場面6の処方は、画面の操作としてはまだ数えていない）：P1 の院外の処方を医師Aが API で確定する。
-  // 記録を確定した後の受付には処方を作れない（409 encounter-examination-finished）ので、場面7の前に行う。
-  await finalizeOutsidePrescription(page, p1.patientId, p1Encounter)
+  // ---- 場面6：指示を出す（医師A）。処方は前回（の代わりの受付）から写し、次回の検査の指示、栄養指導の依頼、次回の目安を出す ----
+  await meter.scene('6の処方 前回の処方を写して確定する', '医師A')
+  await meter.click(page.getByRole('tab', { name: /^処方/ }))
+  const copyPrevious = page.getByRole('button', { name: '前回の処方を写す' })
+  await meter.ready(copyPrevious)
+  await meter.click(copyPrevious)
+  const copyButton = page.getByRole('button', { name: 'この処方を写す' })
+  await meter.ready(copyButton.first())
+  await expect(copyButton).toHaveCount(1) // 写す元の候補は P1 の確定した処方だけ
+  await meter.click(copyButton)
+  const rxConfirm = page.getByRole('tabpanel').getByRole('button', { name: '内容を確かめて確定する' })
+  await meter.ready(rxConfirm)
+  await meter.click(rxConfirm)
+  const rxDialog = page.getByRole('dialog', { name: '処方を確定する' })
+  await meter.ready(rxDialog)
+  await expect(rxDialog).toContainText(p1.number)
+  await meter.click(rxDialog.getByRole('button', { name: '確定する', exact: true }))
+  await meter.ready(page.getByText(/処方を確定しました/).first())
+
+  await meter.scene('6の検査 次回の受診時の採血を指示する', '医師A')
+  await meter.click(page.getByRole('tab', { name: /^検査(（|$)/ }))
+  const newLabOrder = page.getByRole('button', { name: '新しい検査の指示を書く' })
+  await meter.ready(newLabOrder)
+  await meter.click(newLabOrder)
+  const testBox = page.getByRole('combobox', { name: '検査を足す' })
+  await meter.ready(testBox)
+  for (const code of ['ZL0001', 'ZL0002']) {
+    await meter.click(testBox)
+    await meter.type(testBox, code)
+    const option = page.getByRole('option', { name: new RegExp(code) }).first()
+    await meter.ready(option)
+    await meter.click(option)
+  }
+  await meter.click(page.getByRole('radio', { name: '次回の受診時' }).last())
+  await meter.click(page.getByRole('radio', { name: '外注' }).last())
+  await meter.click(page.getByRole('tabpanel').getByRole('button', { name: '内容を確かめて確定する' }).last())
+  const labDialog = page.getByRole('dialog', { name: '検査の指示を確定する' })
+  await meter.ready(labDialog)
+  await expect(labDialog).toContainText(p1.number)
+  await expect(labDialog).toContainText('HbA1c')
+  await expect(labDialog).toContainText('空腹時血糖')
+  await meter.click(labDialog.getByRole('button', { name: '確定する' }))
+  await meter.ready(page.getByText(/検査の指示を確定しました/).first())
+
+  await meter.scene('6の依頼 栄養指導の依頼を書いて確定する', '医師A')
+  await meter.click(page.getByRole('tab', { name: /^依頼（/ }))
+  const purpose = page.getByLabel(/依頼の目的/)
+  await meter.ready(purpose)
+  await meter.click(purpose)
+  await meter.type(purpose, '架空の目的：間食の量と時間')
+  const cautions = page.getByLabel(/注意点/)
+  await meter.click(cautions)
+  await meter.type(cautions, '架空の注意：低血糖の症状の確認')
+  await meter.click(page.getByRole('tabpanel').getByRole('button', { name: '内容を確かめて確定する' }))
+  const nqDialog = page.getByRole('dialog', { name: '栄養指導の依頼を確定する' })
+  await meter.ready(nqDialog)
+  await expect(nqDialog).toContainText(p1.number)
+  await meter.click(nqDialog.getByRole('button', { name: '確定する', exact: true }))
+  await meter.ready(page.getByText(/依頼を確定しました/).first())
+
+  await meter.scene('6の目安 次回の目安（4週後）を指示する', '医師A')
+  await meter.click(page.getByRole('tab', { name: '次回の目安（未記録）' }))
+  const guidePane = page.getByRole('region', { name: /^次回の目安（本日 / })
+  await meter.click(guidePane.getByRole('radio', { name: '何週間後' }))
+  const weeks = guidePane.getByLabel('週の数*')
+  await meter.click(weeks)
+  await meter.type(weeks, '4')
+  await meter.click(guidePane.getByRole('button', { name: '目安を保存する' }))
+  await meter.ready(guidePane.getByText(/次回の目安を保存しました/))
 
   await meter.scene('7 確かめて確定する', '医師A')
   await meter.click(page.getByRole('button', { name: '内容を確かめて確定する' }))
@@ -658,11 +791,53 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await expectP1Preinterview(page.getByRole('list', { name: /診療の日時の新しい順/ }).locator('article[data-preinterview-id]'), p1Preinterview)
   await logout(page)
 
+  // ---- 場面8：管理栄養士A。一覧から依頼を引き受け、記録を書いて確定する（REQ-107・306） ----
+  await loginByScreen(page, 'dev-dietitian', { exact: true })
+  await expect(page.getByRole('heading', { name: /^栄養指導の一覧/, level: 1 })).toBeVisible()
+  await meter.scene('8 栄養指導', '管理栄養士A')
+  const nqRow = page.getByRole('main').getByRole('row').filter({ hasText: p1.number }).filter({ hasText: '引き受け待ち' })
+  await meter.ready(nqRow)
+  await meter.click(nqRow)
+  await meter.click(page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '患者を開いて依頼を見る' }))
+  await meter.ready(page.getByRole('heading', { name: new RegExp(`^栄養指導の依頼\\s*対象：患者ID ${p1.number}`) }))
+  await expect(page.getByRole('main')).toContainText('架空の目的：間食の量と時間')
+  await meter.click(page.getByRole('button', { name: '依頼を引き受ける' }))
+  await meter.ready(page.getByText(/依頼を引き受けました（\d\d:\d\d）。/).first())
+  await meter.click(page.getByRole('button', { name: '栄養指導の記録を書く' }))
+  const startWriting = page.getByRole('main').getByRole('button', { name: '栄養指導の記録を書き始める' })
+  await meter.ready(startWriting)
+  // 前回の代わりの受付があるので、本日の受付が2つになり、指導した受付を選ぶ欄が出る。症例の条件（本日の受付は1つ）なら出ない操作なので、数えない。
+  await page.getByRole('radio', { name: /糖尿病内科/ }).check()
+  await meter.click(startWriting)
+  const nutritionField = (letter: string) => page.getByRole('main').getByRole('textbox', { name: new RegExp(`^${letter}（`) })
+  await meter.ready(nutritionField('S'))
+  await expect(nutritionField('S')).toBeFocused()
+  // S4：記録は自動で作られない（書き始めた直後の欄は空で、人が書いて確定する）
+  for (const letter of ['S', 'O', 'A', 'P']) await expect(nutritionField(letter)).toHaveValue('')
+  await meter.type(nutritionField('S'), '間食が増えた')
+  await meter.key('Tab')
+  await meter.type(nutritionField('O'), '架空の聞き取り')
+  await meter.key('Tab')
+  await meter.type(nutritionField('A'), '架空の評価')
+  await meter.key('Tab')
+  await meter.type(nutritionField('P'), '架空の計画：間食の時刻を決める')
+  const minutes = page.getByRole('main').getByLabel(/^時間/)
+  await meter.click(minutes)
+  await meter.type(minutes, '30')
+  await meter.click(page.getByRole('main').getByRole('radio', { name: '個別' }))
+  await meter.click(page.getByRole('main').getByRole('button', { name: '内容を確かめて確定する' }))
+  const nrDialog = page.getByRole('dialog')
+  await meter.ready(nrDialog)
+  await expect(nrDialog).toContainText(p1.number)
+  await meter.click(nrDialog.getByRole('button', { name: '確定する', exact: true }))
+  await meter.ready(page.getByText(/栄養指導の記録を確定しました/).first())
+  await logout(page)
+
   // ---- 場面9：医事職員A。会計連携に送り、受理を確かめる ----
   await loginByScreen(page, 'dev-clerk')
   await meter.scene('9 会計連携に送る', '医事職員A')
   await meter.click(nav.getByRole('button', { name: '受付一覧' }))
-  const billingRow = page.getByRole('row').filter({ hasText: p1.number })
+  const billingRow = page.getByRole('row').filter({ hasText: p1.number }).filter({ hasText: '糖尿病内科' })
   await meter.ready(billingRow)
   await expect(billingRow).toContainText('未送信')
   await meter.click(billingRow)
@@ -676,6 +851,19 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await expect(sendDialog).toContainText('確定した記録：あり')
   await meter.click(sendDialog.getByRole('button', { name: '送信する' }))
   await meter.ready(state.getByText(/レセコンが受け付けました/))
+  // 中途データ（病名・処方・検査の指示・栄養指導）を確かめて送る。R9：送る内容が確定した記録・指示と食い違わない
+  const medicalData = page.getByRole('region', { name: /^3\. 中途データ/ })
+  await meter.click(medicalData.getByRole('button', { name: '中途データを確かめて送る' }))
+  const medicalDialog = page.getByRole('dialog', { name: '中途データを送る' })
+  await meter.ready(medicalDialog)
+  await expect(medicalDialog).toContainText(p1.number)
+  await expect(medicalDialog).not.toContainText(p1x.number)
+  // R9：確定した処方（前回から写した1剤）と、確定した栄養指導の記録が入る。次回の受診時の検査の指示は、この受付の中途データには入らない。病名はこの受付で足していない
+  await expect(medicalDialog).toContainText('処方 1行・病名 0件・検査 0件・栄養指導 1件')
+  await expect(medicalDialog).toContainText(/架空経口血糖降下薬X.*3錠.*28日分/)
+  await expect(medicalDialog).toContainText('30分 個別依頼あり')
+  await meter.click(medicalDialog.getByRole('button', { name: '中途データを送る' }))
+  await meter.ready(medicalData.getByText(/中途データを送りました（\d\d:\d\d）。レセコンが受理しました。/))
 
   // ---- 場面9の後：医事職員A。レセコンで会計を確定した後、会計の結果を照会して金額と照会日時を見て、受付を「会計済み」にする（R12。M3-13、#542） ----
   // 模擬の相手は、開発の環境では照会のときに会計の済んでいない受付の会計を架空の金額（請求 1,230 円・入金 1,230 円・未収 0 円）で確定させる
@@ -710,7 +898,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   // ---- 場面10：医事職員A。処方箋を刷って渡し、交付を記録する（#996 の実装前の受入テスト。REQ-511、prescription-slips.md 12.2・17.14 の K-10） ----
   // K-10 の始まりは「受付一覧を開いた状態」なので、受付一覧へ移る操作は場面の外で行う。印刷の画面の［印刷］は、ブラウザの外の操作なので数えない。
   await nav.getByRole('button', { name: '受付一覧' }).click()
-  const slipRow = page.getByRole('row').filter({ hasText: p1.number })
+  const slipRow = page.getByRole('row').filter({ hasText: p1.number }).filter({ hasText: '糖尿病内科' })
   await expect(slipRow).toHaveCount(1)
   await page.evaluate(() => {
     window.print = () => {
@@ -744,6 +932,41 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   const p1Papers = (p1Slips.json.prescriptions as { slips: { issueNumber: number; status: string; handover: { handedBy: { displayName: string } } | null }[] }[]).flatMap((x) => x.slips)
   expect(p1Papers).toHaveLength(1)
   expect(p1Papers[0]).toMatchObject({ issueNumber: 1, status: 'current', handover: { handedBy: { displayName: '架空 事務' } } })
+
+  // ---- 場面11：医事職員A。受付一覧から次回の目安をもとに次の予約を取る（R11。#539） ----
+  await nav.getByRole('button', { name: '受付一覧' }).click()
+  const nextRow = page.getByRole('row').filter({ hasText: p1.number }).filter({ hasText: '糖尿病内科' })
+  await expect(nextRow).toContainText('次回の目安：')
+  await expect(nextRow).toContainText('予約なし')
+  await meter.scene('11 次の予約を取る', '医事職員A')
+  await meter.click(nextRow)
+  const rowBand = page.getByRole('region', { name: '選んだ行の操作' })
+  await expect(rowBand).toContainText('次回の目安：4週後')
+  await expect(rowBand).toContainText('次の予約：なし')
+  await meter.click(rowBand.getByRole('button', { name: '次の予約を取る' }))
+  const booking = page.getByRole('region', { name: new RegExp(`^予約を作る\\s対象：患者ID ${p1.number}`) })
+  const useGuideDate = booking.getByRole('button', { name: /を入れる$/ })
+  await meter.ready(useGuideDate)
+  await expect(booking.getByRole('group', { name: '次回の目安から' })).toContainText('次回の検査')
+  await meter.click(booking.getByRole('radio', { name: '診察', exact: true }))
+  await meter.click(useGuideDate)
+  await meter.type(booking.getByLabel('開始*'), '10:00')
+  await meter.key('Tab')
+  await meter.type(booking.getByLabel(/^長さ/), '15')
+  const memo = booking.getByLabel(/^メモ/)
+  await meter.click(memo)
+  // 二重入力（ZERO の中）：次回に採血があることは場面6の検査の指示として ZERO にあり、この予約の段にも「次回の検査」と出ているのに、メモに打ち直した。
+  await meter.type(memo, '採血の準備', { inZero: ['次回の検査'] })
+  // 同じ読みの患者がいるので、来院した方に聞いた生年月日を入れる（本人の確かめ。写す入力ではないので二重入力に数えない）
+  const heard = booking.getByLabel('聞いた生年月日')
+  await meter.click(heard)
+  await meter.type(heard, '19580610')
+  const posted = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/appointments')
+  await meter.click(booking.getByRole('button', { name: '予約する', exact: true }))
+  const bookingBody = (await posted).postDataJSON() as { serviceDate: string }
+  expect(bookingBody).toMatchObject({ patientId: p1.patientId, sourceEncounterId: p1Encounter })
+  const target = bookingBody.serviceDate
+  await meter.ready(page.getByText(/^予約しました：/))
   const counts = await meter.finish()
 
   // ---- 合否（R・S） ----
@@ -766,11 +989,12 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   expect(today.status).toBe(200)
   const todayItems = today.json.items as { patientId: string; encounterId: string; appointmentId: string | null }[]
   expect(todayItems.filter((i) => i.patientId === p1x.patientId)).toHaveLength(0)
-  expect(todayItems.filter((i) => i.patientId === p1.patientId).map((i) => i.encounterId)).toEqual([p1Encounter])
+  expect(todayItems.filter((i) => i.patientId === p1.patientId).map((i) => i.encounterId).sort()).toEqual([p1Encounter, previousEncounter].sort())
   // R12：症例の患者（P1・P1'）の本日の受付は、どれも「会計済み」か「取消」で、途中の状態の受付が残っていない。
   // 数えるのは症例の患者の受付だけ（同じ環境でほかの通し試験が作った受付は、この症例の日の終わりの見直しの対象でない）。
-  const caseEncounters = (today.json.items as { patientId: string; status: string; billing: { settlement?: { state: string } | null } }[]).filter(
-    (i) => i.patientId === p1.patientId || i.patientId === p1x.patientId,
+  // 前回の受診の代わりの受付（過去の日付で置けないので本日にある）は、D-28 に済んだ受診の代わりなので除く。
+  const caseEncounters = (today.json.items as { encounterId: string; patientId: string; status: string; billing: { settlement?: { state: string } | null } }[]).filter(
+    (i) => (i.patientId === p1.patientId || i.patientId === p1x.patientId) && i.encounterId !== previousEncounter,
   )
   expect(caseEncounters.length).toBeGreaterThan(0)
   expect(caseEncounters.filter((i) => i.status !== 'settled' && i.status !== 'cancelled')).toEqual([])
@@ -778,7 +1002,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   expect(caseEncounters.find((i) => i.patientId === p1.patientId)?.billing.settlement?.state).toBe('found')
   expect(JSON.stringify(today.json)).not.toMatch(/invoice|billed|unpaid/)
   // S1：P1' には受付もレセコンの患者番号の対応もないので、会計の結果は照会されず、P1 の画面に出るのは P1 の受付の伝票だけ（上の照会・会計済みは P1 の受付と患者で行った）。
-  // R1：P1 の再診の予約は受診済みになり、P1 の受付に結び付いた。P1 の栄養指導の予約（場面8はまだ作っていない）と P1' の予約は、始まりと同じ「予約済み」のまま、番号も変わらない。
+  // R1：P1 の再診の予約は受診済みになり、P1 の受付に結び付いた。P1 の栄養指導の予約（場面8の記録は受付に結び付けず、予約の状態も変えない）と P1' の予約は、始まりと同じ「予約済み」のまま、番号も変わらない。
   const appointments = await api(page, 'GET', '/api/appointments')
   expect(appointments.status).toBe(200)
   const byId = new Map((appointments.json.items as { appointmentId: string; status: string; encounterId: string | null; lastSequence: number }[]).map((i) => [i.appointmentId, i]))
@@ -789,9 +1013,31 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   const otherLink = await api(page, 'GET', `/api/patients/${p1x.patientId}/receipt-system-link`)
   expect(otherLink.status === 404 || otherLink.json === null || JSON.stringify(otherLink.json) === 'null').toBe(true)
 
+  // R6・R7・R4・R8・R11（医師と事務の読み）。
+  const doctor = await newTerminal(browser, 'dev-doctor')
+  const rx = await api(doctor.page, 'GET', `/api/encounters/${p1Encounter}/prescriptions`)
+  expect(rx.status).toBe(200)
+  expect(JSON.stringify(rx.json), 'R6：写した元は P1 自身の前回の代わりの確定版').toContain(previousVersion)
+  const labOrders = await api(doctor.page, 'GET', `/api/encounters/${p1Encounter}/lab-orders`)
+  expect(labOrders.status).toBe(200)
+  expect(labOrders.json.finalized as unknown[], 'R7').toHaveLength(1)
+  const followups = await api(doctor.page, 'GET', `/api/patients/${p1.patientId}/lab-followups`)
+  expect(followups.status).toBe(200)
+  const followUps = (followups.json.reports as { followUps: { state: string; completion: unknown }[] }[]).flatMap((r) => r.followUps)
+  expect(followUps, 'R4').toHaveLength(1)
+  expect(followUps[0].completion, 'R4：受診時に説明は対応済み').not.toBeNull()
+  expect((await api(doctor.page, 'GET', `/api/patients/${p1.patientId}/lab-results`)).json.pendingCount, 'R4：確認した結果は未確認から消える').toBe(0)
+  // R8：依頼した医師の左の列に、未読の栄養指導の記録がある
+  await expect(doctor.page.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: /^栄養指導の記録・未読/ })).toContainText('1')
+  await doctor.close()
+  const appointmentsAfter = await api(page, 'GET', `/api/patients/${p1.patientId}/appointments`)
+  expect(appointmentsAfter.status).toBe(200)
+  expect((appointmentsAfter.json.items as { serviceDate: string; status: string }[]).filter((a) => a.serviceDate === target), 'R11：目安の日の予約').toMatchObject([{ status: 'booked' }])
+  expect(target).toBe(daysBefore(fixed.today, -28))
+
   // ---- 数（合否にしない） ----
   console.log(`CASE-01 の試し：P1=${p1.patientId} P1'=${p1x.patientId} P1の受付=${p1Encounter}`)
-  const countsTable = formatCounts('CASE-01（T-04 の手順に、場面5の引用を足したもの）', counts)
+  const countsTable = formatCounts('CASE-01（T-05。場面1〜11）', counts)
   console.log(countsTable)
   // 通し点検で読めるように、試験の報告（CI の成果物）にも付ける。K の目標は合否にしない（体験の設計 6節。#857）。
   await test.info().attach('case01-counts.md', { body: countsTable, contentType: 'text/markdown' })

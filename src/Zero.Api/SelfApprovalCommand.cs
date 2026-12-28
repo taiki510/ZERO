@@ -52,7 +52,7 @@ internal static class SelfApprovalCommand
         }
 
         await output.WriteLineAsync("認めると、この管理者は、職員の職種（管理者の職種を含む）を、ほかの人の承認なしに変えられるようになります。");
-        await output.WriteLineAsync($"理由：{reason}");
+        await output.WriteLineAsync($"理由：{OperatorText.Safe(reason)}");
         await output.WriteLineAsync("本人と確かめたうえで、認めてよければ、医療機関コードをもう一度入力してください：");
         var typed = await input.ReadLineAsync(cancellationToken);
         if (!string.Equals(typed?.Trim(), code.Value, StringComparison.Ordinal))
@@ -64,7 +64,7 @@ internal static class SelfApprovalCommand
         var receipt = await SelfApprovalOperator.AllowAsync(ownerConnectionString, tenant.Id, reason, state.CountedAdmins[0], cancellationToken);
         await output.WriteLineAsync("申請した人が自分で承認することを認めました。管理者が2人以上になったら、管理者の画面か API でやめてください（自動では戻りません）。");
         await output.WriteLineAsync(
-            $"監査の記録：連鎖 audit の番号 {receipt.AuditChainSequence.ToString(CultureInfo.InvariantCulture)}、日時 {Time(receipt.AuditOccurredAt)}。"
+            $"監査の記録：連鎖 audit の番号 {receipt.AuditChainSequence.ToString(CultureInfo.InvariantCulture)}、日時 {OperatorText.Time(receipt.AuditOccurredAt)}。"
             + "実行した人・端末と一緒に運用の記録に書いてください（staff-administration.md 12節）。");
         return 0;
     }
@@ -72,15 +72,13 @@ internal static class SelfApprovalCommand
     private static string Describe(SelfApprovalOperator.CountedAdmin admin)
     {
         var usage = admin.UsageStatus == "suspended" ? "利用停止" : "有効";
-        var lines = $"- {admin.LoginId}（{admin.DisplayName}）、職種 {string.Join("・", admin.Roles)}、{usage}、{(admin.Usable ? "使える" : "今はログインできない")}";
+        var lines = $"- {admin.LoginId}（{OperatorText.Safe(admin.DisplayName)}）、職種 {string.Join("・", admin.Roles)}、{usage}、{(admin.Usable ? "使える" : "今はログインできない")}";
         lines += admin.LastUsageChange is { } change
-            ? $"\n    最後の利用状態の変更：{Time(change.ChangedAt)} に {change.ChangedBy ?? "運用者"} が {change.StatusAfter} にした（理由：{change.Reason}）"
+            ? $"\n    最後の利用状態の変更：{OperatorText.Time(change.ChangedAt)} に {change.ChangedBy ?? "運用者"} が {change.StatusAfter} にした（理由：{OperatorText.Safe(change.Reason)}）"
             : "\n    最後の利用状態の変更：なし";
         lines += admin.LastSecondFactorRemoval is { } removal
-            ? $"\n    最後の2つ目の要素の解除：{Time(removal.At)} に {removal.RemovedBy ?? "不明"} が外した"
+            ? $"\n    最後の2つ目の要素の解除：{OperatorText.Time(removal.At)} に {removal.RemovedBy ?? "不明"} が外した"
             : "\n    最後の2つ目の要素の解除：なし";
         return lines;
     }
-
-    private static string Time(DateTimeOffset at) => at.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }

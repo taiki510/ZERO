@@ -121,6 +121,7 @@ function serve(init: Partial<Server> & Pick<Server, 'md'>): Server {
         if (s.ledger === '404') return html(404)
         const md = mdNow()
         return json({
+          correctionContentsVersion: 'ccv-1', // 職員が見た内容の印（#1327）。［レセコンで直した］の本文に入れる
           state: stateNow(),
           attempts: [visitAttempt],
           mode: 'submission',

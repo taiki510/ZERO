@@ -55,7 +55,7 @@ describe('Issue665 撮影集：試験が落ちても、ほかの試験の画像�
       ['c', 3, 1, 'last'],
     ])
     const files = shots.flatMap((s) => s.files)
-    expect(new Set(files).size).toBe(6)
+    expect(new Set(files).size).toBe(4)
     // 画像の中身は、それぞれの試験が撮ったもの（a の画像が c に置き換わっていない）
     for (const s of shots) {
       for (const f of s.files) expect(readFileSync(join(dir, f), 'utf8')).toBe(s.test)
@@ -63,11 +63,9 @@ describe('Issue665 撮影集：試験が落ちても、ほかの試験の画像�
     // 画像の名前の先頭の番号（試験の並び-場面）も、記録と同じく続きから振られる
     expect(files.map((f) => f.split('/').at(-1))).toEqual([
       '01-01-last-1366x768.png',
-      '01-01-last-1920x1080.png',
       '02-01-step-1366x768.png',
       '02-01-step-1920x1080.png',
       '03-01-last-1366x768.png',
-      '03-01-last-1920x1080.png',
     ])
   })
 

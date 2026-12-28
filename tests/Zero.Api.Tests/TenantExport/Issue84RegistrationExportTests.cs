@@ -9,7 +9,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// <summary>
 /// API で登録した職員の書き出しと取り込み（#84 の実装C。docs/specs/staff-administration.md 14節、SA-70 のうち実装Cの分、SA-22 の最後の文）。実装前の受入テスト。
 /// 取り込みが、正しく使った医療機関の書き出しを拒む誤りは、操作の間に別の操作を挟んだときに起きてきた。そこで、登録と承認の間に、停止・解除・無効化・資格情報の発行などを挟む並びを1つずつ往復させる。
-/// 並びを乱数で変えた後の往復は、Access の Issue84ApprovalOrderIndependenceTests・Issue84RegistrationOrderIndependenceTests が見る。
+/// 並びを乱数で変えた後の往復は、Access の Issue84ApprovalOrderIndependenceTests（名前に with_registrations が入る2つ）が見る。
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-70")]
