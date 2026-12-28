@@ -95,10 +95,11 @@ public sealed class Issue1364PagingAcceptanceTests : Issue1364TestBase
         await CancelDirectAsync(ids[2]); // 出し終えた受付の取消で、続きがずれない
 
         var second = await PreviousOkAsync(s.Physician, today, p, $"?before={before}");
-        Assert.Equal(ids[PageSize..], VisitIds(second));
+        Assert.Equal(ids.Skip(PageSize).ToArray(), VisitIds(second));
         Assert.Null(second["nextBefore"]);
         // 読み直すと、取消した2件が消えて詰まる
-        Assert.Equal([.. ids.Where(i => i != before && i != ids[2]).Take(PageSize)], VisitIds(await PreviousOkAsync(s.Physician, today, p)));
+        var remaining = ids.Where(i => i != before && i != ids[2]).Take(PageSize).ToArray();
+        Assert.Equal(remaining, VisitIds(await PreviousOkAsync(s.Physician, today, p)));
     }
 
     [Fact]
@@ -120,7 +121,7 @@ public sealed class Issue1364PagingAcceptanceTests : Issue1364TestBase
 
         var json = await PreviousOkAsync(s.Physician, today, p);
 
-        Assert.Equal(between[..PageSize], VisitIds(json));
+        Assert.Equal(between.Take(PageSize).ToArray(), VisitIds(json));
         AssertPrevious(json, "visit", await DayAsync(1), between[0]);
         AssertPrevious(json, "prescriptions", await DayAsync(30), far);
         AssertPrevious(json, "records", await DayAsync(30), far);
@@ -132,7 +133,8 @@ public sealed class Issue1364PagingAcceptanceTests : Issue1364TestBase
         Assert.Equal((soap.RecordId, "遠い受診の計画"), ((string)Arr(visit, "records").Single()["recordId"]!, (string)visit["records"]![0]!["plan"]!));
 
         // 続きの並びにも、同じ受診が1回だけ出る
-        Assert.Equal([.. between[PageSize..], skipped, far], VisitIds(await PreviousOkAsync(s.Physician, today, p, $"?before={between[PageSize - 1]}")));
+        string[] rest = [.. between.Skip(PageSize), skipped, far];
+        Assert.Equal(rest, VisitIds(await PreviousOkAsync(s.Physician, today, p, $"?before={between[PageSize - 1]}")));
     }
 
     [Fact]

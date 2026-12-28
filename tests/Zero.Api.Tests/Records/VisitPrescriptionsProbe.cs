@@ -19,7 +19,7 @@ namespace Zero.Api.Tests.Records;
 /// 処方を読む口 IVisitPrescriptions（record-history.md 7.5、#1364）を、型を参照せずに名前で探して使う部品（実装前でもコンパイルできるように）。
 /// (1) 試験のホストに探り口（<see cref="Path"/>）を足し、ログインした職員の要求の中で口を直に呼ぶ。(2) 登録された口を、失敗する・読めないと答える・別の患者のものを返す、に差し替える。
 /// </summary>
-internal sealed class VisitPrescriptionsProbe
+public sealed class VisitPrescriptionsProbe
 {
     public const string Path = "/api/test-1364/visit-prescriptions";
 

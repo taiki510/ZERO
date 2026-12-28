@@ -184,6 +184,80 @@ public sealed class Issue1364VisitPrescriptionsAcceptanceTests : Issue1364TestBa
         Assert.True(seen.SetEquals(["処方確定", "処方下書き", "記録確定", "記録下書き"]), $"割り込みが読みの前と後の両方に当たっていない：{string.Join("、", seen)}");
     }
 
+    /// <summary>
+    /// PV-28（訂正と取消。PR #1396 のコードの推奨）：読みの途中に訂正が確定しても、前の版が「訂正中」の印なしで今の版のように出ない。取消が入っても、確定にも取消にも出ない順がない。
+    /// 割り込ませ方は上の試験と同じ（すべての照会の直前で1回ずつ）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-302-3")]
+    [Trait("Req", "REQ-302-4")]
+    [Trait("Hazard", "HZ-139")]
+    [Trait("Hazard", "HZ-141")]
+    public async Task PV28_a_correction_finalized_between_any_two_queries_never_leaves_the_old_version_unmarked_and_a_cancelled_one_is_either_shown_or_counted()
+    {
+        var (s, m, p) = await OnePatientAsync();
+        var e = await VisitAsync(s, p);
+        var soap = await SoapAsync(s.Physician, p, e, "架空の計画");
+        var (rx, rxVersion) = await FinalizedRxAsync(s, m, p, e);
+        await AgeAsync(s.Tenant, 28);
+        var today = await VisitAsync(s, p);
+        var (reader, _) = await LoginStaffAsync(s.Tenant, "test-user-12", "架空 医師二", Role.Physician);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var at = 1; at <= 200; at++)
+        {
+            // 訂正の下書き（確定する直前）と、取消す記録・処方を1組ずつ用意する。number は今の版の番号
+            var number = at;
+            var correction = await StartAndSaveCorrectionAsync(s, m, rx, p, e, rxVersion);
+            var (soapNumber, soapRevision) = await StartSoapCorrectionAsync(s.Physician, soap, "架空の計画（訂正）");
+            Assert.Equal((number + 1, number + 1), (correction.VersionNumber, soapNumber));
+            var (goneRx, goneRxVersion) = await FinalizedRxAsync(s, m, p, e);
+            var goneSoap = await SoapAsync(s.Physician, p, e, "架空の計画（取消す）");
+
+            using var commands = new RequestCommands(pauseBefore: at);
+            var read = reader.SendAsync(HttpMethod.Get, $"{Enc}/{today}/previous-visits", extraHeader: commands.Header);
+            if (await Task.WhenAny(read, commands.Reached) == read)
+            {
+                Assert.True(at > 1, "照会を1つも数えられていない（部品の誤り）");
+                Assert.Equal(HttpStatusCode.OK, (await read).StatusCode);
+                break;
+            }
+
+            var first = await FinalizeRxAsync(s.Physician, rx, p, e, correction.Revision);
+            if (first.StatusCode == HttpStatusCode.OK)
+            {
+                rxVersion = (string)(await JsonOf(first))!["versionId"]!;
+                soap = soap with { VersionId = (string)(await OkAsync(FinalizeAsync(s.Physician, soap.RecordId, p, e, soapRevision, versionNumber: soapNumber)))["versionId"]! };
+                await CancelRxOkAsync(s.Physician, goneRx, p, e, goneRxVersion);
+                await VoidRecordAsync(s.Physician, goneSoap);
+            }
+
+            commands.Release();
+            using var response = await read;
+            var raw = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{at}番目：{(int)response.StatusCode} {raw}");
+            if (first.StatusCode == HttpStatusCode.ServiceUnavailable) break; // 閲覧の記録を書く段に入った。中身の読みは終わっている
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+            var visit = VisitOf(JsonNode.Parse(raw)!, e);
+            foreach (var (kind, array, idName, id, goneId, goneCount) in new[]
+                     {
+                         ("処方", "prescriptions", "prescriptionId", rx, goneRx, "cancelledPrescriptionCount"), ("記録", "records", "recordId", soap.RecordId, goneSoap.RecordId, "voidedRecordCount"),
+                     })
+            {
+                var row = Arr(visit, array).Single(r => (string)r[idName]! == id);
+                var (shown, marked) = ((int)row["versionNumber"]!, (int?)row["correctionInProgress"]?["versionNumber"]);
+                Assert.True((shown, marked) == (number, number + 1) || (shown, marked) == (number + 1, null),
+                    $"{at}番目の照会の直前で第{number + 1}版に訂正した{kind}が、第{shown}版・訂正中 {marked?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "なし"} と出た");
+                var live = Arr(visit, array).Any(r => (string)r[idName]! == goneId);
+                Assert.True((int)visit[goneCount]! == (live ? at - 1 : at), $"{at}番目の照会の直前で取消した{kind}が、{(live ? "確定と取消の両方に出た" : "どちらにも出ない")}");
+                seen.Add(kind + (shown == number ? "訂正前" : "訂正後"));
+                seen.Add(kind + (live ? "取消前" : "取消後"));
+            }
+        }
+
+        Assert.True(seen.Count == 8, $"割り込みが読みの前と後の両方に当たっていない：{string.Join("、", seen)}");
+    }
+
     [Fact]
     [Trait("Req", "REQ-302-1")]
     public async Task PV19_the_number_of_database_queries_does_not_grow_with_the_number_of_visits()
