@@ -643,3 +643,55 @@ describe('14.6・14.8：中途データを削除した後の状態（HZ-171・HZ
     expect(norm(section).includes('病名が取消されました')).toBe(notice)
   })
 })
+
+describe('#822 塗りの操作は画面に1つ・送らない検査の枠・開いた直後のフォーカス', () => {
+  const attempt = (outcome: string, errorCode: string | null) => ({ submissionId: 's-md-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T02:19:00Z', finishedAt: '2026-12-18T02:20:00Z', outcome, errorCode, unknownCause: null })
+  const filled = () => [...document.querySelectorAll('main [data-variant="primary"], section [data-variant="primary"]')].filter((b) => b.closest('[role="dialog"]') === null)
+  const visitNotSent = { status: 'not_submitted', linked: false, submissionId: null, lastAttempt: null, externalVisitRef: null }
+
+  it.each<[string, Scene, number]>([
+    ['来院が未送信', { encounterStatus: 'examination_finished', visit: visitNotSent }, 1],
+    ['受理で、中途データが未送信', {}, 1],
+    ['中途データが不明', { md: { status: 'unknown', submissionId: 's-md-1' } }, 1],
+    ['中途データが相違', { md: { status: 'conflict', submissionId: 's-md-1' } }, 1],
+    ['中途データが一部だけ登録（削除は主にしない）', { md: { status: 'partial', submissionId: 's-md-1', partialRegistered: ['drugs'] } }, 0],
+    ['会計済みで、中途データが未送信', { encounterStatus: 'settled' }, 0],
+  ])('VD-2-1_%s：塗りの操作は決めた数（1か0）だけ', async (_name, o, count) => {
+    scene(o)
+    await open()
+    await within(await screen.findByRole('region', { name: /^3\. 中途データ/ })).findByRole('table')
+    await screen.findByRole('button', { name: '会計の結果を照会する' })
+    await waitFor(() => expect(filled().map((b) => b.textContent)).toHaveLength(count))
+  })
+
+  it.each<[string, Scene]>([
+    ['一部だけ登録', { md: { status: 'partial', submissionId: 's-md-1', partialRegistered: ['drugs'] } }],
+    ['会計済みで未送信', { encounterStatus: 'settled' }],
+  ])('14.11_%s：開いた直後のフォーカスは「3. 中途データ」の見出しで、すすめない操作のボタンには置かない', async (_name, o) => {
+    scene(o)
+    const el = await open()
+    await within(el).findByRole('table')
+    await waitFor(() => expect(document.activeElement).toBe(within(el).getByRole('heading', { name: /^3\. 中途データ/ })))
+  })
+
+  const box = async (el: HTMLElement) => {
+    await within(el).findByRole('table')
+    return norm(within(el).getByRole('group', { name: 'ZERO から送らない検査' }))
+  }
+  const labsNotSent = [{ labOrderId: 'lo-7', orderedOn: '2026-11-19', orderedBy: 'd-1', orderedByName: '架空 一郎', testNames: ['架空HbA1c前回'] }]
+
+  it('HZ-168_中身でない原因の拒否（認証の失敗）でも、手で入れるしかない理由があれば「受理された後に」と書かない（来ない受理を待たせない）', async () => {
+    scene({ md: { status: 'rejected', rejectionCategory: 'auth_failure', submissionId: 's-md-1', lastAttempt: attempt('auth_failure', null) }, blockers: [LAB_CODE_MISSING], labsNotSent })
+    expect(await box(await open())).not.toContain('受理された後に')
+  })
+
+  it('HZ-168_会計済みの受付では、符号13・14 でない拒否で送った後に内容が変わっていても「受理された後に」と書かない', async () => {
+    scene({
+      encounterStatus: 'settled',
+      md: { status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-md-1', lastAttempt: attempt('rejected', '10') },
+      visit: { changedAfterSubmission: { parts: ['records'], lastChangedAt: '2026-12-18T05:34:00Z' } },
+      labsNotSent,
+    })
+    expect(await box(await open())).not.toContain('受理された後に')
+  })
+})

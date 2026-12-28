@@ -410,3 +410,57 @@ describe('#429 会計連携の設定の画面（受入条件1）', () => {
     expect(await screen.findByText(/ORCA（レセコン）の受付画面で受付を作らない運用にしてください/)).toBeTruthy()
   })
 })
+
+describe('#822 読み直しの前後で、選んだ行を取り違えない（HZ-001・HZ-108）', () => {
+  const rows = () => screen.queryAllByRole('row').filter((r) => /RS\d{4}/.test(r.textContent ?? ''))
+  const selected = () => rows().filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => /RS\d{4}/.exec(r.textContent ?? '')?.[0])
+  const reload = async () => {
+    const b = screen.getByRole('button', { name: '一覧を読み直す' })
+    b.focus()
+    fireEvent.click(b)
+  }
+  async function openList(list: () => Response) {
+    fakeServer({ list })
+    renderAs(clerk)
+    fireEvent.click(await nav().findByRole('button', { name: 'レセコンの受付' }))
+    await screen.findByRole('row', { name: /RS0001/ })
+  }
+
+  it('選んだ行が読み直しで消えたら何も選ばず、もう一度読み直しても先頭の行を選ばない', async () => {
+    let items = [rs1, rs2, rs3]
+    await openList(() => json({ date: today, items }))
+    fireEvent.click(await screen.findByRole('row', { name: /RS0002/ }))
+    expect(selected()).toEqual(['RS0002'])
+    items = [rs1, rs3]
+    await reload()
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect(selected()).toEqual([])
+    expect(screen.queryByRole('region', { name: '選んだ行の操作' })).toBeNull()
+    items = [rs1, rs3, rs9]
+    await reload()
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(selected()).toEqual([])
+  })
+
+  it('読み直しを待つ間に別の行を選んだら、届いた後も選び直した行のままにする', async () => {
+    let release: (() => void) | null = null
+    let hold = false
+    await openList(() => json({ date: today, items: [rs1, rs2, rs3] }))
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hold && String(input).startsWith('/api/billing/receipt-visits?')) {
+        await new Promise<void>((r) => (release = r))
+        return json({ date: today, items: [rs3, rs2, rs1] })
+      }
+      return base(input, init)
+    })
+    fireEvent.click(await screen.findByRole('row', { name: /RS0001/ }))
+    hold = true
+    await reload()
+    await waitFor(() => expect(release).not.toBeNull())
+    fireEvent.click(screen.getByRole('row', { name: /RS0003/ }))
+    release!()
+    await waitFor(() => expect(/RS\d{4}/.exec(rows()[0]?.textContent ?? '')?.[0]).toBe('RS0003'))
+    expect(selected()).toEqual(['RS0003'])
+  })
+})
