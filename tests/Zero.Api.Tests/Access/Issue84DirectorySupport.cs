@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
@@ -90,6 +91,10 @@ public sealed class Notice(JsonObject json)
     public const string Operator = "operator_account_action";
     public const string Permission = "permission_setting_change";
     public const string Policy = "approval_policy_change";
+
+    /// <summary>認証の出来事のうち、運用者が取り込みの後に管理者を戻したもの（<see cref="Reissued"/>）だけが知らせに出る。</summary>
+    public const string AuthEvent = "auth_event";
+    public const string Reissued = "imported_admin.reissued";
     public const string Self = "self";
     public const string Admins = "admins";
 
@@ -115,6 +120,27 @@ public sealed class Notice(JsonObject json)
 
     /// <summary>種類と、分かれるものは中身（利用状態の後の値、2つ目の要素の種類など）。並びを1度に照らすため。</summary>
     public string Label => Kind + (Action ?? (string?)Json["after"]?["usageStatus"]) switch { null => "", var detail => ":" + detail };
+}
+
+/// <summary>CSV の「できる操作」「できること」の値「言葉（符号）」。例：<c>職員を見る・CSVで保存する（staff.read）</c>。言葉そのものは画面設計担当が見直すので、形と符号だけを決める。</summary>
+public static partial class OperationWords
+{
+    /// <summary>セッションの <c>permissions</c> に混ざる、画面の出し分けだけの印。操作ではない（<c>PermissionTable</c> にも <c>Operation.All</c> にもない）。</summary>
+    public const string NotAnOperation = "access.admin";
+
+    public static (string Words, string Code) Parse(string value)
+    {
+        var match = Shape().Match(value);
+        Assert.True(match.Success, $"「言葉（符号）」の形でない：{value}");
+        return (match.Groups["words"].Value, match.Groups["code"].Value);
+    }
+
+    /// <summary>「できる操作」の1つの値。<c>／</c> でつなぐ（言葉に <c>／</c> があると、分けた片方に符号がなくなって落ちる）。</summary>
+    public static IReadOnlyList<(string Words, string Code)> ParseAll(string cell) => cell.Length == 0 ? [] : [.. cell.Split('／').Select(Parse)];
+
+    /// <summary>言葉には、かなか漢字が要る（符号をそのまま言葉の所に置いたものは通さない）。</summary>
+    [GeneratedRegex(@"^(?<words>(?=.*[\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}])\S(?:.*\S)?)（(?<code>[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)）$")]
+    private static partial Regex Shape();
 }
 
 /// <summary>CSV を、設計メモ 10.2 の形（BOM・すべての値が引用符の中・引用符は2つ重ねる）だけを受けて読む。外れていれば落とす。</summary>

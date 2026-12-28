@@ -38,7 +38,7 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
         Assert.Equal("管理者", csv.RowOf(w.AStaff.User.UserId)["職種"]);
         Assert.All(csv.Rows, r => Assert.Contains(w.Tenant.DisplayName, r["医療機関"], StringComparison.Ordinal));
         Assert.NotEqual("", doctorRow["できる操作"]);
-        Assert.NotEqual(doctorRow["できる操作"], csv.RowOf(w.AStaff.User.UserId)["できる操作"]); // 値の書き方は決めていない（21.6節）
+        Assert.NotEqual(doctorRow["できる操作"], csv.RowOf(w.AStaff.User.UserId)["できる操作"]); // 値の形は SA50_the_operations_in_the_csv_…
         var preamble = string.Join('\n', csv.Preamble);
         foreach (var value in new[] { w.Tenant.Code, w.Tenant.DisplayName, w.AStaff.User.UserId, w.AStaff.User.DisplayName, "2026/12/03 00:0" }) Assert.Contains(value, preamble, StringComparison.Ordinal);
         Assert.DoesNotContain(csv.Header, h => h.Contains("ログイン中", StringComparison.Ordinal)); // 今ログイン中かは出さない
@@ -73,15 +73,57 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
         }
     }
 
+    [Fact]
+    [Trait("Req", "SA-50")]
+    [Trait("Req", "NFR-007-3")]
+    public async Task SA50_the_operations_in_the_csv_are_words_with_codes_the_same_set_as_the_list_and_every_operation_has_its_own_words()
+    {
+        var w = await ClinicAsync();
+        await CreateStaffAsync(w.Tenant, "test-doctor-02", "架空 院長", Role.Physician, Role.Admin);
+        await CreateStaffAsync(w.Tenant, "test-dietitian-01", "架空 栄養一", Role.Dietitian);
+        await CreateStaffAsync(w.Tenant, "test-clerk-01", "架空 事務一", Role.Clerk);
+        await CreateStaffAsync(w.Tenant, "test-nobody-01", "架空 職種なし");
+        string[] settings = // 既定では誰もできない操作も、CSV に出るようにする
+        [
+            "staff.patient_registration_roles", "staff.prescription_print_roles", "staff.delegated_entry.record", "staff.delegated_entry.prescription", "staff.delegated_entry.lab_order",
+            "staff.delegated_entry.procedure",
+        ];
+        foreach (var key in settings)
+        {
+            using var set = await PutSettingAsync(w.A, key, NurseNames);
+            Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        }
+
+        var list = await ListAsync(w.A);
+        var csv = await StrictCsv.ReadAsync(w.A, StaffDirectoryApi.Export);
+
+        var words = new Dictionary<string, string>(StringComparer.Ordinal);
+        Assert.Equal(list["staff"]!.AsArray().Count, csv.Rows.Count);
+        foreach (var row in csv.Rows)
+        {
+            var operations = OperationWords.ParseAll(row["できる操作"]);
+            var permissions = StaffDirectoryApi.Names(StaffDirectoryApi.Row(list, row["利用者ID"])["permissions"]).Where(p => p != OperationWords.NotAnOperation);
+            Assert.Equal(permissions, operations.Select(o => o.Code).Order(StringComparer.Ordinal));
+            foreach (var (text, code) in operations) Assert.True(words.TryAdd(code, text) || words[code] == text, $"{code} の言葉が、行によって違う");
+        }
+
+        Assert.Equal("", csv.RowOf("test-nobody-01")["できる操作"]);
+        Assert.Equal(ReadOperationDefinitions().Select(o => o.Id).Order(StringComparer.Ordinal), words.Keys.Order(StringComparer.Ordinal)); // 操作を足して言葉を忘れると、ここで落ちる
+        Assert.Empty(words.GroupBy(p => p.Value, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => string.Join("・", g.Select(p => p.Key)))); // 似た操作を、同じ言葉にまとめない
+    }
+
     // ---- 管理者権限の一覧（10.3） ----
 
-    /// <summary>セッションの応答から作った「管理者だけの操作」。実装の表も、一覧の応答も使わない。</summary>
+    /// <summary>
+    /// セッションの応答から作った「管理者だけの操作」。実装の表も、一覧の応答も使わない。
+    /// 画面の出し分けの印（<see cref="OperationWords.NotAnOperation"/>）は操作でないので除く（一覧は PermissionTable の行から作る。10.3）。
+    /// </summary>
     private async Task<string[]> AdminOnlyOperationsAsync(TestTenant tenant, Browser admin)
     {
         var others = new HashSet<string>(StringComparer.Ordinal);
         foreach (var role in new[] { Role.Physician, Role.Nurse, Role.Dietitian, Role.Clerk })
             others.UnionWith(await PermissionsAsync((await LoggedInAsync(tenant, $"test-{RoleNames.Of(role)}-61", role)).Browser));
-        return [.. (await PermissionsAsync(admin)).Where(p => !others.Contains(p)).Order(StringComparer.Ordinal)];
+        return [.. (await PermissionsAsync(admin)).Where(p => p != OperationWords.NotAnOperation && !others.Contains(p)).Order(StringComparer.Ordinal)];
     }
 
     [Fact]
@@ -134,6 +176,23 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
         string[] holders = ["test-admin-01:有効", "test-admin-02:有効", "test-admin-03:利用停止中"];
         foreach (var group in groups) Assert.Equal(holders, group.Select(r => $"{r["利用者ID"]}:{r["利用"]}").Order(StringComparer.Ordinal));
         Assert.Contains(w.AStaff.User.DisplayName, string.Join('\n', csv.Preamble), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Req", "SA-51")]
+    [Trait("Req", "NFR-010-2")]
+    public async Task SA51_the_list_the_csv_and_the_staff_csv_name_each_privilege_with_the_same_words_and_code()
+    {
+        var w = await ClinicAsync();
+
+        var listed = (await StaffDirectoryApi.JsonAsync(w.A, StaffDirectoryApi.Privileges))["privileges"]!.AsArray()
+            .Select(p => (Words: (string)p!["operationName"]!, Code: (string)p["operation"]!)).OrderBy(p => p.Code, StringComparer.Ordinal).ToArray();
+        var exported = await StrictCsv.ReadAsync(w.A, StaffDirectoryApi.PrivilegesExport);
+        var staff = await StrictCsv.ReadAsync(w.A, StaffDirectoryApi.Export);
+
+        Assert.NotEmpty(listed);
+        Assert.Equal(listed, exported.Rows.Select(r => OperationWords.Parse(r["できること"])).Distinct().OrderBy(p => p.Code, StringComparer.Ordinal));
+        Assert.Equal(listed, OperationWords.ParseAll(staff.RowOf(w.AStaff.User.UserId)["できる操作"]).OrderBy(p => p.Code, StringComparer.Ordinal)); // 管理者だけの人ができるのは、管理者だけの操作の全部
     }
 
     // ---- 監査（13節） ----

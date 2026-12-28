@@ -19,9 +19,9 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
 {
     private const int Steps = 45;
 
-    private static readonly string[] Operations = ["suspend", "resume", "disable", "return", "roles", "approve", "approve", "withdraw", "reset", "enrol", "setting", "ack", "ack"];
+    private static readonly string[] Operations = ["suspend", "resume", "disable", "return", "roles", "approve", "approve", "withdraw", "reset", "enrol", "setting", "policy", "ack", "ack"];
 
-    private static readonly Role[][] RoleSets = [[Role.Admin], [Role.Admin, Role.Physician], [Role.Physician], [Role.Nurse], [Role.Clerk, Role.Nurse]];
+    private static readonly Role[][] RoleSets = [[Role.Admin], [Role.Admin, Role.Nurse], [Role.Admin, Role.Physician], [Role.Physician], [Role.Nurse], [Role.Clerk, Role.Nurse]];
 
     private sealed class Member(TestStaff staff)
     {
@@ -77,9 +77,14 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
                  {
                      ("suspend", a, c), ("ack", b, b), ("resume", b, c), ("ack", c, c), ("setting", a, a), ("ack", b, b), ("reset", a, d), ("enrol", b, d), ("roles", a, n), ("approve", b, n),
                      ("suspend", a, d), ("disable", a, d), ("return", a, d), ("approve", b, d), ("ack", d, d),
+                     ("roles", a, a), ("approve", b, a), // 自分に職種を足す。兼務なら1人で、そうでなければ申請して別の管理者が承認する
                      ("disable", a, c), ("approve", b, c), ("return", a, c), ("approve", b, c), ("disable", a, c), ("withdraw", a, a), // 管理者の無効化と戻しは、兼務でも2人で行う
+                     ("policy", a, a), ("approve", b, b), ("policy", b, b), ("approve", c, c), ("ack", a, a), // 兼務を許す（申請と承認）とやめる（1人）を1回ずつ。終わりは初めの値に戻る
                  }) await StepAsync(operation, actor, target, random, true);
         foreach (var operation in Operations.Distinct()) Assert.True(_succeeded.Contains(operation), Because($"{operation} が1回も通っていない"));
+        var policies = await StaffApproval.PolicyChangesAsync(Root, _tenant.Id);
+        Assert.True(policies.Any(p => p.StartsWith("false|true|", StringComparison.Ordinal) && p.EndsWith("|other_admin", StringComparison.Ordinal)), Because("別の管理者が承認して、兼務を許した変更がない"));
+        Assert.True(policies.Any(p => p.StartsWith("true|false|", StringComparison.Ordinal)), Because("兼務をやめた変更がない"));
 
         for (var i = 0; i < Steps; i++)
         {
@@ -128,7 +133,11 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
                 response = operation == "approve" ? await StaffApproval.ApproveAsync(admin, id) : await StaffApproval.WithdrawAsync(admin, id);
                 break;
             case "roles":
-                response = await PutRolesNowAsync(admin, target.Staff, planned ? [Role.Clerk, Role.Nurse] : RoleSets[random.Next(RoleSets.Length)]);
+                response = await PutRolesNowAsync(admin, target.Staff, planned ? (actor == target ? [Role.Admin, Role.Nurse] : [Role.Clerk, Role.Nurse]) : RoleSets[random.Next(RoleSets.Length)]);
+                break;
+            case "policy":
+                var policy = await StaffApproval.PolicyAsync(Root, _tenant.Id);
+                response = await StaffApproval.PutPolicyAsync(admin, !policy.SelfApproval, policy.Revision);
                 break;
             case "setting":
                 response = await PutSettingAsync(admin, "staff.patient_registration_roles", planned || random.Next(2) == 0 ? NurseNames : ["clerk"]);
@@ -179,8 +188,8 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
             if (person.Browser is null || await SessionStatusAsync(person.Browser) != HttpStatusCode.OK) continue;
             var isAdmin = IsAdmin((await RolesOfAsync(person.Staff)).Roles);
             var notices = await StaffDirectoryApi.NoticesAsync(person.Browser);
-            var (expected, undecided) = await ExpectedAsync(await UserIdOf(person.Staff), isAdmin);
-            var actual = notices.Select(x => $"{x.Audience} {x.Kind} {x.Id}").Except(undecided).Order(StringComparer.Ordinal).ToArray();
+            var expected = await ExpectedAsync(await UserIdOf(person.Staff), isAdmin);
+            var actual = notices.Select(x => $"{x.Audience} {x.Kind} {x.Id}").Order(StringComparer.Ordinal).ToArray();
             Assert.True(notices.Count == notices.Select(x => x.Key).Distinct().Count(), Because($"{person.Name} に、同じ行が2回出ている"));
             Assert.True(expected.SequenceEqual(actual), Because($"{person.Name} への知らせに、過不足がある（あるはず {expected.Length}件、実際 {actual.Length}件）"));
             Assert.True(notices.Where(x => x.Acknowledged).Select(x => x.Key).ToHashSet().SetEquals(person.Confirmed.Intersect(notices.Select(x => x.Key))), Because($"{person.Name} の、確かめた項目が合わない"));
@@ -191,42 +200,41 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
     }
 
     /// <summary>
-    /// この人に出るはずの知らせを、元の表から数える（9節の表と 21.6節を、試験の側で書き直したもの）。
-    /// 出すかを決めていない行（21.6節：自分が対象で自分も関わった変更、1人で承認した管理者の無効化）は別に返し、比べない。
+    /// この人に出るはずの知らせを、元の表から数える（9節の表・21.6節と、#84 の【相談への答え】の2・4を、試験の側で書き直したもの）。
+    /// 本人には、申請か承認のどちらかをほかの人が行ったものを出す。ほかの管理者には、1人だけで決まったものと、兼務の変更を、行った人・申請した人・承認した人を除いて出す。
     /// </summary>
-    private async Task<(string[] Expected, string[] Undecided)> ExpectedAsync(Guid user, bool isAdmin)
+    private async Task<string[]> ExpectedAsync(Guid user, bool isAdmin)
     {
         await using var connection = await StaffUsage.OpenAdminAsync(Root);
         await using var command = new NpgsqlCommand(
             """
             WITH change AS (
-              SELECT 'password_reset' AS kind, id::text AS id, user_id AS target, reset_by AS actor, NULL::uuid AS approver, false AS to_admins, false AS undecided FROM access.password_reset WHERE tenant_id = @t
-              UNION ALL SELECT 'second_factor_change', id::text, user_id, changed_by, NULL, false, false FROM access.second_factor_change WHERE tenant_id = @t
-              UNION ALL SELECT 'staff_role_change', c.id::text, s.user_id, c.changed_by, c.approved_by, c.approval_kind = 'self', false
+              SELECT 'password_reset' AS kind, id::text AS id, user_id AS target, reset_by AS actor, NULL::uuid AS approver, false AS to_admins FROM access.password_reset WHERE tenant_id = @t
+              UNION ALL SELECT 'second_factor_change', id::text, user_id, changed_by, NULL, false FROM access.second_factor_change WHERE tenant_id = @t
+              UNION ALL SELECT 'staff_role_change', c.id::text, s.user_id, c.changed_by, c.approved_by, c.approval_kind = 'self'
                 FROM access.staff_role_change c JOIN access.staff s ON s.tenant_id = c.tenant_id AND s.id = c.staff_id WHERE c.tenant_id = @t
               UNION ALL SELECT 'user_usage_change', u.id::text, u.user_id, u.changed_by, u.approved_by,
-                  (u.approval_kind = 'self' AND u.status_before = 'disabled')
-                  OR ((u.status_after = 'suspended' OR (u.status_before = 'suspended' AND u.status_after = 'active')) AND was.admin),
-                  u.approval_kind = 'self' AND u.status_after = 'disabled'
+                  u.approval_kind = 'self' OR ((u.status_after = 'suspended' OR (u.status_before = 'suspended' AND u.status_after = 'active')) AND was.admin)
                 FROM access.user_usage_change u JOIN access.staff s ON s.tenant_id = u.tenant_id AND s.user_id = u.user_id
                 CROSS JOIN LATERAL (SELECT coalesce( -- その操作の時点で、管理者だったか
                   (SELECT 'admin' = ANY (c.roles_after) FROM access.staff_role_change c WHERE c.tenant_id = s.tenant_id AND c.staff_id = s.id AND c.changed_at <= u.changed_at ORDER BY c.id DESC LIMIT 1),
                   (SELECT 'admin' = ANY (c.roles_before) FROM access.staff_role_change c WHERE c.tenant_id = s.tenant_id AND c.staff_id = s.id ORDER BY c.id LIMIT 1),
                   'admin' = ANY (s.roles)) AS admin) was
                 WHERE u.tenant_id = @t
-              UNION ALL SELECT 'permission_setting_change', id::text, NULL, changed_by, NULL, true, false FROM access.permission_setting_change WHERE tenant_id = @t
-              UNION ALL SELECT 'approval_policy_change', id::text, NULL, changed_by, NULL, true, false FROM access.approval_policy_change WHERE tenant_id = @t)
-            SELECT CASE WHEN target = @u THEN 'self ' ELSE 'admins ' END || kind || ' ' || id, undecided OR (target = @u AND approver IS NOT NULL AND (actor = @u OR approver = @u))
+              UNION ALL SELECT 'permission_setting_change', id::text, NULL, changed_by, NULL, true FROM access.permission_setting_change WHERE tenant_id = @t
+              UNION ALL SELECT 'approval_policy_change', id::text, NULL, changed_by, approved_by, true FROM access.approval_policy_change WHERE tenant_id = @t)
+            SELECT CASE WHEN target = @u THEN 'self ' ELSE 'admins ' END || kind || ' ' || id
             FROM change
-            WHERE undecided OR (target = @u AND (actor IS DISTINCT FROM @u OR approver IS NOT NULL)) OR (@admin AND to_admins AND target IS DISTINCT FROM @u AND actor IS DISTINCT FROM @u)
+            WHERE (target = @u AND (actor IS DISTINCT FROM @u OR (approver IS NOT NULL AND approver <> @u)))
+               OR (@admin AND to_admins AND target IS DISTINCT FROM @u AND actor IS DISTINCT FROM @u AND approver IS DISTINCT FROM @u)
             """, connection);
         command.Parameters.AddWithValue("t", _tenant.Id);
         command.Parameters.AddWithValue("u", user);
         command.Parameters.AddWithValue("admin", isAdmin);
         await using var reader = await command.ExecuteReaderAsync(Ct);
-        var rows = new List<(string Key, bool Undecided)>();
-        while (await reader.ReadAsync(Ct)) rows.Add((reader.GetString(0), reader.GetBoolean(1)));
-        return ([.. rows.Where(r => !r.Undecided).Select(r => r.Key).Order(StringComparer.Ordinal)], [.. rows.Where(r => r.Undecided).Select(r => r.Key)]);
+        var rows = new List<string>();
+        while (await reader.ReadAsync(Ct)) rows.Add(reader.GetString(0));
+        return [.. rows.Order(StringComparer.Ordinal)];
     }
 
     private static bool IsAdmin(string roles) => roles.Split(',').Contains("admin", StringComparer.Ordinal);

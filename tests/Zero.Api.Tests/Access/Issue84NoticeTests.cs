@@ -10,7 +10,8 @@ namespace Zero.Api.Tests.Access;
 /// <summary>
 /// 本人とほかの管理者への知らせ（#84 の実装E。docs/specs/staff-administration.md 6.5・9節、SA-52・SA-9）。実装前の受入テスト。
 /// 知らせは、なりすましや1人で行われた変更に、本人とほかの管理者が気づくためのもの。漏れないこと、別の人・別の医療機関に出ないこと、確かめた記録が混ざらないことを見る。
-/// 自分も関わった自分の職種の変更と、兼務をやめる変更・別の管理者が承認した兼務の変更が出るかは決めていないので、確かめていない（21.6節）。
+/// 自分も関わった自分の変更、兼務の変更、1人で承認した無効化の相手は、#84 の【相談への答え】（2026-12-28）の2・4で決まった。
+/// 取り込みの後に運用者が戻した管理者の知らせ（同5）は、取り込みが要るので <c>TenantExport/Issue84ReissuedAdminNoticeTests</c> にある。
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-52")]
@@ -127,14 +128,84 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
         Assert.Equal(3, (await NoticesAsync(w.B)).Count(n => !n.Acknowledged)); // 対照：ほかの管理者には出ている
     }
 
+    /// <summary>
+    /// 記録の上の「自分」が本人とは限らない（乗っ取り、ログインしたまま離れた端末）。申請か承認のどちらかをほかの人が行っていれば、本人に知らせる。
+    /// </summary>
+    [Theory]
+    [InlineData("i-requested-and-another-approved")]
+    [InlineData("another-requested-and-i-approved")]
+    [InlineData("i-did-both")]
+    [Trait("Hazard", "HZ-803")]
+    public async Task SA52_a_change_of_my_roles_that_i_took_part_in_is_told_to_me_unless_i_did_both_steps(string what)
+    {
+        var w = await ClinicAsync();
+        var (requester, approver) = what == "i-requested-and-another-approved" ? (w.AStaff, w.BStaff) : (w.BStaff, w.AStaff);
+        switch (what)
+        {
+            case "i-requested-and-another-approved":
+                await ApproveOkAsync(w.B, await RequestRolesAsync(w.A, w.AStaff, Role.Admin, Role.Nurse));
+                break;
+            case "another-requested-and-i-approved":
+                await ApproveOkAsync(w.A, await RequestRolesAsync(w.B, w.AStaff, Role.Admin, Role.Nurse));
+                break;
+            default:
+                await AllowSelfApprovalSeenAsync(w);
+                await ChangeRolesAloneAsync(w.A, w.AStaff, Role.Admin, Role.Nurse);
+                break;
+        }
+
+        var a = await LoginAgainOkAsync(w.AStaff.User);
+        var mine = (await NoticesAsync(a)).Where(n => !n.Acknowledged).ToList();
+        Assert.Equal("admin,nurse", (await RolesOfAsync(w.AStaff)).Roles);
+        if (what == "i-did-both") // ほかの管理者には出ることは、下の added-a-role-to-myself
+        {
+            Assert.Empty(mine);
+            Assert.Equal((0, 0), await StaffDirectoryApi.CountAsync(a));
+            return;
+        }
+
+        var notice = Assert.Single(mine);
+        Assert.Equal((Notice.Roles, Notice.Self, "user", StaffApproval.Reason), (notice.Label, notice.Audience, notice.ActorKind, notice.Reason));
+        StaffDirectoryApi.AssertPerson(w.AStaff, notice.Json["target"], "対象");
+        StaffDirectoryApi.AssertPerson(requester, notice.Json["requestedBy"], "申請した人");
+        StaffDirectoryApi.AssertPerson(approver, notice.Json["approvedBy"], "承認した人");
+        foreach (var other in new[] { w.B, w.C }) Assert.Empty(await NoticesAsync(other)); // 2人が関わった変更
+        Assert.Equal((1, 0), await StaffDirectoryApi.CountAsync(a));
+        await StaffDirectoryApi.AckOkAsync(a, notice.Key);
+        Assert.Equal((0, 0), await StaffDirectoryApi.CountAsync(a));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SA52_my_own_disabling_that_i_took_part_in_is_told_to_me_after_i_am_back(bool requestedByMe)
+    {
+        var w = await ClinicAsync();
+        if (requestedByMe) await ApproveOkAsync(w.B, await RequestUsageAsync(w.C, w.CStaff, StaffUsage.Disabled));
+        else await ApproveOkAsync(w.C, await RequestUsageAsync(w.B, w.CStaff, StaffUsage.Disabled));
+        Clock.Advance(TimeSpan.FromMinutes(1));
+        await ApproveOkAsync(w.B, await RequestUsageAsync(w.A, w.CStaff, StaffUsage.Active));
+
+        var notices = await NoticesAsync(await LoginAgainOkAsync(w.CStaff.User));
+
+        Assert.Equal(["user_usage_change:active", "user_usage_change:disabled"], Labels(notices, Notice.Self));
+        Assert.Equal(2, notices.Count);
+        var disabled = Assert.Single(notices, n => n.Label == "user_usage_change:disabled");
+        StaffDirectoryApi.AssertPerson(requestedByMe ? w.CStaff : w.BStaff, disabled.Json["requestedBy"], "無効化を申請した人");
+        StaffDirectoryApi.AssertPerson(requestedByMe ? w.BStaff : w.CStaff, disabled.Json["approvedBy"], "無効化を承認した人");
+        foreach (var other in new[] { w.A, w.B }) Assert.Empty(await NoticesAsync(other)); // 2人が関わった変更
+    }
+
     // ---- ほかの管理者あて ----
 
     [Theory]
     [InlineData("changed-roles", "staff_role_change")]
+    [InlineData("added-a-role-to-myself", "staff_role_change")]
     [InlineData("reactivated-a-doctor", "user_usage_change:active")]
     [InlineData("changed-a-permission-setting", "permission_setting_change")]
     [InlineData("suspended-an-admin", "user_usage_change:suspended")]
     [InlineData("resumed-an-admin", "user_usage_change:active")]
+    [InlineData("stopped-self-approval", "approval_policy_change")]
     [Trait("Hazard", "HZ-803")]
     [Trait("Hazard", "HZ-806")]
     public async Task SA52_what_one_admin_did_alone_is_told_to_the_other_admins_with_who_and_whom(string what, string label)
@@ -146,6 +217,14 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
         {
             case "changed-roles":
                 await ChangeRolesAloneAsync(w.A, w.Doctor, Role.Physician, Role.Nurse);
+                break;
+            case "added-a-role-to-myself": // 管理者が1人で、患者の記録を読めるようになる
+                target = w.AStaff;
+                await ChangeRolesAloneAsync(w.A, w.AStaff, Role.Admin, Role.Nurse);
+                break;
+            case "stopped-self-approval":
+                target = null;
+                using (var stopped = await StaffApproval.PutPolicyAsync(w.A, false, (await StaffApproval.PolicyAsync(Root, w.Tenant.Id)).Revision)) Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
                 break;
             case "reactivated-a-doctor":
                 await StaffUsage.DisableByOperatorInDbAsync(Root, w.Doctor.StaffId);
@@ -173,12 +252,22 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
             Assert.Equal((label, "user"), (notice.Label, notice.ActorKind));
             StaffDirectoryApi.AssertPerson(w.AStaff, notice.Json["performedBy"], "行った人");
             StaffDirectoryApi.AssertPerson(target, notice.Json["target"], "対象");
-            if (what != "changed-a-permission-setting") continue;
-            Assert.Equal(SettingKey, (string?)notice.Json["settingKey"]);
-            Assert.Equal(NurseNames, StaffDirectoryApi.Names(notice.Json["after"]!["settingValue"]));
+            switch (what)
+            {
+                case "changed-a-permission-setting":
+                    Assert.Equal(SettingKey, (string?)notice.Json["settingKey"]);
+                    Assert.Equal(NurseNames, StaffDirectoryApi.Names(notice.Json["after"]!["settingValue"]));
+                    break;
+                case "added-a-role-to-myself":
+                    Assert.Equal(("admin", "admin,nurse"), (string.Join(',', StaffDirectoryApi.Names(notice.Json["before"]!["roles"])), string.Join(',', StaffDirectoryApi.Names(notice.Json["after"]!["roles"]))));
+                    break;
+                case "stopped-self-approval":
+                    Assert.Equal((true, false), ((bool)notice.Json["before"]!["selfApproval"]!, (bool)notice.Json["after"]!["selfApproval"]!));
+                    break;
+            }
         }
 
-        Assert.DoesNotContain(await NoticesAsync(w.A), n => n.Label == label && !n.Acknowledged); // 行った本人には出ない
+        Assert.DoesNotContain(await NoticesAsync(w.A), n => n.Label == label && !n.Acknowledged); // 行った本人には、どちらの宛先でも出ない
         if (what == "resumed-an-admin") Assert.Equal(["user_usage_change:active", "user_usage_change:suspended"], Labels(await NoticesAsync(await LoginAgainOkAsync(w.CStaff.User)), Notice.Self)); // 同じ行が、管理者あてと重ならない
     }
 
@@ -195,6 +284,60 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
 
         using (var set = await PutSettingAsync(w.A, SettingKey, NurseNames)) Assert.Equal(HttpStatusCode.OK, set.StatusCode);
         Assert.Single(await NoticesAsync(w.C)); // 対照：1人で行った変更は出る
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-803")]
+    public async Task SA52_allowing_self_approval_with_the_approval_of_another_admin_is_told_only_to_the_admins_who_took_no_part()
+    {
+        // 許した後は1人で通る変更が増えるので、2人が関わっていても、3人目の管理者に知らせる（2人が関わった変更のうち、これだけ）
+        var w = await ClinicAsync();
+        await ApproveOkAsync(w.B, await RequestSelfApprovalAsync(w.Tenant, w.A));
+
+        var notice = Assert.Single(await NoticesAsync(w.C));
+
+        Assert.Equal((Notice.Policy, Notice.Admins, "user"), (notice.Label, notice.Audience, notice.ActorKind));
+        StaffDirectoryApi.AssertPerson(w.AStaff, notice.Json["requestedBy"], "申請した人");
+        StaffDirectoryApi.AssertPerson(w.BStaff, notice.Json["approvedBy"], "承認した人");
+        Assert.True(notice.Json["target"] is null, "医療機関の決まりの変更に、対象の人が付いている");
+        Assert.Equal((false, true), ((bool)notice.Json["before"]!["selfApproval"]!, (bool)notice.Json["after"]!["selfApproval"]!));
+        Assert.Equal((1, 0), await StaffDirectoryApi.CountAsync(w.C));
+        foreach (var took in new[] { w.A, w.B })
+        {
+            Assert.Empty(await NoticesAsync(took));
+            Assert.Equal((0, 0), await StaffDirectoryApi.CountAsync(took));
+            using var response = await StaffDirectoryApi.AckAsync(took, notice.Key);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        Assert.Equal(0, await NoticeAcksAsync(w.Tenant));
+        await StaffDirectoryApi.AckOkAsync(w.C, notice.Key); // 対照
+        Assert.Equal(1, await NoticeAcksAsync(w.Tenant));
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-803")]
+    public async Task SA52_an_admin_disabled_by_the_only_admin_alone_is_told_to_an_admin_who_joins_later_and_not_to_the_one_who_did_it()
+    {
+        // 1人で管理者を無効にできるのは、ほかに「数える管理者」がいないとき＝相手が未発行の管理者のときだけ（4.4）。その時は、読む人がいない
+        var (tenant, a, aStaff) = await OneAdminAsync();
+        await AllowSelfApprovalAsync(tenant);
+        var newcomer = (await RegisterOkAsync(tenant, a, NewUser, NewName, Role.Admin)).Staff;
+        Assert.Equal("admin", (await RolesOfAsync(newcomer)).Roles);
+        await StaffUsage.ChangeOkAsync(Root, a, newcomer.StaffId, StaffUsage.Disabled, "登録の誤りのため（試験）");
+        Assert.Equal("self", (await ChangesAsync(newcomer))[^1].ApprovalKind);
+        Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var (later, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+
+        var notice = Assert.Single(await NoticesAsync(later), n => n.Kind == Notice.Usage);
+        Assert.Equal(("user_usage_change:disabled", Notice.Admins, "user", "登録の誤りのため（試験）"), (notice.Label, notice.Audience, notice.ActorKind, notice.Reason));
+        StaffDirectoryApi.AssertPerson(aStaff, notice.Json["performedBy"], "行った人");
+        StaffDirectoryApi.AssertPerson(newcomer, notice.Json["target"], "対象");
+        a = await LoginAgainOkAsync(aStaff.User);
+        Assert.DoesNotContain(await NoticesAsync(a), n => n.Kind == Notice.Usage);
+        using var response = await StaffDirectoryApi.AckAsync(a, notice.Key);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Fact]
