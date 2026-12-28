@@ -1302,6 +1302,48 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 - `--create-initial-admin`・`--reissue-imported-admin` が出す鍵も `second_factor_change` に残すか（21.3節の最後の項目）。残すなら、この2つにも理由を受け取らせて 5.10 の種類を足す。実装Dでは残さない。
 - 運用者によるロックの解除・接続元の承認・復旧を、本人に知らせる文（20.9 の表に行がない）。画面設計担当が、G2 の前に足す。
 
+### 21.6 実装Eの受入テストで決めたこと
+
+9・10節と 6.5 に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの節を一緒に直す（試験の中身はテスト担当が直す）。
+
+**応答の形**（人はどれも `{ userId, displayName }`、前後は申請の応答と同じ `{ roles, usageStatus, selfApproval, settingValue }` のうち関わる項目）
+
+| 口 | 形 |
+| --- | --- |
+| `GET /api/admin/staff` | `{ asOf, tenantCode, tenantName, selfApproval, approversAvailable, approval: { guarded, normal }, staff: [...] }` |
+| 同じ口の職員ごと | `staffId`・`userId`・`displayName`・`isMe`・`roles`・`rolesRevision`・`permissions`（できる操作。セッションの応答の `permissions` と同じ符号に、医療機関の設定で許した操作を足す）・`usageStatus`・`usageRevision`・`lastLoginAt`・`registeredAt`・`registeredBy`・`sharedUserIdSuspected`・`usableAdmin`・`countedAdmin`・`session: { state, lastActivityAt }`・`credentials: { status, temporaryUntil, hasSecondFactor, lockedUntil, passwordIssued, secondFactorIssued }`（後の2つは `{ at, by }`。まだなら `null`、運用者が出したものは `by` が `null`）・`credentialActions: { resetPassword, enrolSecondFactor }`・`pendingChanges: [{ id, kind, before, after, requester, requestedAt, expiresAt }]`・`lastRolesRequest: { id, status, before, after, requester, requestedAt, expiresAt, decision }`・`ownPendingRequests` |
+| `GET /api/admin/privileges` | `{ asOf, operatorsNotIncluded: true, privileges: [{ operation, holders: [{ staffId, userId, displayName, usageStatus }] }] }` |
+| `GET /api/auth/notices` | `{ items: [...] }`。項目は `kind`・`id`（文字）・`action`・`occurredAt`・`audience`・`actorKind`（`user`・`operator`）・`performedBy`・`requestedBy`・`approvedBy`・`target`・`before`・`after`・`settingKey`・`reason`・`trustedSource`・`acknowledged` |
+
+**決めたこと**
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 知らせの `kind` は元の表の名前（`password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change`・`operator_account_action`・`permission_setting_change`・`approval_policy_change`）、`id` はその行の番号。`action` は `second_factor_change` の `enrolled`・`re_enrolled`・`removed` と、`operator_account_action` の `unlocked`・`recovered` だけに入れる | 元の行と1対1にし、確かめた記録（`user_notice_ack`）が別の表の同じ番号と混ざらない | `Issue84NoticeTests` の全部 |
+| 自分で承認された「無効からの戻し」も、ほかの管理者に知らせる | #1241 の臨床安全の再確認の R1。兼務 `true` では、退職した医師を1人の管理者が戻せる。本人はログインしないので、ほかの管理者に出なければ、だれも気づかない | `….SA52_what_one_admin_did_alone_…` の `reactivated-a-doctor` |
+| 実装Eの間、権限の設定の変更は、変えた人以外の管理者の全員に知らせる | 承認（11.3）ができる実装Fまで、どれも1人で変えたものである。出さないと、一番知らせたい変更がFまで漏れる | 同 `changed-a-permission-setting` |
+| 別の管理者が承認した職種の変更は、ほかの管理者に知らせない。管理者でない人の停止と解除も同じ | 9節の表のとおり。2人が関わった変更まで出すと、1人で行われた変更が埋もれる | `….SA52_changes_seen_by_two_admins_…` |
+| 「管理者の停止と解除」かどうかは、その操作の時点の職種で決める | 今の職種で決めると、止めた後に管理者を外すだけで、1人で管理者を止めたという知らせが消える | `….SA52_whether_an_admin_was_suspended_…` |
+| `--recover-admin` で本人・ほかの管理者に出る `operator_account_action` は1件で、同じ復旧の `second_factor_change` は出さない | 9節 | `….SA52_a_recovery_by_the_operator_…` |
+| 管理者の職種が外れた人には、その時からほかの管理者あての項目も `pendingApprovals` も返さない。確かめる口も 404 | 宛先は、読むときの `staff.read` で決める | `….SA52_a_person_who_is_no_longer_an_admin_…` |
+| 確かめる口は、全部を記録するか、1つも記録しないか。1つでも自分あてでない項目があれば 404 で、何も残さない | 一部だけ残ると、画面が「記録した」と出した項目と食い違う | `….SA52_an_item_that_is_not_addressed_to_me_…` |
+| 件数の `unacknowledged` は、`GET /api/auth/notices` で `acknowledged` が偽の項目の数（管理者は、ほかの管理者あても含む） | 帯1の件数と、開いた後の件数を食い違わせない | `….SA52_the_count_is_the_number_of_…`・`Issue84DirectoryOrderTests` |
+| 運用者が出し直した資格情報は、一覧の「出した人」を `null` にする。前に出した管理者の名前を残さない | 出していない人の名前で「仮のパスワードを出した」と出ると、誰が行ったかを取り違える | `Issue84StaffListTests.SA50_credentials_issued_by_the_operator_…` |
+| 一覧・CSV・権限の一覧を読むと、監査に `staff.listed`（出力は `staff.exported`）が1件残る。対象は医療機関。監査に書けなければ、中身も返さない | 13節。ADR-0012 | `Issue84StaffExportTests.SA50_every_reading_…` |
+| CSV の見出しの行には、少なくとも `医療機関`・`利用者ID`・`氏名`・`職種`・`できる操作`・`利用`・`最終ログイン` を置く。職種と利用の値は画面の言葉（20.3節。複数の職種は `・` でつなぐ）、時刻は日本時間の `yyyy/MM/dd HH:mm`、なければ空。引用符は2つ重ねる。先頭の医療機関・出力した日時・出力した人の行も、同じ決まりで囲み、無害にする | 棚卸しで人が読む紙になる。先頭の行にも、職員が付けた氏名が入る | `Issue84StaffExportTests.SA50_the_csv_*` |
+| 権限の一覧の CSV の見出しは `できること`・`利用者ID`・`氏名`・`利用`。1人1行 | 20.10節 | `….SA51_the_exported_privileges_…` |
+| 見えない文字だけの氏名（U+3164・U+2800 など、`preinterview.md` の「比べる形」で除くと空になるもの）は、登録で 400 | #1312 のレビューの申し送り。一覧と CSV で、だれの行か分からない | `Issue84RegistrationNameTests` |
+
+**決めていないこと**（試験は、どちらでも通るか、確かめていない。実装の前に決める）
+
+1. **未発行の医師を、検査結果の確認する医師に選べること**（#1312 の臨床安全 S1）。15節は「未発行の医師は候補に出る（着任の前に予約の担当にできる）」と決めている。検査結果の確認だけは別にするか（選べなくする、`reviewerActive` を偽にする）を決める。
+2. **自分が対象で、自分も関わった職種の変更を、本人に知らせるか**：自分で申請して別の管理者が承認した場合と、別の管理者の申請を自分で承認した場合。9節の「ほかの人が自分に行ったこと」と「自分が行ったことは出さない」のどちらにも読める。
+3. **CSV の「できる操作」「できること」の値**：API の符号（`staff.manage`）か、画面の言葉（20.10節）か。言葉の対応表は画面が持つ決まりなので、サーバーにも置くかを決める。
+4. **兼務をやめる変更・別の管理者が承認した兼務の変更と、兼務で1人が承認した管理者の無効化を、ほかの管理者に知らせるか**：9節の表の「権限の設定の変更」「管理者の停止と解除」に入るかが読み取れない。運用者が許した兼務と、運用者による無効化は、出すと決めて試している。
+5. `--create-initial-admin`・`--reissue-imported-admin` が出した鍵の知らせ（21.3・21.5節の未決のまま）。知らせには出ない。
+
+**実装のPRで一緒に要ること**：分離の目録（`TenantIsolation/AuthorizationCases.cs`）に、この段の7つの口の事例を足す（口がないうちに足すと、今ある目録の試験が落ちるので、受入テストには入れていない）。`user_notice_ack` を足すときの一覧の直しは 5.8節。
+
 ## 22. 未決事項・別のチケットの候補
 
 1. **氏名の変更**（結婚・入力の誤り）。変えると過去の記録の書き手の表示も変わり、別人に見せかけられる。氏名の版を持つ設計が要る。それまでは、登録の誤りは無効化して登録し直す（利用者IDは別のものになる。医師コードは 15節の手順で移す）。
