@@ -4,10 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { PatientDetail } from '../patients/api'
 import { Button, formatTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import type { Target } from './api'
+import type { LockGuard } from './lockGuard'
 import styles from './documents.module.css'
 import { DiscardDialog, FinalizeDialog, PendingFinalize } from './DocumentWindows'
 import { emptyRequired } from './draftInput'
-import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, type SessionEnv, type SessionState } from './draftSession'
+import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, losesOnLeave, REASON_KEY, type SessionEnv, type SessionState } from './draftSession'
 import { DraftSheet } from './DraftSheet'
 import { ReferencePane } from './ReferencePane'
 import { CONFLICT, DRAFT_UNREAD, isCopyable, visitText } from './text'
@@ -19,14 +20,19 @@ type Props = {
   target: Target
   accessReason: string | null
   env: SessionEnv
-  onBack: () => void
+  /** 開いた所（診察か、文書の一覧）へ戻る。 */
+  back: { readonly label: string; readonly run: () => void }
   /** 検査結果の画面へ移る（書きかけの保存は、移る前の確かめが受け持つ）。 */
   onOpenResult: (reportId: string | null) => void
   onReopenPatient: () => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  /** ロックの前の保存と、消えた入力の知らせ（App が持つ。28節）。 */
+  lockGuard: LockGuard
+  /** 離れると失われる入力があるか（再読み込み・閉じる・戻るのブラウザの確かめに使う。#1363）。 */
+  onDirtyChange: (dirty: boolean) => void
 }
 
-export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, onBack, onOpenResult, onReopenPatient, registerFlush }: Props) {
+export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, back, onOpenResult, onReopenPatient, registerFlush, lockGuard, onDirtyChange }: Props) {
   const [session] = useState(() => new DraftSession(documentId, target, accessReason))
   const s = useSyncExternalStore(session.subscribe, session.get)
   const [picked, setPicked] = useState<RefTab | null>(null)
@@ -41,6 +47,16 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
       session.close()
     }
   }, [session, registerFlush])
+  const loses = losesOnLeave(s)
+  useLayoutEffect(() => onDirtyChange(loses), [onDirtyChange, loses])
+  useLayoutEffect(() => () => onDirtyChange(false), [onDirtyChange])
+
+  useEffect(() => lockGuard.register(session.saveBeforeLock), [lockGuard, session])
+  const dirty = isDirty(s)
+  useEffect(() => {
+    lockGuard.setDirty(dirty)
+    return () => lockGuard.setDirty(false)
+  }, [lockGuard, dirty])
 
   const ready = s.load.kind === 'ready'
   const copies = ready && s.draft?.fields.some(isCopyable) === true
@@ -100,7 +116,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
             </span>
           )}
           <span className={styles.spacer} />
-          <Button onClick={onBack}>診察に戻る</Button>
+          <Button onClick={back.run}>{back.label}</Button>
         </div>
         <div className={styles.grid}>
           <section className={styles.ref} aria-label="参照">
@@ -109,7 +125,15 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
           <section className={ended === null ? styles.sheet : `${styles.sheet} ${styles.ended}`} aria-label="文書の欄">
             <div className={styles.sheetHead}>
               {ready && (ended ?? <StateLabel kind="draft" />)}
-              {s.draft !== null && <b>第{s.draft.versionNumber}版</b>}
+              {s.draft !== null && s.draft.kind === 'new' && <b>第{s.draft.versionNumber}版</b>}
+              {s.draft !== null && s.draft.kind === 'correction' && s.doc?.version != null && (
+                <>
+                  <b>
+                    訂正する（第{s.draft.versionNumber}版。元：第{s.doc.version.versionNumber}版）
+                  </b>
+                  <span>今の文書は第{s.doc.version.versionNumber}版のままです</span>
+                </>
+              )}
               <SaveText s={s} />
               <span className={styles.spacer} />
               <Button variant="quiet" disabled={!ready || locked} onClick={session.openDiscard}>
@@ -213,7 +237,7 @@ function Notices({ session, s, onReopenPatient }: { session: DraftSession; s: Se
   if (blocked === null && s.discard !== null && !s.discard.open)
     items.push(
       <Notice key="discard" kind="warning">
-        {s.discard.alert ?? '破棄の結果を待っています。'} {s.discard.phase === 'unknown' && '診察に戻って、「文書」の面で確かめてください。'}
+        {s.discard.alert ?? '破棄の結果を待っています。'} {s.discard.phase === 'unknown' && '文書の一覧で確かめてください。'}
       </Notice>,
     )
   if (blocked === null && s.finalizeNote !== null)
@@ -262,6 +286,7 @@ function useFocusRequest(s: SessionState, root: React.RefObject<HTMLElement | nu
       notice?.scrollIntoView?.({ block: 'nearest' })
       return
     }
+    if (s.draft?.kind === 'correction' && s.input.head.correctionReason.trim() === '') return focusField(REASON_KEY)
     const empty = s.draft === null ? undefined : emptyRequired(s.draft.fields, s.input)[0]
     focusField(empty?.fieldKey ?? 'heading')
   }, [focus, s, root])

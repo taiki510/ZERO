@@ -116,7 +116,7 @@ function slipDay(): Json[] {
 
 /**
  * 診察の後の10行に、「処方はすべて取消」と「処方の訂正中」（#1071。prescriptions-ui.md 14.11）を交互に、資格確認：確認済みの印と一緒に置いた日（印は2段）。
- * 帯の文が増える「処方の訂正中」の行を選んだときの高さは測らない（最初に選ばれている行は「処方はすべて取消」）。
+ * 帯の文が増える「処方の訂正中」の行を選んだときの高さは測らない（測るときに選ぶ先頭の行は「処方はすべて取消」）。
  */
 function correctionDay(): Json[] {
   const rows = busyDay()
@@ -228,6 +228,9 @@ for (const size of [
       await expect(bodyRows(page).filter({ hasText: '処方の訂正中' })).toHaveCount(5)
       await expect(bodyRows(page).filter({ hasText: '処方はすべて取消' })).toHaveCount(5)
     }
+    // 帯は、行を選んだときのほうが高い。画面の側からは行を選ばない（#1363）ので、先頭の行を選んでから測る
+    await bodyRows(page).first().click()
+    await expect(band(page).getByRole('button').first()).toBeVisible()
     await expectPageDoesNotScroll(page)
 
     const viewport = { x: 0, y: 0, width: size.width, height: size.height }

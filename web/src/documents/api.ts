@@ -4,37 +4,37 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function rec(value: unknown): Record<string, unknown> {
+export function rec(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new UnexpectedResponseError('応答の形が違います')
   return value
 }
 
-function str(value: unknown, what: string): string {
+export function str(value: unknown, what: string): string {
   if (typeof value !== 'string') throw new UnexpectedResponseError(`${what} の形が違います`)
   return value
 }
 
-const optStr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+export const optStr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 
-function num(value: unknown, what: string): number {
+export function num(value: unknown, what: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value)) throw new UnexpectedResponseError(`${what} の形が違います`)
   return value
 }
 
-const optNum = (value: unknown): number | null => (typeof value === 'number' ? value : null)
+export const optNum = (value: unknown): number | null => (typeof value === 'number' ? value : null)
 
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new UnexpectedResponseError('一覧の形が違います')
   return value
 }
 
 const strings = (value: unknown): string[] => list(value).map((v) => str(v, '項目'))
-const orNull = <T>(value: unknown, parse: (v: unknown) => T): T | null => (value === null || value === undefined ? null : parse(value))
-const enc = encodeURIComponent
+export const orNull = <T>(value: unknown, parse: (v: unknown) => T): T | null => (value === null || value === undefined ? null : parse(value))
+export const enc = encodeURIComponent
 
 // ---------- 件数と見直しの時期（6.10・26.1・26.2） ----------
 
@@ -49,6 +49,12 @@ export type CarePlanReview = {
 }
 
 export type DocumentCounts = {
+  /** 渡していない文書の数と、そのうち前の受付のもの（患者の単位。6.10）。画面では行を数えない。 */
+  readonly undelivered: number
+  readonly undeliveredPreviousEncounters: number
+  readonly inProgress: number
+  /** 対応が要る文書の数。null は「確かめられない文書がある」（0件に見せない。HZ-589）、undefined は「医師でないので返らない」。 */
+  readonly needsAttention: number | null | undefined
   /** 生きている下書きの数（受付ごと。0件の受付は入らない）。 */
   readonly draftsByEncounter: readonly { readonly encounterId: string; readonly drafts: number }[]
   /** null は「交付の記録なし」。 */
@@ -68,28 +74,37 @@ const parseReview = (value: unknown): CarePlanReview | null =>
     }
   })
 
-/** 件数の口と一覧に共通の項目。医師に足した2つの項目が応答になければ、0件・記録なしとは読まず、形が違うとする（26.1。HZ-595・HZ-599）。 */
-function parseCounts(r: Record<string, unknown>): DocumentCounts {
+/**
+ * 件数の口と一覧に共通の項目。医師に足した2つの項目が応答になければ、0件・記録なしとは読まず、形が違うとする（26.1。HZ-595・HZ-599）。
+ * 医師でない職員には、その項目が入らない（26.2）ので、physician が false なら求めない。
+ */
+function parseCounts(r: Record<string, unknown>, physician: boolean): DocumentCounts {
   const counts = rec(r.counts)
-  if (r.carePlanReview === undefined) throw new UnexpectedResponseError('見直しの時期がありません')
+  if (physician && r.carePlanReview === undefined) throw new UnexpectedResponseError('見直しの時期がありません')
   return {
-    draftsByEncounter: list(counts.draftsByEncounter).map((v) => {
-      const d = rec(v)
-      return { encounterId: str(d.encounterId, '受付ID'), drafts: num(d.drafts, '下書きの件数') }
-    }),
-    review: parseReview(r.carePlanReview),
+    undelivered: num(counts.undelivered, '未交付の件数'),
+    undeliveredPreviousEncounters: num(counts.undeliveredPreviousEncounters, '前の受付の未交付の件数'),
+    inProgress: num(counts.inProgress, '下書きの件数'),
+    needsAttention: !physician ? undefined : counts.needsAttention === null || counts.needsAttention === undefined ? null : num(counts.needsAttention, '対応が要る件数'),
+    draftsByEncounter: !physician
+      ? []
+      : list(counts.draftsByEncounter).map((v) => {
+          const d = rec(v)
+          return { encounterId: str(d.encounterId, '受付ID'), drafts: num(d.drafts, '下書きの件数') }
+        }),
+    review: physician ? parseReview(r.carePlanReview) : null,
   }
 }
 
-const reasonQuery = (accessReason: string | null) => (accessReason === null ? '' : `accessReason=${enc(accessReason)}`)
+export const reasonQuery = (accessReason: string | null) => (accessReason === null ? '' : `accessReason=${enc(accessReason)}`)
 
 export type PatientCounts = { readonly patientId: string; readonly counts: DocumentCounts }
 
-export function fetchDocumentCounts(patientId: string, accessReason: string | null): Promise<ApiResult<PatientCounts>> {
+export function fetchDocumentCounts(patientId: string, accessReason: string | null, physician = true): Promise<ApiResult<PatientCounts>> {
   const q = reasonQuery(accessReason)
   return call('GET', `/api/patients/${enc(patientId)}/document-counts${q === '' ? '' : `?${q}`}`, (v) => {
     const r = rec(v)
-    return { patientId: str(r.patientId, '患者ID'), counts: parseCounts(r) }
+    return { patientId: str(r.patientId, '患者ID'), counts: parseCounts(r, physician) }
   })
 }
 
@@ -116,44 +131,128 @@ const parseDraftHead = (value: unknown): DraftHead => {
   }
 }
 
-export type DocumentRow = {
+/** 受付（文書の受付と、今日の受付）。今日かどうかは、サーバーの isToday だけで分ける（HZ-006）。 */
+export type Visit = { readonly encounterId: string; readonly acceptedAt: string; readonly departmentName: string | null }
+export type DocumentVisit = Visit & { readonly isToday: boolean }
+
+const parseVisit = (value: unknown): Visit => {
+  const r = rec(value)
+  return { encounterId: str(r.encounterId, '受付ID'), acceptedAt: str(r.acceptedAt, '受付の時刻'), departmentName: optStr(r.departmentName) }
+}
+
+export type HandoverState = 'not-handed' | 'handed' | 'corrected-after-handover' | 'cancelled-after-handover'
+export type HandoutPrint = { readonly printNumber: number; readonly printedAt: string; readonly printedByName: string | null }
+export type Handover = { readonly handedAt: string; readonly handedByName: string | null; readonly methodLabel: string | null }
+/** 出所の状態（値は入らない。医師だけに返る）。 */
+export type VersionSource = { readonly fieldKey: string; readonly state: SourceState; readonly blockedCorrection: boolean; readonly linkReviewMissing: boolean }
+
+/** 版の一覧の1行（7.1・8.1）。医師だけの項目は、返らなければ空にする。 */
+export type VersionRow = {
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly title: string
+  readonly planRound: PlanRound | null
+  readonly finalizedAt: string
+  readonly finalizedByName: string | null
+  readonly isCurrent: boolean
+  /** 渡せない理由の符号。null だけが「渡せる」。 */
+  readonly handoutBlock: string | null
+  readonly nameChanged: boolean
+  readonly currentDemographicsVersionId: string
+  readonly handoverState: HandoverState
+  readonly handoutPrints: readonly HandoutPrint[]
+  readonly handovers: readonly Handover[]
+  readonly correctionReason: string | null
+  readonly sources: readonly VersionSource[]
+  readonly notices: readonly DocumentNotice[]
+}
+
+const handoverStates: readonly string[] = ['not-handed', 'handed', 'corrected-after-handover', 'cancelled-after-handover']
+
+export function parseVersionRow(value: unknown): VersionRow {
+  const r = rec(value)
+  const state = str(r.handoverState, '交付の状態')
+  if (!handoverStates.includes(state)) throw new UnexpectedResponseError('交付の状態の形が違います')
+  // 渡せない理由の項目がなければ「渡せる」とは読まない
+  if (r.handoutBlock === undefined) throw new UnexpectedResponseError('渡せるかの項目がありません')
+  return {
+    versionId: str(r.versionId, '版ID'),
+    versionNumber: num(r.versionNumber, '版の番号'),
+    title: str(r.title, '文書の題'),
+    planRound: parseRound(r.planRound),
+    finalizedAt: str(r.finalizedAt, '確定の時刻'),
+    finalizedByName: optStr(r.finalizedByName),
+    isCurrent: r.isCurrent === true,
+    handoutBlock: orNull(r.handoutBlock, (v) => str(v, '渡せない理由')),
+    nameChanged: list(r.patientDemographicsChanged).includes('name'),
+    currentDemographicsVersionId: str(r.currentDemographicsVersionId, '基本情報の版ID'),
+    handoverState: state as HandoverState,
+    handoutPrints: list(r.handoutPrints).map((v) => {
+      const p = rec(v)
+      return { printNumber: num(p.printNumber, '印刷の番号'), printedAt: str(p.printedAt, '印刷の時刻'), printedByName: optStr(p.printedByName) }
+    }),
+    handovers: list(r.handovers).map(parseHandover),
+    correctionReason: optStr(r.correctionReason),
+    sources: r.sources === undefined ? [] : list(r.sources).map((v) => {
+      const s = rec(v)
+      return { fieldKey: str(s.fieldKey, '欄の名前'), state: parseState(s.sourceState), blockedCorrection: s.blockedCorrection === true, linkReviewMissing: s.linkReviewMissing === true }
+    }),
+    notices: r.notices === undefined ? [] : list(r.notices).map(parseNotice),
+  }
+}
+
+const parseHandover = (v: unknown): Handover => {
+  const h = rec(v)
+  return { handedAt: str(h.handedAt, '交付の時刻'), handedByName: optStr(h.handedByName), methodLabel: optStr(h.methodLabel) }
+}
+
+/** 文書の頭（一覧の行と、文書の中身に共通）。 */
+export type DocumentHead = {
   readonly documentId: string
   readonly kind: string
   readonly title: string
-  readonly encounterId: string
+  readonly encounter: DocumentVisit
   readonly status: string
   readonly cancelledAt: string | null
+  readonly cancelledByName: string | null
+  /** 真・偽・null（確かめられない）。医師でなければ undefined。 */
+  readonly needsAttention: boolean | null | undefined
   readonly draft: DraftHead | null
-  /** 今の版（最も新しい確定版）。 */
-  readonly latest: { readonly versionNumber: number; readonly finalizedAt: string } | null
 }
 
-export type DocumentList = { readonly patientId: string; readonly counts: DocumentCounts; readonly documents: readonly DocumentRow[] }
+export function parseHead(value: unknown): DocumentHead {
+  const d = rec(value)
+  const needs = d.needsAttention
+  return {
+    documentId: str(d.documentId, '文書ID'),
+    kind: str(d.kind, '文書の種類'),
+    title: str(d.title, '文書の題'),
+    encounter: { ...parseVisit(d.encounter), isToday: rec(d.encounter).isToday === true },
+    status: str(d.status, '文書の状態'),
+    cancelledAt: optStr(d.cancelledAt),
+    cancelledByName: optStr(d.cancelledByName),
+    needsAttention: typeof needs === 'boolean' || needs === null ? needs : undefined,
+    draft: orNull(d.draft, parseDraftHead),
+  }
+}
 
-export function fetchDocuments(patientId: string, accessReason: string | null): Promise<ApiResult<DocumentList>> {
+/** versions は、新しい版から順。 */
+export type DocumentRow = DocumentHead & { readonly versions: readonly VersionRow[] }
+
+export type DocumentList = { readonly patientId: string; readonly counts: DocumentCounts; readonly todayEncounters: readonly Visit[]; readonly documents: readonly DocumentRow[] }
+
+export function fetchDocuments(patientId: string, accessReason: string | null, physician = true): Promise<ApiResult<DocumentList>> {
   const q = reasonQuery(accessReason)
   return call('GET', `/api/patients/${enc(patientId)}/documents${q === '' ? '' : `?${q}`}`, (v) => {
     const r = rec(v)
     return {
       patientId: str(r.patientId, '患者ID'),
-      counts: parseCounts(r),
-      documents: list(r.documents).map((item) => {
-        const d = rec(item)
-        const versions = list(d.versions).map((x) => {
-          const ver = rec(x)
-          return { versionNumber: num(ver.versionNumber, '版の番号'), finalizedAt: str(ver.finalizedAt, '確定の時刻') }
-        })
-        return {
-          documentId: str(d.documentId, '文書ID'),
-          kind: str(d.kind, '文書の種類'),
-          title: str(d.title, '文書の題'),
-          encounterId: str(rec(d.encounter).encounterId, '受付ID'),
-          status: str(d.status, '文書の状態'),
-          cancelledAt: optStr(d.cancelledAt),
-          draft: orNull(d.draft, parseDraftHead),
-          latest: versions.reduce<DocumentRow['latest']>((a, b) => (a === null || b.versionNumber > a.versionNumber ? b : a), null),
-        }
-      }),
+      counts: parseCounts(r, physician),
+      todayEncounters: list(r.todayEncounters).map(parseVisit),
+      documents: list(r.documents).map((item) => ({
+        ...parseHead(item),
+        versions: list(rec(item).versions).map(parseVersionRow).sort((a, b) => b.versionNumber - a.versionNumber),
+      })),
     }
   })
 }
@@ -305,7 +404,7 @@ const parseRound = (value: unknown): PlanRound | null =>
 /** 確定の前に1件ずつ確かめる知らせ（6.7）。 */
 export type DocumentNotice = { readonly fieldKey: string; readonly kind: string; readonly observedId: string; readonly document: OtherVersion | null }
 
-const parseNotice = (value: unknown): DocumentNotice => {
+export const parseNotice = (value: unknown): DocumentNotice => {
   const r = rec(value)
   return { fieldKey: str(r.fieldKey, '欄の名前'), kind: str(r.kind, '知らせの種類'), observedId: str(r.observedId, '知らせのID'), document: parseOther(r.document) }
 }
@@ -315,13 +414,20 @@ export type DocumentContent = { readonly entryDate: string | null; readonly plan
 
 export type MyDraft = DraftHead & DocumentContent & { readonly revision: number; readonly correctionReason: string | null; readonly notices: readonly DocumentNotice[] }
 
-export type FinalizedVersion = DocumentContent & { readonly versionId: string; readonly versionNumber: number; readonly finalizedAt: string; readonly finalizedByName: string | null }
+export type FinalizedVersion = DocumentContent & {
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly finalizedAt: string
+  readonly finalizedByName: string | null
+  /** この版を渡した記録（返らない口では空）。 */
+  readonly handovers: readonly Handover[]
+}
 
-const parseContent = (r: Record<string, unknown>): DocumentContent => ({ entryDate: optStr(r.entryDate), planRound: parseRound(r.planRound), fields: list(r.fields).map(parseField) })
+export const parseContent = (r: Record<string, unknown>): DocumentContent => ({ entryDate: optStr(r.entryDate), planRound: parseRound(r.planRound), fields: list(r.fields).map(parseField) })
 
-const parseVersion = (value: unknown): FinalizedVersion => {
+export const parseVersion = (value: unknown): FinalizedVersion => {
   const r = rec(value)
-  return { ...parseContent(r), versionId: str(r.versionId, '版ID'), versionNumber: num(r.versionNumber, '版の番号'), finalizedAt: str(r.finalizedAt, '確定の時刻'), finalizedByName: optStr(r.finalizedByName) }
+  return { ...parseContent(r), versionId: str(r.versionId, '版ID'), versionNumber: num(r.versionNumber, '版の番号'), finalizedAt: str(r.finalizedAt, '確定の時刻'), finalizedByName: optStr(r.finalizedByName), handovers: r.handovers === undefined ? [] : list(r.handovers).map(parseHandover) }
 }
 
 export type DocumentRead = {
@@ -336,7 +442,7 @@ export type DocumentRead = {
   readonly version: FinalizedVersion | null
 }
 
-function parseDocument(v: unknown): DocumentRead {
+export function parseDocument(v: unknown): DocumentRead {
   const r = rec(v)
   const e = rec(r.encounter)
   const draft = orNull(r.draft, parseDraftHead)
@@ -358,8 +464,8 @@ function parseDocument(v: unknown): DocumentRead {
 /** 開いている患者・受付（どの口にも付ける）。 */
 export type Target = { readonly patientId: string; readonly encounterId: string }
 
-const targetQuery = (t: Target, accessReason: string | null) => `patientId=${enc(t.patientId)}&encounterId=${enc(t.encounterId)}${accessReason === null ? '' : `&${reasonQuery(accessReason)}`}`
-const at = (documentId: string) => `/api/documents/${enc(documentId)}`
+export const targetQuery = (t: Target, accessReason: string | null) => `patientId=${enc(t.patientId)}&encounterId=${enc(t.encounterId)}${accessReason === null ? '' : `&${reasonQuery(accessReason)}`}`
+export const at = (documentId: string) => `/api/documents/${enc(documentId)}`
 
 export const fetchDocument = (documentId: string, t: Target, accessReason: string | null): Promise<ApiResult<DocumentRead>> => call('GET', `${at(documentId)}?${targetQuery(t, accessReason)}`, parseDocument)
 

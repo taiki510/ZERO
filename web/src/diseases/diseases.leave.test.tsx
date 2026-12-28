@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -117,5 +118,34 @@ describe('7節・7.1：病名の入れかけ・結果の分からない確定が
     const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
     expect(dialog.textContent).toContain('病名を確定できたかどうか分かっていません。')
     expect(dialog.textContent).toContain('［確定されたか確かめる］')
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・HZ-110：診察画面の病名の入れかけ・結果不明があるとき、再読み込み・閉じる・戻るでもブラウザの確かめが出る', () => {
+  it('病名を選んだだけ（まだ確定していない）', async () => {
+    fakeServer(() => json({}, 500))
+    await openDiseaseTab()
+    await expectAsks('病名の入れかけ')
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '病名' }).value).toBe('2型糖尿病')
+  })
+
+  it('病名を確定できたかどうか分からない間（窓を閉じた後）', async () => {
+    fakeServer(() => json({ type: 'urn:zero:problem:commit-outcome-unknown', status: 503 }, 503))
+    await openDiseaseTab()
+    fireEvent.click(within(screen.getByRole('region', { name: '今回の指示' })).getByRole('button', { name: '内容を確かめて確定する' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確定する' }))
+    fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'やめる' }))
+    await expectAsks('病名の結果不明')
+  })
+
+  it('入れかけを捨てて受付一覧へ移った後は出ない', async () => {
+    fakeServer(() => json({}, 500))
+    await openDiseaseTab()
+    await expectAsks('病名の入れかけ')
+    leave()
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })).getByRole('button', { name: '入力を捨てて移る' }))
+    await screen.findByRole('table', { name: /本日の受付/ })
+    await expectNoAsk('受付一覧へ移った後')
   })
 })

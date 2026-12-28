@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import { attentionSummary, billingCell, waitingText } from './format'
 import type { BillingView, EncounterRow } from './api'
 
@@ -172,6 +173,14 @@ async function openReception() {
   await screen.findByText(/時点の内容/)
 }
 
+/** 受付一覧は、画面の側から行を選ばない（#1363 の【画面の設計】2節）。帯の操作を試す試験は、職員が先頭の行を選んだところから始める（ブラウザではクリックで行にフォーカスも移る）。 */
+async function openReceptionAndPick() {
+  await openReception()
+  const first = screen.getAllByRole('row')[1] as HTMLElement
+  act(() => first.focus())
+  fireEvent.click(first)
+}
+
 async function openPatient(p: Patient) {
   nav(/患者を探す/)
   fireEvent.change(screen.getByLabelText('患者ID'), { target: { value: p.patientNumber } })
@@ -201,13 +210,13 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
       ],
     })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
 
     const header = screen.getAllByRole('columnheader').map((h) => h.textContent)
     expect(header).toEqual(['受付・待ち', '患者ID', '氏名', 'カナ', '生年月日・性別', '会計連携', '診療科', '担当医', '来院', '状態'])
     const rows = screen.getAllByRole('row').slice(1)
     const cells = rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))
-    // 選んでいる行（開いたときは先頭）は、共通部品の表が患者ID の下に「選択中」を出す（visual-design.md 5.5節。先頭の列は受付と待ちの2段なので移した。#1310）
+    // 選んでいる行（ここでは先頭）は、共通部品の表が患者ID の下に「選択中」を出す（visual-design.md 5.5節。先頭の列は受付と待ちの2段なので移した。#1310）
     expect(cells[0]).toEqual(['09:021時間40分', '0012340選択中', '架空　太郎同じ読みの患者あり', 'カクウ　タロウ', '1980/01/01満46歳・男', '―（診察の後）', '内科', '架空 一郎', '再診', '受付済み'])
     expect(cells[1]).toEqual(['09:311時間11分', '0012357', '架空　太朗同じ読みの患者あり', 'カクウ　タロウ', '1975/05/05満46歳・男', '未送信', '糖尿病内科', '架空 一郎', '初診', '診察終了'])
     // 取消の行：状態は「取消」、待ち時間と会計連携は「―」、灰系の行
@@ -275,7 +284,7 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
   it('HZ-109：↑↓ で行を選ぶと、選んだ行の操作の帯の患者が変わる。Enter はその行の患者を開く（取消の行では何もしない）', async () => {
     const calls = fakeServer({ lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', status: 'cancelled' }), row(hanako, { encounterId: 'e-3' })]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
 
     const rows = screen.getAllByRole('row').slice(1)
     expect(document.activeElement).toBe(rows[0])
@@ -303,7 +312,7 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
 
     fakeServer({ lists: [() => json(listBody([row(taro)]))] })
     renderWorkspace(['patient.basic.read', 'appointment.manage.view'])
-    await openReception()
+    await openReceptionAndPick()
     expect(within(band()).getByRole('button', { name: '患者を開く' })).toBeTruthy()
     expect(within(band()).queryByRole('button', { name: '受付を取り消す' })).toBeNull()
     expect(screen.queryByRole('button', { name: '受付する' })).toBeNull()
@@ -312,14 +321,14 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
   it('REQ-103-5：診察終了（記録が生きている）・会計待ちの行は取消を押せず、理由を文字で出す（会計待ちは record-corrections.md 16.9 の文）', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro, { status: 'awaiting_billing', recordsAllVoided: true })]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(band()).getByText('会計連携へ送った後のため、ここでは取り消せません（レセコンの側の受付の取消が要ります）')).toBeTruthy()
     cleanup()
 
     fakeServer({ lists: [() => json(listBody([row(taro, { status: 'examination_finished' })]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(band()).getByText('記録があるため取り消せません')).toBeTruthy()
     // 会計連携の列の文は、ますの中の span に入れた（#819：列が細くなりすぎないよう幅を取るため）
@@ -330,7 +339,7 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     const voided = row(taro, { status: 'examination_finished', recordsAllVoided: true })
     const calls = fakeServer({ lists: [() => json(listBody([voided])), () => json(listBody([{ ...voided, status: 'cancelled' }]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     expect(screen.getByText('要対応：記録はすべて取消')).toBeTruthy()
     expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td > span' })).toBeTruthy()
     expect(screen.queryByText('未送信', { selector: 'td > span' })).toBeNull()
@@ -352,7 +361,7 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
   it('16.9：記録がすべて取消された受付で 409 encounter-has-records なら、処方が残る可能性を先頭に出し、「下書きなら破棄」だけの文にしない', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro, { status: 'examination_finished', recordsAllVoided: true })]))], cancels: [() => problem(409, 'encounter-has-records')] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
@@ -404,7 +413,7 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
   it('REQ-103-5：記録がある受付の 409 は、医師に知らせる文と［閉じる］だけを出す。閉じたら一覧を読み直す', async () => {
     const calls = fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(409, 'encounter-has-records')] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
@@ -437,7 +446,7 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
   ])('HZ-605（#546。questionnaire-intake.md 6.8・17.11）：問診が残っている受付（%j）の 409 は、自分で外せることを書き、問診だけなら医師に頼む文を出さない', async (remainingRecordKinds, text) => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => json({ type: 'urn:zero:problem:encounter-has-records', title: 'x', status: 409, remainingRecordKinds }, 409)] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
@@ -449,7 +458,7 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
   it('既に取り消された受付への取消（別の職員・別の理由）は「既に取り消されています」と出す', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(409, 'encounter-already-cancelled')] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
@@ -706,11 +715,16 @@ describe('#819 3.5・UI-7-1：ログインの直後に受付一覧を開いた�
     expect(document.activeElement).toBe(logout)
   })
 
-  it('読み込みの間にフォーカスを動かさなければ、今までどおり選んだ行（先頭）へ移す', async () => {
+  it('読み込みの間にフォーカスを動かさなければ、一覧の区画（tabindex="-1"）へ移す。行へは移さず、行を選ばない（#1363 で変えた。前は先頭の行）', async () => {
     fakeServer({ lists: [twoRows] })
     renderWorkspace()
     await screen.findByText(/時点の内容/)
-    expect(document.activeElement).toBe(screen.getAllByRole('row')[1])
+    const rows = screen.getAllByRole('row').slice(1)
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body))
+    expect(rows).not.toContain(document.activeElement)
+    expect(document.activeElement?.contains(rows[0] as HTMLElement)).toBe(true)
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1')
+    expect(rows.filter((r) => r.getAttribute('aria-selected') === 'true')).toEqual([])
   })
 })
 
@@ -731,8 +745,9 @@ describe('#819 7節・HZ-010：表の描き直しで、前のフォーカスの�
     fakeServer({ lists: [threeRows] })
     renderWorkspace()
     await openReception()
-    // 初めの読み込みで先頭の行へフォーカスの求めが当たる
-    expect(document.activeElement).toBe(bodyRows()[0])
+    // 初めの読み込みでは、画面の側から行を選ばない（#1363 で変えた。前は先頭の行へフォーカスの求めが当たっていた）
+    expect(selectedRows()).toEqual([])
+    expect(bodyRows()).not.toContain(document.activeElement)
     // 3行目の患者を選ぶ（ブラウザではクリックで行にフォーカスが移る）
     pick(bodyRows()[2])
     expect(band().textContent).toContain('0012365')
@@ -794,3 +809,21 @@ describe('#819 7節・HZ-010：表の描き直しで、前のフォーカスの�
   })
 })
 
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：受付を作る段の入力があるあいだだけ、ブラウザの確かめが出る', () => {
+  it('段を開いただけでは出ない。診療科を選ぶと出る。受け付け終えたら出ない', async () => {
+    fakeServer()
+    renderWorkspace()
+    await openPatient(taro)
+    await expectNoAsk('患者を開いただけ')
+    fireEvent.click(screen.getByRole('button', { name: '受付する' }))
+    const panel = await screen.findByRole('region', { name: /受付を作る/ })
+    fireEvent.click(await within(panel).findByRole('radio', { name: '内科' }))
+    await expectAsks('受付を作る段の入力')
+    fireEvent.change(within(panel).getByLabelText('担当医*'), { target: { value: 'd-1' } })
+    fireEvent.click(within(panel).getByRole('radio', { name: '再診' }))
+    fireEvent.click(within(panel).getByRole('button', { name: '受付する' }))
+    await screen.findByText(/受付しました/)
+    await expectNoAsk('受け付け終えた後')
+  })
+})

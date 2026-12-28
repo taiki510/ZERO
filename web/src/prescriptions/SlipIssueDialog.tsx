@@ -2,6 +2,7 @@
 // - 窓の中身と previewDigest は、必ず同じ 8.1 の応答（win）から取る。片方だけ差し替えない（HZ-564）。
 // - requestId は、結果が分からない間は同じ値・同じ本文のまま。発行されていないと分かった答えの後は作り直す（17.3 の「requestId の決まり」）。
 // - 発行の応答は、窓がまだ開いていて、処方・患者・受付が合うときだけ #slip-print に置く（HZ-006・HZ-562）。窓が消えると、置いた中身も消える。
+import { DocumentCountsLine, type DocumentCountsUse } from '../documents/DocumentCountsLine'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -65,6 +66,8 @@ const REREAD = '刷る内容も読み直しました。もう一度確かめて�
 const REASON_MAX = 200
 
 type Props = {
+  /** 印刷の後の窓に出す、文書の件数の1行。 */
+  documents?: DocumentCountsUse | undefined
   patient: PatientDetail
   visit: SlipVisit
   encounterId: string
@@ -84,7 +87,7 @@ type Props = {
   onReissue: () => void
 }
 
-export function SlipIssueDialog({ patient, visit, encounterId, initial, load, withReason, onClose, onLate, onIssued, onHandover, handover, onReissue }: Props) {
+export function SlipIssueDialog({ patient, visit, encounterId, initial, load, withReason, onClose, onLate, onIssued, onHandover, handover, onReissue, documents }: Props) {
   const env = useContext(PatientsEnvContext)
   const alive = useAlive()
   const { prescriptionId } = initial
@@ -313,6 +316,7 @@ export function SlipIssueDialog({ patient, visit, encounterId, initial, load, wi
             {phase.lost && <Notice kind="warning">{LOST}</Notice>}
             {mine && handover.message !== null && <Notice kind={handover.message.kind}>{handover.message.text}</Notice>}
             <p>その場で患者に渡したら［渡したと記録する］を押してください。紙が出なかった・汚れたときは［紙が出なかった（再発行する）］を押してください。</p>
+            {documents !== undefined && <DocumentCountsLine use={documents} />}
           </div>
         </DialogBody>
         <DialogActions
