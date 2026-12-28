@@ -281,7 +281,8 @@ describe('#1363 受入条件1・2：保存・記録の後と、送っている�
     show(nurseA)
     await openP('e-1')
     change(await box('聞き取り'), typed)
-    const recordButton = () => within(screen.getByRole('form', { name: '予診を記録する' })).getByRole<HTMLButtonElement>('button', { name: /記録する$/ })
+    // ボタンは form の外の、下に留めた帯にある。結果が分からない後は、同じ場所で［もう一度送って確かめる］に替わる（#1362）
+    const recordButton = () => screen.getByRole<HTMLButtonElement>('button', { name: /^(予診を記録する|もう一度送って確かめる)$/ })
     const record = () => fireEvent.click(recordButton())
     record()
     await waitFor(() => expect(callsTo(kit.server, 'POST', /preinterviews$/)).toHaveLength(1))

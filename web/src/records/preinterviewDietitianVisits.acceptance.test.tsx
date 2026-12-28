@@ -102,7 +102,8 @@ async function openFromNav(id: PersonId): Promise<HTMLElement> {
 }
 const weight = (form: HTMLElement) => within(form).getByLabelText<HTMLInputElement>(/^体重/)
 const enter = (form: HTMLElement, value: string) => fireEvent.change(weight(form), { target: { value } })
-const press = (form: HTMLElement) => fireEvent.click(within(form).getByRole('button', { name: '予診を記録する' }))
+/** ［予診を記録する］は form の外の、下に留めた帯にある（#1362）。 */
+const press = () => fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
 const posts = (kit: Kit) => callsTo(kit.server, 'POST', /\/preinterviews$/)
 /** 送った要求ごとの、受付・患者・値。 */
 const sent = (kit: Kit) => posts(kit).map((c) => [/encounters\/([^/]+)\//.exec(c.path)![1], c.body.patientId, (c.body.measurements as { value: number }[]).map((m) => m.value)])
@@ -111,7 +112,7 @@ const readPairs = (kit: Kit) => callsTo(kit.server, 'GET', /\/preinterviews$/).m
 async function recordWeight(kit: Kit, form: HTMLElement, value: string): Promise<void> {
   const before = posts(kit).length
   enter(form, value)
-  press(form)
+  press()
   await waitFor(() => expect(posts(kit)).toHaveLength(before + 1))
   await expectSays('予診を記録しました。受付の状態：受付済み')
   await settle()
