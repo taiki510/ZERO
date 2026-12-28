@@ -13,3 +13,12 @@
 .totalMissing {
   font-weight: var(--zero-font-weight-bold);
 }
+
+/* 写す元の一覧（段P2）：受診の日・確定の2列に日時が入って残りが狭いとき、1字ずつの縦書きに折れないようにする（#1397。1920 幅の3列の器で起きる） */
+.sourceDispensing {
+  white-space: nowrap;
+}
+
+.sourceAction {
+  min-width: 5em;
+}

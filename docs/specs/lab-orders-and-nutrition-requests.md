@@ -387,7 +387,8 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 ### 7.7 患者の時系列の依頼の行（#752。`IPatientTimelineSource`、項目の種類 `nutrition-request`）
 
 - 読める職員：`record.nutrition.write.view`（医師・看護師・管理栄養士。4.2）。ほかの職種には空を返す。
-- 行：`patientId`・`nutritionRequestId`・`versionId`・`versionNumber`・`encounterId`・`recordType`・`profession`（`physician`）・`status`（`finalized`・`cancelled`）・`author`・`clinicalAt`・`finalizedAt`・`finalizedBy`・`orderedOn`・`purpose`・`requestedGuidance`・`cautions`・`cancellation`。
+- 行：`patientId`・`nutritionRequestId`・`versionId`・`versionNumber`・`encounterId`・`recordType`・`profession`（`physician`）・`status`（`finalized`・`cancelled`）・`author`・`clinicalAt`・`finalizedAt`・`finalizedBy`・`orderedOn`・`purpose`・`requestedGuidance`・`cautions`・`cancellation`・`serviceDate`・`acceptedAt`・`department`。
+- 日付（#1397。検査の指示の行も同じ）：並び・期間・件数の切り方は受付の診療日で決める（`record-history.md` 3節の「受付で出した指示の日付」）。`serviceDate`・`acceptedAt`・`department` は依頼を出した受付の値、`clinicalAt` は並べ合わせるための受付の時刻、`finalizedAt` は確定の日時。`orderedOn` は `serviceDate` と同じ日。
 - 取消した依頼は `IncludeVoided` のときだけ出す。`cancellation` は `cause`・`cancelledAt`・`cancelledBy` だけで、**`reason` を入れない**。検査の指示の行（`LabOrderTimeline.cs`）は `reason` を返すので、そのまま写さない。検査の行を読めるのは医師・看護師だけだが、依頼の行は管理栄養士も読み、理由には取り違えた別の患者のことが書かれうるため（14.5）。職種で返す項目を変えず、医師・看護師にも返さない（医師は 7.5 の `cancelled` で読める）。
 
 ## 8. 監査

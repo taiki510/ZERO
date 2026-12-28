@@ -1764,7 +1764,7 @@ export function PrescriptionPanel({
                           <div>{formatDateTime(s.finalizedAt)}</div>
                           {s.versionNumber > 1 && <StateLabel kind="corrected">{`訂正あり（第${s.versionNumber}版）`}</StateLabel>}
                         </td>
-                        <td>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
+                        <td className={styles.sourceDispensing}>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
                         <td>{s.lines.map((l) => lineSummary(l)).join('／')}</td>
                         <td>
                           {/* 写すことは止めない。前の版の内容であることだけを、同じ行に出す（14.12。HZ-141） */}
@@ -1775,7 +1775,7 @@ export function PrescriptionPanel({
                           )}
                           {s.lines.some((l) => l.availability !== null && l.availability !== 'ok') ? '選び直しが要る行があります' : s.correctionInProgress === null ? 'なし' : ''}
                         </td>
-                        <td>
+                        <td className={styles.sourceAction}>
                           <button type="button" disabled={!canCreate} onClick={() => void create(s.versionId)}>
                             この処方を写す
                           </button>
