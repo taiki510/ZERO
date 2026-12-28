@@ -23,9 +23,10 @@ const asOf = (since: string | null) => (since === null ? '（最後の抽出か�
 
 /**
  * 登録ありの札の注意（11.3）。サーバーがいまの連携元と照らした currentSourceState で決め、画面では生年月日を比べない。
+ * 本人の確かめの記録がない登録は、次にすることを職種に合わせて添える（登録を終えられる職員か。#825）。
  * 例外は、最後の抽出が malformed のとき：患者だけを読む照らしでは、予約・受診・検査の記録の崩れが分からないため。
  */
-export function attentionOf(e: LedgerEntry): Attention {
+export function attentionOf(e: LedgerEntry, canManage: boolean): Attention {
   const last = e.lastSourceState
   const lastText = `${e.lastSourceStateText ?? '連携元での状態が不明'}${asOf(e.sourceStateSince)}。${NOT_PICKED}`
   if (e.currentSourceState === null) {
@@ -38,6 +39,10 @@ export function attentionOf(e: LedgerEntry): Attention {
       notConfirmed: false,
       text: `登録のときに確かめた生年月日が、今の生年月日と違います。${NOT_PICKED}基本情報の「変更・訂正の履歴」に、登録した後の生年月日の訂正があれば、登録を終えてから登録し直してください。なければ、登録したのは別の患者だったおそれがあります。`,
     }
+  if (e.currentSourceState === 'identity_unconfirmed') {
+    const next = canManage ? '登録を終えてから、患者を確かめて登録し直してください。' : '医師か看護師に、登録し直すよう頼んでください。'
+    return { mark: true, notConfirmed: false, text: `${e.currentSourceStateText ?? '連携元での状態が不明'}。${NOT_PICKED}${next}` }
+  }
   if (e.currentSourceState !== 'readable') return { mark: true, notConfirmed: false, text: `${e.currentSourceStateText ?? '連携元での状態が不明'}。${NOT_PICKED}` }
   return last === 'malformed' ? { mark: true, notConfirmed: false, text: lastText } : { mark: false, notConfirmed: false, text: null }
 }

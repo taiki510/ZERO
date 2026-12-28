@@ -53,10 +53,10 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
         public int Serial { get; set; }
         public int Held { get; set; }            // 今日の予約だけが理由で、当たらなかった回数
         public int PickedAfterAbsence { get; set; } // 決まった列の翌日に、当たって作業か欄にいた回数
-        public HashSet<string> Done { get; } = []; // 乱数の列で、1回以上成功した操作
+        public HashSet<string> Done { get; } = []; // 1回以上成功した操作（乱数の列か、足りない分を補う決まった列。DoMissingAsync）
     }
 
-    /// <summary>乱数の列で、種ごとに1回以上成功していなければならない操作（当てはまる予約がなく何もしなかったものは数えない）。</summary>
+    /// <summary>種ごとに1回以上成功していなければならない操作（当てはまる予約がなく何もしなかったものは数えない）。乱数の列で起きなかったものは DoMissingAsync が決まった列で補う。</summary>
     private static readonly string[] Required = ["受診", "閉じる", "作業の取り消し", "来院せず", "予約の取り消し", "誤登録"];
 
     private async Task PutAsync(Run r, Person p, Booking b) => await PutSourceAsync(r.C, Appt(b.Id, p.Number, b.Date, b.Status));
@@ -280,7 +280,7 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
 
             await DoMissingAsync(r);
             Assert.Equal(Patients, r.PickedAfterAbsence);
-            Assert.Empty(Required.Except(r.Done)); // どの操作も、乱数の列で実際に起きた
+            Assert.Empty(Required.Except(r.Done)); // どの操作も、乱数の列か、補った決まった列で実際に起きた
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
