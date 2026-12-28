@@ -772,7 +772,7 @@ internal sealed class OperatorAccountAction : ITenantScoped
 
 /// <summary>
 /// 医療機関ごとの認証の設定（access.auth_setting。NULL は既定値）。設定のモジュール（tenant-settings.md、ADR-0014）ができるまでの
-/// 仮の置き場所で、値の範囲は tenant-settings.md 7.2 のとおり CHECK 制約で守る。zero_app は読むだけ（変えるのは運用者）。
+/// 仮の置き場所で、値の範囲は tenant-settings.md 7.2 のとおり CHECK 制約で守る。zero_app は追加と更新だけで、変更は <see cref="AuthSettingChange"/> に残る。
 /// </summary>
 internal sealed class AuthSettingRecord : ITenantScoped
 {

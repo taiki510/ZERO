@@ -429,7 +429,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 | --- | --- | --- | --- |
 | `GET …/usage/history` | 新しい順の項目：版番号・前後の利用状態・時刻・理由・行為者の種類・操作した人（氏名・利用者ID。運用者は NULL）・承認者（同じ形。なければ NULL）・承認の種類 | 停止した人と理由、「別の職員が先に変更しました」の氏名 | A |
 | `GET …/roles/history` | 項目ごとに、変えた人と承認者の利用者ID、理由 | 同じ氏名の管理者を見分ける | B |
-| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`decided`・`expired`・`stale`・`requester_changed`・`own_request`・`last_admin`（適用すると使える管理者が0人になる）・`staff_disabled`（職種の申請の対象が、申請の後に無効になった）・`not_supported`（権限の設定。実装Fまで適用できない）、承認できるなら NULL。4.3 の順、次に 4.4、最後に適用できるか） | 一覧・帯・承認の窓。承認できない理由 | B |
+| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`decided`・`expired`・`stale`・`requester_changed`・`own_request`・`last_admin`（適用すると使える管理者が0人になる）・`staff_disabled`（職種の申請の対象が、申請の後に無効になった）、承認できるなら NULL。実装Fまであった `not_supported`（権限の設定）は、実装Fで外した。4.3 の順、次に 4.4、最後に適用できるか） | 一覧・帯・承認の窓。承認できない理由 | B |
 | `GET /api/admin/approval-policy` | `selfApproval`・`revision`・最後の変更（時刻・人） | ［この決まりを変える］の窓 | B |
 | `GET /api/admin/staff` の全体 | `asOf`、`approversAvailable`、`approval: { guarded, normal }`（この人が今申請したとき、守る変更と、そのほかの申請が、`self` 自分で承認できるか `other_admin` か。4.4 の表） | 押す前に、すぐ変わるか申請になるかを言う。どちらを読むかの分類は下の注 | E |
 | 同じ口の職員ごと | `isMe`、`usableAdmin`・`countedAdmin`（4.2）、`credentials`（状態、仮のパスワードの期限、2つ目の要素の有無、ロックの終わりの時刻、仮のパスワードを出した人と時刻、2つ目の要素を登録した人と時刻）、`credentialActions: { resetPassword, enrolSecondFactor }`（`ok`・`needs_another_admin`・`self_target`・`user_disabled`）、承認待ちの申請の ID・種類・前後・申請した人と時刻・期限、`registeredBy`（登録した人の氏名・利用者ID。運用者が作った人と、記録のない人は NULL）、`lastRolesRequest`（この人を対象にした最後の `roles` の申請：ID・導いた状態（4.3）・前後・申請した人と時刻・期限・決めた人と時刻・却下の理由。なければ NULL）、`ownPendingRequests`（この人が出した承認待ちの申請の数） | 「最初のログインまで」の誰の番か、職種の申請の却下の理由と期限切れ、履歴の「登録した」の行、承認できる人がいないときの頼み先、押せない理由、資格情報を替える前の注意（20.8） | E |
@@ -1197,7 +1197,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | --- | --- |
 | **`before_approval` の行は、有効にする前の医療機関にだけ、実行用の利用者からも入れられる。** 5.4 は「取り込みは所有者」と書いていたが、実際の取り込みは実行用の利用者で、1つのトランザクションで書く（`tenant-export.md` 6.2節の5）。医療機関の状態は `zero_app` に SELECT しかなく、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、使われている医療機関にこの行は足せない。有効にしていない医療機関には、だれもログインできない | `Issue84ApprovalDecidedInImplementationTests.A_row_older_than_approvals_…`、`Issue84ApprovalDatabaseTests.SA11_the_application_cannot_write_…` |
 | 送り直しの「同じ中身」は、対象・求める値・版番号だけで比べ、理由は比べない。202 の応答に、先に記録した理由が入るので、違えば画面で分かる | `Issue84ApprovalRequestTests.SA19_sending_the_same_change_twice_…` |
-| `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`、`….A_request_for_a_permission_setting_cannot_be_approved_…` |
+| `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`。`not_supported`・`not-supported` は、権限の設定を適用できるようにした実装Fで外した |
 | 申請の一覧は新しい順で、上限を置かない（1つの医療機関の職員の数は限られ、承認待ちは対象ごとに1つ）。知らない状態の絞り込みと、形の違う申請の ID は 400 | `….An_unknown_status_or_a_broken_request_id_is_400` |
 | `--allow-self-approval` は、すでに認めていれば何も変えず 0 で終わる。医療機関コードの打ち直しを待つ間はロックを持たず、書く直前に、ロックの下でもう一度確かめる | `Issue84AllowSelfApprovalCommandTests` |
 | 開発用の医療機関は、兼務の履歴がないときに1度だけ、運用者の操作として兼務を認める（21節） | 試験なし。`scripts/dev-app.sh` で動かす確かめもまだ（PR の「確かめていないこと」） |
@@ -1398,7 +1398,30 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 | 監査の対象の種類は `auth_setting_change`・`security_review`。権限の設定の `settings.changed` は、行為者が承認した人、対象が申請 | 11.2 の2で、履歴の行と監査を1行ずつ結び付ける | `….SA60_a_change_keeps_who_when_…`・`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` |
 | 知らせの `kind` に `auth_setting_change`（`settingKey` と前後の `settingValue`。初めての変更でも、前の値に既定値を出す）と `security_review` を足す | 11節・9節。1人の管理者が緩めて自分で確かめても、ほかの管理者に出る | `Issue84AuthSettingTests.SA60_the_other_admins_are_told_…`・`Issue84SecurityReviewTests.SA61_an_admin_who_loosens_a_setting_…` |
 
-**決めていないこと**（試験は比べていない。実装で決め、この節に書く）
+**実装で決めたこと**（上の「試験は比べていない」としていた点と、実装して分かった点。試験は `Issue84SecuritySettingsImplementationTests`（下の表で「実装」と書く）と `Issue84SecuritySettingsExportImplementationTests`（「書き出し」））
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 差ごとに `auditDetail` を足した。`audit_mismatch` のときだけ、`no_record`（履歴の行はあるが、成功した監査の記録がない）・`actor_mismatch`（監査の操作した人が、履歴と違う）・`unexpected_record`（接続元を認めていない解除の行に、認めた監査の記録がある）のどれか。ほかは `null` | 11.2 の2には「記録がない」と「操作した人が違う」の両方が入る。20.11 の文「記録した人が合わない」は `actor_mismatch` にだけ合う。**画面（実装G）は `auditDetail` で文を分ける**：`no_record` は「変更の履歴はあるが、操作の記録がない」、`unexpected_record` は「履歴にない接続元を認めた記録がある」（文は仮。画面設計担当が決める） | 実装 `SA61_a_missing_audit_entry_and_…`・`SA61_a_trusted_source_erased_…` |
+| 既定に戻す申請は、`requested_setting_value` に JSON の `null` を入れる（列は NULL にしない）。適用すると、設定の行と履歴の「後」は SQL の NULL（既定値）になる | 5.3 の CHECK は、権限の設定の申請に求める値を必須にしている。値のない申請と、既定に戻す申請を見分ける | 実装 `SA62_going_back_to_the_default_…`、書き出し `SA70_a_request_to_go_back_…` |
+| 送り直しの「同じ中身」は、設定の値を文字でなく JSON の値として比べる | DB（jsonb）は空白をそろえて返すので、文字で比べると、2つ以上の職種を求めた申請の送り直しが「別の申請が承認待ち」になる | 実装 `SA62_sending_the_same_change_again_…` |
+| 申請が今と同じ値を求めることも、`auth.*` を今と同じ値に変えることも、断らない。版番号が1つ増え、履歴と監査と知らせが残る | 今までの設定の口と同じ。断ると、読んだ後に別の人が同じ値にした場合の扱いが増える | 専用の試験は置いていない |
+| 同じハッシュで2回 `POST` すると、確かめた記録は2行になる。差がなくても確かめられる | どちらも、その時点の値を見たという事実。1行にまとめる鍵を足すほどの害がない | 専用の試験は置いていない |
+| 写しは `{ format: 1, selfApproval, settings, staff }`。設定はキーの、職員は ID の順。値・出どころ・版番号・区分を入れ、氏名・利用者ID・理由は入れない。ハッシュは、この文字列（UTF-8）の SHA-256 の16進。形を変えるときは `format` を上げ、前の形も読む | 消せない記録に個人の情報を増やさない | 受入テスト `Issue84SecurityReviewTests` |
+| 区分 `operation` の設定も写しに入れる（設定メモ 5.3 は「入れない」としていた） | 区分を付け替えただけで差の一覧から外れないようにする。受入テストが、`operation` の設定が増えた・消えたことも差に出ることを求める | 受入テスト `….SA61_settings_that_appear_disappear_…` |
+| `auth.*` の区分は `security` | 設定メモ 7.2 の「S」 | — |
+| `ISecurityReviewContributor` の項目の識別子は、そのモジュールの名前（アセンブリの名前の最後。`Zero.Modules.Records` なら `records.`）で始まることを求める。違う先頭と、同じ識別子の2回目は、写しに入れずに `invalid` として出す（確かめても消えない） | 設定メモ 5.4。別のモジュールの行を上書き・隠すことを防ぐ | 実装 `SA61_an_item_named_after_another_module_…` |
+| `missing_row` は、申請が残っていれば、その申請の設定・職員・前後を出す。申請を経ない変更の行が消えたときは、監査に中身がないので、操作した人と時刻だけを出す | 監査には対象の ID しかない（`audit-integrity-chain.md` 12節） | 受入テスト `Issue84SecurityReviewIntegrityTests`、実装 `SA61_a_rejection_or_withdrawal_erased_…` |
+| 却下・取り下げの監査があるのに、その決定の行がないものも `missing_row` | 決定が消えると、決まった申請をもう一度承認できてしまう | 実装 `SA61_a_rejection_or_withdrawal_erased_…` |
+| 取り込んだ医療機関では、取り込みの時刻（連鎖の `tenant_import`）より前の行に**監査の記録がないこと**だけを差にしない。操作した人が違う記録があれば出す。権限の設定の申請で、取り込みより前に承認されたものは、履歴の行がなくても差にしない（設定と履歴は書き出さない。14節） | 元の監査は記録庫にあり、今の連鎖にない | 受入テスト `Issue84SecuritySettingsExportTests` |
+| `IAuditTrailLookup` は、申請・利用状態の変更・兼務の変更・運用者の操作・`auth.*` の変更・確かめた記録の6つの対象の種類だけを受ける。ほかは例外 | 患者の記録の監査を読む口にしない | 実装 `SA61_the_lookup_of_audit_entries_…` |
+| `auth_setting_change`・`permission_setting_change`・`security_review` は書き出さない（設定。14節）。取り込みは、JSON として正しくても jsonb に入らない値（`\u0000`、対でないサロゲート、大きすぎる指数の数）を `value.invalid` で断る | 断らないと、DB の誤りで止まり、どの行のせいか分からない（#1283 の申し送り） | 書き出し `SA70_a_well_formed_json_value_…` |
+
+**残る限界**：時計が元と先でずれている取り込み、取り込みより前と偽った行（11.2）、ほかのモジュールの設定の履歴と監査（22節の10）は照らさない。運用者が作った職員で、職種の変更の履歴が1つもない人の職種を、版番号を変えずに DB で直接書き換えた場合は、`current_mismatch` でなく、前回の写しとの差（`changed`・`physician`）にだけ出る（作ったときの職種の履歴がないため）。
+
+**受入テストと設計の食い違い**（実装は設計のとおりにした。試験はテスト担当が直す）：自分の申請を承認しようとしたとき、6.4 の表は 409 `needs-another-admin`（と拒否の記録）だが、`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` は 403 を求める。権限の設定に、もともと許された職種だけを送ったとき、`authorization.md` 2.4 と今ある `PhysicianOnlyTests` は受け付けるが、`….SA62_people_without_the_permission_and_invalid_values_…` は 400 を求める。
+
+**受入テストを書いた時点で決めていなかったこと**（答えは上の表）
 
 - 同じハッシュで2度押したとき、確かめた記録の行が1つか2つか。差がないまま確かめたときの扱い。
 - 今と同じ値への変更（権限の設定、`auth.*`）を断るか。
