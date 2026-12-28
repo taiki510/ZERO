@@ -87,10 +87,11 @@ async function twoVisits(clerk: Page): Promise<[Visit, Visit]> {
   return [await prepareVisit(clerk, '架空 春子', '1958-03-14', kana), await prepareVisit(clerk, '架空 栄子', '1971-08-02', kana)]
 }
 
-test('#1363 3節の2（予診）・HZ-110：入力の途中で再読み込み・戻る・タブを閉じると、ブラウザの確かめが出る。残ると患者・入力・フォーカスがそのままで、勝手に記録を送らない', async ({ browser, page }) => {
+test('#1363 3節の2（予診）・HZ-110：入力の途中で再読み込み・戻る・タブを閉じると、ブラウザの確かめが出る。残ると患者・入力・フォーカスがそのままで、勝手に記録を送らない。離れると入力も患者も残らず、受付一覧でどの行も操作も選ばれていない（3節の7・10）', async ({ browser, page }) => {
   await sameDay(page, 120_000)
   const clerk = await staffPage(browser, 'dev-clerk')
-  const [, v] = await twoVisits(clerk.page)
+  const visits = await twoVisits(clerk.page)
+  const v = visits[1]
   await clerk.close()
   const nurse = await staffPage(browser, 'dev-nurse')
   await withHistory(nurse.page)
@@ -98,6 +99,14 @@ test('#1363 3節の2（予診）・HZ-110：入力の途中で再読み込み・
   await write(nurse.page, box)
   await expectAsksAndStays(nurse.page, box, v)
   expect(((await apiOk(nurse.page, 'GET', `/api/encounters/${v.encounterId}/preinterviews?patientId=${v.patientId}`)).preinterviews as Json[]).length, '確かめのときに、記録を送り始めた').toBe(0)
+
+  // 離れることを選ぶと、入力も患者も残らず、どの行も操作も選ばれていない
+  const asked = nurse.page.waitForEvent('dialog', { timeout: 10_000 })
+  await nurse.page.evaluate(() => void setTimeout(() => location.reload(), 0))
+  await (await asked).accept()
+  await expectNothingChosen(nurse.page, visits)
+  await expectNoTrace(nurse.page, visits)
+  await expect(await openPreinterview(nurse.page, v), '捨てた入力が、開き直した後に出た').toHaveValue('')
   await nurse.close()
 })
 
@@ -145,53 +154,41 @@ test('#1363 3節の2（診察・文書）・HZ-110：保存できていない入
   await doctor.close()
 })
 
-for (const size of [{ width: 1366, height: 768 }, { width: 1366, height: 660 }]) {
-  for (const [who, user, action] of [['看護師', 'dev-nurse', '予診を開く'], ['医師', 'dev-doctor', '診察画面を開く'], ['医事職員', 'dev-clerk', '会計連携を開く']] as const) {
-    test(`#1363 3節の7・10（${who}、${size.width}×${size.height}）：同じ姓・同じ性別の2人の後ろの行の患者を開いて再読み込みすると、どの行も操作も選ばれておらず、Enter だけでは何も開かない。入力がなければ確かめは出ない。保存領域・URL・履歴に患者がない`, async ({ browser, page }) => {
-      await sameDay(page, 120_000)
-      const clerk = await staffPage(browser, 'dev-clerk')
-      const visits = await twoVisits(clerk.page)
-      await clerk.close()
-      const staff = await staffPage(browser, user)
-      const p = staff.page
-      await p.setViewportSize(size)
-      const asked: string[] = []
-      p.on('dialog', (d) => {
-        asked.push(d.type())
-        void d.accept()
-      })
-      await button(nav(p), '受付一覧').click()
-      await rowOf(p, visits[1]).click()
-      await button(band(p), action).click()
-      await expect(patientBand(p)).toContainText(visits[1].number)
-      await expect(listTitle(p)).toHaveCount(0)
-      await p.evaluate(() => (document.documentElement.dataset.before = 'yes'))
-      await p.evaluate(() => void setTimeout(() => location.reload(), 0))
-      await expect.poll(() => p.evaluate(() => document.documentElement.dataset.before ?? 'なし').catch(() => '読み込み中'), { message: '再読み込みされていない' }).toBe('なし')
-      await expectNothingChosen(p, visits)
-      expect(asked, '入力がないのに、確かめが出た').toEqual([])
-      await expectNoTrace(p, visits)
-      await staff.close()
-    })
-  }
-}
-
-test('#1363 3節の7・10（離れることを選んだ後）：予診の入力の途中で再読み込みして離れると、入力も患者も残らず、どの行も操作も選ばれていない', async ({ browser, page }) => {
-  await sameDay(page, 120_000)
+// 同じ利用者のログインは30秒に1回しかできない（ワンタイムコードの使い回しの防止）ので、職種と大きさを1本にまとめ、ログインを職種ごとに1回にする。
+test('#1363 3節の7・10（看護師・医師・医事職員、1366×768・1366×660）：同じ姓・同じ性別の2人の後ろの行の患者を開いて再読み込みすると、どの行も操作も選ばれておらず、Enter だけでは何も開かない。入力がなければ確かめは出ない。保存領域・URL・履歴に患者がない', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const visits = await twoVisits(clerk.page)
-  await clerk.close()
-  const nurse = await staffPage(browser, 'dev-nurse')
-  const box = await openPreinterview(nurse.page, visits[1])
-  await write(nurse.page, box)
-  const asked = nurse.page.waitForEvent('dialog', { timeout: 10_000 })
-  await nurse.page.evaluate(() => void setTimeout(() => location.reload(), 0))
-  await (await asked).accept() // 離れる
-  await expectNothingChosen(nurse.page, visits)
-  await expectNoTrace(nurse.page, visits)
-  // 開き直しても、捨てた入力は出ない
-  await expect(await openPreinterview(nurse.page, visits[1])).toHaveValue('')
-  await nurse.close()
+  const people = [
+    ['看護師', '予診を開く', await staffPage(browser, 'dev-nurse')],
+    ['医師', '診察画面を開く', await staffPage(browser, 'dev-doctor')],
+    ['医事職員', '会計連携を開く', clerk],
+  ] as const
+  for (const [who, action, staff] of people) {
+    const p = staff.page
+    const asked: string[] = []
+    p.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.accept()
+    })
+    for (const size of [{ width: 1366, height: 768 }, { width: 1366, height: 660 }]) {
+      await test.step(`${who} ${size.width}×${size.height}`, async () => {
+        await p.setViewportSize(size)
+        await button(nav(p), '受付一覧').click()
+        await rowOf(p, visits[1]).click()
+        await button(band(p), action).click()
+        await expect(patientBand(p)).toContainText(visits[1].number)
+        await expect(listTitle(p)).toHaveCount(0)
+        await p.evaluate(() => (document.documentElement.dataset.before = 'yes'))
+        await p.evaluate(() => void setTimeout(() => location.reload(), 0))
+        await expect.poll(() => p.evaluate(() => document.documentElement.dataset.before ?? 'なし').catch(() => '読み込み中'), { message: '再読み込みされていない' }).toBe('なし')
+        await expectNothingChosen(p, visits)
+        expect(asked, '入力がないのに、確かめが出た').toEqual([])
+        await expectNoTrace(p, visits)
+      })
+    }
+    await staff.close()
+  }
 })
 
 test('#1363 3節の4・NFR-012（別のタブで利用者が替わったとき）：予診の入力の途中で、別のタブで別の利用者がログインし、続けてこのタブでもログインしても、ブラウザの確かめは一度も出ず、読み込み直しが止まらない。前の利用者の患者と入力は残らない', async ({ browser, page }) => {
@@ -211,7 +208,7 @@ test('#1363 3節の4・NFR-012（別のタブで利用者が替わったとき�
   })
   await write(page, await openPreinterview(page, visits[1]))
 
-  await loginByScreen(other, 'dev-clerk', { exact: true })
+  await loginByScreen(other, 'dev-doctor', { exact: true })
   await other.close()
   // このタブに戻ったときの問い合わせか、60秒ごとの読み直しで、前の利用者の画面が終わる
   await page.bringToFront()
