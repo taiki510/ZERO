@@ -33,7 +33,7 @@ const expectShownAgain = () => {
 }
 
 describe('#1402 受入条件1〜3（NFR-012・HZ-112）：離れるときに見えなくし、復元されたら、同じ利用者と確かめてから見せる', () => {
-  it('記憶に入って離れた時点で、もう見えない（復元の最初の1コマに出ない）。尋ねるのは復元されてから', async () => {
+  it('記憶に入って離れた時点で、もう見えない（visibility で見る。描かれる絵は見ない）。尋ねるのは復元されてから', async () => {
     const { auth } = await hanakoTyping()
     const before = auth.server.calls.length
     send('pagehide')

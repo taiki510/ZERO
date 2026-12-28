@@ -6,7 +6,8 @@
 //   - 画面の中で隠し、セッションを尋ね直してから戻す（同じ利用者なら残す）か、捨てる
 //   - ページを読み込み直す（App の reloadPage。jsdom では読み込み直せないので、頼んだ後も患者が見えないことまでを見る）
 // 「出ない」は、見えている文字と欄の値で見る。CSS のファイルは jsdom に効かないので、隠すなら hidden 属性か、描かないことで隠す。
-// 本物のブラウザで復元が起きることと、復元の最初の1コマは web/e2e/restored-page.e2e.ts で確かめる（ここの復元は、出来事を起こして真似たもの）。
+// ここの復元は、出来事を起こして真似たもの。本物のブラウザの復元の後の、ページの文字と欄の値は web/e2e/restored-page.e2e.ts で確かめる。
+// 復元の瞬間に描かれる絵はどちらも見ておらず、web/e2e/leave-cover.e2e.ts が、離れる前に描くコマが覆われていることで守る。
 // 架空の利用者・医療機関・患者だけを使う。
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

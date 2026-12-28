@@ -1,5 +1,5 @@
 // 実装前の受入テスト（#1402。リスクA。テスト担当）の通し試験：「戻る」で離れた画面が「進む」でブラウザの記憶から復元されたとき（bfcache）。NFR-012・HZ-112。
-//   - 復元の最初の1コマから、セッションを確かめ終わるまで、前の利用者の患者と入力が見えない（応答が遅い・サーバーに届かないときも）
+//   - 復元の後、セッションを確かめ終わるまで、前の利用者の患者と入力が、ページの文字（innerText・題名）と欄の値に見えない（応答が遅い・サーバーに届かないときも）
 //   - 別の利用者がログインしていた・ログアウトされていたら、残らない。同じ利用者なら、確かめている表示のままにならない
 //
 // Playwright は既定で bfcache を止める（--disable-back-forward-cache。#1385 の動作確認の E1）。止まったままだと「進む」はふつうの読み込みになり、
@@ -8,6 +8,8 @@
 //   2. どの試験も、pageshow の persisted が真だったこと（復元が起きたこと）を先に照らす（untilRestored）。ブラウザは、離れた画面を記憶から捨てることがある
 //      （手元で3回に1回ほど。ブラウザの答えた理由は IgnoreEventAndEvict。画面の作りでなく道具の側の事情と見ているが、原因は確かめていない）ので、
 //      起きなかった回は、何も照らさずに新しいタブで場面を作り直す。8回とも起きなければ落とす。復元が起きた回の失敗は、やり直さない
+// 見ていないもの：復元の瞬間に描かれる絵。ブラウザは、離れる前に最後に描いた絵を一瞬出すことがあり、ページの中からは読めない
+// （PR #1413 の動作確認の M1。その絵に患者が出る作りの版でも、ここの4件は通った）。そちらは leave-cover.e2e.ts が、離れる前に描くコマが覆われていることで守る。
 // 画面の状態の組み合わせ（ロック中・別の医療機関・遅れて届く答え・順番の入れ替え）は web/src/shell/restoredPage.acceptance.test.tsx。
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e restored-page（CI は ci.yml の e2e）。
 import type { Browser, Page } from '@playwright/test'
@@ -22,11 +24,11 @@ const loginForm = (page: Page) => page.getByRole('form', { name: 'ログイン' 
 const checking = (page: Page) => page.getByText('ログインの状態を確かめています…')
 const patientTexts = (v: Visit) => [v.name, v.kana, v.number, typed]
 
-type Seen = { /** 復元された回数（この URL の画面だけ）。 */ restored: number; /** 復元の後に描いたコマの数。 */ frames: number; /** 復元の後に見えた患者の文字・入力と、最初に見えたコマ。 */ leaks: Record<string, number> }
+type Seen = { /** 復元された回数（この URL の画面だけ）。 */ restored: number; /** 復元の後に、ページの文字を読んだコマの数。 */ frames: number; /** 復元の後に、ページの文字か欄の値として見えた患者の文字・入力と、最初に見えたコマ。 */ leaks: Record<string, number> }
 const storeKey = 'zero-test-1402'
 
 /**
- * 復元の後の画面を、描くたびに見る。ページを開く前に呼ぶ。
+ * 復元の後の、ページの文字（innerText・題名）と欄の値を、コマごとに読む（描かれた絵は読まない）。ページを開く前に呼ぶ。
  * 応答が速いと、復元の後に見えている時間は0.05秒ほどなので、外から見に行く方法（getByText など）では見逃す。
  * 記録は sessionStorage に置く：直し方が「ページを読み込み直す」でも、読み込み直した後のページから読めるように。
  */
@@ -73,10 +75,10 @@ async function untilRestored(browser: Browser, scene: (page: Page) => Promise<bo
   }
   throw new Error('画面がブラウザの記憶から一度も復元されなかった（pageshow の persisted が真にならない。bfcache が無効か、画面が記憶に入らない作り）。この試験は何も確かめていない')
 }
-/** 復元の最初のコマから今まで、患者も入力も1コマも見えていない。 */
+/** 復元の後に読んだどのコマでも、患者も入力も、ページの文字と欄の値に見えていない。描かれた絵は見ていないので、復元の瞬間に古い絵が出ても、ここでは落ちない（leave-cover.e2e.ts）。 */
 async function expectNeverShown(page: Page, when: string): Promise<void> {
-  await expect.poll(() => seenOf(page).then((s) => s.frames).catch(() => 0), { message: `${when}：画面を見ていない` }).toBeGreaterThan(5)
-  expect((await seenOf(page)).leaks, `${when}：復元の後に、前の患者か入力が見えた（値は、最初に見えたコマ）`).toEqual({})
+  await expect.poll(() => seenOf(page).then((s) => s.frames).catch(() => 0), { message: `${when}：ページの文字を読んでいない` }).toBeGreaterThan(5)
+  expect((await seenOf(page)).leaks, `${when}：復元の後に、前の患者か入力が、ページの文字か欄の値に見えた（値は、最初に見えたコマ）`).toEqual({})
 }
 /** 画面のどこにも（隠した所にも）、保存領域・URL・履歴にも残っていない。 */
 async function expectNothingLeft(page: Page, v: Visit): Promise<void> {
@@ -144,7 +146,7 @@ const countDialogs = (page: Page): string[] => {
 }
 const visitFor = async (clerk: Page) => prepareVisit(clerk, '架空 復元子', '1959-07-08', uniqueKana())
 
-test('#1402 受入条件1・2・4（別の利用者。予診の入力あり、応答が遅い）・HZ-112：「戻る」で離れ、別のタブで医師がログインした後に「進む」で記憶から復元されても、看護師の患者と入力は最初の1コマから一度も見えず、確かめた後も残らない', async ({ browser, page: clock }) => {
+test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬間に描かれる絵は見ない）・2・4（別の利用者。予診の入力あり、応答が遅い）・HZ-112：「戻る」で離れ、別のタブで医師がログインした後に「進む」で記憶から復元されても、看護師の患者と入力は、その後のどのコマの文字と欄の値にも見えず、確かめた後も残らない', async ({ browser, page: clock }) => {
   await sameDay(clock, 480_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const v = await visitFor(clerk.page)
@@ -182,7 +184,7 @@ test('#1402 受入条件1・2・4（別の利用者。予診の入力あり、�
   })
 })
 
-test('#1402 受入条件1・2・4（未ログイン。診察を開いただけ、応答は速い）・HZ-112：別のタブでログアウトした後に「進む」で復元されても、医師の患者は一度も見えず、ログイン画面になる', async ({ browser, page: clock }) => {
+test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬間に描かれる絵は見ない）・2・4（未ログイン。診察を開いただけ、応答は速い）・HZ-112：別のタブでログアウトした後に「進む」で復元されても、医師の患者は、その後のどのコマの文字と欄の値にも見えず、ログイン画面になる', async ({ browser, page: clock }) => {
   await sameDay(clock, 480_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   await untilRestored(browser, async (page) => {
@@ -207,7 +209,7 @@ test('#1402 受入条件1・2・4（未ログイン。診察を開いただけ�
   await clerk.close()
 })
 
-test('#1402 受入条件1・4（別の利用者。サーバーに届かない）・HZ-112：確かめられないまま「進む」で復元されても、前の利用者の患者と入力は見えないまま。何も出ない画面にもならない', async ({ browser, page: clock }) => {
+test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬間に描かれる絵は見ない）・4（別の利用者。サーバーに届かない）・HZ-112：確かめられないまま「進む」で復元されても、前の利用者の患者と入力は、文字と欄の値に見えないまま。何も出ない画面にもならない', async ({ browser, page: clock }) => {
   await sameDay(clock, 480_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const v = await visitFor(clerk.page)
@@ -231,7 +233,7 @@ test('#1402 受入条件1・4（別の利用者。サーバーに届かない）
   })
 })
 
-test('#1402 受入条件1・3・4（同じ利用者。残すか読み直すかは web-shell.md に書く）：確かめ終わるまでは見えず、確かめた後は業務画面が使える。患者と入力は、両方残るか両方残らない。残るなら、正しい受付に1回だけ記録できる', async ({ browser, page: clock }) => {
+test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬間に描かれる絵は見ない）・3・4（同じ利用者。残すか読み直すかは web-shell.md に書く）：確かめ終わるまでは文字と欄の値に見えず、確かめた後は業務画面が使える。患者と入力は、両方残るか両方残らない。残るなら、正しい受付に1回だけ記録できる', async ({ browser, page: clock }) => {
   await sameDay(clock, 480_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const v = await visitFor(clerk.page)
