@@ -8,55 +8,14 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 受診の日で並べ・切る決まり（#1397、リスクA。docs/specs/record-history.md 3節）のうち、受入テスト（Issue1397*AcceptanceTests）が照らしていないところ：
-/// 200件の切り方、同じ日の2つの受付と同じ受付の2件の順、写した元の受診の日、受付が別の患者のもの・見えないとき。実装者が書いた。
+/// 200件の切り方、期間の端の日、同じ日の2つの受付と同じ受付の2件の順、写した元の受診の日、受付が別の患者のもの・見えないとき。実装者が書いた。
 /// </summary>
 [Trait("Issue", "1397")]
 public sealed class Issue1397VisitDateTests : Issue540Base
 {
     private Task AgeAsync(TestTenant tenant, int days) => Issue1397Support.AgeAsync(Root.Database.AdminConnectionString, tenant, days, Ct);
 
-    /// <summary>
-    /// 確定した処方 rx と同じ受付に、処方を count 件足す（確定の時刻は rx の1秒後から1秒ずつ後。中身は rx のもの）。API で200件を作ると時間がかかるため、行を直に足す。
-    /// 足した処方の ID を、確定した順に返す。
-    /// </summary>
-    private async Task<string[]> CloneRxAsync(string rx, int count)
-    {
-        var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
-        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var tx = await connection.BeginTransactionAsync(Ct);
-        foreach (var sql in new[]
-                 {
-                     "SET LOCAL session_replication_role = replica", // 試験の準備だけ（中身の行を共有するので、外部キーを通らない）
-                     """
-                     INSERT INTO orders.prescription
-                     SELECT (jsonb_populate_record(p, jsonb_build_object('id', x.id, 'create_request_id', gen_random_uuid()))).*
-                     FROM orders.prescription p, unnest(@ids) WITH ORDINALITY AS x(id, n) WHERE p.id = @rx
-                     """,
-                     """
-                     INSERT INTO orders.prescription_version
-                     SELECT (jsonb_populate_record(v, jsonb_build_object('id', gen_random_uuid(), 'prescription_id', x.id, 'finalize_request_id', gen_random_uuid(),
-                                                                         'finalized_at', v.finalized_at + make_interval(secs => x.n)))).*
-                     FROM orders.prescription_version v, unnest(@ids) WITH ORDINALITY AS x(id, n) WHERE v.prescription_id = @rx
-                     """,
-                 })
-        {
-            await using var command = new NpgsqlCommand(sql, connection, tx);
-            if (sql.StartsWith("INSERT", StringComparison.Ordinal))
-            {
-                command.Parameters.AddWithValue("ids", ids);
-                command.Parameters.AddWithValue("rx", Guid.Parse(rx));
-                Assert.Equal(count, await command.ExecuteNonQueryAsync(Ct));
-            }
-            else
-            {
-                await command.ExecuteNonQueryAsync(Ct);
-            }
-        }
-
-        await tx.CommitAsync(Ct);
-        return ids.Select(i => i.ToString()).ToArray();
-    }
+    private Task<string[]> CloneRxAsync(string rx, int count) => Issue1397Clones.AddAsync(Root.Database.AdminConnectionString, "prescription", rx, count, Ct);
 
     [Fact]
     [Trait("Req", "REQ-302-1")]
@@ -155,6 +114,7 @@ public sealed class Issue1397VisitDateTests : Issue540Base
 
         Assert.Equal("cancelled", (string)row["status"]!);
         AssertVisit(await GetEncounterAsync(s.Clerk, e), row);
+        Issue1397Clones.AssertSortedByAcceptedTime(row);
     }
 
     [Fact]
@@ -185,7 +145,7 @@ public sealed class Issue1397VisitDateTests : Issue540Base
     [Fact]
     [Trait("Req", "REQ-302-1")]
     [Trait("Req", "REQ-403-1")]
-    public async Task VR8_visits_accepted_at_the_same_moment_are_ordered_by_visit_id_so_that_every_list_agrees()
+    public async Task VR8_visits_accepted_at_the_same_moment_are_ordered_by_visit_id_so_that_every_list_agrees_and_otherwise_the_later_visit_comes_first()
     {
         var (s, m, p, a) = await OneEncounterAsync();
         var b = await CreateOkAsync(s.Clerk, CreateBody(p, s, s.Diabetes));
@@ -197,6 +157,30 @@ public sealed class Issue1397VisitDateTests : Issue540Base
 
         Assert.Equal([rxLarge, rxSmall], Ids(Rows(await HistoryAsync(s.Physician, p, Ct), "prescription"), "prescriptionId"));
         Assert.Equal([rxLarge, rxSmall], SourceIds(await SourcesOkAsync(s.Physician, small)));
+
+        // 受付の時刻が違えば、受付の ID によらず、後の受付が上
+        await ShiftAcceptedAtAsync(small, large);
+        Assert.Equal([rxSmall, rxLarge], Ids(Rows(await HistoryAsync(s.Physician, p, Ct), "prescription"), "prescriptionId"));
+        Assert.Equal([rxSmall, rxLarge], SourceIds(await SourcesOkAsync(s.Physician, small)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302-2")]
+    public async Task VR9_the_period_includes_both_end_days_and_excludes_a_visit_on_the_day_right_after_or_right_before_it()
+    {
+        var (s, m, p, first, rxFirst, _) = await OneFinalizedAsync("1");
+        await AgeAsync(s.Tenant, 1);
+        var next = await CreateOkAsync(s.Clerk, CreateBody(p, s)); // 続く2日の受診
+        var (rxNext, _) = await FinalizedRxAsync(s, m, p, next, "2");
+        var day = (string)(await GetEncounterAsync(s.Clerk, first))["serviceDate"]!;
+        var nextDay = (string)(await GetEncounterAsync(s.Clerk, next))["serviceDate"]!;
+        Assert.Equal(PlusDays(day, 1), nextDay);
+
+        async Task<string[]> InAsync(string query) => Ids(Rows(await HistoryAsync(s.Physician, p, Ct, query), "prescription"), "prescriptionId");
+
+        Assert.Equal([rxFirst], await InAsync($"?to={day}"));
+        Assert.Equal([rxNext], await InAsync($"?from={nextDay}"));
+        Assert.Equal([rxNext, rxFirst], await InAsync($"?from={day}&to={nextDay}"));
     }
 
     /// <summary>試験の準備だけ：処方の受付を、直に書き換える。</summary>
@@ -206,6 +190,10 @@ public sealed class Issue1397VisitDateTests : Issue540Base
     /// <summary>試験の準備だけ：受付 b の受付の時刻を、受付 a と同じにする。</summary>
     private Task SetSameAcceptedAtAsync(string a, string b) =>
         ReplicaAsync("UPDATE reception.encounter SET accepted_at = (SELECT x.accepted_at FROM reception.encounter x WHERE x.id = @a) WHERE id = @b", a, b);
+
+    /// <summary>試験の準備だけ：受付 b の受付の時刻を、受付 a の1秒後にする。</summary>
+    private Task ShiftAcceptedAtAsync(string b, string a) =>
+        ReplicaAsync("UPDATE reception.encounter SET accepted_at = (SELECT x.accepted_at FROM reception.encounter x WHERE x.id = @a) + interval '1 second' WHERE id = @b", a, b);
 
     private async Task ReplicaAsync(string sql, string a, string b)
     {
@@ -239,7 +227,7 @@ public sealed class Issue1397VisitDateTests : Issue540Base
     }
 }
 
-/// <summary>検査の指示・栄養指導の依頼の行も、受付の時刻と診療科を受付の値で返すこと（#1397。受入テスト OK1・OK2 は受診の日だけを見る）。実装者が書いた。</summary>
+/// <summary>検査の指示・栄養指導の依頼の行も、受付の時刻と診療科を受付の値で返し、200件では受診の古い側から切ること（#1397。受入テスト OK1・OK2 は受診の日だけを見る）。実装者が書いた。</summary>
 [Trait("Issue", "1397")]
 public sealed class Issue1397LabOrderVisitValuesTests : Issue532LabTestBase
 {
@@ -254,6 +242,25 @@ public sealed class Issue1397LabOrderVisitValuesTests : Issue532LabTestBase
         var row = Assert.Single(Rows(await HistoryAsync(c.S.Physician, c.P1, Ct), "lab-order"));
 
         AssertVisit(await GetEncounterAsync(c.S.Clerk, c.E1), row);
+        Issue1397Clones.AssertSortedByAcceptedTime(row);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302-1")]
+    public async Task VR10_when_the_history_is_cut_at_200_rows_the_previous_visits_lab_order_is_kept_even_if_200_orders_of_an_older_visit_were_finalized_later()
+    {
+        var c = await TwoLabPatientsAsync();
+        await AgeAsync(Root.Database.AdminConnectionString, c.S.Tenant, 28, Ct);
+        var previous = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var (labPrevious, _) = await FinalizedLabAsync(c.S, c.M, c.P1, previous);
+        await AgeAsync(Root.Database.AdminConnectionString, c.S.Tenant, 28, Ct);
+        var (labOlder, _) = await FinalizedLabAsync(c.S, c.M, c.P1, c.E1);
+        string[] older = [labOlder, .. await Issue1397Clones.AddAsync(Root.Database.AdminConnectionString, "lab_order", labOlder, 200, Ct)];
+
+        var cut = await HistoryAsync(c.S.Physician, c.P1, Ct);
+
+        Assert.True((bool)cut["truncated"]!);
+        Assert.Equal([labPrevious, .. older.Take(199)], Ids(Rows(cut, "lab-order"), "labOrderId"));
     }
 }
 
@@ -272,5 +279,78 @@ public sealed class Issue1397NutritionRequestVisitValuesTests : Issue538Nutritio
         var row = Assert.Single(Rows(await HistoryAsync(c.S.Physician, c.P1, Ct), "nutrition-request"));
 
         AssertVisit(await GetEncounterAsync(c.S.Clerk, c.E1), row);
+        Issue1397Clones.AssertSortedByAcceptedTime(row);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302-1")]
+    public async Task VR11_when_the_history_is_cut_at_200_rows_the_previous_visits_nutrition_request_is_kept_even_if_200_requests_of_an_older_visit_were_finalized_later()
+    {
+        var c = await TwoNutritionPatientsAsync();
+        await AgeAsync(Root.Database.AdminConnectionString, c.S.Tenant, 28, Ct);
+        var previous = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var (nrPrevious, _) = await FinalizedNrAsync(c.S.Physician, c.P1, previous);
+        await AgeAsync(Root.Database.AdminConnectionString, c.S.Tenant, 28, Ct);
+        var (nrOlder, _) = await FinalizedNrAsync(c.S.Physician, c.P1, c.E1);
+        string[] older = [nrOlder, .. await Issue1397Clones.AddAsync(Root.Database.AdminConnectionString, "nutrition_request", nrOlder, 200, Ct)];
+
+        var cut = await HistoryAsync(c.S.Physician, c.P1, Ct);
+
+        Assert.True((bool)cut["truncated"]!);
+        Assert.Equal([nrPrevious, .. older.Take(199)], Ids(Rows(cut, "nutrition-request"), "nutritionRequestId"));
+    }
+}
+
+/// <summary>試験の準備（API で200件を作ると時間がかかるため、確定した指示の写しを直に足す）と、3種類に共通の照らし。</summary>
+internal static class Issue1397Clones
+{
+    /// <summary>行の clinicalAt（画面が種類をまたいで並べ合わせる値）が、受付の時刻と同じで、確定の日時ではないこと。</summary>
+    public static void AssertSortedByAcceptedTime(JsonNode row)
+    {
+        Assert.Equal(row["acceptedAt"]!.GetValue<DateTimeOffset>(), row["clinicalAt"]!.GetValue<DateTimeOffset>());
+        Assert.NotEqual(row["finalizedAt"]!.GetValue<DateTimeOffset>(), row["clinicalAt"]!.GetValue<DateTimeOffset>());
+    }
+
+    /// <summary>
+    /// 確定した指示 id（kind は orders の表の名前。prescription・lab_order・nutrition_request）と同じ受付に、count 件足す。確定の時刻は id の1秒後から1秒ずつ後で、中身は id のもの。
+    /// 足した指示の ID を、確定した順に返す。
+    /// </summary>
+    public static async Task<string[]> AddAsync(string adminConnectionString, string kind, string id, int count, CancellationToken ct)
+    {
+        var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
+        await using var connection = new NpgsqlConnection(adminConnectionString);
+        await connection.OpenAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        foreach (var sql in new[]
+                 {
+                     "SET LOCAL session_replication_role = replica", // 中身の行を共有するので、外部キーを通らない
+                     $"""
+                     INSERT INTO orders.{kind}
+                     SELECT (jsonb_populate_record(o, jsonb_build_object('id', x.id, 'create_request_id', gen_random_uuid()))).*
+                     FROM orders.{kind} o, unnest(@ids) WITH ORDINALITY AS x(id, n) WHERE o.id = @source
+                     """,
+                     $"""
+                     INSERT INTO orders.{kind}_version
+                     SELECT (jsonb_populate_record(v, jsonb_build_object('id', gen_random_uuid(), '{kind}_id', x.id, 'finalize_request_id', gen_random_uuid(),
+                                                                         'finalized_at', v.finalized_at + make_interval(secs => x.n)))).*
+                     FROM orders.{kind}_version v, unnest(@ids) WITH ORDINALITY AS x(id, n) WHERE v.{kind}_id = @source
+                     """,
+                 })
+        {
+            await using var command = new NpgsqlCommand(sql, connection, tx);
+            if (sql.StartsWith("INSERT", StringComparison.Ordinal))
+            {
+                command.Parameters.AddWithValue("ids", ids);
+                command.Parameters.AddWithValue("source", Guid.Parse(id));
+                Assert.Equal(count, await command.ExecuteNonQueryAsync(ct));
+            }
+            else
+            {
+                await command.ExecuteNonQueryAsync(ct);
+            }
+        }
+
+        await tx.CommitAsync(ct);
+        return ids.Select(i => i.ToString()).ToArray();
     }
 }
