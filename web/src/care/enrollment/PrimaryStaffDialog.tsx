@@ -8,6 +8,7 @@ import { changePrimaryStaff, type LedgerEntry, type PatientKey } from '../api'
 import type { EndResult } from './EndEnrollmentDialog'
 import styles from './Enrollment.module.css'
 import { candidateText, identityOf, primaryText } from './enrollmentText'
+import { limited } from './limited'
 import { PatientIdentity } from './PatientIdentity'
 import { useStaffCandidates } from './useStaffCandidates'
 
@@ -57,7 +58,7 @@ export function PrimaryStaffDialog({
       setError('変えられたか分かりません。［やめる］を押して、今の内容を確かめてください。')
     }
     try {
-      const r = await changePrimaryStaff(entry.enrollmentId, { patientKey, expectedVersion: entry.version, staffId: to === NONE ? null : to })
+      const r = await limited(changePrimaryStaff(entry.enrollmentId, { patientKey, expectedVersion: entry.version, staffId: to === NONE ? null : to }))
       if (!live.current) return
       const type = r.ok ? '' : r.problem.type
       if (r.ok) onDone('changed')

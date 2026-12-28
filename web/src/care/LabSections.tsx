@@ -1,7 +1,7 @@
 // 画面K2の、検査の結果なしの作業だけに出す節（docs/specs/missed-lab-follow-up.md 12.4・12.5）。
 // 検査の名前・値は出さない（応答にもない。LM-4）。0件と「分からない」を見分け、「指示がない」とはどの場合にも書かない（UI-6-10）。
 import type { ReactNode } from 'react'
-import { Button, Mark, Notice, StateLabel } from '../ui'
+import { Button, Mark, Notice, Panel, StateLabel } from '../ui'
 import type { LabOrder, TaskDetail } from './api'
 import { basisText, labUnreadText, orderStateLabel } from './labFollowUp'
 import styles from './MissedLab.module.css'
@@ -161,8 +161,7 @@ export function LabOrders({ detail, sourceKind, onReload }: { detail: TaskDetail
     .map((g) => ({ ...g, rows: (orders ?? []).filter((o) => o.coverage === g.coverage) }))
     .filter((g) => g.rows.length > 0)
   return (
-    <section aria-labelledby="care-lab-orders" className="care-section">
-      <h2 id="care-lab-orders">検査の指示（この画面を開いたときの内容）</h2>
+    <Panel title="検査の指示（この画面を開いたときの内容）">
       {unread !== null && (
         <>
           {unread.kind === 'error' ? <Notice kind="error">{unread.text}</Notice> : <p>{unread.text}</p>}
@@ -201,6 +200,6 @@ export function LabOrders({ detail, sourceKind, onReload }: { detail: TaskDetail
           {orders.some((o) => o.state === 'unknown') && <p>確かめられない指示の結果は、{main}の患者の画面で確かめてください。</p>}
         </>
       )}
-    </section>
+    </Panel>
   )
 }

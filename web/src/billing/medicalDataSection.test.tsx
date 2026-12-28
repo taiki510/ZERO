@@ -150,8 +150,14 @@ function scene(o: Scene = {}) {
 const permissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate']
 const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions, idleTimeoutSeconds: 600 }
 
+const workspace = (session: Session) => <Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />
+
 async function open(session: Session = clerk) {
-  render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+  render(workspace(session))
+  return openBilling()
+}
+
+async function openBilling() {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
@@ -187,6 +193,33 @@ describe('14.11：画面を開いたときのフォーカス（UI-7-6）', () =>
     scene()
     await open()
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: SEND })))
+  })
+
+  // 開いた直後に届くほかの応答（件数など）で画面が描き直されると、フォーカスを置くタイマー（0ms）が取り消され、どこにも置かれないことがあった（#1296 の CI で K-16 の通し試験が落ちた）。
+  // 時間に頼らず順序を固定する：節が出て下見を読み始めた直後（タイマーより前のマイクロタスク）に描き直す。
+  it.each([
+    ['来院に操作がなければ、中途データの主な操作', {}, SEND],
+    ['来院の送信が先に要るときは、来院の操作', { encounterStatus: 'examination_finished', visit: { status: 'not_submitted', linked: false, submissionId: null, lastAttempt: null, externalVisitRef: null } }, '送信の内容を確かめる…'],
+  ])('フォーカスを置く前に画面が描き直されても、置く（%s）', async (_name, o, name) => {
+    scene(o)
+    const view = render(workspace(clerk))
+    const base = globalThis.fetch
+    const focusedBefore: (string | undefined)[] = []
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/encounters/e-1/medical-data-preview') && focusedBefore.length === 0) {
+        focusedBefore.push(undefined)
+        queueMicrotask(() => {
+          focusedBefore[0] = document.activeElement?.tagName
+          view.rerender(workspace(clerk))
+        })
+      }
+      return base(input, init)
+    })
+    await openBilling()
+    const target = await ready(name)
+    // 描き直したのは、フォーカスを置く前だった（後なら、この試験は何も確かめていない）
+    expect(focusedBefore).toEqual(['BODY'])
+    await waitFor(() => expect(document.activeElement).toBe(target))
   })
 
   it('HZ-171_送れなければ、止まる理由の知らせに置く', async () => {

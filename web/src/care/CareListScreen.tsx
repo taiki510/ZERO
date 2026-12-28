@@ -1,12 +1,14 @@
 // 画面K1：継続管理の対応候補の一覧（docs/specs/care-followup.md 12.4）。
 // 開くと抽出してから、条件と一覧を読む（12.4 の1・2）。［一覧に戻る］・絞り込み・K8 の後は抽出せずに一覧だけを読む。
-// 一覧の読みは「読んだ回」の印を持ち、最後に頼んだ読みの応答だけを当てる（遅れて届いた前の絞り込みの一覧を出さない。HZ-007）。
+// 一覧を読む口は read の1つだけにする。抽出の間に選んだ絞り込みと閉じた日は形だけを変え、抽出の後に1回だけ、そのときの選び方で読む。
+// 当てるのは、最後に頼んだ読みの応答で、頼んだ選び方が今の選び方と同じものだけ（遅れて届いた前の絞り込みの一覧を出さない。HZ-007、#825）。
 // 行には書き込みの操作を置かない（12.5）。経過日数で色を付けたり、点数・順位を出したりしない（REQ-805 の6、ADR-0007）。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { parseDateInput } from '../appointments/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, Notice, SelectField } from '../ui'
+import { Button, Mark, Notice, SelectField, TextField, ZeroLook } from '../ui'
 import {
   fetchConditions,
   fetchTasks,
@@ -19,10 +21,11 @@ import {
   type TaskList,
   type TaskRow,
 } from './api'
+import styles from './CareFrame.module.css'
 import { EndEnrollmentDialog, type EndResult } from './enrollment/EndEnrollmentDialog'
+import { UnreadablePatientFrame } from './enrollment/UnreadablePatientFrame'
 import { kindLabel, LAB_KIND, labConditionOff, limitationLine, VISIT_KIND } from './labFollowUp'
 import type { CareListCache } from './listCache'
-import styles from './MissedLab.module.css'
 import { TaskKind } from './parts'
 import { TaskTable } from './TaskTable'
 import { birthText, kanaKey, outcomeLabel, patientIdText, slashDate, staffText, tokyoDateTime, tokyoParts } from './text'
@@ -60,27 +63,54 @@ function closedFromDefault(): string {
   return p === null ? '' : p.date
 }
 
+/** 一覧を読む選び方。closedFrom は、いつも最後に正しく入った日（欄に打ちかけの文字は含まない）。 */
+type Choice = { readonly filter: ListFilter; readonly closedFrom: string }
+type LastRun = Pick<TaskList, 'lastRunAt' | 'ranToday'>
+
 export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnrollment, onOpenTask, onSearch, focusSection = null, onBackToMetrics = null }: Props) {
   const env = useContext(PatientsEnvContext)
   const back = mode === 'list' && cache.list !== null
   const [extraction, setExtraction] = useState<Extraction>(mode === 'extract' ? { kind: 'running' } : { kind: 'skipped' })
   const [conditions, setConditions] = useState<Conditions | 'failed' | null>(back ? cache.conditions : null)
   const [loaded, setLoaded] = useState<Loaded>(back && cache.list !== null ? { kind: 'ok', list: cache.list } : { kind: 'loading' })
+  /** 最後に読めた「最後の抽出」。読み直す間も出し続ける（「まだありません」と書かない）。null は、まだ一度も読めていない。 */
+  const [lastRun, setLastRun] = useState<LastRun | null>(back ? cache.list : null)
   const [refreshing, setRefreshing] = useState(back)
-  const [filter, setFilter] = useState<ListFilter>(mode === 'list' ? cache.filter : 'all')
+  const [choice, setChoice] = useState<Choice>(() => ({ filter: mode === 'list' ? cache.filter : 'all', closedFrom: cache.closedFrom ?? closedFromDefault() }))
   /** 作業の種類の絞り込み。読んだ一覧を画面の中で絞る（読み直すと「同じ読みの患者がいます」の判定から、もう一方の種類の行が抜ける。12.3、HZ-001）。 */
   const [kind, setKind] = useState(mode === 'list' ? cache.kind : 'all')
-  const [closedFrom, setClosedFrom] = useState(() => cache.closedFrom ?? closedFromDefault())
+  const [closedText, setClosedText] = useState(() => slashDate(choice.closedFrom))
+  const [closedWrong, setClosedWrong] = useState(false)
   const [selected, setSelected] = useState<string | null>(focusTaskId)
+  /** 前に開いた作業の行にフォーカスを置く（K2 を自動では開かない。12.3）。一度当てたか、ほかの操作をしたら、当て直さない。 */
+  const [focusRequest, setFocusRequest] = useState<{ key: string; n: number } | null>(focusTaskId === null ? null : { key: focusTaskId, n: 1 })
   const [ending, setEnding] = useState<CheckRow | null>(null)
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
+  /** 読み込みの間、表の分の高さを空けておく（区画の送りが戻って、押しかけたボタンが動かないように）。 */
+  const [heldHeight, setHeldHeight] = useState<number | null>(null)
+  const alive = useRef(true)
   const readSeq = useRef(0)
+  const extracting = useRef(mode === 'extract')
+  const chosen = useRef(choice)
+  const kindNow = useRef(kind)
+  const content = useRef<HTMLDivElement>(null)
+  const notices = useRef<HTMLDivElement>(null)
   const limitsHeading = useRef<HTMLHeadingElement>(null)
   const checkHeading = useRef<HTMLHeadingElement>(null)
   const stillHeading = useRef<HTMLHeadingElement>(null)
   const sectionShown = useRef(false)
-  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
-  const focusedOnce = useRef(false)
+  const endButtons = useRef(new Map<string, HTMLButtonElement>())
+  /** 登録を終える窓の結果の知らせへ、窓が閉じた後にフォーカスを移す。 */
+  const toNotice = useRef(false)
+  /** 結果が分からないまま閉じた登録。読み直した後に、フォーカスの置き場を決める。 */
+  const unsureEnrollment = useRef<string | null>(null)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   const fail = useCallback(
     (e: unknown) => {
@@ -90,39 +120,42 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
     [env],
   )
 
-  const kindNow = useRef(kind)
   /**
-   * 条件と一覧を読む（抽出はしない）。前に描いた一覧を消すのは呼ぶ側（12.4 の状態の表。前の行に操作できないように）。
+   * 条件と一覧を、今の選び方で読む（抽出はしない）。一覧を読む口はここだけ。抽出の間は読まない（抽出の後に、そのときの選び方で読む）。
+   * 前に描いた一覧を消すのは呼ぶ側（12.4 の状態の表。前の行に操作できないように）。
    * ［一覧に戻る］の読み直しだけは、同じ絞り込みの前の一覧を出したまま読む（行から開く作業は、K2 でサーバーから読み直して患者を照らす）。
    */
-  const read = useCallback(
-    async (nextFilter: ListFilter, from: string) => {
-      const mine = ++readSeq.current
-      const [c, l] = await Promise.allSettled([fetchConditions(), fetchTasks(nextFilter, from)])
-      if (readSeq.current !== mine) return
-      setRefreshing(false)
-      const readConditions = c.status === 'fulfilled' && c.value.ok ? c.value.value : null
-      if (readConditions !== null) setConditions(readConditions)
-      else {
-        if (c.status === 'rejected') fail(c.reason)
-        setConditions('failed')
-      }
-      const readList = l.status === 'fulfilled' && l.value.ok ? l.value.value : null
-      if (readList !== null) setLoaded({ kind: 'ok', list: readList })
-      else {
-        if (l.status === 'rejected') fail(l.reason)
-        setLoaded({ kind: 'failed' })
-      }
-      onCache({ filter: nextFilter, kind: kindNow.current, closedFrom: from, conditions: readConditions, list: readList })
-    },
-    [fail, onCache],
-  )
+  const read = useCallback(async () => {
+    if (extracting.current || !alive.current) return
+    const mine = ++readSeq.current
+    const want = chosen.current
+    const [c, l] = await Promise.allSettled([fetchConditions(), fetchTasks(want.filter, want.closedFrom)])
+    if (!alive.current || readSeq.current !== mine || chosen.current.filter !== want.filter || chosen.current.closedFrom !== want.closedFrom) return
+    setRefreshing(false)
+    setHeldHeight(null)
+    const readConditions = c.status === 'fulfilled' && c.value.ok ? c.value.value : null
+    if (readConditions !== null) setConditions(readConditions)
+    else {
+      if (c.status === 'rejected') fail(c.reason)
+      setConditions('failed')
+    }
+    const readList = l.status === 'fulfilled' && l.value.ok ? l.value.value : null
+    if (readList !== null) {
+      setLoaded({ kind: 'ok', list: readList })
+      setLastRun(readList)
+    } else {
+      if (l.status === 'rejected') fail(l.reason)
+      setLoaded({ kind: 'failed' })
+    }
+    onCache({ filter: want.filter, kind: kindNow.current, closedFrom: want.closedFrom, conditions: readConditions, list: readList })
+  }, [fail, onCache])
 
   const chooseKind = (next: string) => {
     setKind(next)
     kindNow.current = next
+    setFocusRequest(null)
     const known = loaded.kind === 'ok' ? loaded.list : null
-    onCache({ filter, kind: next, closedFrom, conditions: conditions === 'failed' ? null : conditions, list: known })
+    onCache({ ...choice, kind: next, conditions: conditions === 'failed' ? null : conditions, list: known })
   }
 
   /** 抽出する（結果の知らせだけを決める）。抽出中の表示にするのは呼ぶ側（最初の描画は抽出中の状態で始まる）。 */
@@ -131,10 +164,13 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
       runExtraction()
         .then((r): Extraction => (r.ok ? { kind: 'done' } : { kind: 'notice', message: extractionFailure(r.problem) }))
         .catch((e: unknown): Extraction => {
-          fail(e)
+          if (alive.current) fail(e)
           return { kind: 'notice', message: '抽出できたか分かりません（通信できませんでした）。下の一覧は前回の抽出の結果かもしれません。通信を確かめて［抽出し直す］を押してください。' }
         })
-        .then((next) => setExtraction(next)),
+        .then((next) => {
+          extracting.current = false
+          setExtraction(next)
+        }),
     [fail],
   )
 
@@ -143,41 +179,72 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
     if (!first.current) return
     first.current = false
     const before = mode === 'extract' ? extractStep() : Promise.resolve()
-    void before.then(() => read(filter, closedFrom))
-  }, [mode, extractStep, read, filter, closedFrom])
+    void before.then(read)
+  }, [mode, extractStep, read])
+
+  /** 前の一覧を消して「読み込んでいます」にする。 */
+  const showLoading = () => {
+    setHeldHeight(content.current?.offsetHeight ?? null)
+    setLoaded({ kind: 'loading' })
+    setRefreshing(false)
+    setFocusRequest(null)
+  }
 
   const extractAgain = () => {
+    if (extracting.current) return
     readSeq.current++ // 抽出の間に届いた前の読みを当てない
+    extracting.current = true
     setExtraction({ kind: 'running' })
-    setLoaded({ kind: 'loading' })
-    setRefreshing(false)
+    showLoading()
     setNotice(null)
-    void extractStep().then(() => read(filter, closedFrom))
+    void extractStep().then(read)
   }
 
-  const readAgain = (nextFilter: ListFilter, from: string) => {
-    setLoaded({ kind: 'loading' })
-    setRefreshing(false)
-    void read(nextFilter, from)
+  const readAgain = (next: Choice) => {
+    chosen.current = next
+    setChoice(next)
+    showLoading()
+    void read()
   }
 
-  const choose = (next: ListFilter) => {
-    setFilter(next)
+  const choose = (filter: ListFilter) => {
     setNotice(null)
-    readAgain(next, closedFrom)
+    // 別の絞り込みに替えたら、欄の打ちかけの文字と誤りの文は捨て、戻ったときは最後に正しく入った日にする
+    if (filter !== choice.filter) {
+      setClosedText(slashDate(chosen.current.closedFrom))
+      setClosedWrong(false)
+    }
+    readAgain({ filter, closedFrom: chosen.current.closedFrom })
   }
 
+  /** 閉じた日の欄を離れた・Enter を押した。正しい日で、読んだ日と違うときだけ読み直す。誤りのときは前の一覧を残す。 */
+  const commitClosedFrom = () => {
+    const day = parseDateInput(closedText)
+    setClosedWrong(day === null)
+    if (day === null) return
+    setClosedText(slashDate(day))
+    if (day !== chosen.current.closedFrom) readAgain({ filter: 'closed', closedFrom: day })
+  }
+
+  const { filter, closedFrom } = choice
   const list = loaded.kind === 'ok' ? loaded.list : null
 
-  // 前に開いた作業の行にフォーカスを置く（K2 を自動では開かない。12.3）。
-  useLayoutEffect(() => {
-    if (focusedOnce.current || list === null || focusTaskId === null) return
-    const row = rowRefs.current.get(focusTaskId)
-    if (row !== undefined) {
-      focusedOnce.current = true
-      row.focus()
-    }
-  }, [list, focusTaskId])
+  // 登録を終える窓が閉じた後のフォーカス。窓は閉じるときに元のボタンへ戻す（その片付けの後に動くよう useEffect に置く）が、読み直しでそのボタンは消える（UI-7-6）。
+  useEffect(() => {
+    if (!toNotice.current || notice === null) return
+    toNotice.current = false
+    notices.current?.focus()
+  }, [notice])
+
+  // 結果が分からないまま閉じた後：読み直して、行が残っていればそのボタン、消えていれば「台帳の要確認」、読めなければ知らせへ。待つ間にほかへ移っていたら動かさない。
+  useEffect(() => {
+    const id = unsureEnrollment.current
+    if (id === null || loaded.kind === 'loading') return
+    unsureEnrollment.current = null
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    if (loaded.kind === 'failed') notices.current?.focus()
+    else (endButtons.current.get(id) ?? checkHeading.current)?.focus()
+  }, [loaded])
 
   // 集計から来たときは、その欄の見出しを上の端に寄せてフォーカスを置く（care-metrics.md 14.2）。
   useLayoutEffect(() => {
@@ -206,10 +273,10 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   const open = (row: TaskRow) =>
     onOpenTask({ taskId: row.taskId, kind: row.kind, expectedKey: row.patient.patientKey, sameKana: filter === 'closed' ? null : sameKana(row.patient), name: row.patient.name })
 
-  /** 説明の全文へ移る。見出しを区画の上の端に寄せる（フォーカスだけだと見出しが下の端に出て、本文が隠れたままになる。V-15）。 */
-  const showLimits = () => {
-    limitsHeading.current?.focus({ preventScroll: true })
-    limitsHeading.current?.scrollIntoView?.({ block: 'start' })
+  /** 同じ区画の中の節へ移る。見出しを区画の上の端に寄せる（フォーカスだけだと見出しが下の端に出て、本文が隠れたままになる。V-15）。 */
+  const jumpTo = (heading: RefObject<HTMLHeadingElement | null>) => {
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.scrollIntoView?.({ block: 'start' })
   }
 
   const status =
@@ -230,24 +297,45 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   const still = list?.stillMatching ?? []
 
   return (
-    <section aria-labelledby="care-list-title" className="care-list">
-      <div className="care-head">
-        <h1 id="care-list-title">継続管理 対応候補</h1>
-        <p className="care-last-run">
-          最後の抽出：{list?.lastRunAt == null ? 'まだありません' : tokyoDateTime(list.lastRunAt)}
-          {list !== null && !list.ranToday && '（今日はまだ抽出していません）'}
-          {list !== null && list.ranToday && '（今日）'}
-        </p>
-        <button type="button" onClick={extractAgain} disabled={extraction.kind === 'running'}>
-          抽出し直す
-        </button>
-        {onBackToMetrics !== null && <Button onClick={onBackToMetrics}>集計に戻る</Button>}
+    <section aria-labelledby="care-list-title" className={styles.screen}>
+      <ZeroLook>
+      {/* ① 見出しの行 */}
+      <div className={styles.head}>
+        <h1 id="care-list-title" className={styles.title}>
+          継続管理 対応候補
+        </h1>
+        {lastRun !== null && (
+          <p className={styles.lastRun}>
+            最後の抽出：{lastRun.lastRunAt === null ? 'まだありません' : tokyoDateTime(lastRun.lastRunAt)}
+            {lastRun.ranToday ? '（今日）' : '（今日はまだ抽出していません）'}
+          </p>
+        )}
+        {status !== null && (
+          <p role="status" className={styles.status}>
+            {status}
+          </p>
+        )}
+        <span className={styles.headActions}>
+          {/* 抽出の間も、押したボタンからフォーカスを落とさない（disabled にしない。UI-7-9） */}
+          <Button onClick={extractAgain} aria-disabled={extraction.kind === 'running' || undefined}>
+            抽出し直す
+          </Button>
+          {onBackToMetrics !== null && <Button onClick={onBackToMetrics}>集計に戻る</Button>}
+        </span>
       </div>
-      {status !== null && <p role="status">{status}</p>}
-      {extraction.kind === 'notice' && <Notice kind="warning">{extraction.message}</Notice>}
-      {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
-      <div className="care-conditions">
+      {/* ② 知らせ */}
+      {(extraction.kind === 'notice' || notice !== null || loaded.kind === 'failed') && (
+        <div ref={notices} tabIndex={-1} className={styles.notices}>
+          {extraction.kind === 'notice' && <Notice kind="warning">{extraction.message}</Notice>}
+          {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
+          {loaded.kind === 'failed' && <Notice kind="error">一覧を読み込めませんでした。通信を確かめて［抽出し直す］を押してください（作業がないのではありません）。</Notice>}
+        </div>
+      )}
+
+      {/* ③ スクロールする区画 */}
+      <div className={`${styles.region} ${styles.padded}`}>
+      <div ref={content} style={heldHeight === null ? undefined : { minHeight: heldHeight }}>
         {conditions === 'failed' && <Notice kind="error">抽出の条件を読み込めませんでした。［抽出し直す］を押してください（条件がないのではありません）。</Notice>}
         {condList === null && <h2>抽出の条件</h2>}
         {condList !== null && (
@@ -267,42 +355,55 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
               })}
             </ul>
             </div>
-            <p className={styles.line}>
+            <p>
               <span>{limitationLine(condList)}</span>{' '}
-              <button type="button" className="link-button" onClick={showLimits}>
+              <button type="button" className={styles.jump} onClick={() => jumpTo(limitsHeading)}>
                 説明を見る（{condList.limitations.length}件）
               </button>
             </p>
             {!condList.sourceConfigured && <Notice kind="warning">連携元が設定されていないため、抽出できません。管理者に連携元の設定を頼んでください。</Notice>}
           </>
         )}
-      </div>
 
-      {list !== null && (
-        <p className="care-other-counts">
-          別の欄：
-          <span>台帳の要確認 {toCheck.length}件</span>
-          {toCheck.length > 0 && <span className="tag">確かめが要ります</span>}{' '}
-          <a href="#care-to-check">見る</a>
-          {'　'}
-          <span>閉じた後も残っている患者 {still.length}件</span>
-          {still.length > 0 && <span className="tag">確かめが要ります</span>}{' '}
-          <a href="#care-still-matching">見る</a>
-        </p>
-      )}
-
-      <div className="care-filters" role="group" aria-label="絞り込み">
-        {(['unassigned', 'mine', 'all'] as const).map((f) => (
-          <span key={f} className="care-filter">
-            <button type="button" aria-pressed={filter === f} onClick={() => choose(f)}>
-              {filterNames[f]}
+      <p className={styles.otherCounts}>
+        {list !== null && (
+          <>
+            別の欄：
+            <span>台帳の要確認 {toCheck.length}件</span>
+            {toCheck.length > 0 && <Mark kind="neutral">確かめが要ります</Mark>}{' '}
+            <button type="button" className={styles.jump} aria-label="台帳の要確認の欄を見る" onClick={() => jumpTo(checkHeading)}>
+              見る
             </button>
-            {list?.counts != null && <span className="care-filter-count">{f === 'all' ? list.counts.all : f === 'mine' ? list.counts.mine : list.counts.unassigned}件</span>}
-          </span>
-        ))}
+            {'　'}
+            <span>閉じた後も残っている患者 {still.length}件</span>
+            {still.length > 0 && <Mark kind="neutral">確かめが要ります</Mark>}{' '}
+            <button type="button" className={styles.jump} aria-label="閉じた後も残っている患者の欄を見る" onClick={() => jumpTo(stillHeading)}>
+              見る
+            </button>
+          </>
+        )}
+      </p>
+
+      <div className={styles.filters} role="group" aria-label="絞り込み">
+        <span className={styles.seg}>
+          {(['unassigned', 'mine', 'all'] as const).map((f) => (
+            <span key={f} className={styles.choice} data-chosen={filter === f}>
+              <button type="button" aria-pressed={filter === f} data-label={filterNames[f]} onClick={() => choose(f)}>
+                {filterNames[f]}
+              </button>
+              <span className={styles.count}>{list?.counts != null && `${f === 'all' ? list.counts.all : f === 'mine' ? list.counts.mine : list.counts.unassigned}件`}</span>
+            </span>
+          ))}
+        </span>
         <span className={styles.kindFilter}>
           <span aria-hidden="true">種類</span>
-          <SelectField label="種類" labelHidden value={kind} onChange={(e) => chooseKind(e.target.value)}>
+          <SelectField
+            label="種類"
+            labelHidden
+            value={kind}
+            hint={kind !== 'all' && filter !== 'closed' ? '件数は、すべての種類の数です' : undefined}
+            onChange={(e) => chooseKind(e.target.value)}
+          >
             <option value="all">すべて</option>
             {[VISIT_KIND, LAB_KIND].map((k) => (
               <option key={k} value={k}>
@@ -310,31 +411,37 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
               </option>
             ))}
           </SelectField>
-          {kind !== 'all' && filter !== 'closed' && <span className={styles.sub}>件数は、すべての種類の数です</span>}
         </span>
-        <span className="spacer" />
-        <span className="care-filter">
-          <button type="button" aria-pressed={filter === 'closed'} onClick={() => choose('closed')}>
-            {filterNames.closed}
-          </button>
+        <span className={styles.closed}>
+          <span className={styles.seg}>
+            <span className={styles.choice} data-chosen={filter === 'closed'}>
+              <button type="button" aria-pressed={filter === 'closed'} data-label={filterNames.closed} onClick={() => choose('closed')}>
+                {filterNames.closed}
+              </button>
+            </span>
+          </span>
           {filter === 'closed' && (
-            <label>
-              閉じた日：
-              <input
-                type="date"
-                value={closedFrom}
-                onChange={(e) => {
-                  setClosedFrom(e.target.value)
-                  readAgain('closed', e.target.value)
+            <span className={styles.closedDate}>
+              <TextField
+                label="閉じた日"
+                unit="から"
+                hint="例：2026/12/15"
+                error={closedWrong ? `閉じた日は 2026/12/15 の形で入れてください。一覧に使う日は ${slashDate(closedFrom)} のままです。` : null}
+                value={closedText}
+                onChange={(e) => setClosedText(e.target.value)}
+                onBlur={commitClosedFrom}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    commitClosedFrom()
+                  }
                 }}
               />
-              から
-            </label>
+            </span>
           )}
         </span>
       </div>
 
-      {loaded.kind === 'failed' && <Notice kind="error">一覧を読み込めませんでした。通信を確かめて［抽出し直す］を押してください（作業がないのではありません）。</Notice>}
       {list !== null &&
         filter !== 'closed' &&
         rows.length === 0 &&
@@ -353,7 +460,8 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
           mode={filter === 'closed' ? 'closed' : 'mark'}
           selected={selected}
           onSelect={setSelected}
-          rowRefs={rowRefs}
+          focusRequest={focusRequest}
+          onFocusRequestHandled={() => setFocusRequest(null)}
           onOpen={open}
           sameKana={(row) => filter !== 'closed' && sameKana(row.patient)}
           labOff={labOff}
@@ -361,7 +469,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
       )}
 
       {condList !== null && (
-        <section aria-labelledby="care-limits-title" className="care-other">
+        <section aria-labelledby="care-limits-title" className={styles.section}>
           <h2 id="care-limits-title" ref={limitsHeading} tabIndex={-1}>
             拾えない患者・指示と、「結果なし」の読み方（いつも出しています）
           </h2>
@@ -375,7 +483,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
 
       {list !== null && (
         <>
-          <section id="care-to-check" aria-labelledby="care-to-check-title" className="care-other">
+          <section aria-labelledby="care-to-check-title" className={styles.section}>
             <h2 id="care-to-check-title" ref={checkHeading} tabIndex={-1}>
               台帳の要確認
             </h2>
@@ -384,34 +492,45 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             {toCheck.length === 0 ? (
               <p>0件です。</p>
             ) : (
-              <ul className="care-other-rows">
+              <ul className={styles.rows}>
                 {toCheck.map((c) => (
                   <li key={c.enrollmentId}>
+                    <span className={styles.rowText}>
                     <span>
-                      患者ID <span className="patient-number">{patientIdText(c.patientKey)}</span>
+                      患者ID <span className={styles.number}>{patientIdText(c.patientKey)}</span>
                     </span>
                     {'　'}
                     <strong>{c.stateText}</strong>
                     {'　'}
                     {c.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(c.sinceDate)} の抽出から`}
                     {'　'}主担当：{c.primaryStaff === null ? 'なし' : staffText(c.primaryStaff)}
-                    {'　'}開いた作業{c.openTasks.length === 0 ? '：なし' : `（${c.openTasks.length}件）：`}{' '}
+                    {'　'}開いた作業{c.openTasks.length === 0 ? '：なし' : `（${c.openTasks.length}件）：`}
+                    </span>
                     {c.openTasks.map((t) => (
                       <Button key={t.taskId} onClick={() => onOpenTask({ taskId: t.taskId, kind: t.kind, expectedKey: c.patientKey, sameKana: null, name: null })}>
                         {`${kindLabel(t.kind)}の作業を開く`}
                       </Button>
-                    ))}{' '}
+                    ))}
                     {canManageEnrollment && (
-                      <button type="button" onClick={() => setEnding(c)}>
-                        登録を終える
-                      </button>
+                      <span className={styles.rowEnd}>
+                        <Button
+                          variant="heavy"
+                          ref={(el) => {
+                            if (el === null) endButtons.current.delete(c.enrollmentId)
+                            else endButtons.current.set(c.enrollmentId, el)
+                          }}
+                          onClick={() => setEnding(c)}
+                        >
+                          登録を終える
+                        </Button>
+                      </span>
                     )}
                   </li>
                 ))}
               </ul>
             )}
           </section>
-          <section id="care-still-matching" aria-labelledby="care-still-title" className="care-other">
+          <section aria-labelledby="care-still-title" className={styles.section}>
             <h2 id="care-still-title" ref={stillHeading} tabIndex={-1}>
               閉じた後も残っている患者
             </h2>
@@ -423,27 +542,27 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             {still.length === 0 ? (
               <p>0件です。</p>
             ) : (
-              <ul className="care-other-rows">
+              <ul className={styles.rows}>
                 {still.map((s) => (
                   <li key={`${s.enrollmentId}:${s.kind}`}>
+                    <span className={styles.rowText}>
                     <TaskKind kind={s.kind} />{' '}
                     {s.patient !== null && s.patient.readable ? (
                       <span>
-                        {s.patient.name}　{s.patient.kana}　{birthText(s.patient)}　患者ID <span className="patient-number">{patientIdText(s.patientKey)}</span>
+                        {s.patient.name}　{s.patient.kana}　{birthText(s.patient)}　患者ID <span className={styles.number}>{patientIdText(s.patientKey)}</span>
                       </span>
                     ) : (
                       <span>
-                        患者ID <span className="patient-number">{patientIdText(s.patientKey)}</span>（連携元で患者を読めない。氏名を出せません）
+                        患者ID <span className={styles.number}>{patientIdText(s.patientKey)}</span>（連携元で患者を読めない。氏名を出せません）
                       </span>
                     )}
                     {'　'}
                     {s.closedStatus === 'cancelled' ? '取消' : `対応済み（${outcomeLabel(s.closedOutcome)}）`}
                     {s.closedAt !== null && `　閉じた日 ${tokyoDateTime(s.closedAt)}`}
                     {'　'}
-                    {s.text}{' '}
-                    <button type="button" onClick={() => onOpenTask({ taskId: s.closedTaskId, kind: s.kind, expectedKey: s.patientKey, sameKana: null, name: s.patient?.name ?? null })}>
-                      閉じた作業を開く
-                    </button>
+                    {s.text}
+                    </span>
+                    <Button onClick={() => onOpenTask({ taskId: s.closedTaskId, kind: s.kind, expectedKey: s.patientKey, sameKana: null, name: s.patient?.name ?? null })}>閉じた作業を開く</Button>
                   </li>
                 ))}
               </ul>
@@ -457,23 +576,24 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
           患者を台帳に登録するには、患者の「基本情報」を開いて「継続管理」から登録します。 <Button onClick={onSearch}>患者を探す</Button>
         </p>
       )}
+      </div>
+      </div>
+      </ZeroLook>
 
       {ending !== null && (
         <EndEnrollmentDialog
           target={ending}
           identity={
-            <>
-              <Notice kind="warning">氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。</Notice>
-              <p>
-                患者ID <span className="patient-number">{patientIdText(ending.patientKey)}</span>　連携元での状態：{ending.stateText}（
-                {ending.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(ending.sinceDate)} の抽出から`}）
-              </p>
-            </>
+            <UnreadablePatientFrame
+              patientKey={ending.patientKey}
+              state={`${ending.stateText}（${ending.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(ending.sinceDate)} の抽出から`}）`}
+              warning="氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。"
+            />
           }
           facts={
             <>
               <dt>登録の開始</dt>
-              <dd>{ending.startedAt === null ? '分かりません' : tokyoDateTime(ending.startedAt)}</dd>
+              <dd>{ending.startedAt === null ? '分かりません' : <span className={styles.number}>{tokyoDateTime(ending.startedAt)}</span>}</dd>
               <dt>主担当</dt>
               <dd>{ending.primaryStaff === null ? 'なし' : staffText(ending.primaryStaff)}</dd>
             </>
@@ -485,12 +605,15 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
           }}
           onCancel={(unsure) => {
             setEnding(null)
-            if (unsure) readAgain(filter, closedFrom)
+            if (!unsure) return
+            unsureEnrollment.current = ending.enrollmentId
+            readAgain(chosen.current)
           }}
           onDone={(result) => {
             setEnding(null)
+            toNotice.current = true
             setNotice(endNotice(result, ending))
-            readAgain(filter, closedFrom)
+            readAgain(chosen.current)
           }}
         />
       )}

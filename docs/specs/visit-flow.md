@@ -591,6 +591,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | `POST /api/encounters` | `appointment.manage` | 受付を作る。本文：`requestId`、`patientId`、`departmentId`、`attendingPhysician`、`visitKind`、`sameDayReason?`、`identityLinkAcknowledged`。201 で `encounterId`・状態。409：`same-day-encounter-exists`（同じ日・同じ診療科の取消でない受付の受付ID・受付時刻を返す。理由を付けて送り直す）、`identity-link-acknowledgement-required`（有効な同一人物の疑いの印の相手の `patientId`・患者番号を返す。画面はこの患者のまま受け付けるか、相手の患者に切り替えるかを選ばせる）、`request-id-reused`。同じ `requestId` の送り直しで中身が同じなら 200（新しく作らない） |
 | `GET /api/encounters?serviceDate=` | `appointment.manage.view` | その日（既定は今日。M2.5 は今日だけを受け付ける）の受付の一覧。行ごとに：受付ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無（`hasSameKana`）・同一人物の疑いの印の有無（すべて `GetBannersAsync` の `PatientBanner` から。UI-3-10、NFR-027 の5）、受付時刻、診療科（ID・名前）、担当医（`StaffId`・表示名）、来院の種類、状態、連携の状態（4.2 の `BillingLinkStatusView`：`status`・`previousAttemptNotDelivered`・`rejectionCategory`・`needsInquiry`）。応答に `serverNow`（待ち時間を端末の時計で計らないため）。取消の受付も状態「取消」で出す |
 | `GET /api/encounters/{encounterId}` | `appointment.manage.view` | 1件の受付（診察画面・会計連携の画面が、開いた受付と患者の組を確かめ、見出しを出すため）。項目：受付ID、`patientId`、診療日、受付時刻、診療科（ID・符号・名前）、担当医（`StaffId`・表示名）、来院の種類、状態。患者の識別情報は返さない（画面は `GET /api/patients/{patientId}` で開く。閲覧の記録はそこで残る） |
+| `GET /api/patients/{patientId}/encounters/today` | `appointment.manage.view` | 患者1人の今日の受付（取消を含む）。患者の基本情報の「本日」で、受付済みと分かるようにするため（#1302）。識別情報・理由・会計連携の状態は返さない。形・監査・失敗の扱いの正本は `patient-today-encounters.md` 4・5節 |
 | `POST /api/encounters/{encounterId}/start-examination` | `record.physician.write` | 本文：`patientId`。診察を始める（6.1）。既に診察中以降なら変えずに 200。応答：受付の状態、`startedNow`（この要求で「診察中」にしたか）、診察を始めた医師（`StaffId`・表示名）と時刻（`cause = 'examination_started'` の遷移の行の `changed_by`・`changed_at`。受付済みから確定で直に「診察終了」に進んだ受付では、その行がないので `null`）。画面が、既に別の医師が始めていた受付だと知らせるため（13節の7） |
 | `POST /api/encounters/{encounterId}/cancel` | `appointment.manage` | 本文：`patientId`、`reason`（1〜200文字）。6.4 |
 
@@ -633,7 +634,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員（`staffId`・表示名。表示名は画面Bの「対応づけ：氏名 日時」のため #289 で足した）と日時・確かめの有無）。なければ `null` |
 | `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない） |
 | `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」。409 `same-day-visit-already-submitted`：同じ患者番号・診療日・診療科の来院を別の受付で既に送っている（その送信の患者が今の受付の患者と同じときだけ、その受付の `encounterId` を返す。違えば返さない。画面は「同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください」の趣旨を出す。6.5 の手順5） |
-| `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない |
+| `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない。「レセコンで直した」の前に見た内容の印 `correctionContentsVersion`（#1327）は `billing-link-m3.md` 12.5 |
 | `POST /api/billing-submissions/{submissionId}/inquiries` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
 | `POST /api/billing-submissions/{submissionId}/resends` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
 
@@ -727,6 +728,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 | `record.draft_saved` | 必須 | `clinical_record` | 6.3 |
 | `record.finalized` | 必須 | `record_version` | 6.2 |
 | 既存の `patient.viewed`・`patient.viewed_without_appointment` | 必須 | `patient` | 記録の一覧（`OpenAsync`） |
+| 同上 | 必須 | `patient_today_encounters`（ID は患者ID。#1302 で足す） | 患者ごとの今日の受付（`OpenAsync`。`patient-today-encounters.md` 5節） |
 | `billing_link.patient_linked` | 必須 | `patient_link` | 対応づけ |
 | `billing_link.attempt_started` | 必須 | `submission_attempt` | 試行の行を足したとき（送信・照会・送り直し） |
 | `billing_link.attempt_finished` | 必須 | `submission_attempt` | 結果を書いたとき |
@@ -1062,6 +1064,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 予約から受け付ける形（結び付ける予約の表示、予約の値を初めの値にする例外、印のある患者の生年月日の照らし、本日の予約がある患者でどの予約で受け付けるかを選ぶ、予約の 409 の出し分け）は `appointments.md` 13.6 にある（#376）。その形のときは実行のボタンを［受け付ける］（来院せずの予約では［来院せずを戻して受け付ける］）とし、予約に関わらない受付は［受付する］のまま。
 
 患者を開いた後の画面C（`patients-ui.md` 4.5）の見出しの行に［受付する］を置き（`appointment.manage`）、押すと画面Cの上部に次の段を出す。患者を開かずに受付を作る経路は置かない（受付の対象の患者を帯2と同じ患者に限るため。UI-3-7）。
+
+取消でない今日の受付がある患者では、画面C のボタンの名前は［受付をもう1つ作る］になり、段の中（送信のボタンのすぐ上）に今日の受付を知らせる。読み終わるまで（最長10秒）は送れない（#1302。`patient-today-encounters.md` 7.3・9.4・9.5）。
 
 ```
 +--------------------------------------------------------------------------+

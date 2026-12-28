@@ -1,0 +1,50 @@
+/*
+ * 患者の基本情報の「本日」に今日の受付を出す（#1302、docs/specs/patient-today-encounters.md 9節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* 帯2：氏名とカナが長い患者は、性別などを次の段へ折り返す（今の画面と同じ） */
+.app.tall { grid-template-rows: var(--band1-h) auto minmax(0, 1fr); }
+.app.tall .band2 .ids { flex-wrap: wrap; row-gap: 0; }
+
+/* ---------- 「本日」の札 ---------- */
+/* 見出しの行：日付、受付の有無（見出しの横）、右の端に受け付けるボタン。受付の有無が替わっても行の高さは変わらない */
+.pt-head { display: flex; gap: var(--zero-space-4); align-items: center; min-height: var(--zero-control-height); }
+.card .pt-head h2 { margin: 0; white-space: nowrap; }
+.pt-head .spacer { flex: 1; }
+.pt-note { margin: 0; }
+.pt-body { display: grid; gap: var(--zero-space-2); margin-top: var(--zero-space-2); }
+.pt-body p { margin: 0; }
+/* 受付の表と予約の表は、同じ項目を同じ列にそろえる */
+table.pt { table-layout: fixed; }
+table.pt td { overflow-wrap: anywhere; }
+table.pt .c-time { width: 12%; }
+table.pt .c-dept { width: 15%; }
+table.pt .c-doc { width: 15%; }
+table.pt .c-kind { width: 18%; }
+table.pt .c-state { width: 11%; }
+table.pt td.time { font-weight: var(--zero-font-weight-bold); }
+table.pt .acts { display: flex; flex-wrap: wrap; gap: var(--zero-space-1) var(--zero-space-2); align-items: center; }
+table.pt tr.voided td { background: var(--zero-color-voided-subtle); }
+.notice .pt-in { display: grid; gap: var(--zero-space-1); justify-items: start; }
+.notice .pt-in ul { margin: 0; padding-left: var(--zero-space-5); }
+
+/* ---------- 受付の段（画面R2） ---------- */
+.pt-panel { display: grid; gap: var(--zero-space-2); padding-top: var(--zero-space-2); border-top: var(--zero-border-width) solid var(--zero-color-border); }
+.pt-panel h3 { margin: 0; font-size: var(--zero-font-size-heading-2); }
+.pt-panel p { margin: 0; }
+.pt-fields { display: flex; flex-wrap: wrap; gap: var(--zero-space-2) var(--zero-space-6); align-items: flex-start; }
+.pt-fields .f { display: grid; gap: var(--zero-space-1); }
+.pt-fields .opts { display: flex; gap: var(--zero-space-4); align-items: center; min-height: var(--zero-control-height); }
+.pt-fields .opts label { font-weight: var(--zero-font-weight-regular); }
+/* 今日の受付の知らせの場所：欄より下、操作の列のすぐ上。読み込み中から1行分を取る */
+.pt-slot { min-height: calc(var(--zero-font-size-body) * var(--zero-line-height-body)); }
+.pt-acts { display: flex; gap: var(--zero-space-3); align-items: center; }
+.pt-acts .spacer { flex: 1; }
+
+/* ---------- 状態の並び（見本だけ） ---------- */
+.pt-demo { display: grid; gap: var(--zero-space-3); padding: var(--zero-space-3) var(--zero-space-4); align-items: start; }
+.pt-demo.two { grid-template-columns: 1fr 1fr; }
+.pt-demo .label { margin: 0 0 var(--zero-space-1); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); }

@@ -35,7 +35,7 @@ const unchangedText: Record<Exclude<EndResult, 'ended'>, CardNotice> = {
 
 type Props = {
   detail: PatientDetail
-  /** 基本情報と帯2を読み直す。 */
+  /** 基本情報と帯2を読み直す（帯2には、自分の訂正でなく「変わっていた」と出す）。 */
   reloadPatient: () => Promise<void>
   /** 登録を押せない理由（重複の疑いを確かめている途中など）。 */
   blockedReason?: string
@@ -209,7 +209,7 @@ function Card({ detail, reloadPatient, blockedReason }: Props) {
             </>
           )}
           {active !== null && (
-            <ActiveEntry entry={active} showHistory={showHistory} onToggleHistory={() => setShowHistory((v) => !v)} onReread={reread}>
+            <ActiveEntry entry={active} canManage={canManage} showHistory={showHistory} onToggleHistory={() => setShowHistory((v) => !v)} onReread={reread}>
               {canManage && (
                 <div className={styles.acts}>
                   <Button
@@ -253,7 +253,7 @@ function Card({ detail, reloadPatient, blockedReason }: Props) {
               <>
                 <dt>登録</dt>
                 <dd>
-                  {formatDateTime(open.entry.startedAt)}　{staffText(open.entry.startedBy)}
+                  <span className={styles.number}>{formatDateTime(open.entry.startedAt)}</span>　{staffText(open.entry.startedBy)}
                 </dd>
                 <dt>主担当</dt>
                 <dd>{primaryText(open.entry.primaryStaff)}</dd>
@@ -281,8 +281,8 @@ function Card({ detail, reloadPatient, blockedReason }: Props) {
 
 const formatNow = () => formatTime(Date.now())
 
-function ActiveEntry({ entry, showHistory, onToggleHistory, onReread, children }: { entry: LedgerEntry; showHistory: boolean; onToggleHistory: () => void; onReread: () => void; children: ReactNode }) {
-  const attention = attentionOf(entry)
+function ActiveEntry({ entry, canManage, showHistory, onToggleHistory, onReread, children }: { entry: LedgerEntry; canManage: boolean; showHistory: boolean; onToggleHistory: () => void; onReread: () => void; children: ReactNode }) {
+  const attention = attentionOf(entry, canManage)
   const changes = entry.primaryStaffChanges.toSorted((a, b) => b.enrollmentVersion - a.enrollmentVersion)
   const primary = entry.primaryStaff
   return (
@@ -302,7 +302,7 @@ function ActiveEntry({ entry, showHistory, onToggleHistory, onReread, children }
       <dl className={styles.facts}>
         <dt>登録</dt>
         <dd>
-          {formatDateTime(entry.startedAt)}　{staffText(entry.startedBy)}
+          <span className={styles.number}>{formatDateTime(entry.startedAt)}</span>　{staffText(entry.startedBy)}
         </dd>
         <dt>主担当</dt>
         <dd>
@@ -321,7 +321,7 @@ function ActiveEntry({ entry, showHistory, onToggleHistory, onReread, children }
             <ul className={styles.history} aria-label="主担当の履歴">
               {changes.map((c) => (
                 <li key={c.enrollmentVersion}>
-                  {formatDateTime(c.changedAt)}　{c.enrollmentVersion === 1 ? `登録のとき：${historyStaff(c.to)}` : `${historyStaff(c.from)} → ${historyStaff(c.to)}`}　（変えた職員：{staffText(c.changedBy)}）
+                  <span className={styles.number}>{formatDateTime(c.changedAt)}</span>　{c.enrollmentVersion === 1 ? `登録のとき：${historyStaff(c.to)}` : `${historyStaff(c.from)} → ${historyStaff(c.to)}`}　（変えた職員：{staffText(c.changedBy)}）
                 </li>
               ))}
               {!changes.some((c) => c.enrollmentVersion === 1) && <li>これより前の履歴は残っていません。</li>}

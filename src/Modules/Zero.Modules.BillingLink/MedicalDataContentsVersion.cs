@@ -27,7 +27,7 @@ internal readonly record struct MedicalDataContentsVersion
     /// <summary>印の形（43文字の Base64url）だけを確かめる。中身が合うかは受付のロックの後に比べる。</summary>
     public static bool TryParse([NotNullWhen(true)] string? text, out MedicalDataContentsVersion version)
     {
-        if (text is { Length: Length } && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        if (HasShape(text))
         {
             version = new MedicalDataContentsVersion(text);
             return true;
@@ -36,6 +36,9 @@ internal readonly record struct MedicalDataContentsVersion
         version = default;
         return false;
     }
+
+    /// <summary>内容の印の形（SHA-256 の Base64url）か。「レセコンで直した」の印（<see cref="CorrectionContentsVersion"/>）も同じ形。</summary>
+    internal static bool HasShape([NotNullWhen(true)] string? text) => text is { Length: Length } && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     /// <summary>
     /// 受付と患者・結び付けたレセコンの受付（どこへ送るか。HZ-106）と、送る明細の版と値（何を送るか。HZ-111）から作る。明細は版の ID と行番号で並べてから入れる

@@ -322,6 +322,12 @@ export function MedicalDataSection(props: Props) {
 
   const clearMessage = useCallback(() => setMessage(null), [])
 
+  /** ［レセコンで直した］が「見た後に変わった」で断られた：読み直しが終わるまで前の表を出さない（「今の内容の表」と書いた知らせの下に古い表を残さない。UI-6-11。#1327）。 */
+  const onContentsChanged = useCallback(() => {
+    seq.current++ // 断られる前に始めた読みは捨てる
+    setView({ kind: 'loading' })
+  }, [])
+
   const reading = !cancelled && readToken !== reloadToken
 
   // ---- フォーカス（body に落とさない。UI-7-6） ----
@@ -585,6 +591,11 @@ export function MedicalDataSection(props: Props) {
   const changed = ledger.state.changedAfterSubmission ?? null
   const preview = view.kind === 'ok' ? view.preview : null
   const missing = preview !== null && visitMissing(preview)
+  /**
+   * ［レセコンで直した］の前に職員が見た内容：台帳の印と、画面に出ている表の時刻（#1327。HZ-111）。台帳 → 下見の順に読むので、印は表と同じかそれより古い。
+   * 読み直しの間（台帳だけが新しい）は busy で押せない。表が出ていなければ null（見ていない内容を「直した」と記録させない）。
+   */
+  const seen = view.kind === 'ok' && !missing && ledger.correctionContentsVersion !== null ? { version: ledger.correctionContentsVersion, at: view.at } : null
   const conflict = md?.status === 'conflict' && md.deletion === null
   const stop =
     preview !== null && !missing && turn !== null && visitStop === null && preview.blockers.length > 0
@@ -800,6 +811,11 @@ export function MedicalDataSection(props: Props) {
           onReload={onReload}
           onDeletionPending={setDeletionPending}
           rereading={rereading}
+          settling={rereading || reading}
+          seen={seen}
+          unseen={view.kind === 'error' || view.kind === 'mismatch' || missing ? 'contents' : view.kind === 'ok' && seen === null ? 'version' : null}
+          visitStopped={visitStop !== null}
+          onContentsChanged={onContentsChanged}
           reloadToken={reloadToken}
           onStart={clearMessage}
           onUnsure={onCorrectionUnsure}
