@@ -93,8 +93,7 @@ button {
   font-weight: 600;
 }
 
-.field-hint,
-.field-echo {
+.field-hint {
   font-size: 0.875rem;
   margin-left: 0.5rem;
 }
@@ -154,18 +153,6 @@ button.danger {
   padding: 0.25rem 1rem;
 }
 
-.search-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem 1rem;
-}
-
-.search-fields label {
-  display: flex;
-  flex-direction: column;
-}
-
 .patient-table,
 .compare-table {
   border-collapse: collapse;
@@ -194,30 +181,10 @@ button.danger {
   overflow: auto;
 }
 
-/*
- * B2（重複の疑いの確かめ。patients-ui.md 4.3節）：1366×768 でも、見出し「まだ登録していません」と3つの操作の行が
- * 同時に見えるように、候補の表だけをスクロールさせ、操作の行は画面の下に留める。
- */
-.b2-table {
-  max-height: max(10rem, calc(100vh - 28rem));
-}
-
-.b2-actions {
-  position: sticky;
-  bottom: 0;
-  padding: 0.5rem 0;
-  border-top: 1px solid #888888;
-  background: #ffffff;
-}
-
 .panel {
   margin: 1rem 0;
   padding: 0.5rem 1rem;
   border: 1px solid #888888;
-}
-
-.panel-attention {
-  border: 3px solid #1a1a1a;
 }
 
 .dialog-backdrop {
@@ -243,8 +210,10 @@ button.danger {
  * ---- 受付一覧の形（画面R1 から始まった一覧の形）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ----
  * 受付一覧（R1）そのものは #819 で器に載せ替え、reception/ReceptionListScreen.module.css と共通部品に移した。
  * 予約一覧（AP1）も #823 で載せ替え、appointments/AppointmentListScreen.module.css に移した。
- * ここに残る reception-*・selected-band*・selected-row・cancelled-row・billing-attention・row-marks は、レセコンの受付・
- * 患者の予約（画面Cの中の節）・継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
+ * 患者を探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑いの一覧と、受付の段（R2）・患者の予約（AP2・AP3）も #820 で載せ替えた。
+ * 継続管理（K1・K2・K10）は #825 で載せ替え、care/CareFrame.module.css・care/CareTask.module.css に移した。
+ * ここに残る reception-*・selected-band*・selected-row・billing-attention・row-marks は、レセコンの受付などが
+ * まだ使っている（それぞれの画面の載せ替えで移す）。
  */
 .reception-head {
   display: flex;
@@ -300,16 +269,6 @@ fieldset.form-row > legend.label {
 .selected-row {
   background: #e8f0fe;
   outline: 2px solid #1a1a1a;
-}
-
-/* 取消の受付は灰系の背景（ui-guidelines 4節の「取消」。打ち消し線は使わない）。 */
-.cancelled-row {
-  background: #ececec;
-  color: #444444;
-}
-
-.cancelled-row.selected-row {
-  background: #dcdcdc;
 }
 
 /* 会計連携の要対応（拒否・不明・前回届かなかった）は、文字に加えて注意の枠（赤は使わない。UI-6-9・8-4）。 */
@@ -480,96 +439,6 @@ fieldset.form-row > legend.label {
   font-variant-numeric: tabular-nums;
 }
 
-/* 患者の予約（画面AP2）の「要対応」「要確認」の行（appointments.md 13.3。予約一覧は #823 で器に載せ替えた）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
-.attention-row > td:first-child {
-  border-left: 4px solid #1a1a1a;
-}
-
-/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。
-   状態ごとの印の形（あり・未確認・なし・読み込めなかった）は patients/background/AllergyMark.module.css（処方の面の先頭の文と共通。#666）。 */
-.allergy-banner {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  margin: 0;
-}
-.allergy-banner-button {
-  border: 1px solid transparent;
-  background: none;
-  padding: 0.1rem 0.4rem;
-  font: inherit;
-  text-align: left;
-  white-space: normal;
-  cursor: pointer;
-}
-.allergy-banner-time {
-  font-size: 0.875rem;
-}
-.allergy-banner-partner {
-  font-size: 0.875rem;
-}
-.allergy-banner-partner-error {
-  color: #b00020;
-  font-weight: bold;
-}
-.allergy-banner-changed {
-  font-weight: bold;
-}
-
-/* 節K1・K2（13.4・13.5節）。 */
-.background-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-.background-table th,
-.background-table td {
-  border: 1px solid #ccc;
-  padding: 0.25rem 0.5rem;
-  vertical-align: top;
-  text-align: left;
-}
-.background-hidden {
-  color: #555;
-}
-.background-present {
-  color: #9b1c1c;
-}
-.background-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-}
-.background-heading h2 {
-  margin-right: 0;
-}
-.background-who {
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-.background-time {
-  font-size: 0.875rem;
-  font-weight: normal;
-  margin-left: 0.5rem;
-}
-.background-entry,
-.background-form {
-  margin: 0.25rem 0;
-}
-.background-form label {
-  display: block;
-  margin: 0.25rem 0;
-}
-.background-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-left: 0.5rem;
-}
-.background-actions .spacer {
-  width: 2rem;
-}
-
 /* ---- 過去の記録（画面H）。docs/specs/record-history.md ---- */
 .history-filter {
   display: flex;
@@ -678,22 +547,6 @@ fieldset.form-row > legend.label {
 .reason-field textarea {
   width: 100%;
   font: inherit;
-}
-
-/* ---- 継続管理の欄（CareTaskScreen・CareTaskDialogs が使っている。認証まわりは #824 で shell/AuthFrame に移した） ---- */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin: 0 0 0.75rem;
-}
-
-.field input:not([type='checkbox']) {
-  font-size: 1rem;
-  padding: 0.5rem 0.625rem;
-  border: 2px solid #555555;
-  border-radius: 4px;
-  max-width: 24rem;
 }
 
 /* 病名の面（docs/specs/diseases-ui.md 4.1）：マスタにない病名は文字の見た目も変える（斜体にしない。破線の下線）。印の文字「マスタにない病名」と併せて出す。 */
@@ -842,186 +695,6 @@ fieldset.form-row > legend.label {
 
 .lab-confirm dd {
   margin: 0 0 0.5rem 1rem;
-}
-
-/* 継続管理（docs/specs/care-followup.md 12節）。状態・担当・印は文字で出し、行の色で表さない（UI-4-1・4-3）。経過日数で色を付けない（ADR-0007）。 */
-.care-head,
-.care-task-head {
-  display: flex;
-  align-items: baseline;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.care-head h1,
-.care-task-head h1 {
-  font-size: 1.25rem;
-  margin: 0.25rem 0;
-}
-/* K1 の表の上（見出し・条件・限界・別の欄）は、文を消さずに行間と余白だけを詰める（12.14 の確かめの1：1366×768 で表を3行以上見せる。UI-2-7） */
-.care-last-run {
-  margin: 0;
-}
-.care-list .care-conditions,
-.care-other-counts {
-  line-height: 1.4;
-}
-.care-other-counts {
-  margin: 0.25rem 0;
-}
-.care-conditions h2,
-.care-other h2,
-.care-section h2 {
-  font-size: 1.05rem;
-  margin: 0.5rem 0 0.25rem;
-}
-.care-conditions h3 {
-  font-size: 0.95rem;
-  margin: 0.25rem 0;
-}
-.care-conditions ul {
-  margin: 0.1rem 0;
-}
-/* 限界の文は畳まず、2列に並べて高さを詰める（12.4。1366×768 で表を3行以上見せる） */
-.care-limitations {
-  columns: 2;
-  column-gap: 2rem;
-}
-.care-filters {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin: 0.5rem 0;
-}
-.care-filter button[aria-pressed='true'] {
-  font-weight: bold;
-  outline: 2px solid currentColor;
-}
-.care-filter-count {
-  margin-left: 0.25rem;
-}
-.care-table td {
-  vertical-align: top;
-}
-/*
- * 短い値（日付・担当・連絡・患者ID・カナ・生年月日・性別・括弧書き）だけを折り返さない。列の番号でなく class で指す。
- * 「抽出の後の印」・予定の補足の長い文は折り返させ、患者・拾った理由・印の列には最小の幅を持たせる
- * （長い文の行が1つあっても、氏名と拾った理由の列がつぶれないように。1366×768 で表を3行以上見せる。UI-2-7・UI-3-10）。
- */
-.care-nowrap {
-  white-space: nowrap;
-}
-.care-table td.care-col-patient {
-  min-width: 22rem;
-}
-/* 拾った理由は「400日以内に受診なし」「（42日以上の条件）」の2行に収まる幅を持たせる（括弧の中では折らない） */
-.care-table td.care-col-reason {
-  min-width: 11.5rem;
-}
-/* 抽出の後の印の長い文（「条件に当たらなくなった（…）。確かめて閉じてください」）が、患者の列と同じ3行ほどに収まる幅 */
-.care-table td.care-col-mark {
-  min-width: 12rem;
-}
-.care-row-name {
-  font-weight: bold;
-  font-size: 1.25em;
-}
-.care-attention {
-  margin-left: 0.5rem;
-  border-style: dashed;
-}
-.care-other {
-  border-top: 1px solid #888;
-  margin-top: 1rem;
-}
-.care-other-rows li {
-  margin: 0.25rem 0;
-}
-/* 「この作業の患者」は帯2の直下に上に留める（スクロールしても見える。12.5） */
-.care-patient-header {
-  position: sticky;
-  top: 0; /* 帯1・帯2の高さを画面が測って上書きする */
-  z-index: 5;
-  background: #fff;
-  border: 2px solid #333;
-  padding: 0.25rem 0.75rem;
-  margin-bottom: 0.5rem;
-}
-.care-patient-header-changed {
-  border-width: 4px;
-}
-.care-patient-header-label {
-  margin: 0;
-  font-size: var(--zero-font-size-sub);
-}
-.care-patient-fields,
-.care-patient-marks {
-  display: flex;
-  align-items: baseline;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.care-patient-name {
-  font-size: 1.5rem;
-}
-.care-patient-id {
-  user-select: all;
-}
-.care-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
-}
-.care-actions-common,
-.care-actions-heavy {
-  display: flex;
-  gap: 0.5rem;
-}
-.care-actions .outline {
-  background: transparent;
-}
-.care-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.15rem 1rem;
-}
-.care-facts dd {
-  margin: 0;
-}
-.care-contact-form {
-  border: 2px solid #333;
-  margin: 0.5rem 0;
-}
-.care-contacts li {
-  margin: 0.4rem 0;
-  padding: 0.25rem;
-}
-/* 誤記の印のある記録：帯の文字と灰系の背景で示す。打ち消し線は使わない（UI-4-5・12.7 の K5） */
-.care-retracted {
-  background: #e6e6e6;
-}
-.care-retracted-band {
-  margin: 0;
-  font-weight: bold;
-}
-.care-note {
-  white-space: pre-wrap;
-}
-.care-outcome-sub {
-  margin-left: 1.75rem;
-}
-.care-changed {
-  font-weight: bold;
-}
-/* K3 の担当の候補は1人1行の縦の並び。多いときはこの欄だけをスクロールさせる（丸と名前の組を読み違えない。12.6） */
-.care-candidates {
-  max-height: 16rem;
-  overflow-y: auto;
-}
-.care-candidate {
-  display: block;
-  padding: 0.1rem 0;
 }
 
 /* ---- 確定した記録への追記（#548。docs/specs/record-addenda.md 9節） ---- */

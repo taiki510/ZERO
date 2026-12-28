@@ -58,6 +58,9 @@ const rejectionLabels: Record<NonNullable<BillingView['rejectionCategory']>, str
   other_terminal_in_use: '他端末使用中',
 }
 
+/** 前回が届かなかった未送信の、列の文字（来院・中途データで同じ）。見出しの内訳の「前回届かなかった」は、この文字が出る行だけを数える（#1310）。 */
+const notDeliveredText = '要対応：未送信（前回は届かなかった）'
+
 /** 会計連携の列の文字と、注意の枠を付けるか（14.3節の表）。 */
 export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   if (row.status === 'cancelled') return { text: '―', attention: false }
@@ -106,11 +109,15 @@ const changedPartLabels: readonly (readonly [string, string])[] = [
 
 /** 「送った後に変わった：検査の指示、栄養指導の記録（最後の変更 2026/12/17 11:40）」。誰が何を変えたか・記録の中身は出さない（REQ-701）。 */
 export function changedText(changed: ChangedAfterSubmission): string {
-  const known = changedPartLabels.filter(([code]) => changed.parts.includes(code)).map(([, label]) => label)
-  const unknown = changed.parts.filter((p) => !changedPartLabels.some(([code]) => code === p)).map((p) => `不明な部分（${p}）`)
-  const names = [...known, ...unknown]
   const at = changed.lastChangedAt ?? null
-  return `送った後に変わった：${names.length === 0 ? '不明な部分' : names.join('、')}${at === null ? '' : `（最後の変更 ${formatDateTime(at)}）`}`
+  return `送った後に変わった：${changedPartsText(changed)}${at === null ? '' : `（最後の変更 ${formatDateTime(at)}）`}`
+}
+
+/** 送った後に変わった部分の名前（並びは changedPartLabels の順）。names で、部分の名前を場所に合わせて替えられる。 */
+export function changedPartsText(changed: ChangedAfterSubmission, names: Readonly<Record<string, string>> = {}): string {
+  const known = changedPartLabels.filter(([code]) => changed.parts.includes(code)).map(([code, label]) => names[code] ?? label)
+  const unknown = changed.parts.filter((p) => !changedPartLabels.some(([code]) => code === p)).map((p) => `不明な部分（${p}）`)
+  return [...known, ...unknown].join('、') || '不明な部分'
 }
 
 /** 一部だけ登録の、入った部分（billing-link-m3-ui.md 14.6）。drugs は薬・検査・栄養指導の部分を指す（「薬だけ」と書くと、入っている検査をもう一度入れて二重になる）。 */
@@ -158,7 +165,7 @@ function sentText(md: MedicalDataView | null | undefined): { text: string; atten
     case 'not_submitted':
       // 前回が届かなかった（照会で見つからなかったを含む）未送信は、来院の送信と同じく要対応にする。
       // 黙ると、照会の前の「不明」が消えて片付いたと読まれ、処方が会計に入らない漏れになる（HZ-107）。
-      return md.previousAttemptNotDelivered ? { text: '要対応：未送信（前回は届かなかった）', attention: true } : null
+      return md.previousAttemptNotDelivered ? { text: notDeliveredText, attention: true } : null
     case 'sending':
       return { text: '送信中', attention: false }
     case 'accepted':
@@ -199,7 +206,7 @@ export function visitBillingCell(row: Pick<EncounterRow, 'status' | 'billing'> &
     case 'not_submitted':
       // 記録がすべて取消された「診察終了」の受付は送れない（409 no-finalized-record。record-corrections.md 16.9）。送るべき行と見分ける。
       if (row.status === 'examination_finished' && row.recordsAllVoided === true) return { text: '送れない（確定した記録がない）', attention: false }
-      if (b.previousAttemptNotDelivered) return { text: '要対応：未送信（前回は届かなかった）', attention: true }
+      if (b.previousAttemptNotDelivered) return { text: notDeliveredText, attention: true }
       // 同じ日・同じ診療科の2つ目の受付：送り忘れの未送信と見分ける（HZ-107、billing-link.md 6.4節）。ZERO からは送れず、レセコンで直接扱う。
       return b.sameDayVisitSubmittedElsewhere ? { text: '未送信（同じ日・同じ診療科は別の受付で送信済み）', attention: false } : { text: '未送信', attention: false }
     case 'sending':
@@ -265,70 +272,56 @@ export function matchesBillingFilter(row: Pick<EncounterRow, 'status' | 'billing
   return billingFilterKey(row) === filter
 }
 
-/** 要対応の行を、見出しの内訳のどれに数えるか（1つの行は1つだけ）。来院の状態、中途データの状態（削除の後を含む）、「送った後に変わった」の順に見る。 */
-function attentionKey(row: Pick<EncounterRow, 'status' | 'billing'>): string | null {
+/** 見出しの内訳の言葉。並びは表示の順（billing-link-m3-ui.md 6.3。列と絞り込みの言葉にそろえる）。 */
+const attentionParts = [
+  ['rejected', '拒否'],
+  ['unknown', '不明'],
+  ['conflict', '相違'],
+  ['unlinked', '未結び付け'],
+  ['partial', '一部だけ登録'],
+  ['not_delivered', '前回届かなかった'],
+  ['no_billing_mark', '会計待ちが付いていない'],
+  ['accepted_with_warning', '警告つき受理'],
+  ['changed', '送った後に変わった'],
+  ['resend', '削除の後に送り直していない'],
+  ['deletion', '削除できていない'],
+  ['other', 'そのほか'],
+] as const
+type AttentionKey = (typeof attentionParts)[number][0]
+
+type AttentionRow = Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }
+
+/**
+ * 要対応の行を、見出しの内訳のどれに数えるか（1つの行は1つだけ。billing-link-m3-ui.md 6.3 の順）。
+ * 当てはまらない行を、具体的な名前の区分に落とさない（「前回届かなかった」と読むと、レセコンに入っている分をもう一度入れる。HZ-107）。
+ */
+function attentionKey(row: AttentionRow): AttentionKey {
+  // 1. 来院の状態
   const visit = billingFilterKey(row)
-  if (visit !== null) return visit
+  if (visit === 'rejected' || visit === 'unknown' || visit === 'conflict' || visit === 'unlinked') return visit
+  // 2. 中途データの削除
   const md = row.billing.medicalData ?? null
   if (awaitsResend(md, receiptVisitStop(row.billing))) return 'resend'
   if (md !== null && md.deletion !== null && md.deletion !== 'deleted' && deletionText(md.deletion).attention) return md.deletion === 'unknown' ? 'unknown' : 'deletion'
-  if (md?.status === 'rejected' || md?.status === 'unknown' || md?.status === 'conflict') return md.status
-  if (!hasChanged(row)) return null
-  // 印がなくても要対応の行（警告つき受理・前回届かなかった など）は、今までの数え方のままにする
-  const without = { ...row, billing: { ...row.billing, changedAfterSubmission: null } }
-  return billingCell(without).attention ? null : 'changed'
+  // 3. 中途データの状態。削除済みの行は、送信の状態の文字を列に出さないので、ここから下のどれにも数えない
+  const sent = md !== null && md.deletion !== 'deleted' ? md : null
+  if (sent?.status === 'rejected' || sent?.status === 'unknown' || sent?.status === 'conflict') return sent.status
+  // 4〜7. レセコンに一部だけ入った・届いていない・会計待ちが付いていない・警告つきで入った（来院か中途データのどちらか）
+  if (row.billing.status === 'partial' || sent?.status === 'partial') return 'partial'
+  if (visitBillingCell(row).text === notDeliveredText || sentText(sent)?.text === notDeliveredText) return 'not_delivered'
+  // 警告つき受理で会計待ちも付いていない中途データは、ここに数える（絞り込みのない、すぐに直す方の言葉を見出しに残す。警告は絞り込みでも拾える）
+  if ((sent?.status === 'accepted' || sent?.status === 'accepted_with_warning') && sent.awaitingBillingMark === 'failed') return 'no_billing_mark'
+  if (row.billing.status === 'accepted_with_warning' || sent?.status === 'accepted_with_warning') return 'accepted_with_warning'
+  // 8. 上のどれでもなく、印だけで要対応の行。9. どれにも当たらない要対応の行（起きない想定）
+  const withoutChange = { ...row, billing: { ...row.billing, changedAfterSubmission: null } }
+  return hasChanged(row) && !billingCell(withoutChange).attention ? 'changed' : 'other'
 }
 
-/** 見出しの「会計連携の要対応：N件（内訳）」（14.3節）。0件でも出す。 */
-export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'billing'>[]): string {
-  let rejected = 0
-  let unknown = 0
-  let conflict = 0
-  let unlinked = 0
-  let changed = 0
-  let resend = 0
-  let deletion = 0
-  let notDelivered = 0
-  for (const row of rows) {
-    if (!billingCell(row).attention) continue
-    switch (attentionKey(row)) {
-      case 'rejected':
-        rejected++
-        break
-      case 'unknown':
-        unknown++
-        break
-      case 'conflict':
-        conflict++
-        break
-      case 'unlinked':
-        unlinked++
-        break
-      case 'changed':
-        changed++
-        break
-      case 'resend':
-        resend++
-        break
-      case 'deletion':
-        deletion++
-        break
-      default:
-        notDelivered++
-    }
-  }
-  const total = rejected + unknown + conflict + unlinked + changed + resend + deletion + notDelivered
-  const parts = [
-    rejected > 0 ? `拒否 ${rejected}` : null,
-    unknown > 0 ? `不明 ${unknown}` : null,
-    conflict > 0 ? `相違 ${conflict}` : null,
-    unlinked > 0 ? `未結び付け ${unlinked}` : null,
-    notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null,
-    changed > 0 ? `送った後に変わった ${changed}` : null,
-    resend > 0 ? `削除の後に送り直していない ${resend}` : null,
-    deletion > 0 ? `削除できていない ${deletion}` : null,
-  ].filter((p) => p !== null)
-  return parts.length === 0 ? `会計連携の要対応：${total}件` : `会計連携の要対応：${total}件（${parts.join('・')}）`
+/** 見出しの「会計連携の要対応：N件（内訳）」（14.3節）。0件でも出す。内訳の合計は N と同じで、0件の区分は出さない。 */
+export function attentionSummary(rows: readonly AttentionRow[]): string {
+  const keys = rows.filter((row) => billingCell(row).attention).map(attentionKey)
+  const parts = attentionParts.map(([key, label]) => ({ label, count: keys.filter((k) => k === key).length })).filter((p) => p.count > 0)
+  return parts.length === 0 ? `会計連携の要対応：${keys.length}件` : `会計連携の要対応：${keys.length}件（${parts.map((p) => `${p.label} ${p.count}`).join('・')}）`
 }
 
 /**

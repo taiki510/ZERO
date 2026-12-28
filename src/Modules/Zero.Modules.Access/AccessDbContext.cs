@@ -50,6 +50,12 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     /// <summary>2つ目の要素の登録・再登録・解除の記録（#84 の実装C、5.8）。追記だけ。</summary>
     public DbSet<SecondFactorChange> SecondFactorChanges => Set<SecondFactorChange>();
 
+    /// <summary>運用者がロックの解除・管理者の復旧を行った記録と理由（#84 の実装D、5.10）。追記だけ。</summary>
+    public DbSet<OperatorAccountAction> OperatorAccountActions => Set<OperatorAccountAction>();
+
+    /// <summary>本人が知らせを確かめた記録（#84 の実装E、5.8）。追記だけ。</summary>
+    public DbSet<UserNoticeAck> UserNoticeAcks => Set<UserNoticeAck>();
+
     /// <summary>兼務の今の値と、変更の履歴（5.6。履歴は追記だけ）。</summary>
     public DbSet<ApprovalPolicyRecord> ApprovalPolicies => Set<ApprovalPolicyRecord>();
 
@@ -183,20 +189,65 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_second_factor_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("ck_second_factor_change_kind", $"kind IN ('{SecondFactorChange.Enrolled}', '{SecondFactorChange.ReEnrolled}', '{SecondFactorChange.Removed}')");
-                // 登録・再登録には本人確認の方法が要り、解除には入れない。NULL で素通りしないよう、IS NOT NULL を先に書く。
+                // 解除には方法を入れない。登録・再登録は、管理者なら本人確認の方法、運用者なら理由の行（5.10）の、ちょうど片方を持つ。
+                // NULL で素通りしないよう、NULL になれる列は IS NULL・IS NOT NULL を先に書く。
                 t.HasCheckConstraint("ck_second_factor_change_method",
-                    $"(kind = '{SecondFactorChange.Removed}' AND identity_verification_method IS NULL) OR (kind <> '{SecondFactorChange.Removed}' AND identity_verification_method IS NOT NULL "
-                    + "AND btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200)");
+                    $"(kind = '{SecondFactorChange.Removed}' AND identity_verification_method IS NULL AND operator_action_id IS NULL) "
+                    + $"OR (kind <> '{SecondFactorChange.Removed}' AND changed_by IS NOT NULL AND operator_action_id IS NULL AND identity_verification_method IS NOT NULL "
+                    + "AND btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200) "
+                    + $"OR (kind <> '{SecondFactorChange.Removed}' AND changed_by IS NULL AND operator_action_id IS NOT NULL AND identity_verification_method IS NULL)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
             entity.Property(x => x.Kind).IsRequired();
             entity.Property(x => x.ChangedBy).HasConversion(userId);
+            // 理由の行の種類は、DB が計算する列にする（だれも書けない）。外部キーがこの列まで照らすので、指せるのは復旧（recovered）の行だけになる。
+            entity.Property(x => x.OperatorActionKind).HasComputedColumnSql(
+                $"CASE WHEN operator_action_id IS NULL THEN NULL ELSE '{OperatorAccountAction.Recovered}' END", stored: true);
             entity.HasIndex(x => new { x.TenantId, x.UserId });
+            entity.HasIndex(x => new { x.TenantId, x.OperatorActionId }).IsUnique().HasFilter("operator_action_id IS NOT NULL"); // 1回のコマンドで鍵は1つ
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OperatorAccountAction>(entity =>
+        {
+            entity.ToTable("operator_account_action", t =>
+            {
+                t.HasCheckConstraint("ck_operator_account_action_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("ck_operator_account_action_kind", $"kind IN ('{OperatorAccountAction.Unlocked}', '{OperatorAccountAction.Recovered}')");
+                // 認めた接続元は解除のときだけ。形は login_source_state.source と同じ（1か所だけ。範囲は入らない）。
+                t.HasCheckConstraint("ck_operator_account_action_trusted_source",
+                    $"trusted_source IS NULL OR (kind = '{OperatorAccountAction.Unlocked}' AND ((family(trusted_source) = 4 AND masklen(trusted_source) = 32) "
+                    + "OR (family(trusted_source) = 6 AND masklen(trusted_source) IN (64, 128))))");
+                t.HasCheckConstraint("ck_operator_account_action_reason", $"btrim(reason) <> '' AND char_length(reason) <= {PermissionSettings.ReasonMaxLength}");
+            });
+            entity.HasKey(x => x.Id);
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.UserId, x.Kind }); // 鍵の記録（second_factor_change）の外部キーの参照先
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
+            entity.Property(x => x.Kind).IsRequired();
+            entity.Property(x => x.TrustedSource).HasColumnType("cidr");
+            entity.Property(x => x.Reason).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.UserId });
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<UserNoticeAck>(entity =>
+        {
+            entity.ToTable("user_notice_ack", t =>
+            {
+                t.HasCheckConstraint("ck_user_notice_ack_item_kind", $"item_kind IN ({string.Join(", ", NoticeKinds.All.Select(k => $"'{k}'"))})");
+                // 元の表の行の番号（UUID か、1から始まる連番）。元の表が8つに分かれるので、外部キーは張れない。自分あての行だけを残すことは、書く口が確かめる。
+                t.HasCheckConstraint("ck_user_notice_ack_item_id", "item_id ~ '^([1-9][0-9]{0,18}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'");
+            });
+            entity.HasKey(x => new { x.TenantId, x.UserId, x.ItemKind, x.ItemId }); // 同じ項目を2回確かめても1行
+            entity.Property(x => x.UserId).HasConversion(userId);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -574,8 +625,11 @@ internal sealed class AuthEvent : ITenantScoped
         "second_factor.enrol", "second_factor.replace", "second_factor.remove",
         "password.changed", "password.change_failed", "password.reset",
         "initial_admin.created",
-        "imported_admin.reissued",
+        ImportedAdminReissued,
     ];
+
+    /// <summary>運用者が、取り込んだ管理者を戻した（tenant-export.md 6.3.2節）。本人とほかの管理者への知らせにも出る（staff-administration.md 9節）。</summary>
+    public const string ImportedAdminReissued = "imported_admin.reissued";
 
     public Guid Id { get; set; }
 
@@ -658,10 +712,48 @@ internal sealed class SecondFactorChange : ITenantScoped
     /// <summary>行った管理者（運用者のコマンドなら null）。</summary>
     public UserId? ChangedBy { get; set; }
 
-    /// <summary>本人確認の方法（登録・再登録で必須。1〜200文字）。</summary>
+    /// <summary>本人確認の方法（管理者による登録・再登録で必須。1〜200文字）。</summary>
     public string? IdentityVerificationMethod { get; set; }
 
+    /// <summary>
+    /// 運用者のコマンドが鍵を出したときの、理由の行（<see cref="OperatorAccountAction"/>）。指す行が、同じ人の、復旧（recovered）の行であることは、
+    /// 移行 OperatorAccountActions の SQL の外部キー（<c>(tenant_id, operator_action_id, user_id, operator_action_kind)</c>）で守る。
+    /// EF のモデルにないので、理由の行を先に保存する。
+    /// </summary>
+    public Guid? OperatorActionId { get; set; }
+
+    /// <summary>DB が計算する列（書けない）。理由の行を指すときは、いつも recovered。</summary>
+    public string? OperatorActionKind { get; private set; }
+
     public DateTimeOffset ChangedAt { get; set; }
+}
+
+/// <summary>
+/// 運用者が、ロックの解除（<c>--unlock-user</c>）か管理者の復旧（<c>--recover-admin</c>）を行った記録と理由（access.operator_account_action。追記だけ。
+/// #84 の実装D、docs/specs/staff-administration.md 5.10）。1回のコマンドで1行。監査ログはこの行を対象として指す。
+/// zero_app には SELECT だけを与える：アプリの接続を奪っても、運用者が行ったように見せる行を足せない。行った個人は、運用の記録に書く（12節）。
+/// 理由と接続元は、ログ・監査ログには出さない。
+/// </summary>
+internal sealed class OperatorAccountAction : ITenantScoped
+{
+    public const string Unlocked = "unlocked";
+    public const string Recovered = "recovered";
+
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    /// <summary>対象の人。</summary>
+    public UserId UserId { get; set; }
+
+    public required string Kind { get; set; }
+
+    /// <summary><c>--trust-source</c> で認めた接続元（<see cref="SourceKey"/> の形）。解除のときだけ。</summary>
+    public System.Net.IPNetwork? TrustedSource { get; set; }
+
+    public required string Reason { get; set; }
+
+    public DateTimeOffset PerformedAt { get; set; }
 }
 
 /// <summary>

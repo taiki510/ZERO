@@ -4,7 +4,7 @@
 // CSS は、試験の中では ?raw の import でも中身が空になる（vitest は CSS を空のモジュールにする）。そのため node:fs で読む。
 // web の tsconfig.app.json は node: の型を持たないので、名前を変数にして読み込む（型は下の Fs だけを使う）。
 import { describe, expect, it } from 'vitest'
-import { elementsWithoutSize, findCssValueViolations, findSmallFontSizes, reddishTokens, tokenFontSizeViolations } from './cssValues'
+import { definedNames, elementsWithoutSize, findCssValueViolations, findSmallFontSizes, findUndefinedNames, reddishTokens, tokenFontSizeViolations } from './cssValues'
 
 type Fs = {
   readFileSync: (path: string, encoding: 'utf8') => string
@@ -117,6 +117,29 @@ describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', 
       [4, 'padding'],
       [6, 'margin'],
     ])
+  })
+})
+
+describe('#1318 定義のない見た目の値の名前を止める（VD-7-1）', () => {
+  // 部品が style で値を入れる名前（ExamScreen の --quote-head-extra など）は、画面のソースから拾う。
+  const fromStyles = fs
+    .readdirSync(srcDir, { recursive: true })
+    .filter((p) => p.endsWith('.tsx') && !p.endsWith('.test.tsx'))
+    .flatMap((p) => [...read(p).matchAll(/'(--[A-Za-z0-9_-]+)'\s*:/g)].map((m) => m[1] ?? ''))
+  const defined = new Set([...Object.values(sheets).flatMap(definedNames), ...fromStyles])
+  /** この検査を足した時に既にあった違反（重なりの順の名前。栄養指導の記録の画面）。直したら、ここから外す。 */
+  const known = new Set(['/src/nutritionRecords/nutrition.module.css --zero-z-screen-bar'])
+
+  it('VD-7-1：web/src の CSS のすべてで、var(--…) の名前に値がある（--zero-color-danger のような、ない名前で枠と文が消えない）', () => {
+    expect(defined).toContain('--zero-color-safety')
+    const found = Object.entries(sheets).flatMap(([path, css]) => findUndefinedNames(css, defined).filter((v) => !known.has(`${path} ${v.name}`)).map((v) => `${path}:${v.line} ${v.name}`))
+    expect(found).toEqual([])
+  })
+
+  it('ない名前を、行の番号つきで返す。値のある名前と注釈の中は返さない', () => {
+    const css = '/* var(--a) */\n.a {\n  color: var(--zero-color-danger, #000);\n  border-color: var( --zero-color-safety );\n}'
+    expect(findUndefinedNames(css, new Set(['--zero-color-safety']))).toEqual([{ line: 3, name: '--zero-color-danger' }])
+    expect(definedNames(':root { --a: 1; /* --b: 2; */ --c:3 } .x { color: var(--d); }')).toEqual(['--a', '--c'])
   })
 })
 

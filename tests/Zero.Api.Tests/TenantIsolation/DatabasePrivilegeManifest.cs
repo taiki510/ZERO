@@ -46,6 +46,10 @@ internal static class DatabasePrivilegeManifest
         ["access.approval_policy"] = new("SELECT", "INSERT", "UPDATE"),
         // #84 の実装C（docs/specs/staff-administration.md 5.8）。2つ目の要素の登録・再登録・解除の記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。
         ["access.second_factor_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #84 の実装D（docs/specs/staff-administration.md 5.10）。運用者がロックを解いた・管理者を戻した理由。書くのは所有者の接続の運用者のコマンドだけで、アプリは読むだけ。
+        ["access.operator_account_action"] = new(["SELECT"], [Finalized, Retention]),
+        // #84 の実装E（docs/specs/staff-administration.md 5.8・9節）。本人が知らせを確かめた記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。
+        ["access.user_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),

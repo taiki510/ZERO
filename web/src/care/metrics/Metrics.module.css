@@ -212,6 +212,8 @@
 
 /* K10：何の数の一覧か */
 .what {
+  flex: none;
+  margin: var(--zero-space-1) var(--zero-space-4) 0;
   border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   border-radius: var(--zero-radius-panel);
   background: var(--zero-color-surface);

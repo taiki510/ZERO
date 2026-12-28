@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -68,15 +69,18 @@ internal sealed class AdminOperationGuard(
     /// <summary>操作した人のほかに2人以上（対象と申請者）をロックするとき。ロックはまとめて、ID の順に取る。</summary>
     public async Task<bool> LockUsersAsync(UserId actor, IReadOnlyCollection<UserId> others, CancellationToken cancellationToken)
     {
-        await using (var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-        {
-            command.Parameters.AddWithValue("ids", others.Append(actor).Select(u => u.Value).Distinct().ToArray());
-            await command.ExecuteScalarAsync(cancellationToken);
-        }
-
+        await LockUserRowsAsync(unitOfWork, [.. others, actor], cancellationToken);
         return currentUser.UserId == actor && currentUser.SessionId is { } session
             && await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == session && s.UserId == actor && s.EndedAt == null, cancellationToken)
             && await UsableAdmins().AnyAsync(u => u.Id == actor, cancellationToken);
+    }
+
+    /// <summary>利用者の行を ID の順にロックする（7.1 の3）。<see cref="LockTenantAsync"/> の後に呼ぶ。運用者のコマンド（<see cref="StaffAccountOperator"/>）も同じ関数で取る。</summary>
+    internal static async Task LockUserRowsAsync(IUnitOfWork unitOfWork, IReadOnlyCollection<UserId> users, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("ids", users.Select(u => u.Value).Distinct().ToArray());
+        await command.ExecuteScalarAsync(cancellationToken);
     }
 
     /// <summary>
@@ -87,9 +91,16 @@ internal sealed class AdminOperationGuard(
 
     /// <inheritdoc cref="UsableAdmins()"/>
     internal static IQueryable<UserAccount> UsableAdmins(AccessDbContext db, DateTimeOffset now) =>
-        CountedAdmins(db).Where(u =>
-            u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
-            && (u.TemporaryUntil == null || u.TemporaryUntil > now));
+        CountedAdmins(db).Where(CanLogIn(now));
+
+    /// <summary>
+    /// 今ログインできる利用者：利用状態が有効で、資格情報がそろい、仮のパスワードの期限が切れていない。使える管理者（4.2）と、検査結果の確認者
+    /// （15節。<see cref="StaffDirectory"/>）が同じ条件を使う。失敗によるロックの間の人は「できる」に数える（時間がたてば戻る。だれかの打ち間違いで、
+    /// 管理者の数や確認者が変わらないように）。
+    /// </summary>
+    internal static Expression<Func<UserAccount, bool>> CanLogIn(DateTimeOffset now) => u =>
+        u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
+        && (u.TemporaryUntil == null || u.TemporaryUntil > now);
 
     /// <summary>
     /// 「数える管理者」（4.2）：管理者の職種があり、無効でも未発行でもない利用者。停止した人、仮のパスワードの期限が切れた人、再発行を待つ人（取り込んだ人）も数える：

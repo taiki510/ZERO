@@ -12,12 +12,51 @@ export type AlbumMeta = {
   runUrl?: string
   /** 撮影の途中で止まったか（通し試験の終了コード）。 */
   flowsExitCode?: number
+  /** 大きさの上限に収めるために省いた「最後の画面」の枚数（trimToBudget）。 */
+  omittedLast?: number
+}
+
+/**
+ * 撮影集の画像の合計の目安（バイト）。置き場の上限（scripts/album-publish.sh の MAX_TOTAL_BYTES＝300MiB。超えると撮影集の全体が
+ * 置けずに止まる）より小さくし、差はページの分と余裕（#1343）。
+ */
+export const IMAGE_BUDGET_BYTES = 280 * 1024 * 1024
+
+/**
+ * 画像の合計が budget を超えるとき、収まるまで、自動の「最後の画面」を省く（#1343）。通し試験を足すたびに増えるのはこれで、
+ * 超えたときに撮影集の全体が置けなくなるより、代わりのきくものから欠けるほうがよいため。
+ * 見本・名前を付けて撮った場面・通らなかった試験の最後の画面は省かない（それだけで超えるなら、置き場の上限の確かめが止める）。
+ * どの試験のファイルの画面も残るように、ファイルの中で後ろの試験のものから省く。
+ * 省いた場面は、記録に files が空のまま残る（ページに「省いた」と出す）。sizes は、記録にある画像ごとの大きさ。
+ */
+export function trimToBudget(
+  records: readonly FlowRecord[],
+  sizes: ReadonlyMap<string, number>,
+  mockBytes: number,
+  budget: number,
+): { records: FlowRecord[]; omitted: string[] } {
+  const bytes = (files: readonly string[]): number => files.reduce((n, f) => n + (sizes.get(f) ?? 0), 0)
+  let total = mockBytes + records.reduce((n, r) => n + (r.kind === 'shot' ? bytes(r.files) : 0), 0)
+  const passed = new Set(records.flatMap((r) => (r.kind === 'result' && r.status === 'passed' ? [`${r.spec}/${r.test}`] : [])))
+  const candidates = records
+    .flatMap((r) => (r.kind === 'shot' && r.name === 'last' && passed.has(`${r.spec}/${r.test}`) ? [r] : []))
+    .sort((a, b) => b.testIndex - a.testIndex || a.spec.localeCompare(b.spec))
+  const omit = new Set<FlowRecord>()
+  for (const r of candidates) {
+    if (total <= budget) break
+    omit.add(r)
+    total -= bytes(r.files)
+  }
+  return {
+    records: records.map((r) => (r.kind === 'shot' && omit.has(r) ? { ...r, files: [] } : r)),
+    omitted: [...omit].flatMap((r) => (r.kind === 'shot' ? r.files : [])),
+  }
 }
 
 export type MockShot = { name: string; files: string[] }
 
 const sizeOrder = ['1366x768', '1920x1080']
-const filePattern = /^(mocks|flows\/[a-z0-9-]+)\/[A-Za-z0-9._-]+\.png$/
+export const filePattern = /^(mocks|flows\/[a-z0-9-]+)\/[A-Za-z0-9._-]+\.png$/
 const specPattern = /^[a-z0-9-]+$/
 const commitPattern = /^[0-9a-f]{40}$/
 const runUrlPattern = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/actions\/runs\/[0-9]+(\/attempts\/[0-9]+)?$/
@@ -81,10 +120,13 @@ export function renderAlbum(meta: AlbumMeta, mocks: MockShot[], records: FlowRec
   head.push(`- 作った日時：${tokyo.format(new Date(meta.createdAt))}（日本時間）`)
   if (meta.commit !== undefined && commitPattern.test(meta.commit)) head.push(`- 撮ったコミット：\`${meta.commit.slice(0, 12)}\``)
   if (meta.runUrl !== undefined && runUrlPattern.test(meta.runUrl)) head.push(`- 作った CI の実行：[記録](${meta.runUrl})`)
-  head.push('- 画面の大きさ：1366×768（診療所の標準の端末）と 1920×1080。画面に見えている範囲だけを撮る（スクロールしないと見えないものは写らない）')
+  head.push('- 画面の大きさ：1366×768（診療所の標準の端末）と 1920×1080。画面に見えている範囲だけを撮る（スクロールしないと見えないものは写らない）。試験の最後の画面は 1366×768 だけ')
   head.push('- 写っているのは架空のデータだけ')
   if (meta.flowsExitCode !== undefined && meta.flowsExitCode !== 0) {
     head.push('', '> 通し試験の途中で止まったものがあります。止まった試験は、そのページに「通らなかった」と出し、撮れたところまでを載せています。')
+  }
+  if (meta.omittedLast !== undefined && meta.omittedLast > 0) {
+    head.push('', `> 撮影集の大きさの上限に収めるため、試験の最後の画面を ${meta.omittedLast}枚省きました（.claude/skills/browser/SKILL.md の「撮影集」）。`)
   }
   head.push('', '## 見本（design/mocks）', '')
   head.push(mocks.length === 0 ? '見本はまだありません。' : `- [見本の一覧](mocks.md)（${mocks.length}件）`)
@@ -112,7 +154,7 @@ export function renderAlbum(meta: AlbumMeta, mocks: MockShot[], records: FlowRec
       body.push(`## ${escapeMarkdown(t.title)}${notPassed(t) ? `（通らなかった：${escapeMarkdown(t.status ?? '')}）` : ''}`, '')
       if (t.shots.length === 0) body.push('撮れた場面はありません。', '')
       for (const s of t.shots) {
-        body.push(`### ${s.seq}. ${s.name === 'last' ? '最後の画面' : escapeMarkdown(s.name)}`, '', ...images(s.files, s.name))
+        body.push(`### ${s.seq}. ${s.name === 'last' ? '最後の画面' : escapeMarkdown(s.name)}`, '', ...(s.files.length === 0 ? ['大きさの上限に収めるため省きました。', ''] : images(s.files, s.name)))
       }
     }
     pages.set(`flows-${spec}.md`, `${body.join('\n')}\n`)

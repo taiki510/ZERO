@@ -1,9 +1,10 @@
 // 継続管理の作業の表（画面K1の表。K10「集計から開いた作業」も同じ部品で出す。docs/specs/care-followup.md 12.4、care-metrics.md 14.6）。
 // 行には書き込みの操作を置かない（12.5）。↑↓で行を移り、Enter で作業を開く。経過日数で色を付けない（REQ-805 の6、ADR-0007）。
-import { Mark } from '../ui'
+import type { ReactNode } from 'react'
+import { Mark, Table, type Column } from '../ui'
 import type { CarePatient, TaskRow } from './api'
+import styles from './CareFrame.module.css'
 import { kindLabel, LAB_KIND, ownerText, resultsRemain } from './labFollowUp'
-import styles from './MissedLab.module.css'
 import { TaskKind } from './parts'
 import {
   appointmentStatusLabel,
@@ -29,19 +30,27 @@ type Props = {
   mode: 'mark' | 'closed' | 'status'
   selected: string | null
   onSelect: (taskId: string) => void
-  rowRefs: { readonly current: Map<string, HTMLTableRowElement> }
   onOpen: (row: TaskRow) => void
   sameKana: (row: TaskRow) => boolean
   labOff: boolean
+  /** 前に開いた作業の行へフォーカスを移す求め（共通の Table の focusRequest。当てたら画面が null に戻す）。 */
+  focusRequest: { key: string; n: number } | null
+  onFocusRequestHandled: () => void
 }
 
 const day = (iso: string) => slashDate(tokyoParts(iso)?.date ?? iso)
 
-export function TaskTable({ rows, caption, mode, selected, onSelect, rowRefs, onOpen, sameKana, labOff }: Props) {
-  const moveFocus = (index: number) => {
-    const row = rows[Math.max(0, Math.min(rows.length - 1, index))]
-    if (row !== undefined) rowRefs.current.get(row.taskId)?.focus()
-  }
+const assigneeText = (row: TaskRow) => (row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`)
+
+/** 行の読み上げの名前：種類、患者を見分ける項目、担当（#825 の画面の設計 2節。UI-3-10）。 */
+function rowLabel(row: TaskRow): string {
+  const p = row.patient
+  const id = `患者ID ${patientIdText(p.patientKey)}`
+  const who = p.readable ? [p.name ?? '氏名なし', p.kana ?? 'カナなし', birthText(p), genderLabel(p.gender), id] : ['連携元で患者を読めない', id]
+  return [kindLabel(row.kind), ...who, assigneeText(row)].join('、')
+}
+
+export function TaskTable({ rows, caption, mode, selected, onSelect, onOpen, sameKana, labOff, focusRequest, onFocusRequestHandled }: Props) {
   const marks = (row: TaskRow) =>
     (row.matchStateText !== null || resultsRemain(row)) && (
       <div className={styles.marks}>
@@ -71,104 +80,94 @@ export function TaskTable({ rows, caption, mode, selected, onSelect, rowRefs, on
       </>
     )
   }
-  return (
-    <div className="table-scroll">
-      <table className={`care-table ${styles.table}${mode === 'status' ? ` ${styles.withCreated}` : ''}`}>
-        <caption className="visually-hidden">{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col" className={styles.colPatient}>患者</th>
-            <th scope="col" className={styles.colReason}>種類と拾った理由</th>
-            {mode === 'status' && <th scope="col" className={styles.colDate}>作った日</th>}
-            <th scope="col" className={styles.colDate}>最終受診日</th>
-            <th scope="col" className={styles.colDate}>最後の予定</th>
-            <th scope="col" className={styles.colWho}>担当</th>
-            <th scope="col" className={styles.colContact}>連絡</th>
-            <th scope="col">{mode === 'closed' ? '閉じた内容' : mode === 'status' ? 'いまの状態' : '抽出の後の印'}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr
-              key={row.taskId}
-              ref={(el) => {
-                if (el === null) rowRefs.current.delete(row.taskId)
-                else rowRefs.current.set(row.taskId, el)
-              }}
-              tabIndex={0}
-              className={selected === row.taskId ? 'selectable-row selected-row' : 'selectable-row'}
-              aria-selected={selected === row.taskId}
-              onFocus={() => onSelect(row.taskId)}
-              onClick={() => onSelect(row.taskId)}
-              onKeyDown={(e) => {
-                if (e.target !== e.currentTarget) return
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  onOpen(row)
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  moveFocus(index + 1)
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  moveFocus(index - 1)
-                }
-              }}
-            >
-              <td className="care-col-patient">
-                <PatientCell patient={row.patient} sameKana={sameKana(row)} onOpen={() => onOpen(row)} />
-                {row.otherOpenTasks.length > 0 && (
-                  <div className={styles.sub}>
-                    ほかに開いている作業：
-                    {row.otherOpenTasks.map((t) => (
-                      <span key={t.taskId}>
-                        <strong>{kindLabel(t.kind)}</strong>（{ownerText(t)}）
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </td>
-              <td className="care-col-reason">
-                <TaskKind kind={row.kind} />
-                {row.triggers.map((t, i) => (
-                  <div key={i} className={styles.sub}>
-                    <BreakBeforeParen text={t} />
-                  </div>
-                ))}
-              </td>
-              {mode === 'status' && (
-                <td>
-                  <span className="care-nowrap">{day(row.createdAt)}</span>
-                </td>
-              )}
-              <td>
-                {!row.patient.readable ? (
-                  UNKNOWN_SOURCE
-                ) : row.lastVisitDate === null ? (
-                  <NoneWithinLookback text="受診なし" />
-                ) : (
-                  <span className="care-nowrap">{slashDate(row.lastVisitDate)}</span>
-                )}
-              </td>
-              <td>
-                {!row.patient.readable ? (
-                  UNKNOWN_SOURCE
-                ) : row.lastAppointment === null ? (
-                  <NoneWithinLookback text="予定なし" />
-                ) : (
-                  <>
-                    <DateThenWeekday iso={row.lastAppointment.date} /> <span className={styles.whole}>{appointmentStatusLabel(row.lastAppointment.status)}</span>
-                    {row.lastAppointment.fulfilledWithoutVisit && <div>受診済みの予定だが、受診の記録がない</div>}
-                  </>
-                )}
-              </td>
-              <td>{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
-              <td>{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
-              <td className="care-col-mark">{lastColumn(row)}</td>
-            </tr>
+  const columns: Column<TaskRow>[] = [
+    {
+      key: 'patient',
+      header: '患者',
+      cell: (row) => (
+        <>
+          <span className={styles.selectedRoom} aria-hidden="true" />
+          <PatientCell patient={row.patient} sameKana={sameKana(row)} onOpen={() => onOpen(row)} />
+          {row.otherOpenTasks.length > 0 && (
+            <div className={styles.sub}>
+              ほかに開いている作業：
+              {row.otherOpenTasks.map((t) => (
+                <span key={t.taskId}>
+                  <strong>{kindLabel(t.kind)}</strong>（{ownerText(t)}）
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      key: 'reason',
+      header: '種類と拾った理由',
+      cell: (row) => (
+        <>
+          <TaskKind kind={row.kind} />
+          {row.triggers.map((t, i) => (
+            <div key={i} className={styles.sub}>
+              <BreakBeforeParen text={t} />
+            </div>
           ))}
-        </tbody>
-      </table>
+        </>
+      ),
+    },
+    ...(mode === 'status' ? [{ key: 'created', header: '作った日', cell: (row: TaskRow) => <Unbroken>{day(row.createdAt)}</Unbroken> }] : []),
+    {
+      key: 'lastVisit',
+      header: '最終受診日',
+      cell: (row) =>
+        !row.patient.readable ? UNKNOWN_SOURCE : row.lastVisitDate === null ? <NoneWithinLookback text="受診なし" /> : <Unbroken>{slashDate(row.lastVisitDate)}</Unbroken>,
+    },
+    {
+      key: 'lastAppointment',
+      header: '最後の予定',
+      cell: (row) =>
+        !row.patient.readable ? (
+          UNKNOWN_SOURCE
+        ) : row.lastAppointment === null ? (
+          <NoneWithinLookback text="予定なし" />
+        ) : (
+          <>
+            <DateThenWeekday iso={row.lastAppointment.date} /> <span className={styles.whole}>{appointmentStatusLabel(row.lastAppointment.status)}</span>
+            {row.lastAppointment.fulfilledWithoutVisit && <div>受診済みの予定だが、受診の記録がない</div>}
+          </>
+        ),
+    },
+    { key: 'assignee', header: '担当', cell: assigneeText },
+    { key: 'contacts', header: '連絡', cell: (row) => (row.contactCount === 0 ? 'なし' : <>{row.contactCount}回・最後：<Unbroken>{resultLabel(row.lastContactResult)}</Unbroken></>) },
+    { key: 'last', header: mode === 'closed' ? '閉じた内容' : mode === 'status' ? 'いまの状態' : '抽出の後の印', cell: lastColumn },
+  ]
+  return (
+    <div className={mode === 'status' ? `${styles.table} ${styles.withCreated}` : styles.table}>
+      <Table
+        caption={caption}
+        captionHidden
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.taskId}
+        rowLabel={rowLabel}
+        emptyText=""
+        selectedKey={selected}
+        onSelect={(row) => onSelect(row.taskId)}
+        onRowFocus={(row) => onSelect(row.taskId)}
+        onOpen={onOpen}
+        focusRequest={focusRequest}
+        onFocusRequestHandled={onFocusRequestHandled}
+      />
     </div>
+  )
+}
+
+/** 途中で折らない短い値（日付・患者ID・カナ・括弧書き）。 */
+function Unbroken({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <span className={className === undefined ? styles.unbroken : `${styles.unbroken} ${className}`} data-unbroken>
+      {children}
+    </span>
   )
 }
 
@@ -184,9 +183,7 @@ function BreakBeforeParen({ text }: { text: string }) {
         .filter((part) => part !== '')
         .map((part, i) =>
           part.startsWith('（') ? (
-            <span key={i} className="care-nowrap">
-              {part}
-            </span>
+            <Unbroken key={i}>{part}</Unbroken>
           ) : (
             <span key={i}>{part}</span>
           ),
@@ -201,8 +198,8 @@ function DateThenWeekday({ iso }: { iso: string }) {
   const at = text.indexOf('（')
   return (
     <>
-      <span className="care-nowrap">{at < 0 ? text : text.slice(0, at)}</span>
-      {at >= 0 && <span className="care-nowrap">{text.slice(at)}</span>}
+      <Unbroken>{at < 0 ? text : text.slice(0, at)}</Unbroken>
+      {at >= 0 && <Unbroken>{text.slice(at)}</Unbroken>}
     </>
   )
 }
@@ -212,7 +209,7 @@ function NoneWithinLookback({ text }: { text: string }) {
   return (
     <>
       {text}
-      <span className={`care-nowrap ${styles.sub}`}>（400日以内）</span>
+      <Unbroken className={styles.sub}>（400日以内）</Unbroken>
     </>
   )
 }
@@ -222,14 +219,14 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
     return (
       <>
         <div>
-          <button type="button" className="link-button" tabIndex={-1} onClick={onOpen}>
+          <button type="button" className={`${styles.name} ${styles.nameless}`} tabIndex={-1} onClick={onOpen}>
             連携元で患者を読めない（氏名を出せません）
           </button>
         </div>
         <div>
-          <span className="care-nowrap">
-            患者ID <span className="patient-number">{patientIdText(patient.patientKey)}</span>
-          </span>
+          <Unbroken>
+            患者ID <span className={styles.number}>{patientIdText(patient.patientKey)}</span>
+          </Unbroken>
           （{unreadableText(patient.unreadableReason)}）
         </div>
       </>
@@ -239,22 +236,30 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
   return (
     <>
       <div>
-        <button type="button" className="link-button care-row-name" tabIndex={-1} onClick={onOpen}>
+        <button type="button" className={styles.name} tabIndex={-1} onClick={onOpen}>
           {patient.name ?? '氏名なし'}
         </button>
-        {state !== null && <strong className="tag care-attention">{state}</strong>}
       </div>
+      {state !== null && (
+        <div className={styles.marks}>
+          <Mark kind="caution">{state}</Mark>
+        </div>
+      )}
       <div className={styles.sub}>
-        <span className="care-nowrap">{patient.kana ?? 'カナなし'}</span>
+        <Unbroken>{patient.kana ?? 'カナなし'}</Unbroken>
         {'　'}
-        <span className="care-nowrap">{birthText(patient)}</span>
+        <Unbroken>{birthText(patient)}</Unbroken>
         {'　'}
-        <span className="care-nowrap">{genderLabel(patient.gender)}</span>
+        <Unbroken>{genderLabel(patient.gender)}</Unbroken>
         {'　'}
-        <span className="care-nowrap">
-          患者ID <span className="patient-number">{patientIdText(patient.patientKey)}</span>
-        </span>
-        {sameKana && <span className="tag care-nowrap">同じ読みの患者がいます</span>}
+        <Unbroken>
+          患者ID <span className={styles.number}>{patientIdText(patient.patientKey)}</span>
+        </Unbroken>
+        {sameKana && (
+          <span className={styles.patientMarks}>
+            <Mark kind="identity">同じ読みの患者がいます</Mark>
+          </span>
+        )}
       </div>
     </>
   )

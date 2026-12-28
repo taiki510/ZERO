@@ -377,6 +377,9 @@ public sealed class Issue535QuotationKindPermissionTests : Issue535QuotationTest
         public Task<IReadOnlyDictionary<StaffId, StaffAccount>> GetAccountsAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
             inner.GetAccountsAsync(staff, cancellationToken);
 
+        public Task<IReadOnlyDictionary<StaffId, bool>> GetLoginStatesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
+            inner.GetLoginStatesAsync(staff, cancellationToken);
+
         public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken) =>
             operation != control.Denied && await inner.CanStaffPerformAsync(staff, operation, cancellationToken);
 

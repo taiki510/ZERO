@@ -153,15 +153,26 @@ test('UI-2-7・UI-2-1：1366×768 で患者を開いた状態でも、帯1と帯
 
   // 本体が実際にスクロールできることを先に確かめる（できないと、何もしなくても帯は上に留まって見える）。
   // #666：器（experience-design.md 3.1）ではページ全体をスクロールさせず、本体の区画の中でスクロールするので、本体の区画で確かめる。
+  // #820：患者の画面は、本体の中で見出しの行を留め、その下の中身の区画だけを送る（UI-3-7）。本体（main）そのものは送られないので、
+  // 「患者の情報」の札を実際に送る区画（いちばん近い、縦に送れる祖先）で確かめる。
   const main = page.getByRole('main')
-  expect(await main.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  const area = await main.getByRole('region', { name: '患者の情報' }).evaluateHandle((el) => {
+    let n = el.parentElement
+    while (n !== null && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement
+    if (n === null || n.closest('main') === null) throw new Error('札を送る区画が、本体の中にない')
+    return n
+  })
+  expect(await area.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
   await page.mouse.move(683, 600)
   await page.mouse.wheel(0, 5000)
-  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(() => area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   const after = (await header.boundingBox())!
   expect(Math.abs(after.y)).toBeLessThanOrEqual(1)
+  expect(after.height).toBe(before.height)
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
-  await expect(patientBanner).toBeInViewport()
+  await expect(patientBanner).toBeInViewport({ ratio: 1 })
+  // 患者の画面の見出しの行も、中身を送っても留まる
+  await expect(main.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 })
 })
 
 test('UI-6-2：システム状態の「状態」は日本語で出る', async ({ page }) => {

@@ -103,7 +103,7 @@
   outline-offset: calc(-1 * var(--zero-focus-width));
 }
 
-/* 選んでいる行：淡い強調の地、上下に 2px の強調の線、先頭の列に「選択中」の文字（色だけにしない） */
+/* 選んでいる行：淡い強調の地、上下に 2px の強調の線、先頭の列（または showsSelected の列）に「選択中」の文字（色だけにしない） */
 .table .selected td {
   border-top: var(--zero-border-width-strong) solid var(--zero-color-accent);
   border-bottom: var(--zero-border-width-strong) solid var(--zero-color-accent);

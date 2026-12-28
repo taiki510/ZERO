@@ -62,14 +62,6 @@ internal sealed partial class AuthService(
     private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
     private const string InsertSourceRowSql = "INSERT INTO access.login_source_state (tenant_id, user_id, source) VALUES (@tenant, @user, @source) ON CONFLICT DO NOTHING";
     private const string WriteSourceRowSql = "UPDATE access.login_source_state SET consecutive_failures = @failures, locked_until = @locked, last_failure_at = @failed, last_success_at = @succeeded WHERE user_id = @user AND source = @source";
-    // RETURNING は書き換えた後の値を返すので、書き換える前の期限は同じ行をロックして読んだ副問い合わせから返す。
-    private const string ClearSourceLocksSql = """
-        UPDATE access.login_source_state s SET consecutive_failures = 0, locked_until = NULL
-        FROM (SELECT tenant_id, user_id, source, locked_until FROM access.login_source_state WHERE user_id = @user FOR UPDATE) old
-        WHERE s.tenant_id = old.tenant_id AND s.user_id = old.user_id AND s.source = old.source
-          AND (s.consecutive_failures <> 0 OR s.locked_until IS NOT NULL)
-        RETURNING old.locked_until
-        """;
     private const string FamiliarSourcesOfUserSql = "SELECT source, last_success_at FROM access.login_source_state WHERE user_id = @user AND last_success_at > @since";
 
     /// <summary>利用者がいないときに、同じ文を送るための存在しないID（0行になる）。</summary>
@@ -473,7 +465,7 @@ internal sealed partial class AuthService(
         user.TemporaryUntil = expiresAt;
         user.TemporaryIssuedBy = adminId;
         CredentialStatuses.CompleteIfReady(user); // 取り込んだ・登録した利用者：鍵がすでにあれば、そろったので有効にする（6.3.1節、staff-administration.md 8.2）
-        if (await ClearLocksAsync(user, now, cancellationToken))
+        if (await LoginLocks.ClearAsync(unitOfWork, user, now, cancellationToken))
         {
             // 失敗のロックも解ける（すべての接続元と、なじみのない接続元の合計。12.5節）。誰が解いたかを追えるよう、操作した管理者を付けて残す
             // （臨床安全レビューの推奨）。
@@ -656,12 +648,14 @@ internal sealed partial class AuthService(
         return (AdminCredentialOutcome.Done, user);
     }
 
+    // 次の2つは、職員の一覧が押す前の予告（docs/specs/staff-administration.md 10.1 の credentialActions）を作るときにも使う。判定を2か所に書かない。
+
     /// <summary>いまの2つ目の要素の鍵を登録したのが、この管理者か。</summary>
-    private static bool SecondFactorWasEnrolledBy(UserAccount user, UserId adminId) =>
+    internal static bool SecondFactorWasEnrolledBy(UserAccount user, UserId adminId) =>
         user.SecondFactorSecret is not null && user.SecondFactorEnrolledBy == adminId;
 
     /// <summary>いま有効な仮のパスワードを発行したのが、この管理者か。</summary>
-    private static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
+    internal static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
         user.MustChangePassword && user.TemporaryUntil > now && user.TemporaryIssuedBy == adminId;
 
     /// <summary>
@@ -731,28 +725,6 @@ internal sealed partial class AuthService(
     }
 
     /// <summary>
-    /// その利用者のすべての接続元の回数とロック、なじみのない接続元の合計とロックを消す（管理者の再設定・ロック解除。12.5・12.6節）。
-    /// なじみの記録（last_success_at）は残す。いま効いているロックが1つでも解けたら true。利用者の行はロック済みであること。
-    /// </summary>
-    private async Task<bool> ClearLocksAsync(UserAccount user, DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var released = user.UnfamiliarLockedUntil > now;
-        user.UnfamiliarFailureCount = 0;
-        user.UnfamiliarWindowStartedAt = null;
-        user.UnfamiliarLockedUntil = null;
-
-        await using var command = Command(ClearSourceLocksSql);
-        command.Parameters.AddWithValue("user", user.Id.Value);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            released |= !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0) > now;
-        }
-
-        return released;
-    }
-
-    /// <summary>
     /// 管理者のロック解除（12.6節）。パスワード・仮の値・2つ目の要素・セッションは変えない。何かが解けたときだけ記録する（二重送信で増えない）。
     /// 対象が見えない（存在しない・別の医療機関）なら NotFound で何も変えない。結果には、L2 のなじみの接続元の記憶に入れ直すための、
     /// 30日以内に成功した接続元を返す（記録の有無にかかわらず毎回）。
@@ -767,7 +739,7 @@ internal sealed partial class AuthService(
         }
 
         var now = clock.GetUtcNow();
-        if (await ClearLocksAsync(user, now, cancellationToken))
+        if (await LoginLocks.ClearAsync(unitOfWork, user, now, cancellationToken))
         {
             Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
             Audit(AuditAction.AccountUnlock, adminId, target: user.Id);

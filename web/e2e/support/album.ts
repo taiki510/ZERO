@@ -9,12 +9,23 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { test, type Page, type TestInfo } from '@playwright/test'
+import { waitForFrames } from './layout.ts'
 
 /** 撮影集の画面の大きさ（受入条件。1366×768 は診療所の標準の端末、1920×1080 は大きな画面）。 */
 export const albumSizes = [
   { width: 1366, height: 768 },
   { width: 1920, height: 1080 },
 ] as const
+
+/** 途中を撮っていない試験の後に自動で撮る「最後の画面」の名前（test.ts の albumLastScreen）。 */
+export const lastScreenName = 'last'
+
+/**
+ * 場面を撮る大きさ。名前を付けて撮る場面は2つとも、自動の「最後の画面」は 1366×768 だけ（#1343）。
+ * 最後の画面は通し試験を足すたびに増え、2つの大きさでは撮影集の6割近くを占めて大きさの上限に当たったため。
+ * 1920×1080 でも見たい画面は、試験の中で snap を呼ぶ。
+ */
+export const sizesFor = (name: string) => (name === lastScreenName ? albumSizes.slice(0, 1) : albumSizes)
 
 export const sizeLabel = (s: { width: number; height: number }): string => `${s.width}x${s.height}`
 
@@ -34,7 +45,10 @@ export type FlowRecord =
   | { kind: 'shot'; spec: string; test: string; testId: string; testIndex: number; seq: number; name: string; files: string[] }
   | { kind: 'result'; spec: string; test: string; status: string }
 
-/** 試験のファイルの名前（flow.e2e.ts → flow）。 */
+/**
+ * 試験のファイルの名前（flow.e2e.ts → flow）。撮影集のフォルダ名になるので、英小文字・数字・- だけにする
+ * （置き場の形は scripts/album-publish.sh。albumSpecNames.test.ts が確かめる。#1334）。
+ */
 export const specName = (info: TestInfo): string => basename(info.file).replace(/\.e2e\.ts$/, '')
 
 const indexFile = (dir: string): string => join(dir, 'flows', 'index.jsonl')
@@ -86,7 +100,7 @@ export function shotsIn(info: TestInfo): number {
 }
 
 /**
- * 今の画面を、撮影集の大きさごとに撮る（画面に見えている範囲。スクロールしないと見えないものは写らない）。
+ * 今の画面を、撮影集の大きさごと（sizesFor）に撮る（画面に見えている範囲。スクロールしないと見えないものは写らない）。
  * 撮り終えたら元の大きさに戻す。撮影集を作っていないときは何もしない。
  * 同じ名前の画像が既にあれば、上書きせずに止める（ほかの試験の画面を、別の試験の見出しの下に出さないため）。
  */
@@ -105,10 +119,10 @@ export async function snap(page: Page, name: string, info?: TestInfo): Promise<v
   const original = page.viewportSize()
   const files: string[] = []
   try {
-    for (const size of albumSizes) {
+    for (const size of sizesFor(name)) {
       await page.setViewportSize(size)
-      // 大きさを変えた後の配置が落ち着くまで、描画を2回待つ。
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      // 大きさを変えた後の配置が落ち着くまで、描画を2回待つ（時計を止めた試験でも終わる待ち方）。
+      await waitForFrames(page, 2)
       const file = `${prefix}-${sizeLabel(size)}.png`
       const image = await page.screenshot({ animations: 'disabled' })
       // flag 'wx'：同じ名前のファイルがあれば書かずに止める（上書きしない）。

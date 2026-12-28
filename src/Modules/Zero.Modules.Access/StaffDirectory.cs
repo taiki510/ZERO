@@ -54,6 +54,14 @@ public interface IStaffDirectory
     Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken);
 
     /// <summary>
+    /// 職員ごとに、今ログインできるか：利用状態が有効で、パスワードと2つ目の要素がそろい、仮のパスワードの期限が切れていない
+    /// （docs/specs/staff-administration.md 15節。#84 の実装E で足した）。いまの医療機関にいない職員は false。職種と操作の権限は見ない。
+    /// 検査結果の確認者を決めるとき・確かめるときに、医師・操作の確かめと合わせて使う：登録しただけの医師に結果が割り当たると、だれも見ないまま残る。
+    /// 失敗によるロックの間と、期限の内の仮のパスワードは「できる」。担当医の候補と受付の担当医には使わない（同15節）。
+    /// </summary>
+    Task<IReadOnlyDictionary<StaffId, bool>> GetLoginStatesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken);
+
+    /// <summary>
     /// 職員のその時点の職種の名前（physician・nurse・dietitian・clerk・admin）を、同じ順で返す（docs/specs/lab-result-followups.md 7.1。#950 で足した）。
     /// 記録に「誰が」を出すときに使う：職種を変えた後も、記録した時点の職種を出す（職種の変更の履歴から決める）。いまの医療機関にいない職員は空。
     /// 表示のための読みで、認可の判断には使わない（認可は今の職種で確かめる）。
@@ -70,7 +78,7 @@ public sealed record StaffAccount(string UserId, string UsageStatus);
 /// <summary>職員IDと表示名と職種の名前（担当の候補。care-followup.md 12.11 の4）。</summary>
 public sealed record StaffWithRoles(StaffId StaffId, string DisplayName, IReadOnlyList<string> Roles);
 
-internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork) : IStaffDirectory
+internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork, TimeProvider clock) : IStaffDirectory
 {
     private static readonly string PhysicianRole = StaffRoles.Name(StaffRole.Physician);
 
@@ -163,6 +171,22 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyDictionary<StaffId, bool>> GetLoginStatesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(staff);
+        if (staff.Count == 0)
+        {
+            return new Dictionary<StaffId, bool>();
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var ids = staff.Distinct().ToList();
+        var able = (await db.Staff.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .Join(db.Users.AsNoTracking().Where(AdminOperationGuard.CanLogIn(clock.GetUtcNow())), s => s.UserId, u => u.Id, (s, u) => s.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+        return ids.ToDictionary(id => id, able.Contains);
     }
 
     public async Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken)

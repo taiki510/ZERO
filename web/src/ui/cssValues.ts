@@ -203,6 +203,19 @@ export function reddishTokens(css: string): string[] {
   return names
 }
 
+// ---- 定義のない名前を止める検査（#1318。VD-7-1）----
+
+const withoutComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+
+/** CSS の中で値を決めている独自の性質（--…）の名前。 */
+export const definedNames = (css: string): string[] => [...withoutComments(css).matchAll(/(?:^|[;{}\s])(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1] ?? '')
+
+/** var(--…) で読んでいるのに、どこにも値のない名前を返す（ブラウザは宣言ごと捨てるので、枠や色が知らせなく消える）。代わりの値があっても、名前の誤りとして返す。 */
+export function findUndefinedNames(css: string, defined: ReadonlySet<string>): { line: number; name: string }[] {
+  const text = withoutComments(css)
+  return [...text.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)/gi)].filter((m) => !defined.has(m[1] ?? '')).map((m) => ({ line: text.slice(0, m.index).split('\n').length, name: m[1] ?? '' }))
+}
+
 // ---- 14px 未満の文字を止める検査（#776。UI-8-1・VD-3-2）----
 
 /** 文字の大きさの下限（px。visual-design.md 3.2節の sub）。 */

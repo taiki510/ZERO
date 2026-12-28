@@ -108,12 +108,19 @@ export type Ledger = {
   readonly medicalData?: MedicalDataView | null
   /** 中途データの削除の送信（最大の世代の分。billing-link-m3.md 14節の10）。削除の照会・送り直しに使う。なければ null。 */
   readonly medicalDataDeletion?: { readonly submissionId: string } | null
+  /**
+   * ［レセコンで直した］の前に職員が見た内容の印（billing-link-m3.md 12.5。#1327）。記録の本文にそのまま入れる。中身を読まず、画面・ログに出さない。
+   * 送信がない・読めないときは null（押せない形にする）。state の中には入らない（操作の応答で state だけを差し替えても、印は表より新しくならない）。
+   */
+  readonly correctionContentsVersion: string | null
 }
 
 function deletionOf(value: unknown): { submissionId: string } | null {
   if (value === null || value === undefined) return null
   return { submissionId: str(rec(value).submissionId, '削除の送信の識別子') }
 }
+
+const seenVersionOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 
 function visitLink(value: unknown): VisitLink | null {
   if (value === null || value === undefined) return null
@@ -165,7 +172,7 @@ export function fetchLedger(encounterId: string): Promise<ApiResult<Ledger>> {
     const link = visitLink(r.visitLink)
     // 会計連携の形と結び付けの有無は、台帳の応答の値で決める（サーバーが受付ごとに決める。10節の2）。
     const state = { ...parseState(r.state), mode: r.mode === 'receipt_visit_link' ? ('receipt_visit_link' as const) : ('submission' as const), linked: link !== null }
-    return { state, attempts: list(r.attempts).map(attempt), visitLink: link, medicalData: parseMedicalDataView(r.medicalData), medicalDataDeletion: deletionOf(r.medicalDataDeletion) }
+    return { state, attempts: list(r.attempts).map(attempt), visitLink: link, medicalData: parseMedicalDataView(r.medicalData), medicalDataDeletion: deletionOf(r.medicalDataDeletion), correctionContentsVersion: seenVersionOf(r.correctionContentsVersion) }
   })
 }
 
@@ -198,9 +205,24 @@ export function deleteMedicalData(submissionId: string, patientId: PatientId, en
   return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/deletions`, ignoreBody, { patientId, encounterId, idempotencyKey })
 }
 
-/** 「レセコンで直した」の記録（billing-link-m3.md 12.5。kind = fixed_at_receipt）。 */
-export function recordFixedAtReceipt(encounterId: string, patientId: PatientId, submissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
-  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-manual-resolutions`, ignoreBody, { patientId, kind: 'fixed_at_receipt', submissionId, idempotencyKey })
+/**
+ * 「レセコンで直した」の記録（billing-link-m3.md 12.5。kind = fixed_at_receipt）。expectedCorrectionContentsVersion は、窓を開いた時点の台帳の印
+ * （職員が見た内容）。送る直前に読み直した値を入れない（見ていない後の訂正まで「直した」になる。HZ-111）。
+ */
+export function recordFixedAtReceipt(
+  encounterId: string,
+  patientId: PatientId,
+  submissionId: string,
+  idempotencyKey: string,
+  expectedCorrectionContentsVersion: string,
+): Promise<ApiResult<null>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-manual-resolutions`, ignoreBody, {
+    patientId,
+    kind: 'fixed_at_receipt',
+    submissionId,
+    idempotencyKey,
+    expectedCorrectionContentsVersion,
+  })
 }
 
 /**

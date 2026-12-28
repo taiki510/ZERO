@@ -1,12 +1,13 @@
 // 台帳の登録を終える窓（K8。docs/specs/care-followup.md 12.7、docs/specs/care-enrollment.md 11.6）。
 // 継続管理の一覧（氏名を出せない患者）と、基本情報の札（開いている患者）の2か所から、同じ部品で開く。違うのは、患者の出し方・添える言葉・結果の文だけ。
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Problem } from '../../patients/api'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, Notice, TextArea, ZeroLook } from '../../ui'
 import { endEnrollment, type PatientKey } from '../api'
 import { kindLabel } from '../labFollowUp'
 import styles from './Enrollment.module.css'
+import { limited } from './limited'
 
 export type EndTarget = {
   readonly enrollmentId: string
@@ -61,7 +62,17 @@ export function EndEnrollmentDialog({
   const [unsure, setUnsure] = useState(false)
   const firstRef = useRef<HTMLInputElement>(null)
   const inFlight = useRef(false)
-  const missing = reason === null ? '終える理由を選んでください。' : reason === 'other' && note.trim() === '' ? '理由が「その他」なので、メモを入れてください。' : null
+  const live = useRef(false)
+
+  // 閉じた後・外れた後（ロックなど）に届いた答えは使わない（後から開いた別の患者の窓を閉じない。HZ-007）
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+
+  const missing = reason === null ? '終えられない理由：終える理由を選んでください。' : reason === 'other' && note.trim() === '' ? '終えられない理由：理由が「その他」なので、メモを入れてください。' : null
   const ready = missing === null && !sending && !unsure
 
   const refused = (p: Problem) => `終えられませんでした（理由：${typeof p.body.title === 'string' ? p.body.title : '不明'}）。何も変えていません。`
@@ -76,23 +87,27 @@ export function EndEnrollmentDialog({
       setError(unknownText)
     }
     try {
-      const r = await endEnrollment(target.enrollmentId, {
-        patientKey: target.patientKey,
-        expectedVersion: target.version,
-        reason,
-        ...(note.trim() === '' ? {} : { note: note.trim() }),
-      })
+      const r = await limited(
+        endEnrollment(target.enrollmentId, {
+          patientKey: target.patientKey,
+          expectedVersion: target.version,
+          reason,
+          ...(note.trim() === '' ? {} : { note: note.trim() }),
+        }),
+      )
+      if (!live.current) return
       if (r.ok) onDone('ended')
       else if (isResult(r.problem.type)) onDone(r.problem.type)
       else if (r.problem.status >= 500) unknown()
       else setError(refused(r.problem))
     } catch (e) {
+      if (!live.current) return
       const text = onThrown(e)
       if (text === null) unknown()
       else if (text !== '') setError(text)
     } finally {
       inFlight.current = false
-      setSending(false)
+      if (live.current) setSending(false)
     }
   }
 

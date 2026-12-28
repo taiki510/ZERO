@@ -84,6 +84,21 @@ internal static class DocumentHttp
         return -1;
     }
 
+    /// <summary>画面が見ている下書きの版と試みの番号（どちらも必ず要る。6.4 の1）。試みの列は smallint なので、桁を落とさずに上限を超える値を断る。</summary>
+    public static DraftNumbers DraftNumbers(this RequestBody body) =>
+        new(body.RequiredPositive("versionNumber", int.MaxValue), body.RequiredPositive("attemptNumber", short.MaxValue));
+
+    private static int RequiredPositive(this RequestBody body, string name, int max)
+    {
+        var value = body.RequiredInt(name);
+        if (value < 1 || value > max)
+        {
+            body.Errors[name] = [$"1〜{max.ToString(CultureInfo.InvariantCulture)} の整数で指定してください"];
+        }
+
+        return value;
+    }
+
     public static List<JsonElement> Items(this RequestBody body, string name, bool required)
     {
         if (body.Element(name) is { ValueKind: JsonValueKind.Array } array)

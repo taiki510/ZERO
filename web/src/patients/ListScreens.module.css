@@ -1,0 +1,31 @@
+/* 同一人物の疑いの一覧（画面H）：1組の2人を上下2段に並べ、同じ項目を同じ列で見比べる。組の境は 2px の線（#820 の画面の設計7節）。 */
+.pairs {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.pairs th,
+.pairs td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.pairs thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.pairs tbody {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.nowrap {
+  white-space: nowrap;
+}

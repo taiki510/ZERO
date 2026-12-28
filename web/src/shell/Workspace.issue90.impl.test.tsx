@@ -222,7 +222,9 @@ describe('#90 画面Gの保険の行（13.9・13.12）', () => {
     fireEvent.click(nav().getByRole('button', { name: /訂正の確かめ待ち/ }))
     const table = await screen.findByRole('table')
     const harukoRow = within(table).getAllByRole('row').find((r) => text(r).includes('09:50'))!
-    fireEvent.click(within(harukoRow).getByRole('button', { name: /開く：/ }))
+    // 開くボタンは、行を選んで出る帯に置く（#820）
+    fireEvent.click(harukoRow)
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '患者を開く' }))
     await screen.findByRole('heading', { name: /基本情報：試験　春子/ })
     const s = await sectionI()
 

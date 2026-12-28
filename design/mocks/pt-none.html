@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：今日の受付がなく、予約が2件（#1302）</title>
+<link rel="stylesheet" href="pt.css">
+</head>
+<body>
+<!--
+  docs/specs/patient-today-encounters.md 9節の見本（#1302）。値・氏名はすべて架空。
+  場面：受付の前に開いた直後（V-06）。受付の有無は見出しの行に出るので、今より高さは増えない。
+-->
+<div class="app tall">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0082001</b></span>
+      <span><span class="k">カナ</span>シケンノナガイミョウジ　ナガイナマエノカンジャ</span>
+      <span class="name">試験の長い名字　長い名前の患者その三十番目</span>
+      <span><span class="k">生年月日</span>1951/02/11（満75歳）</span>
+      <span><span class="k">性別</span>男</span>
+    </div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（10:32 時点）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>試験の長い名字　長い名前の患者その三十番目<br>（<span class="mono">0082001</span>）</h2>
+        <ul><li><a href="#" aria-current="page">基本情報</a></li></ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：試験の長い名字　長い名前の患者その三十番目（患者ID <span class="mono">0082001</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="patient-grid">
+          <section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2><p class="pt-note" role="status">本日の受付はありません。</p><span class="spacer"></span><button>受付する</button></div><div class="pt-body"><table class="rows pt" aria-label="本日の予約（時刻の順）"><colgroup><col class="c-time"><col class="c-dept"><col class="c-doc"><col class="c-kind"><col class="c-state"><col></colgroup><thead><tr><th>予約時刻</th><th>診療科</th><th>担当医</th><th>種類</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td class="time">10:00〜10:15</td><td>糖尿病内科</td><td>架空 一郎</td><td>診察</td><td><span class="state plain">予約済み</span></td><td><button>この予約で受け付ける</button></td></tr>
+<tr><td class="time">14:30〜15:00</td><td>糖尿病内科</td><td>架空 一郎</td><td>栄養指導</td><td><span class="state plain">予約済み</span></td><td><button>この予約で受け付ける</button></td></tr>
+</tbody></table></div></section>
+          <section class="card">
+            <h2>患者の情報<span class="spacer"></span><button>住所・電話番号を変更する</button></h2>
+            <dl class="kv2">
+              <dt>氏名</dt><dd><b>試験の長い名字　長い名前の患者その三十番目</b></dd>
+              <dt>カナ</dt><dd>シケンノナガイミョウジ　ナガイナマエノカンジャ</dd>
+              <dt>生年月日</dt><dd><b>1951/02/11（満75歳）</b></dd>
+              <dt>性別</dt><dd>男</dd>
+              <dt>住所</dt><dd>架空県架空市見本町1-2-3</dd>
+            </dl>
+          </section>
+          <section class="card">
+            <h2>アレルギー</h2>
+            <table class="rows"><thead><tr><th>分類</th><th>状態</th><th>内容</th></tr></thead>
+            <tbody><tr><td>薬</td><td><span class="mark allergy">あり</span></td><td>架空薬エー錠　症状：発疹</td></tr></tbody></table>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

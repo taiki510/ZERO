@@ -3,7 +3,7 @@
 //  - 必須3：K3 の担当の候補は、自分を先頭に、職種ごとにまとめた1人1行の並び。
 //  - 必須4：連携元が本体のときの患者IDは、帯2・患者を探す画面と同じ形（0000045）で出す。
 //  - 必須5：［閉じた作業］を選んでいる間も、ほかの絞り込みの件数を出す。
-// 必須1（K1 の表の折り返し）は見た目なので、ここでは class の付け方だけを確かめる。1366×768 で表が3行以上見えることは、ブラウザで撮って確かめる（PR #615 のコメント）。
+// 必須1（K1 の表の折り返し）は見た目なので、ここでは折らない短い値の印（data-unbroken）の付け方だけを確かめる。1366×768 で表が3行以上見えることは、ブラウザで撮って確かめる（PR #615 のコメント。#825 からは通し試験 missed-lab.e2e.ts の V-15 が測る）。
 // 架空の患者・職員だけを使う。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -109,15 +109,14 @@ describe('PR #615 の画面の確認の必須', () => {
     expect(within(r).queryByText('0000045')).toBeNull()
   })
 
-  it('必須1：K1 の表は、患者の列に最小の幅の class を付け、長い印の文の列は折り返させる（列の番号で折り返しを止めない）', async () => {
+  it('必須1：K1 の表は、長い印の文の列は折り返させ、患者の列の短い値（患者ID・カナ・生年月日・性別）は途中で折らない', async () => {
     fakeServer()
     renderWorkspace()
     await openList()
     const cells = within(screen.getByRole('row', { name: /架空　夏男/ })).getAllByRole('cell')
-    expect(cells[0].classList.contains('care-col-patient')).toBe(true)
     expect(cells[6].textContent).toContain('条件に当たらなくなった')
-    expect(cells[6].classList.contains('care-nowrap')).toBe(false)
-    const patientPieces = Array.from(cells[0].querySelectorAll('.care-nowrap')).map((e) => e.textContent ?? '')
+    expect(cells[6].hasAttribute('data-unbroken')).toBe(false)
+    const patientPieces = Array.from(cells[0].querySelectorAll('[data-unbroken]')).map((e) => e.textContent ?? '')
     expect(patientPieces.some((t) => t.startsWith('患者ID'))).toBe(true)
     // カナ・生年月日・性別も、それぞれの途中では折れない（「男／性」と折らない。2回目の必須1）
     expect(patientPieces).toContain('カクウ　ナツオ')
@@ -125,22 +124,20 @@ describe('PR #615 の画面の確認の必須', () => {
     expect(patientPieces.some((t) => t.startsWith('1975/06/15'))).toBe(true)
   })
 
-  it('必須1（2回目）：拾った理由の列に最小の幅の class を付け、括弧書きの前では折れてよく、括弧の中では折れない（「42日以／上の条件」と折らない）', async () => {
+  it('必須1（2回目）：拾った理由の列は、括弧書きの前では折れてよく、括弧の中では折れない（「42日以／上の条件」と折らない）', async () => {
     fakeServer()
     renderWorkspace()
     await openList()
     const cells = within(screen.getByRole('row', { name: /架空　夏男/ })).getAllByRole('cell')
-    expect(cells[1].classList.contains('care-col-reason')).toBe(true)
-    expect(cells[1].classList.contains('care-nowrap')).toBe(false)
+    expect(cells[1].hasAttribute('data-unbroken')).toBe(false)
     expect(cells[1].textContent).toBe('受診中断最後の受診（2026/10/29）から42日（42日以上の条件）')
-    const unbroken = Array.from(cells[1].querySelectorAll('.care-nowrap')).map((e) => e.textContent)
+    const unbroken = Array.from(cells[1].querySelectorAll('[data-unbroken]')).map((e) => e.textContent)
     expect(unbroken).toEqual(['（2026/10/29）', '（42日以上の条件）'])
     // 最後の予定がないときの「予定なし（400日以内）」も、括弧の前でだけ折れてよい
-    expect(cells[3].classList.contains('care-nowrap')).toBe(false)
-    expect(cells[3].querySelector('.care-nowrap')?.textContent).toBe('（400日以内）')
+    expect(cells[3].hasAttribute('data-unbroken')).toBe(false)
+    expect(cells[3].querySelector('[data-unbroken]')?.textContent).toBe('（400日以内）')
     // 抽出の後の印の長い文も、括弧書きの中では折れない
-    expect(cells[6].classList.contains('care-col-mark')).toBe(true)
-    expect(cells[6].querySelector('.care-nowrap')?.textContent).toBe('（先の予定か受診がある）')
+    expect(cells[6].querySelector('[data-unbroken]')?.textContent).toBe('（先の予定か受診がある）')
   })
 
   it('必須5：［閉じた作業］を選んでいる間も、担当なし・自分の作業・すべての件数を出す', async () => {
@@ -172,7 +169,7 @@ describe('PR #615 の画面の確認の必須', () => {
     const radios = await within(dialog).findAllByRole('radio')
     const names = radios.map((r) => r.closest('label')?.textContent ?? '')
     expect(names.map((n) => n.replace(/（.*$/, ''))).toEqual(['自分', '試験 医師D', '試験 看護師B', '試験 事務C'])
-    for (const r of radios) expect(r.closest('label')?.classList.contains('care-candidate')).toBe(true)
+    for (const r of radios) expect(r.closest('label')?.hasAttribute('data-candidate')).toBe(true)
   })
 
   it('必須2：K7 で取り消した後、開いたボタンが消えたら、フォーカスを K2 の見出しに置く（ページの先頭に落とさない。UI-7-6）', async () => {

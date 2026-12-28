@@ -415,8 +415,10 @@ internal static partial class LabResultsEndpoints
             await unitOfWork.RollbackAsync(ct);
             return BadRequest("reviewer-required", "指示のない結果は、確認する医師を選んでください");
         }
-        else if (!await staffDirectory.IsActivePhysicianAsync(StaffId.From(chosenReviewer), ct))
+        else if (!await staffDirectory.IsActivePhysicianAsync(StaffId.From(chosenReviewer), ct) || !(await staffDirectory.GetLoginStatesAsync([StaffId.From(chosenReviewer)], ct)).GetValueOrDefault(StaffId.From(chosenReviewer)))
         {
+            // 登録しただけでまだログインできない医師（パスワードと2つ目の要素がそろっていない・仮のパスワードの期限が切れた）には割り当てない：
+            // だれも見ないまま、未確認の結果が残る（staff-administration.md 15節）。担当医の候補には出るので、候補の一覧だけを頼りにできない。
             await unitOfWork.RollbackAsync(ct);
             return BadRequest("reviewer-not-physician", "確認する医師には、使っている医師を選んでください");
         }

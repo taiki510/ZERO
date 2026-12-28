@@ -14,6 +14,7 @@ import { Dialog, Notice, PatientNumber } from '../ui'
 import { fetchEncounter, receiptVisitStop, type EncounterDetail } from '../reception/api'
 import { formatTime, visitBillingCell, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
+import { dialogOpen, focusLost } from './focus'
 import { guideOf, outcomeLabel } from './format'
 import { MedicalDataSection } from './MedicalDataSection'
 import { SettlementPanel } from './SettlementPanel'
@@ -79,6 +80,8 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const [ledger, setLedger] = useState<Ledger | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  /** 読み込みが（失敗も含めて）終わった回数。終わるたびに、落ちたフォーカスを見る。 */
+  const [loadsEnded, setLoadsEnded] = useState(0)
   /** 台帳を読み終えた回数（中途データの下見を、台帳と一緒に読み直すため）。 */
   const [readCount, setReadCount] = useState(0)
   /** 来院の側に置く操作がなく、中途データの節へフォーカスを渡した回数（billing-link-m3-ui.md 14.11）。 */
@@ -100,6 +103,8 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const headingRef = useRef<HTMLHeadingElement>(null)
   const numberRef = useRef<HTMLInputElement>(null)
   const actionRef = useRef<HTMLButtonElement>(null)
+  /** 読み込みの失敗の横の［状態を読み直す］。 */
+  const reloadRef = useRef<HTMLButtonElement>(null)
   /** 確かめの画面の「送信しています…」「対応づけています…」と、結果が分からないときの文（押せる操作がない間・慎重に読ませたい間のフォーカスの置き場）。 */
   const sendingRef = useRef<HTMLParagraphElement>(null)
   const unknownRef = useRef<HTMLDivElement>(null)
@@ -134,7 +139,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     [env],
   )
 
-  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない（結果が分からない中途データの操作の知らせと確かめ直しだけは残す。#1309）。 */
+  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない（中途データの結果が分からないときの注意と確かめ直しだけは残す。#1309・#1326）。 */
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {
@@ -172,7 +177,10 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       const text = failure(error, '会計連携の状態を読み込めませんでした')
       setLoadError(text === '' ? null : text)
     } finally {
-      if (alive.current && seq.current === mine) setLoading(false)
+      if (alive.current && seq.current === mine) {
+        setLoading(false)
+        setLoadsEnded((n) => n + 1)
+      }
     }
   }, [encounterId, patient.patientId, failure])
 
@@ -209,13 +217,19 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   }, [canOperate])
 
   // 開いたときのフォーカス（14.11節）：「次にすること」の最初の操作。無ければ見出し。
+  // guide は描き直すたびに作り直されるので、依存には「読めたか」だけを置く。置いた印は実際に置くときに付ける
+  // （先に付けると、置く前の描き直しでタイマーが取り消されたとき、二度と置かれず body に残る）。
+  const opened = encounter !== null && guide !== null
   useEffect(() => {
-    if (focused.current || encounter === null || guide === null) return
-    focused.current = true
+    if (focused.current || !opened) return
     // 患者を開いた直後の描画（帯2・前の画面のフォーカスの片付け）の後に移す（診察画面と同じ。ExamScreen）。
-    const timer = window.setTimeout(focusNext, 0)
+    const timer = window.setTimeout(() => {
+      focused.current = true
+      // 置く前に職員が確かめの窓を開いていたら、窓の中のフォーカスを後ろの画面へ奪わない（UI-7-6）
+      if (!dialogOpen()) focusNext()
+    }, 0)
     return () => window.clearTimeout(timer)
-  }, [encounter, guide, focusNext])
+  }, [opened, focusNext])
 
   // 確かめの画面を閉じた後・照会の後・対応づけの後（UI-7-6）：開いた元のボタンは読み直しの間に押せなくなるか別の操作に替わるので、
   // 読み直しが終わってから、開いたときと同じ規則でフォーカスを置く（body に落としたままにしない）。
@@ -223,9 +237,24 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     if (focusRequest === focusHandled.current) return
     if (loading || inquiring || confirm !== null || linkConfirm !== null) return
     focusHandled.current = focusRequest
-    // ダイアログが閉じるときの「開く前の場所に戻す」の後に置く。
-    window.setTimeout(focusNext, 0)
+    // ダイアログが閉じるときの「開く前の場所に戻す」の後に置く。待つ間に中途データの確かめの窓を開いていたら、窓の後ろへ奪わない（#1330）。
+    window.setTimeout(() => {
+      if (!dialogOpen()) focusNext()
+    }, 0)
   }, [focusRequest, loading, inquiring, confirm, linkConfirm, focusNext])
+
+  // 読み直しが失敗した・失敗から読み直せたときに、押したボタンや窓が消えて body に落ちたフォーカスを置き直す（UI-7-6。#1330）。
+  // 中途データの節に残した注意があれば、先に節がそこへ置いている（子の効果が先に走る）。開いたときの置き場は、上の開いたときの効果が決める。
+  const failed = loadError !== null
+  const loadSeen = useRef({ loadsEnded, failed })
+  useEffect(() => {
+    const before = loadSeen.current
+    if (loading || before.loadsEnded === loadsEnded) return
+    loadSeen.current = { loadsEnded, failed }
+    if (!(failed || before.failed) || !focusLost() || dialogOpen()) return
+    if (failed) reloadRef.current?.focus()
+    else if (focused.current) focusNext()
+  }, [loading, loadsEnded, failed, focusNext])
 
   // 確かめの画面の中：送信の間は「送信しています…」、結果が分からないときはその文にフォーカスを置く（押せなくなったボタンに残さない。UI-7-6）。
   const confirmPhase = confirm?.phase ?? null
@@ -555,7 +584,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         {loadError !== null ? (
           <>
             <Notice kind="error">{loadError}</Notice>
-            <button type="button" onClick={reload} disabled={loading}>
+            <button type="button" ref={reloadRef} onClick={reload} disabled={loading}>
               状態を読み直す
             </button>
           </>

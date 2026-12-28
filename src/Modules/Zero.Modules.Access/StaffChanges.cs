@@ -160,7 +160,13 @@ internal sealed class StaffChangeFacts
     /// 「使える管理者」で数えない：1人の管理者が、もう1人を止めたり2つ目の要素を外したりして、承認を要らなくできてしまう。
     /// </summary>
     public bool CanApproveOwn(StaffChangeRequest request) =>
-        SelfApproval && request.Kind != StaffChangeKinds.SelfApproval && (!IsGuarded(request) || !CountedAdmins.Any(u => u != request.RequestedBy));
+        request.Kind != StaffChangeKinds.SelfApproval && CanApproveOwn(IsGuarded(request), request.RequestedBy);
+
+    /// <summary>
+    /// この人が出す変更を、自分で承認できるか（守る変更か、そうでないかの2つに分けたもの）。職員の一覧の予告（10.1 の <c>approval</c>）と、
+    /// 申請の判定が同じ条件を使う。兼務を認める変更だけは、どちらでも自分では承認できない（<see cref="CanApproveOwn(StaffChangeRequest)"/>）。
+    /// </summary>
+    public bool CanApproveOwn(bool guarded, UserId requester) => SelfApproval && (!guarded || !CountedAdmins.Any(u => u != requester));
 
     /// <summary>守る変更（4.4 の1〜5）。</summary>
     private bool IsGuarded(StaffChangeRequest request)
@@ -337,7 +343,8 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         return new FirstRoles(view, view.Status == StaffChangeStates.Pending ? ApproversAvailable(facts, admin) : null);
     }
 
-    private static int ApproversAvailable(StaffChangeFacts facts, UserId admin) => facts.UsableAdmins.Count(u => u != admin);
+    /// <summary>この人の申請を承認できる人（自分以外の使える管理者）の数。</summary>
+    internal static int ApproversAvailable(StaffChangeFacts facts, UserId admin) => facts.UsableAdmins.Count(u => u != admin);
 
     // ---- 決める ----
 
@@ -527,7 +534,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         db.StaffChangeRequests.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
 
     /// <summary>判定に使う値を読む。職員・利用者は医療機関の全員を読む（診療所の人数なので小さい）。書き込みの前は、必ずロックの後に呼ぶ。</summary>
-    private async Task<StaffChangeFacts> LoadFactsAsync(IReadOnlyCollection<StaffChangeRequest> requests, CancellationToken cancellationToken)
+    internal async Task<StaffChangeFacts> LoadFactsAsync(IReadOnlyCollection<StaffChangeRequest> requests, CancellationToken cancellationToken)
     {
         var ids = requests.Select(r => r.Id).Where(id => id != Guid.Empty).ToList();
         var decisions = await db.StaffChangeDecisions.AsNoTracking().Where(d => ids.Contains(d.ChangeRequestId)).ToListAsync(cancellationToken);
@@ -581,7 +588,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
             blocked, blocked is null, open, open && request.RequestedBy == viewer, facts.SelfApproval);
     }
 
-    private static ValuesView Before(StaffChangeRequest request, IReadOnlyList<UserUsageChange> usage) => request.Kind switch
+    internal static ValuesView Before(StaffChangeRequest request, IReadOnlyList<UserUsageChange> usage) => request.Kind switch
     {
         StaffChangeKinds.Roles => new ValuesView(request.BaseRoles, null, null, null),
         // 申請したときの利用状態は、版番号の指す履歴の「後」（版0は、初めの「有効」）。
@@ -591,7 +598,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         _ => new ValuesView(null, null, null, Json(request.BaseSettingValue)),
     };
 
-    private static ValuesView After(StaffChangeRequest request) => request.Kind switch
+    internal static ValuesView After(StaffChangeRequest request) => request.Kind switch
     {
         StaffChangeKinds.Roles => new ValuesView(request.RequestedRoles, null, null, null),
         StaffChangeKinds.Disable => new ValuesView(request.BaseRoles, UsageStatuses.Disabled, null, null),
@@ -600,7 +607,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         _ => new ValuesView(null, null, null, Json(request.RequestedSettingValue)),
     };
 
-    private static JsonElement? Json(string? value)
+    internal static JsonElement? Json(string? value)
     {
         if (value is null)
         {
@@ -617,9 +624,9 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         return new SubjectView(staff.Id, person.LoginId, person.DisplayName, staff.Roles, person.UsageStatus);
     }
 
-    private static PersonView Person(UserId id, StaffChangeFacts facts) => new(facts.People[id].LoginId, facts.People[id].DisplayName);
+    internal static PersonView Person(UserId id, StaffChangeFacts facts) => new(facts.People[id].LoginId, facts.People[id].DisplayName);
 
-    private static DecisionView DecisionOf(StaffChangeDecision decision, StaffChangeFacts facts) =>
+    internal static DecisionView DecisionOf(StaffChangeDecision decision, StaffChangeFacts facts) =>
         new(decision.Outcome, Person(decision.DecidedBy, facts), decision.DecidedAt, decision.ApprovalKind, decision.Reason);
 
     private void Audit(AuditAction action, UserId actor, AuditTargetType type, Guid id) =>

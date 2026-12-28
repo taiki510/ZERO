@@ -602,7 +602,7 @@ function NoticeList({
                 <span className={styles.asWritten}>
                   {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${involvedText(n, belowText)}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
                 </span>
-                <CitedVersionList versions={n} />
+                <CitedVersionList versions={n} withdrawn />
                 <Relinked n={n} />
                 <Remaining n={n}>
                   {(x) => (
@@ -741,7 +741,7 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
           <span className={styles.asWritten}>
             {`取消：${staffText(notice.unlinkedBy?.displayName)}　${formatDateTime(notice.unlinkedAt)}${notice.unlinkReason !== null ? `（理由：${notice.unlinkReason}）` : ''}`}
           </span>
-          <CitedVersionList versions={notice} />
+          <CitedVersionList versions={notice} withdrawn />
         </div>
       </DialogBody>
       <div className={styles.effects}>

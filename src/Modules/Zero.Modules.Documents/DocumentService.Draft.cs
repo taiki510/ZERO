@@ -15,8 +15,8 @@ internal sealed partial class DocumentService
 
     public Task<IResult> SaveAsync(Guid id, JsonElement json, CancellationToken ct)
     {
-        var body = RequestBody.Read(json, "patientId", "encounterId", "expectedRevision", "entryDate", "planRound", "fields", "correctionReason");
-        var expected = body.RequiredInt("expectedRevision");
+        var body = RequestBody.Read(json, "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "entryDate", "planRound", "fields", "correctionReason");
+        var (named, expected) = (body.DraftNumbers(), body.RequiredInt("expectedRevision"));
         var entryDate = body.OptionalDate("entryDate");
         var (roundKind, roundNumber) = ReadRound(body);
         var fields = body.Items("fields", required: true);
@@ -29,7 +29,7 @@ internal sealed partial class DocumentService
 
         return WriteAsync(id, body, async (document, all) =>
         {
-            var (draft, refused) = OwnDraft(document, all, expected);
+            var (draft, refused) = OwnDraft(document, all, named, expected);
             if (refused is not null)
             {
                 return refused;
@@ -284,14 +284,14 @@ internal sealed partial class DocumentService
 
     public Task<IResult> CopyAsync(Guid id, JsonElement json, CancellationToken ct)
     {
-        var body = RequestBody.Read(json, "patientId", "encounterId", "expectedRevision", "sourceVersionId", "fieldKeys", "overwrite");
-        var expected = body.RequiredInt("expectedRevision");
+        var body = RequestBody.Read(json, "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "sourceVersionId", "fieldKeys", "overwrite");
+        var (named, expected) = (body.DraftNumbers(), body.RequiredInt("expectedRevision"));
         var sourceId = body.RequiredId("sourceVersionId");
         var keys = body.Codes("fieldKeys", required: true);
         var overwrite = body.Codes("overwrite", required: false);
         return WriteAsync(id, body, async (document, all) =>
         {
-            var (draft, refused) = OwnDraft(document, all, expected);
+            var (draft, refused) = OwnDraft(document, all, named, expected);
             if (refused is not null)
             {
                 return refused;
