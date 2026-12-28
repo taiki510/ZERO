@@ -60,7 +60,7 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
     [InlineData(8451, true)]
     [Trait("Req", "SA-50")]
     [Trait("Req", "SA-52")]
-    [Trait("Hazard", "HZ-802")]
+    [Trait("Hazard", "HZ-808")]
     public async Task SA52_after_any_order_of_operations_the_list_the_counts_and_the_notices_match_what_happened(int seed, bool dual)
     {
         _seed = seed;
@@ -76,9 +76,10 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
         foreach (var (operation, actor, target) in new[]
                  {
                      ("suspend", a, c), ("ack", b, b), ("resume", b, c), ("ack", c, c), ("setting", a, a), ("ack", b, b), ("reset", a, d), ("enrol", b, d), ("roles", a, n), ("approve", b, n),
-                     ("suspend", a, d), ("disable", a, d), ("return", a, d), ("approve", b, d), ("ack", d, d), ("disable", a, c), ("withdraw", a, a),
+                     ("suspend", a, d), ("disable", a, d), ("return", a, d), ("approve", b, d), ("ack", d, d),
+                     ("disable", a, c), ("approve", b, c), ("return", a, c), ("approve", b, c), ("disable", a, c), ("withdraw", a, a), // 管理者の無効化と戻しは、兼務でも2人で行う
                  }) await StepAsync(operation, actor, target, random, true);
-        foreach (var operation in Operations.Distinct()) Assert.True(_succeeded.Contains(operation) || (dual && operation == "approve"), Because($"{operation} が1回も通っていない"));
+        foreach (var operation in Operations.Distinct()) Assert.True(_succeeded.Contains(operation), Because($"{operation} が1回も通っていない"));
 
         for (var i = 0; i < Steps; i++)
         {
@@ -211,7 +212,7 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
                 CROSS JOIN LATERAL (SELECT coalesce( -- その操作の時点で、管理者だったか
                   (SELECT 'admin' = ANY (c.roles_after) FROM access.staff_role_change c WHERE c.tenant_id = s.tenant_id AND c.staff_id = s.id AND c.changed_at <= u.changed_at ORDER BY c.id DESC LIMIT 1),
                   (SELECT 'admin' = ANY (c.roles_before) FROM access.staff_role_change c WHERE c.tenant_id = s.tenant_id AND c.staff_id = s.id ORDER BY c.id LIMIT 1),
-                  EXISTS (SELECT 1 FROM access.staff_role r WHERE r.tenant_id = s.tenant_id AND r.staff_id = s.id AND r.role = 'admin')) AS admin) was
+                  'admin' = ANY (s.roles)) AS admin) was
                 WHERE u.tenant_id = @t
               UNION ALL SELECT 'permission_setting_change', id::text, NULL, changed_by, NULL, true, false FROM access.permission_setting_change WHERE tenant_id = @t
               UNION ALL SELECT 'approval_policy_change', id::text, NULL, changed_by, NULL, true, false FROM access.approval_policy_change WHERE tenant_id = @t)

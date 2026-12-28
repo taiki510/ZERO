@@ -196,7 +196,6 @@ public sealed class Issue84RegistrationNameTests : Issue84DirectoryTestBase
     [InlineData("\u3164 \u2800")]
     [InlineData("\uFFFE")]
     [Trait("Req", "SA-22")]
-    [Trait("Hazard", "HZ-805")]
     public async Task SA22_a_name_that_looks_empty_is_refused_and_nobody_is_registered(string name)
     {
         var w = await TwoAdminsAsync();

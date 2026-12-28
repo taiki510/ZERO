@@ -136,6 +136,7 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
     [InlineData("suspended-an-admin", "user_usage_change:suspended")]
     [InlineData("resumed-an-admin", "user_usage_change:active")]
     [Trait("Hazard", "HZ-803")]
+    [Trait("Hazard", "HZ-806")]
     public async Task SA52_what_one_admin_did_alone_is_told_to_the_other_admins_with_who_and_whom(string what, string label)
     {
         var w = await ClinicAsync();
@@ -220,7 +221,7 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
     [InlineData(StaffOperator.Unlock, "operator_account_action:unlocked")]
     [InlineData(StaffOperator.Disable, "user_usage_change:disabled")]
     [InlineData(StaffOperator.Reactivate, "user_usage_change:active")]
-    [Trait("Hazard", "HZ-806")]
+    [Trait("Hazard", "HZ-803")]
     public async Task SA52_every_command_of_the_operator_is_told_to_all_admins_as_the_operators_doing(string command, string label)
     {
         var w = await ClinicAsync();
@@ -256,7 +257,7 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
     }
 
     [Fact]
-    [Trait("Hazard", "HZ-806")]
+    [Trait("Hazard", "HZ-803")]
     public async Task SA52_a_recovery_by_the_operator_is_one_item_for_the_person_and_for_the_admins_and_never_the_key()
     {
         var w = await ClinicAsync();
@@ -416,7 +417,6 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
 
     [Fact]
     [Trait("Req", "SA-9")]
-    [Trait("Hazard", "HZ-806")]
     public async Task SA52_a_person_who_is_no_longer_an_admin_is_not_told_what_admins_are_told_and_cannot_confirm_it()
     {
         var w = await ClinicAsync();
@@ -483,7 +483,6 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
     }
 
     [Fact]
-    [Trait("Hazard", "HZ-802")]
     public async Task SA52_reading_only_the_count_does_not_keep_an_unattended_screen_open_but_reading_the_contents_does()
     {
         var w = await ClinicAsync();
