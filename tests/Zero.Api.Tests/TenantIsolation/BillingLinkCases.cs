@@ -285,8 +285,13 @@ internal sealed class RecordManualResolutionCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/billing-manual-resolutions", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 
+    // 見た内容の印（#1327）は形だけのもの：受付が見えないことの 404 が、本文の確かめより先に返る
     private static object Body(Guid patient, Guid submission) =>
-        new { patientId = patient, kind = "fixed_at_receipt", submissionId = submission, idempotencyKey = Guid.NewGuid() };
+        new
+        {
+            patientId = patient, kind = "fixed_at_receipt", submissionId = submission, idempotencyKey = Guid.NewGuid(),
+            expectedCorrectionContentsVersion = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        };
 }
 
 internal sealed class CancelReceiptVisitCase : ITenantIsolationCase

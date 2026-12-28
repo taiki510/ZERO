@@ -413,6 +413,14 @@ internal sealed class CorrectionOperations(
 
     // ======================= 「レセコンで直した」の記録（12.5） =======================
 
+    /// <summary>職員が見た内容の印を受ける本文の項目の名前（12.5。#1327）。</summary>
+    private const string ExpectedCorrectionContentsField = "expectedCorrectionContentsVersion";
+
+    /// <summary>
+    /// 確かめの順（12.5。#1327）：受付が見えない 404 → 本文の誤り 400 → 患者が違う → 同じ鍵なら今の状態（印は比べない） → 基準の送信でない → 削除済みで送り直しが要る →
+    /// 職員が見た内容と違う（contents-changed） → 直すものがない。contents-changed を「直すものがない」の前に置くのは、見た後に内容が送ったときのものへ戻ると
+    /// 「変わった」も消え、職員がレセコンに足した分が残ったことに気づけないため（HZ-111）。
+    /// </summary>
     public async Task<IResult> ResolveAsync(EncounterId encounterId, JsonElement body, CancellationToken ct)
     {
         if (await encounters.GetAsync(encounterId, ct) is null)
@@ -420,7 +428,7 @@ internal sealed class CorrectionOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.Read(body, "patientId", "kind", "submissionId", "note", "idempotencyKey");
+        var input = RequestBody.Read(body, "patientId", "kind", "submissionId", "note", "idempotencyKey", ExpectedCorrectionContentsField);
         var patient = BillingOperations.ReadPatientId(input);
         var key = BillingOperations.ReadKey(input, "idempotencyKey");
         var kind = input.String("kind", "種類の指定が正しくありません");
@@ -444,6 +452,14 @@ internal sealed class CorrectionOperations(
         else if (kind == ManualResolutionKinds.FixedAtReceipt)
         {
             input.Errors["submissionId"] = ["送信を指定してください"];
+        }
+
+        // 見た内容の印：「レセコンで直した」では必須（省けると、照らしの効かない道が残る）。受付の取消の記録には要らず、付いていれば種類の取り違えとして断る。
+        const string SeenMessage = "見た内容の印が正しくありません。状態を読み直してください";
+        CorrectionContentsVersion? seen = CorrectionContentsVersion.TryParse(input.String(ExpectedCorrectionContentsField, SeenMessage), out var parsedSeen) ? parsedSeen : null;
+        if (kind == ManualResolutionKinds.FixedAtReceipt ? seen is null : input.Has(ExpectedCorrectionContentsField))
+        {
+            input.Errors[ExpectedCorrectionContentsField] = [SeenMessage];
         }
 
         var note = input.Has("note") ? input.String("note", "メモは文字で入れてください") : null;
@@ -478,6 +494,9 @@ internal sealed class CorrectionOperations(
         var prescriptions = await prescriptionFacts.GetAsync(encounterId, ct);
         var diseaseVersions = (await diseases.ListAsync(encounterId, ct)).Select(d => d.VersionId.Value).ToArray();
         var (labFacts, nutritionNow) = await LabAndNutritionFactsAsync(encounterId, ct);
+        // 照らした値を、そのまま下の行に書く（間で読み直さない）。別の受付からの病名の取消はこの受付をロックしないので、照らしの直後に取消されうるが、
+        // 古い集まりが写るので「送った後に変わった」が付く。
+        var contents = CorrectionContents.Of(records, prescriptions, diseaseVersions, labFacts, nutritionNow);
         if (kind == ManualResolutionKinds.FixedAtReceipt)
         {
             var basis = snapshot.RecordBasis;
@@ -496,6 +515,13 @@ internal sealed class CorrectionOperations(
                 // 削除済みの世代を指す記録は受けない（印が消えて新しい世代の送り忘れ・二重になりうる。#431 のPMの記録）。
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "resend-required",
                     "この中途データはレセコンから削除済みです。新しい世代で送り直してください"), ct);
+            }
+
+            // 職員が見た内容と違えば記録しない（見ていない後の訂正まで「直した」にしない）。応答に新しい印や内容を入れない（見直さずに記録し直す作りを作らせない）。
+            if (CorrectionContentsVersion.Of(encounterId, locked.PatientId, basis, contents) != seen)
+            {
+                return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "contents-changed",
+                    "見た後に、ZERO の内容が変わりました。内容を読み直して、もう一度確かめてください"), ct);
             }
 
             // 「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（diseases.md 15.7 の3、15.12 の DZ-42 (a)(b)。prescriptions.md 15.8 の5）。
@@ -526,21 +552,21 @@ internal sealed class CorrectionOperations(
             command.Parameters.AddWithValue("k", kind!);
             command.Parameters.Add(new NpgsqlParameter("s", NpgsqlDbType.Uuid) { Value = fixedAt ? submission!.Value.Value : DBNull.Value });
             command.Parameters.Add(new NpgsqlParameter("v", NpgsqlDbType.Uuid) { Value = fixedAt ? DBNull.Value : snapshot.LinkId!.Value });
-            command.Parameters.Add(new NpgsqlParameter("rc", NpgsqlDbType.Integer) { Value = fixedAt ? records.ChangeCount : DBNull.Value });
+            command.Parameters.Add(new NpgsqlParameter("rc", NpgsqlDbType.Integer) { Value = fixedAt ? contents.RecordChangeCount : DBNull.Value });
             command.Parameters.Add(new NpgsqlParameter("rx", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
             {
-                Value = fixedAt ? prescriptions.CurrentVersions.Select(v => v.Value).ToArray() : DBNull.Value,
+                Value = fixedAt ? contents.Prescriptions : DBNull.Value,
             });
             // 病名の写し（12.5：病名は BL-4b の後に非NULL。その受付で確定した病名の版の集まり）。
-            command.Parameters.Add(new NpgsqlParameter("dx", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = fixedAt ? diseaseVersions : DBNull.Value });
+            command.Parameters.Add(new NpgsqlParameter("dx", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = fixedAt ? contents.Diseases : DBNull.Value });
             // 検査・栄養指導の写し（billing-medical-data.md 12.8：その時点の当日の指示の今の版・栄養指導の記録の今の版）。
             command.Parameters.Add(new NpgsqlParameter("lab", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
             {
-                Value = fixedAt ? labFacts.CurrentSameDayVersions.Select(v => v.Value).ToArray() : DBNull.Value,
+                Value = fixedAt ? contents.LabOrders : DBNull.Value,
             });
             command.Parameters.Add(new NpgsqlParameter("nut", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
             {
-                Value = fixedAt ? nutritionNow.CurrentVersions.Select(v => v.Value).ToArray() : DBNull.Value,
+                Value = fixedAt ? contents.NutritionRecords : DBNull.Value,
             });
             command.Parameters.Add(new NpgsqlParameter("note", NpgsqlDbType.Text) { Value = (object?)note ?? DBNull.Value });
             command.Parameters.AddWithValue("key", key);

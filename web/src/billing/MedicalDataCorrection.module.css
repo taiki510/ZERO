@@ -42,3 +42,13 @@
 .line {
   margin: 0;
 }
+
+/* ［レセコンで直した］の窓の3つの段落（余白を詰め、低い画面でも患者・段落・操作の列が全部見えるようにする。#1327）。 */
+.stack {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.stack > p {
+  margin: 0;
+}

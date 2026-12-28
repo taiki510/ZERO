@@ -601,11 +601,11 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 ### 12.5 レセコンで直したことの記録（REQ-505 の3）
 
-`POST /api/encounters/{encounterId}/billing-manual-resolutions`。本文 `{patientId, kind, submissionId, note?, idempotencyKey}`。権限 `billing.operate`。
+`POST /api/encounters/{encounterId}/billing-manual-resolutions`。本文 `{patientId, kind, submissionId, expectedCorrectionContentsVersion, note?, idempotencyKey}`。権限 `billing.operate`。（`expectedCorrectionContentsVersion` は #1327 で足した。下の「職員が見た内容との照らし」）
 
 | `kind` | 受ける条件（受付のロックの後に確かめる） | 意味 |
 | --- | --- | --- |
-| `fixed_at_receipt` | `submissionId` が受付の今の記録の基準 R（12.3 の2。中途データの最大の `generation`、なければ来院の送信）で、受付に 12.3 の印が出ているか、R の削除が `rejected`。R でなければ 409 `not-latest-submission`。R の削除が `deleted`（削除の後・新しい世代の前）なら 409 `resend-required`（12.13 の1。#540 で変更：送り直すものがない（`resendRequired = false`）ときは受ける。`prescriptions.md` 15.8 の5） | レセコンの画面で訂正した。受付の印を、この記録の時点の中身まで消す |
+| `fixed_at_receipt` | `submissionId` が受付の今の記録の基準 R（12.3 の2。中途データの最大の `generation`、なければ来院の送信）で、受付に 12.3 の印が出ているか、R の削除が `rejected`。R でなければ 409 `not-latest-submission`。R の削除が `deleted`（削除の後・新しい世代の前）なら 409 `resend-required`（12.13 の1。#540 で変更：送り直すものがない（`resendRequired = false`）ときは受ける。`prescriptions.md` 15.8 の5）。職員が見た内容の印が今の内容と違えば 409 `contents-changed`（#1327） | レセコンの画面で訂正した。受付の印を、この記録の時点の中身まで消す |
 | `receipt_visit_cancelled_at_receipt` | 受付が取消で、`receipt_system` の結び付けがある（12.6）。`submissionId` は NULL | レセコンの側で受付を取り消した |
 
 表 `billing_link.manual_resolution`（確定版・保存期間あり。追記だけ。`zero_app` は SELECT・INSERT）：`id`、`seq`（`bigint GENERATED ALWAYS AS IDENTITY`。同じ R の記録の順を決める。上の最後の項）、`tenant_id`、`encounter_id`、`patient_id`、`kind`（CHECK）、`submission_id`（`fixed_at_receipt` では非NULL。`FOREIGN KEY (tenant_id, submission_id, encounter_id) REFERENCES billing_link.submission (tenant_id, id, encounter_id)`。`CHECK ((kind = 'fixed_at_receipt') = (submission_id IS NOT NULL))`）、`visit_link_id`（`receipt_visit_cancelled_at_receipt` では非NULL。`visit_link` への受付つきの外部キー。同じ形の CHECK）、写し `record_change_count`・`prescription_versions uuid[]`・`disease_versions uuid[]`（`fixed_at_receipt` では前の2つを非NULL、病名は BL-4b の後に非NULL。12.3 の3 で比べる）、`note`（NULL 可。200文字まで、制御文字なし。患者の情報を書かない旨を画面に出す。ログに出さない）、`resolved_at`（DB の `now()`）・`resolved_by`。監査 `billing_link.manual_resolution_recorded`（受付・患者・種類）。
@@ -615,6 +615,43 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 - 1回の記録で、その時点の受付の印（記録・処方・病名のすべての部分）を消す。部分ごとには記録しない（写しを全部の部分について持つので、記録の後に変わった部分だけが印に戻る）。
 - 同じ R に `fixed_at_receipt` が2つ以上あれば、`seq` が最大の記録（最後の記録）の写しと比べる。`resolved_at` は DB の `now()`（トランザクションの始まり）で、受付のロックを取った順と前後が逆になりうるので、順の決めには使わない（12.2 の1 と同じ理由）。`seq` は受付のロックの下で INSERT するときに振られるので、ロックの順と一致する。
 - 照合（BL-6）は、この記録を「職員が直したと言っている」として扱い、一致とは数えない（レセコンの中身を ZERO は確かめていない）。
+
+**職員が見た内容との照らし**（#1327。HZ-111）。今までの口は、要求が届いた時点の内容を「直した」と記録していた。職員が画面の表を見てレセコンを直した後、記録が届くまでの間に医師が訂正を確定すると、見ていない訂正まで「直した」になり、「送った後に変わった」が消えてレセコンに古い内容が残る。中途データの送信の印（`billing-medical-data.md` 6.1a）と同じ考えで、見た内容の印を送らせて照らす。
+
+印の材料は、「直した」の行が写すもの全部とする。どの受付の、どの患者の、どの送信（基準 R）か、診察の記録の変更の数（`ChangeCount`）、処方・病名・検査・栄養指導の今の版の ID の集まり（並びの違いで印を変えない）。
+
+- R があれば、いつも全部を入れる。「送った後に変わった」が比べない部分（来院だけを送った受付の処方・病名・検査・栄養指導、件数が NULL の古い送信の検査・栄養指導）も省かない。
+- 送信・削除の状態、前の「直した」の記録、結び付け、名前、時刻は入れない。状態の食い違いは、ほかの 409 が止める。
+- 下見の `contentsVersion` とは別の印で、互いに通らない（下見の印には診察の記録の変更が入らず、止まる理由があると `null` になる）。
+- DB に保存せず、ログ・監査・例外の文に出さない。中身と長さは約束にしない。
+
+読み：`GET /api/encounters/{encounterId}/billing-submissions` の応答の**一番外側**に `correctionContentsVersion`（文字列か `null`）を足す。R がなければ `null`、あれば「送った後に変わった」の有無によらず値を入れる。`state`・`medicalData` の中、受付一覧、書き込みの応答には入れない（画面は書き込みの応答で `state` だけを差し替えるので、印だけが表より新しくなりうる）。「送った後に変わった」を決めたのと同じ読みの値から作り、もう一度読んで作らない。
+
+書き：`expectedCorrectionContentsVersion` に、職員が見たときの `correctionContentsVersion` をそのまま入れる。
+
+| 場合 | 結果 |
+| --- | --- |
+| `fixed_at_receipt` で、ない・`null`・空・文字列でない・形が違う | 400。何も書かない |
+| 形は合うが今の印と違う（下見の印、別の受付の印を含む） | 409 `contents-changed`。何も書かない。応答に新しい印や内容を入れない |
+| `receipt_visit_cancelled_at_receipt` で、ない | 受ける |
+| `receipt_visit_cancelled_at_receipt` で、付いている | 400（この種類に `submissionId` を付けたときと同じ） |
+
+`fixed_at_receipt` の確かめの順：
+
+1. 受付が見えない → 404
+2. 本文の誤り（印がないことを含む）→ 400
+3. 受付のロックの後、患者が違う → 409 `record-context-mismatch`
+4. 同じ鍵の記録がある → 200、今の状態。**印は比べない**（最初の操作が済んだ後の確かめ直しを断らない。二重に記録しない）
+5. R でない → 409 `not-latest-submission`
+6. 削除済みで、送り直しが要る → 409 `resend-required`
+7. 印が違う → 409 `contents-changed`
+8. 変わったところも、拒まれた削除もない → 409 `nothing-to-resolve`
+9. 記録する
+
+- 7 を 8 の前に置くのは、見た後に内容が送ったときのものへ戻ることがあるため。例：中途データを送る → 栄養指導の記録が確定（印が付く）→ 職員が表を見てレセコンに足す → その記録が取消される → 職員が［レセコンで直した］を押す。版の集まりが送ったときと同じになり「変わった」も消えるので、8 が先だと「直すものがない」と返り、レセコンに余分な内容が残ったことに気づけない。
+- 照らしに使った値を、そのまま行に書く（間で読み直さない）。別の受付からの病名の取消はこの受付をロックしないので、照らしの直後に取消されうるが、古い集まりが写るので「送った後に変わった」が付く。
+- 409 `contents-changed` では何も書かないので、見た後の変更で付いた「変わった」は残る。
+- 止められないもの：レセコンを直した後に画面を読み直すと、表と印が両方新しくなり、照らしを通る。画面の窓の文で確かめさせる（`diseases-ui.md` 14.16）。
 
 ### 12.6 受付の取消（REQ-505 の4）と、ロックの順
 
