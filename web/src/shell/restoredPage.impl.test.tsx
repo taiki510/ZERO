@@ -213,8 +213,9 @@ describe('#1402（NFR-012・HZ-112）：ロック中に離れて復元されて�
     expect(workspace()).toBeNull()
   })
 
-  it('確かめている間に自動ロック・［ロック］で画面がロックしたら、後から「業務画面に進める花子」と届いても、ロックのまま', async () => {
+  it('確かめている間に画面がロックしたら（サーバーには届いていない）、後から「業務画面に進める花子」と届いても、ロックのまま', async () => {
     const { auth } = await hanakoTyping()
+    auth.before = (c) => (c.path === '/api/auth/lock' ? new Response('', { status: 503 }) : undefined)
     const lock = screen.getByRole('button', { name: 'ロック' })
     const ask = holdOnce(auth, 'GET', /^\/api\/auth\/session$/)
     send('pagehide')
@@ -222,6 +223,7 @@ describe('#1402（NFR-012・HZ-112）：ロック中に離れて復元されて�
     await ask.held()
     fireEvent.click(lock)
     expect(visibilityOf(lockDialog())).toBe('visible')
+    await settle() // ロックの後の問い合わせの答えは、先に届いている
     await ask.deliver(stateReply(held(hanako)))
     expect(lockDialog()).not.toBeNull()
     expect(workspace()).toBeNull()
