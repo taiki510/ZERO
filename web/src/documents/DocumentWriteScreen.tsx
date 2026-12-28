@@ -19,14 +19,15 @@ type Props = {
   target: Target
   accessReason: string | null
   env: SessionEnv
-  onBack: () => void
+  /** 開いた所（診察か、文書の一覧）へ戻る。 */
+  back: { readonly label: string; readonly run: () => void }
   /** 検査結果の画面へ移る（書きかけの保存は、移る前の確かめが受け持つ）。 */
   onOpenResult: (reportId: string | null) => void
   onReopenPatient: () => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
 }
 
-export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, onBack, onOpenResult, onReopenPatient, registerFlush }: Props) {
+export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, back, onOpenResult, onReopenPatient, registerFlush }: Props) {
   const [session] = useState(() => new DraftSession(documentId, target, accessReason))
   const s = useSyncExternalStore(session.subscribe, session.get)
   const [picked, setPicked] = useState<RefTab | null>(null)
@@ -100,7 +101,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
             </span>
           )}
           <span className={styles.spacer} />
-          <Button onClick={onBack}>診察に戻る</Button>
+          <Button onClick={back.run}>{back.label}</Button>
         </div>
         <div className={styles.grid}>
           <section className={styles.ref} aria-label="参照">

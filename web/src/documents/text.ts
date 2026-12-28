@@ -50,7 +50,7 @@ export const visitText = (e: DocumentRead['encounter']): string =>
   e.isToday ? `本日 ${formatTime(e.acceptedAt)} 受付` : `${formatDateWithWeekday(e.acceptedAt)} ${formatTime(e.acceptedAt)} の受付（本日の受付ではありません）`
 
 /** 文書を短く名指しする（画面の外の知らせ。患者の氏名は入れない）。 */
-export const documentName = (doc: DocumentRead): string => `${doc.title}（${formatDateOf(doc.encounter.acceptedAt)} の受付）`
+export const documentName = (doc: { readonly title: string; readonly encounter: { readonly acceptedAt: string } }): string => `${doc.title}（${formatDateOf(doc.encounter.acceptedAt)} の受付）`
 
 export const roundText = (r: PlanRound | null): string => (r === null ? '（空）' : r.kind === 'initial' ? '初回' : r.number === null ? '継続' : `継続（${r.number}回目）`)
 

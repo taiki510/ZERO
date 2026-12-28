@@ -11,7 +11,7 @@ import { copiedAs, FINALIZE_UNKNOWN, isValueKind, noticeText, originOf, resultNa
 
 const CLOSABLE = '閉じても、記録は進んでいることがあります。閉じた後は、「文書」の面で確かめてください。'
 
-const PatientFrame = ({ patient }: { patient: PatientDetail }) => (
+export const PatientFrame = ({ patient }: { patient: PatientDetail }) => (
   <DialogPatient
     name={patient.name}
     nameKana={patient.nameKana}

@@ -1,8 +1,7 @@
 // 文書を書く画面（DW）の、下書きの保管役（docs/specs/documents.md 20.5「保存の順」・20.7・20.13・26.4・26.7）。
 // 書き込みは1つの列に並べて順に送り、開いたときの患者・受付・下書きの番号を持ち続ける。画面（React）は、ここの状態を描くだけにする。
 // 応答を待つたびに「この画面がまだ残っているか（alive）」を確かめ、消えた後は続きの要求を1つも送らない（HZ-006・HZ-007）。
-import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, type ApiResult, type Problem } from '../patients/api'
+import type { Problem } from '../patients/api'
 import { formatTime } from '../ui'
 import {
   copyToDraft, discardDocumentDraft, fetchCandidates, fetchCopySources, fetchDocument, fetchVersionNumbered, finalizeDocument, saveDocumentDraft,
@@ -12,22 +11,18 @@ import {
   draftInputOf, editableFields, emptyRequired, fieldInvalid, hasContent, headInvalid, roundBlank, sameField, sameHead, sentEntryDate, sentField, sentRound,
   type DraftInput, type FieldInput, type HeadInput, type SourceChange,
 } from './draftInput'
+import { because, SessionBase, titleOf, type BaseEnv, type Outcome } from './sessionBase'
 import * as T from './text'
 
 /** 送った書き込みの種類（捨てた結果の知らせの名前）。 */
-export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄'
+export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄' | '印刷' | '交付の記録' | '訂正の開始' | '取消' | '知らせの確かめ'
 /** 画面が消えた後に届いた書き込みの結果。 */
 export type LateWrite = { readonly documentName: string; readonly write: WriteName; readonly saveFailed: boolean }
 
-export type SessionEnv = {
-  /** サーバーが開く理由を求めたときに聞く（選ばずに閉じたら null）。 */
-  readonly askReason: () => Promise<string | null>
-  readonly onUnauthorized: () => void
-  /** 403 を受けた。まずセッションを問い直す（別のタブでロックされていれば、患者の情報を消してロック画面に替わる。UI-6-6）。 */
-  readonly onForbidden: () => void
+export type SessionEnv = BaseEnv & {
   readonly onLate: (late: LateWrite) => void
-  /** 確定・破棄を終えた。診察画面の「文書」の面へ戻って知らせる。 */
-  readonly onDone: (notice: string) => void
+  /** 確定・破棄を終えた。文書の一覧（DO）へ移って知らせる。 */
+  readonly onDone: (notice: string, title: string) => void
 }
 
 export type Loadable<V> = { readonly kind: 'idle' } | { readonly kind: 'loading' } | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly value: V }
@@ -89,7 +84,6 @@ export type SessionState = {
 }
 
 export type FocusAsk = boolean | 'lost'
-type Outcome<V> = { readonly kind: 'ok'; readonly value: V } | { readonly kind: 'problem'; readonly problem: Problem } | { readonly kind: 'forbidden' } | { readonly kind: 'unknown' }
 type Step = 'ok' | 'refused' | 'dropped'
 /** 届いたか分からない書き込み。sent が null なら、届いたことは分かっていて、読み直しだけが済んでいない。 */
 type Uncertain = { readonly base: number; readonly sent: string | null; readonly force: readonly string[]; readonly what: 'save' | 'insert' | 'copy' }
@@ -100,8 +94,6 @@ const AUTO_SAVE_MS = 3000
 const PREPARE_UNREAD = '確定の前に、下書きを読み直せませんでした。確定していません。入力は残っています。'
 const GONE_UNREAD = 'この下書きは、別の画面で確定されたか破棄されています。入力は残っていますが、保存できません。今の内容を読み込めませんでした。'
 
-const titleOf = (p: Problem): string => Object.values(p.errors)[0] ?? (typeof p.body.title === 'string' ? p.body.title : '')
-const because = (text: string): string => (text === '' ? '' : /[。）]$/.test(text) ? text : `${text}。`)
 const without = <V>(all: Readonly<Record<string, V>>, keys: readonly string[]): Record<string, V> => Object.fromEntries(Object.entries(all).filter(([k]) => !keys.includes(k)))
 
 const initial: SessionState = {
@@ -148,12 +140,7 @@ export function finalizeBlock(s: SessionState): string | null {
   return empty.length === 0 ? null : `${empty.map((f) => f.label).join('、')} が空です`
 }
 
-export class DraftSession {
-  private s: SessionState = initial
-  private readonly listeners = new Set<() => void>()
-  private alive = false
-  private env: SessionEnv | null = null
-  private reason: string | null
+export class DraftSession extends SessionBase<SessionState, SessionEnv> {
   /** 開いたときの下書き。読み直した別の下書きの番号に替えない（26.7）。 */
   private numbers: DraftNumbers | null = null
   private revision = 0
@@ -169,23 +156,11 @@ export class DraftSession {
   readonly target: Target
 
   constructor(documentId: string, target: Target, accessReason: string | null) {
+    super(initial, accessReason)
     this.documentId = documentId
     this.target = target
-    this.reason = accessReason
   }
 
-  readonly subscribe = (f: () => void): (() => void) => {
-    this.listeners.add(f)
-    return () => this.listeners.delete(f)
-  }
-  readonly get = (): SessionState => this.s
-  readonly connect = (env: SessionEnv): void => {
-    this.env = env
-  }
-  private set(patch: Partial<SessionState>): void {
-    this.s = { ...this.s, ...patch }
-    for (const f of this.listeners) f()
-  }
   private focusOn(at: string, ask: FocusAsk): void {
     this.set({ focus: { n: ++this.focusCount, at, ask } })
   }
@@ -221,37 +196,6 @@ export class DraftSession {
     const input = draftInputOf(read.mine)
     this.set({ load: { kind: 'ready' }, doc: read, draft: read.mine, input, saved: input })
     this.focusOn('first', true)
-  }
-
-  private async withReason<V>(run: (reason: string | null) => Promise<V>): Promise<V> {
-    try {
-      return await run(this.reason)
-    } catch (e) {
-      if (!(e instanceof ForbiddenError && e.reasonRequired) || !this.alive || this.env === null) throw e
-      const chosen = await this.env.askReason()
-      if (chosen === null || !this.alive) throw e
-      this.reason = chosen
-      return run(chosen)
-    }
-  }
-
-  /** 401・403 を枠に知らせる。画面が消えた後と、開く理由の求め（権限の断りではない）では知らせない。 */
-  private noteRefused(e: unknown): void {
-    if (!this.alive) return
-    if (e instanceof UnauthorizedError) this.env?.onUnauthorized()
-    else if (e instanceof ForbiddenError && !e.reasonRequired) this.env?.onForbidden()
-  }
-
-  private async attempt<V>(run: () => Promise<ApiResult<V>>): Promise<Outcome<V>> {
-    try {
-      const r = await run()
-      if (r.ok) return { kind: 'ok', value: r.value }
-      // 符号のない 5xx は、書いた後に落ちたこともある。断られたとは言い切らない（HZ-104）
-      return r.problem.status >= 500 && r.problem.type === '' ? { kind: 'unknown' } : { kind: 'problem', problem: r.problem }
-    } catch (e) {
-      this.noteRefused(e)
-      return { kind: e instanceof ForbiddenError ? 'forbidden' : 'unknown' }
-    }
   }
 
   /** この文書を読む。患者・受付・文書のどれかが違う応答は当てず、取り違えとして止める（20.13 の4）。読めなければ null。 */
@@ -632,7 +576,7 @@ export class DraftSession {
    * 開いていれば、その下で画面を替えず、ここで知らせて、札と面を終わった形にする（UI-4-1）。
    */
   private finish(text: string, ended: 'finalized' | 'discarded', open: boolean): void {
-    if (open || document.querySelector('[role="dialog"]') === null) return this.env?.onDone(text)
+    if (open || document.querySelector('[role="dialog"]') === null) return this.env?.onDone(text, this.s.doc?.title ?? '文書')
     this.set({ window: null, discard: null, blocked: { kind: 'done', text, ended } })
     this.focusOn('notice', true)
   }
@@ -648,7 +592,7 @@ export class DraftSession {
     const out = await this.attempt(() => finalizeDocument(this.documentId, { ...w.body, acknowledged }))
     if (!this.alive) return this.late('確定', out, false)
     const open = this.s.window?.open ?? false
-    if (out.kind === 'ok') return this.finish(T.finalizedText(w.doc.title, out.value.versionNumber, new Date()), 'finalized', open)
+    if (out.kind === 'ok') return this.finish(`${T.finalizedText(w.doc.title, out.value.versionNumber, new Date())}窓口で印刷して渡せます。`, 'finalized', open)
     const code = out.kind === 'problem' ? out.problem.type : ''
     if (out.kind === 'unknown' && !recheck) return this.set({ window: { ...this.s.window!, phase: 'unknown', alert: T.FINALIZE_UNKNOWN } })
     if (out.kind === 'problem' && (await this.stopFor(out.problem, 'finalize'))) return
