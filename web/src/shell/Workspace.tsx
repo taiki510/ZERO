@@ -24,11 +24,9 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
-import { DiseaseReadStage } from '../diseases/DiseaseReadStage'
-import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { leaveExamLines } from '../records/leaveExam'
-import { PreinterviewPanel } from '../records/PreinterviewPanel'
+import { PreinterviewScreen } from '../records/PreinterviewScreen'
 import { noHistoryFilter, type HistoryFilter } from '../records/api'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { LatePrint } from '../records/RecordPrintDialog'
@@ -436,6 +434,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [measurementItemsDirty, setMeasurementItemsDirty] = useState<string | null>(null)
   /** 予診の画面（画面P）の、記録していない入力（#993）。面が知らせる。ここで先に「書きかけなし」にはしない。 */
   const [preinterviewDirty, setPreinterviewDirty] = useState(false)
+  /** 予診を送って、記録できたか分かっていない（離れる前の確かめの文を替える。#1362）。 */
+  const [preinterviewUnclear, setPreinterviewUnclear] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
@@ -1214,14 +1214,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
         setLeavePrompt({
           action,
-          message: `${opened.detail.name}さんの予診に、記録していない入力があります（予診は自動では保存されません）。${leave}、入れた内容は失われます。`,
+          message: preinterviewUnclear
+            ? `${opened.detail.name}さんの予診を記録できたか分かっていません。${leave}、同じ内容として送り直せなくなります。先に［もう一度送って確かめる］を押してください。`
+            : `${opened.detail.name}さんの予診に、記録していない入力があります（予診は自動では保存されません）。${leave}、入れた内容は失われます。`,
           proceed: leaveRest,
         })
         return
       }
       leaveRest()
     },
-    [unsaved, reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, measurementItemsDirty, leaving],
+    [unsaved, reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, measurementItemsDirty, preinterviewUnclear, leaving],
   )
 
   /**
@@ -2319,7 +2321,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2813,41 +2815,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               opened !== null &&
               opened.ref.patientId === preinterviewOf.patientId &&
               (can(PERM.preinterviewRecord) ? (
-                <section aria-labelledby="preinterview-title">
-                  <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
-                  {/* 段L5：本日の検査（lab-orders-ui.md 9節）。specimen.collect.view（医師・看護師）のときだけ。管理栄養士には出さない（読むと 403 のため） */}
-                  {can(PERM.specimenCollectView) && <LabDueStage key={`lab-due:${preinterviewOf.encounterId}:${opened.token}`} encounterId={preinterviewOf.encounterId} patient={opened.detail} />}
-                  {/* 段D6（今の病名。diseases-ui.md 14.6）は、予診の入力の右の面に置く。入力の上に積むと、継続中6件で 1366×660 の入力が画面の外へ押される（DC-V6 の実測） */}
-                  <div className={can(PERM.diseaseRead) ? styles.preinterviewColumns : undefined}>
-                    <div className={styles.preinterviewMain}>
-                      <PreinterviewPanel
-                        key={`${preinterviewOf.encounterId}:${opened.token}`}
-                        encounterId={preinterviewOf.encounterId}
-                        patientId={opened.ref.patientId}
-                        accessReason={opened.ref.accessReason}
-                        canRecord
-                        onDirtyChange={setPreinterviewDirty}
-                        operations={{ patient: opened.detail, myStaffId: session.staffId, editable: true, askReason: askSlipReason }}
-                        template={
-                          can(PERM.preinterviewInterview)
-                            ? { patient: opened.detail, destination: `入れる先：${hereTime === null || hereTime === 'failed' ? 'この受付' : encounterHeading}の予診の聞き取り` }
-                            : undefined
-                        }
-                      />
-                    </div>
-                    {can(PERM.diseaseRead) && (
-                      <aside className={styles.preinterviewSide} aria-label="右の面（今の病名）">
-                        <DiseaseReadStage key={`disease-read:${preinterviewOf.encounterId}:${opened.token}`} encounterId={preinterviewOf.encounterId} patient={opened.detail} accessReason={opened.ref.accessReason} />
-                      </aside>
-                    )}
-                  </div>
-                  <div className="form-actions">
-                    {/* 受付一覧の権限がない管理栄養士は、開いてきた栄養指導の一覧へ（preinterview.md 15.2） */}
-                    <button type="button" onClick={() => go(can(PERM.reception) ? 'reception' : 'nutritionList')}>
-                      {can(PERM.reception) ? '受付一覧に戻る' : '栄養指導の一覧に戻る'}
-                    </button>
-                  </div>
-                </section>
+                <PreinterviewScreen
+                  key={`${preinterviewOf.encounterId}:${opened.token}`}
+                  encounterId={preinterviewOf.encounterId}
+                  patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
+                  myStaffId={session.staffId}
+                  askReason={askSlipReason}
+                  // 段L5（本日の検査）は specimen.collect.view（医師・看護師）のときだけ。管理栄養士には出さない（読むと 403 のため）
+                  showsLab={can(PERM.specimenCollectView)}
+                  showsDiseases={can(PERM.diseaseRead)}
+                  templateDestination={can(PERM.preinterviewInterview) ? `入れる先：${hereTime === null || hereTime === 'failed' ? 'この受付' : encounterHeading}の予診の聞き取り` : null}
+                  // 受付一覧の権限がない管理栄養士は、開いてきた栄養指導の一覧へ（preinterview.md 15.2）
+                  back={{ label: can(PERM.reception) ? '受付一覧に戻る' : '栄養指導の一覧に戻る', onPress: () => go(can(PERM.reception) ? 'reception' : 'nutritionList') }}
+                  onDirtyChange={setPreinterviewDirty}
+                  onUnclearChange={setPreinterviewUnclear}
+                />
               ) : (
                 denied
               ))}

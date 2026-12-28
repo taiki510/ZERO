@@ -79,9 +79,9 @@ async function openP(nurse: Page, v: Visit): Promise<Locator> {
   return form
 }
 /** ［予診を記録する］を押し、サーバーの答えの状態を返す。 */
-async function record(nurse: Page, form: Locator, v: Visit): Promise<number> {
+async function record(nurse: Page, v: Visit): Promise<number> {
   const answered = nurse.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/encounters/${v.encounterId}/preinterviews`)
-  await button(form, '予診を記録する').click()
+  await button(nurse, '予診を記録する').click() // form の外の、下に留めた帯にある（#1362）
   return (await answered).status()
 }
 const recorded = async (nurse: Page, v: Visit) => (await apiOk(nurse, 'GET', `/api/encounters/${v.encounterId}/preinterviews?patientId=${v.patientId}`)).preinterviews as (Json & { preinterviewId: string; measurements: { itemName: string; value: string }[] })[]
@@ -184,7 +184,7 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       // 範囲のないうちに1件記録する
       let form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.5')
-      expect(await record(nurse, form, v)).toBe(201)
+      expect(await record(nurse, v)).toBe(201)
       const first = (await recorded(nurse, v))[0]!
       expect(first.measurements.map((m) => [m.itemName, m.value])).toEqual([[name, '8.5']])
 
@@ -200,9 +200,9 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       await nurse.reload()
       form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.4')
-      expect(await record(nurse, form, v)).toBe(422)
+      expect(await record(nurse, v)).toBe(422)
       await expect(form).toContainText(/入力の確かめ：範囲（40(\.0)?〜200(\.0)?）の外です/)
-      await expect(button(form, '値を確かめたので保存する')).toBeVisible()
+      await expect(button(nurse, '値を確かめたので保存する')).toBeVisible()
       expect(await recorded(nurse, v), '範囲の変更で、記録した予診が変わった・増えた').toEqual([first])
       await form.getByLabel(name).fill('')
       // 訂正：同じ範囲で確かめを求める
@@ -224,7 +224,7 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       await nurse.reload()
       form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.4')
-      expect(await record(nurse, form, v)).toBe(201)
+      expect(await record(nurse, v)).toBe(201)
       const after = await recorded(nurse, v)
       expect(after).toHaveLength(2)
       expect(after.find((p) => p.preinterviewId === first.preinterviewId), '前に記録した予診が変わった').toEqual(first)
