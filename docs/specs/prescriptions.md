@@ -152,6 +152,7 @@ Orders が公開するもの（ほかは `internal`）：
 | `IEncounterRecordPresence`（既存） | Reception | Records と **Orders** | 1つの実装だったものを複数にする。Reception は登録されたすべてに聞き、どれかが「ある」なら取消を拒む。各実装は `Source`（`records`・`orders`）を持ち、起動時に Reception が両方の登録を確かめる（今の `ReceptionModule` の確かめを広げる）。**#421 の実装では `Source` と両方の登録の確かめを作っていない**（Reception は登録されたすべてに聞く。13節の11は残る） | 起動を止める |
 | `IEncounterOpenOrderDrafts`（新） | Records | Orders | 記録の確定（visit-flow.md 6.2）の手順4の後に、医師の SOAP のとき呼ぶ。`Task<IReadOnlyList<OpenOrderDraft>> ListAsync(EncounterId, ct)`（`OpenOrderDraft`＝種類 `prescription`・作成者の `StaffId`） | 起動を止める（なければ「下書きなし」と読んで記録を確定させてしまうため） |
 | `IPatientTimelineSource`（record-history.md 3節） | Records | Orders | REQ-302 の5（前回の処方の一覧）を時系列に足す。型は #448 で決めた（record-history.md 3節。`PrescriptionTimelineSource`。今の確定版だけを返し、`order.confirm.view` を持たない職員には空を返す） | 処方の項目が時系列に出ないだけ（起動は止めない） |
+| `IVisitPrescriptions`（record-history.md 7.5） | Records | Orders | 診察画面の「本日と前回」「前回まで」に、受付ごとの今の確定版・取消の件数・下書きの有無を返す（#1364）。`order.confirm.view` を持たない職員には空 | 起動を止める |
 
 - `IEncounterOpenOrderDrafts` を Records が定めるのは、Records（左）が Orders（右）を参照できないため。Orders は Records を参照してこの口を実装する。
 - 写しの元の確かめに Records は関わらない（処方の中だけで閉じる）。
@@ -958,7 +959,7 @@ API（受入条件ごと）：
 | `POST /api/prescriptions/{prescriptionId}/cancel`（新） | `requestId`、`patientId`、`encounterId`、`versionId`、`cause`、`reason` | 200。15.6.3 |
 | `POST /api/prescriptions/{prescriptionId}/discard`（変更） | 今の本文に `versionNumber`・`attemptNumber` | 今のまま。15.6.4 |
 | `GET /api/prescriptions/open-corrections`（新） | ― | 今の職員が書き手の、確定も破棄もしていない訂正の下書き（版2以降）の一覧。受付・日をまたいで返す。件ごとに `prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`versionNumber`、`attemptNumber`、作った時刻。処方の中身は返さない。置き去りの訂正の下書きを書き手に見せ、確定か破棄で閉じてもらうため（15.3 の3、15.13）。受付一覧と同じく一覧の読みとして扱い、患者ごとの `OpenAsync` は呼ばない（中身を開くのは受付の処方の一覧で、そこで呼ぶ）。件ごとに `birthDate`・`age`・`hasSameKana`（同じ読みの患者あり）も返す（`prescriptions-ui.md` 14.15 の1。#1071 で足した。識別情報を読めないときは `null` のままで、「印なし」とは言わない）。`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る（#836。一覧の単位の記録は積まない理由もそこ）。どの画面に出すかは画面の節 |
-| `GET /api/prescriptions/{prescriptionId}/versions`（新） | ― | 先頭に `prescriptionId`・`patientId`・`encounterId`。`versions`：版ごとに `versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`correctionReason`、`dispensing`、`lines`（7.3 の確定した版の行と同じ形）、`acknowledgedNoteLines`。`cancellation`：`cancelledVersionNumber`、`cancelledAt`、`cancelledBy`、`cause`、`reason`（なければ `null`）。古い版を開く（REQ-405 の1「古い版は残る」） |
+| `GET /api/prescriptions/{prescriptionId}/versions`（新） | ― | 先頭に `prescriptionId`・`patientId`・`encounterId`。`versions`：版ごとに `versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`correctionReason`、`dispensing`、`lines`（7.3 の確定した版の行と同じ形）、`acknowledgedNoteLines`。`cancellation`：`cancelledVersionNumber`、`cancelledAt`、`cancelledBy`、`cause`、`reason`（なければ `null`）。古い版を開く（REQ-405 の1「古い版は残る」）。`OpenAsync` に渡す「今日の受付があるか」は、#1364 の実装から、この処方の受付の日でなく**患者**で決める（`IPatientVisitInfo.HasVisitTodayAsync`。前の受診の処方の古い版を、今日の診察画面から開くため。`record-history.md` 7.6） |
 
 受付の処方の一覧（7.3。変更）：
 
