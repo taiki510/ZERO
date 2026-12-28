@@ -167,7 +167,9 @@ export function ReviewMonthsPanel({ canUpdate, onDirtyChange }: { canUpdate: boo
                   <Button
                     type="submit" busy={busy} busyText="保存しています…" disabled={reading}
                     onClick={(e) => {
-                      if (!takesPress(replacedAt, e.detail)) e.preventDefault()
+                      if (takesPress(replacedAt, e.detail)) return
+                      e.preventDefault()
+                      messageRef.current?.focus() // 押しでボタンに移ったフォーカスを、読むべき知らせへ戻す（続けての Enter で、読まずに上書きしない）
                     }}
                   >
                     保存する

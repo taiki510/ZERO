@@ -167,6 +167,35 @@ describe('先に変えられていた（409）', () => {
     unsaid('を保存しました')
   })
 
+  it('［保存する］を続けて押した2回目は受けず、フォーカスを知らせへ戻す（様式・見直しの月数。続けて Enter を押しても、読まずに上書きしない）', async () => {
+    const pressTwice = async (where: () => HTMLElement, name: string | RegExp, text: string) => {
+      press(where(), name)
+      await says(where, text)
+      await focusKept()
+      // マウスで押すと、ボタンがフォーカスを取ってから click が届く
+      const again = within(where()).getByRole('button', { name: /保存する$/ })
+      again.focus()
+      fireEvent.click(again, { detail: 2 })
+      await settle()
+      expect(document.activeElement?.tagName).not.toBe('BUTTON')
+      expect(squeeze(document.activeElement?.textContent)).toContain(squeeze(text))
+    }
+    const server = await open()
+    const region = () => area('療養計画書の見直しの目安')
+    await waitFor(() => box(region(), '療養計画書の見直しの目安'))
+    Object.assign(server.review, { value: 6, source: 'stored', revision: 1 })
+    type(region(), '療養計画書の見直しの目安', '4')
+    type(region(), '変える理由', '架空の理由')
+    await pressTwice(region, '保存する', '先に変えられていました')
+    expect(callsTo(server, 'PUT', reviewPut)).toHaveLength(1)
+
+    await openEditor()
+    type(main(), '紙の題', '架空の直した題')
+    server.versionElsewhere('t-care', (f) => [...f, field('f_new', 'text', '別の人が足した欄')])
+    await pressTwice(main, '第3版として保存する', '先に変えられていました')
+    expect(versions(server)).toHaveLength(1)
+  })
+
   it('今の版を読めなかった後に［今の版を読み直す］：先に変わった所が出て、今の版の番号で保存できる', async () => {
     const server = await open()
     await openEditor()

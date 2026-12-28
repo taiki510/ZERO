@@ -504,6 +504,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
             variant="primary" busy={sending} busyText={pending === null ? '保存しています…' : '確かめています…'} disabled={pending === null && current !== null && !changed} disabledReason="変えた所がありません。"
             onClick={(e) => {
               if (takesPress(replacedAt, e.detail)) void save()
+              else messageRef.current?.focus() // 押しでボタンに移ったフォーカスを、読むべき知らせへ戻す（続けての Enter で、読まずに上書きしない）
             }}
           >
             {pending === null ? `第${nextNumber}版として保存する` : 'もう一度送って確かめる'}

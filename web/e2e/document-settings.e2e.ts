@@ -125,12 +125,14 @@ test('DOC-V22・REQ-330・HZ-586・HZ-590：画面で様式を作る（応答が
       const made = await named(admin, name)
       expect(made).toHaveLength(1)
       expect(made[0]!.fields.map((f) => f.kind)).toEqual(['patient_identity', 'entry_date', 'plan_round', 'single_choice', 'value'])
-      expect(made[0]!.fields[4]!.labItems).toEqual([first!, second!].map((s) => ({ sourceId: s.sourceId, itemCode: 'HBA1C' })))
+      // 検査の項目は順番のない集まり（サーバーは会社の ID の順に返す）。過不足なく2つだけであることを照らす
+      expect(made[0]!.fields[4]!.labItems.map((l) => `${l.sourceId} ${l.itemCode}`).sort()).toEqual([first!, second!].map((s) => `${s.sourceId} HBA1C`).sort())
 
       // 直すと第2版。前からある欄の番号は変わらない
       await button(rowIn(admin, '紙に載せる欄', 'HbA1c'), '直す').click()
       await dialog(admin).getByRole('button', { name: new RegExp(`${first!.name}を外す$`) }).click()
       await button(dialog(admin), 'この内容で直す').click()
+      await admin.waitForTimeout(1100) // 第1版の知らせが出てから1秒までの押しは、続けての押しとして受けない
       await button(main(admin), '第2版として保存する').click()
       await expectText(admin, `第2版を保存しました`)
       const [after] = await named(admin, name)
