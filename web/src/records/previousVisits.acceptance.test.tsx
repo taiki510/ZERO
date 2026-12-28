@@ -819,6 +819,20 @@ describe('PV-10：操作の後のフォーカス', () => {
     expect(panelText()).not.toContain(PLAN)
   })
 
+  it('続きの最初の受診に［開く］がなければ（取消だけ）、その受診の行へ移す', async () => {
+    const server = new Server(previousVisits([last], { nextBefore: 'v-last' }))
+    server.more['e-1'] = continued([{ id: 'v-gone', day: '2026-10-31', voided: 1 }, older])
+    show()
+    await openPast()
+    await press(/^これより前の受診を出す/)
+    await seen('2026/10/31（土）')
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body)
+      expect(squeeze(document.activeElement?.textContent)).toContain('2026/10/31')
+      expect(squeeze(document.activeElement?.textContent)).not.toContain('2026/10/17')
+    })
+  })
+
   it('待つ間に S の欄へ移ったら、続き・読み直しが届いても奪わない', async () => {
     const server = new Server(previousVisits([last], { nextBefore: 'v-last' }))
     server.more['e-1'] = continued([older])
