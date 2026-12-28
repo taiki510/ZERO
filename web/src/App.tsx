@@ -131,10 +131,10 @@ function App({ reloadPage = reloadThisPage }: Props) {
   // 画面をロックする。自動ロック（'idle'）と帯1の「ロック」（'manual'、#185）は同じ経路を通る。
   const lockScreen = useCallback((reason: 'idle' | 'manual') => {
     const questionnaireLost = questionnaireDirty.current
-    // 書きかけの文書を、ロックの知らせより先に送る。画面は待たずにロックし、失われた入力があったことだけを後から当てる
-    const round = loginRound()
+    // 書きかけの文書を、ロックの知らせより先に送る。画面は待たずにロックし、失われた入力があったことだけを後から当てる。
+    // 結果が解いた後に分かっても当てる（別の利用者が入るとページごと読み込み直すので、前の利用者のことは知らせない。acceptUser）
     void documentLock.saveNow().then((lost) => {
-      if (lost && round === loginRound()) setState((current) => (current.kind === 'locked' || current.kind === 'active' ? { ...current, documentLost: true } : current))
+      if (lost) setState((current) => (current.kind === 'locked' || current.kind === 'active' ? { ...current, documentLost: true } : current))
     })
     setState((current) =>
       current.kind === 'active'
