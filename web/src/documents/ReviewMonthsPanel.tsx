@@ -82,7 +82,7 @@ export function ReviewMonthsPanel({ canUpdate, onDirtyChange }: { canUpdate: boo
   const settle = (now: ReviewMonths, sent: number | null, conflict: boolean) => {
     if (!now.unreadable && now.value === sent) {
       clear(sent)
-      return say('info', [`${conflict ? 'この設定は、先に変えられていました。' : '保存の応答は確かめられませんでした。'}今の設定は、入力と同じ「${shown(now.value)}」になっています。もう一度保存しなくてかまいません。`])
+      return say('info', [`${conflict ? 'この設定は、保存の前に変わっていました（先に送った保存が後から届いたか、別の管理者の変更です）。' : '保存の応答は確かめられませんでした。'}今の設定は、入力と同じ「${shown(now.value)}」になっています。もう一度保存しなくてかまいません。`])
     }
     if (conflict) return say('warning', [`この設定は、開いた後に、先に変えられていました（今は「${now.unreadable ? '読めない値' : shown(now.value)}」）。入力は残っていて、まだ設定に入っていません。今の設定を見てから、変えるときは、もう一度［保存する］を押してください。`])
     say('warning', [`設定を変えられたか、確かめられませんでした。読み直したところ、今の設定は「${now.unreadable ? '読めない値' : shown(now.value)}」です。入力は残っています。もう一度［保存する］を押してください。`])
