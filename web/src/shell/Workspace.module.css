@@ -101,24 +101,42 @@
   min-height: 0;
 }
 
-/* ---- 左の行き先の列（3.3）：「業務」の組と「開いている患者」の組 ---- */
+/* ---- 左の行き先の列（3.3）：「業務」の組と「開いている患者」の組。それぞれ別に送る区画にする（3.3.1、#1365） ---- */
 .nav {
+  /* ［受付一覧］と、3行になる件数の行（［照合できなかった結果（1件。緊急の印 1件）］）が1つ入る高さ */
+  --layout-nav-business-min-height: 102px;
+  display: flex;
+  flex-direction: column;
   position: relative;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--zero-space-2) 0;
+  /* 列そのものは送らない（.frame と同じ理由で clip） */
+  overflow: hidden;
+  overflow: clip;
   border-right: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
 }
 
-.group + .group {
-  margin-top: var(--zero-space-2);
-  padding-top: var(--zero-space-1);
-  border-top: var(--zero-border-width) solid var(--zero-color-border);
+/*
+ * 高さが足りないときは業務の組だけが縮み、最小の高さで止まる。その先は、患者の組が自分の中で送る。
+ * 両方を flex-shrink の比で縮めると、余地があっても患者の組が 1px 足りなくなり、要らないスクロールバーが出うるので、患者の組は max-height で止める。
+ */
+.business {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: var(--layout-nav-business-min-height);
+  overflow-y: auto;
+}
+
+.patientGroup {
+  position: relative;
+  flex: none;
+  max-height: calc(100% - var(--layout-nav-business-min-height));
+  overflow-y: auto;
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
 }
 
 .groupTitle {
-  margin: var(--zero-space-2) var(--zero-space-3) var(--zero-space-half);
+  margin: var(--zero-space-1) var(--zero-space-3) var(--zero-space-half);
   color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-regular);
@@ -139,6 +157,11 @@
 .patientGroupTitle > span {
   display: block;
   overflow-wrap: anywhere;
+}
+
+/* 患者ID は途中で折らない（長い氏名の後では、かっこごと次の行へ送る） */
+.patientId {
+  white-space: nowrap;
 }
 
 .list {
