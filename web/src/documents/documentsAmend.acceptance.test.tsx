@@ -344,14 +344,14 @@ describe('REQ-333・HZ-104 ほかの医師の下書きの破棄（書き手で�
 
 describe('HZ-584・HZ-588 DOC-V20（知らせの確かめだけ。写しの窓は含まない）確定の後の知らせを、1件ずつ確かめて1回で記録する', () => {
   const RUN = 'このまま渡してよいと記録する'
-  /** 知らせが2件ある未交付の文書：写した元が訂正され、検査結果に取り込めていない訂正がある。 */
-  const two = async () => {
+  /** 知らせが2件ある未交付の文書：写した元が訂正（か取消）され、検査結果に取り込めていない訂正がある。 */
+  const two = async (origin: 'corrected' | 'cancelledElsewhere' = 'corrected') => {
     const c = open([], doctor, (x) => {
       x.put(fixedPlan('doc-aug', OLD), { title: '前回の計画Z' })
       const d = withValues('doc-1')
       d.cells.guidance = { text: '前回の指導の文', copiedFrom: 'doc-aug-v1' }
       x.put(d, { title: TITLE })
-      x.corrected('doc-aug')
+      x[origin]('doc-aug')
       sourceOf(x, 'a-nov').blocked = 'rj-1'
     })
     await openSelected(c, TITLE)
@@ -359,6 +359,41 @@ describe('HZ-584・HZ-588 DOC-V20（知らせの確かめだけ。写しの窓�
     return c
   }
   const boxes = () => within(screen.getByRole('region', { name: '選んだ文書' })).queryAllByRole<HTMLInputElement>('checkbox')
+  /** その欄の知らせ：チェックを1つだけ含む、いちばん外側の範囲の文字（ほかの知らせの文は入らない）。 */
+  const noticeOf = (field: string) => {
+    const around = boxes().map((b) => {
+      let at: HTMLElement = b
+      while (at.parentElement !== null && within(at.parentElement).queryAllByRole('checkbox').length === 1) at = at.parentElement
+      return squeeze(at.textContent)
+    }).filter((t) => t.includes(field))
+    expect(around, `「${field}」のことだと書いた知らせ（チェックのそば）が1つでない`).toHaveLength(1)
+    return around[0]!
+  }
+  const REREAD = '取消されました。別の患者の内容が含まれていないか、写した文を読み直してください。'
+
+  it('写した元の取消：どの欄の、いつの計画のことかと、取消されたこと・写した文の読み直しの頼みが、その知らせのチェックのそばに出る。写した文も読める。確かめるまで印刷も交付も押せず、記録すると、取消を確かめたことが送られて渡せる', async () => {
+    const c = await two('cancelledElsewhere')
+    expect(noticeOf('指導の内容')).toContain(REREAD)
+    expect(noticeOf('指導の内容')).toContain('2026/08/27')
+    expect(noticeOf('HbA1c')).not.toContain('取消されました')
+    expect(detailText()).toContain('前回の指導の文')
+    await expectStopped('まだ確かめていない知らせ')
+    expect(boxes().map((b) => b.checked)).toEqual([false, false])
+    for (const b of boxes()) fireEvent.click(b)
+    // チェックしただけでは、まだ渡せない
+    for (const name of [PRINT, HANDOVER]) expect(pressable(button(name)), name).toBe(false)
+    await tap(button(RUN))
+    expect((lastSent(c, acknowledgePost).acknowledged as Json[]).map((n) => [n.fieldKey, n.kind, n.observedId]).sort()).toEqual([['guidance', 'copied_cancelled', 'doc-aug-v1'], ['hba1c', 'lab_blocked_correction', 'rj-1']])
+    for (const name of [PRINT, HANDOVER]) await waitFor(() => expect(pressable(button(name)), name).toBe(true))
+  })
+
+  it('写した元の訂正と、取り込めていない訂正：それぞれの事実が、どの欄のことかと一緒に、対応するチェックのそばに出る', async () => {
+    await two()
+    expect(noticeOf('指導の内容')).toMatch(/2026\/08\/27.*第2版(になりました|に訂正されました)/)
+    expect(noticeOf('指導の内容')).not.toContain('取り込めて')
+    expect(noticeOf('HbA1c')).toMatch(/検査結果に.*取り込めてい(ない|ません)/)
+    expect(noticeOf('HbA1c')).not.toMatch(/第2版|取消されました/)
+  })
 
   it('全部にチェックがそろうまで押せず、まとめてチェックする操作はない。送るのは1回で全部。記録すると渡せるようになり、「確かめ済み」が残り、フォーカスは知らせ', async () => {
     const c = await two()

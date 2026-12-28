@@ -144,6 +144,11 @@ export const ELSEWHERE = '別の画面で書いた目標'
 export const CORRECTING = '別の画面の訂正の書きかけ'
 
 export type Call = { method: string; path: string; params: URLSearchParams; body: Json }
+/** 送られた要求（患者・受付などの指定と本文を含む）。 */
+export const callOf = (input: RequestInfo | URL, init?: RequestInit): Call => {
+  const url = new URL(String(input), 'http://localhost')
+  return { method: init?.method ?? 'GET', path: url.pathname, params: url.searchParams, body: typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {} }
+}
 type Answer = Response | Promise<Response>
 type Rule = { match: (c: Call) => boolean; act: (c: Call, run: () => Response) => Answer; keep: boolean }
 /** 止めた応答。サーバーの処理は要求が届いたときに終わっている（effect が false なら終わっていない）。 */
@@ -515,8 +520,7 @@ export class Desk {
   }
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), 'http://localhost')
-    const call: Call = { method: init?.method ?? 'GET', path: url.pathname, params: url.searchParams, body: typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {} }
+    const call = callOf(input, init)
     this.calls.push(call)
     const run = () => (!/document/.test(call.path) ? this.exam(call) : call.method === 'GET' ? this.read(call) : this.write(call))
     const at = this.rules.findIndex((r) => r.match(call))

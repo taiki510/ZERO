@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   afterPrint, ALREADY, button, checks, choose, chosen, clerk, close, documentRead, documentsLabel, enterDocuments, expectStopped, fixedPlan, focusKept, focusText, giveReason, HANDED, HANDOVER, handoverPost, handoverWin, haruko2, inWin, json, know, lastSent, LITERAL, methodsRead, near, NO_HAND, nurse,
   OLD, open, openBilling, openDocuments, openHandover, openPrint, openSelected, page, paperElement, papersOnPage, patientRead, pause, press, pressable, PRINT, printed, printPost, printThrough, printWin, problem, REASON, record, runHandover, runPrint, select, shut, sourceOf, squeeze,
-  tap, textOf, waitPage, withValues,
+  NOW, tap, textOf, waitPage, withValues,
 } from './documentsCounterKit.test'
-import type { Counter } from './documentsCounterKit.test'
+import type { Counter, Doc } from './documentsCounterKit.test'
 import html from '../../index.html?raw'
 
 vi.setConfig({ testTimeout: 20_000 })
@@ -123,7 +123,7 @@ describe('REQ-331 印刷の窓：何を・誰の紙として刷るかを確か�
   it('HZ-592 印刷しただけでは交付済みにならない。閉じると未交付のまま、件数に残る', async () => {
     const c = await start()
     const d = await printThrough()
-    expect(textOf(d)).toContain('第1版を印刷の画面に送りました（10:20。文書の番号DOC-1-5E0B-1。A4で1枚）。紙の氏名と文書の番号を確かめてください。')
+    expect(textOf(d)).toContain('第1版を印刷の画面に送りました（10:20。文書の番号DOC-1-OC-1-1。A4で1枚）。紙の氏名と文書の番号を確かめてください。')
     expect(textOf(d)).not.toContain('印刷しました')
     await shut(d)
     expect(c.of(handoverPost)).toHaveLength(0)
@@ -139,6 +139,44 @@ describe('REQ-331 印刷の窓：何を・誰の紙として刷るかを確か�
     await tap(runPrint())
     await waitFor(() => expect(printed.map((p) => p.papers)).toEqual([['doc-1-v1#1'], ['doc-1-v1#2']]))
     expect(new Set(c.of(printPost).map((x) => x.body.requestId)).size).toBe(2)
+  })
+})
+
+describe('HZ-006・HZ-590 印刷の応答が、窓で確かめた文書の紙でない（応答に患者と文書の ID はない。6.8・20.13 の4）', () => {
+  const SHARED = { goal: { text: '同じ文の目標' } }
+  /** どれも、題が同じで、違うのは名乗った所だけ（(a)・(c) は欄の文も同じ）。doc は届く紙の文書、version は届く紙の版。 */
+  const wrong: readonly { name: string; make: (c: Counter) => { doc: Doc; version: number } }[] = [
+    { name: '(a) 同じ読みの別の患者の、同じ文の紙', make: (c) => { c.put(fixedPlan('doc-9', { patient: haruko2, encounterId: 'e-2', cells: SHARED }), { title: TITLE }); return { doc: c.find('doc-9'), version: 1 } } },
+    { name: '(b) 同じ患者の、別の文書の紙', make: (c) => { c.put(fixedPlan('doc-2', OLD), { title: TITLE }); return { doc: c.find('doc-2'), version: 1 } } },
+    { name: '(c) 同じ文書の、訂正する前の版の紙', make: (c) => ({ doc: c.find('doc-1'), version: 1 }) },
+  ]
+  it.each(wrong.flatMap((w) => ([['最初の応答（201）', false], ['応答がない後の送り直し（200）', true]] as const).map(([when, again]) => [w.name, when, w, again] as const)))('%s が%sで返る：紙を置かず、印刷の画面を開かず、交付の窓へ進まない', async (_w, _n, w, again) => {
+    const c = open([], clerk, (x) => {
+      x.put(fixedPlan('doc-1', { cells: SHARED }), { title: TITLE })
+      if (!w.name.startsWith('(c)')) return
+      // 欄の文を変えない訂正（第2版が今の版）
+      x.corrected('doc-1')
+      x.fact(x.find('doc-1')).versions[1]!.cells = SHARED
+      x.find('doc-1').cells = SHARED
+    })
+    await openSelected(c, TITLE)
+    await openPrint()
+    // 別の文書は、窓を開いた後にできたことにする（一覧に同じ題が2つ並ぶ場面にしない）
+    const { doc, version } = w.make(c)
+    if (again) {
+      c.lose(printPost)
+      await tap(runPrint())
+      await waitPage('印刷の記録ができたか分かりません。')
+    }
+    c.answer(printPost, () => json(c.printBody(doc, { printId: 'print-x', printNumber: 1, printedAt: NOW }, version), again ? 200 : 201))
+    await tap(again ? inWin(printWin(), 'もう一度試す') : runPrint())
+    await waitFor(() => expect(c.of(printPost)).toHaveLength(again ? 2 : 1))
+    await pause(100)
+    expect(papersOnPage()).toEqual([])
+    expect(printed).toHaveLength(0)
+    expect(handoverWin()).toBeNull()
+    for (const t of ['印刷の画面に送りました', haruko2.name, '目標の文〔doc-2〕']) expect(page(), t).not.toContain(squeeze(t))
+    await focusKept()
   })
 })
 

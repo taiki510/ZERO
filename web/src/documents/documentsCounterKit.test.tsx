@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import type { Session } from '../auth/session'
 import { acceptedAt, detailOf, encounterDetail, encounterRow, serviceDate } from '../nextVisit/testkit'
-import { Desk, doctorSession, haruko, haruko2, json, NOW, pause, plan, pressable, problem, squeeze, stop, TODAY, versionIdOf } from './documentKit.test'
+import { callOf, Desk, doctorSession, haruko, haruko2, json, NOW, pause, plan, pressable, problem, squeeze, stop, TODAY, versionIdOf } from './documentKit.test'
 import type { Call, Cell, Doc, Json, Person, Source } from './documentKit.test'
 
 export * from './documentKit.test'
@@ -178,9 +178,9 @@ export class Counter extends Desk {
     const handed = this.handedCount(d, this.latest(d)) > 0
     return used.some((s) => s.state !== 'current' || s.linkReviewMissing) || this.unacknowledged(d).length > 0 || (!handed && this.changed(d).includes('birth_date'))
   }
-  /** 渡す紙。文は、版の欄の文と、HTML の形の文字。確定した時点の氏名・生年月日を持つ。 */
-  paper(d: Doc, issued: { reference: string; mark: string } | null = null): Json {
-    const v = this.fact(d).versions.at(-1)!
+  /** 渡す紙。文は、版の欄の文と、HTML の形の文字。確定した時点の氏名・生年月日を持つ。版を指定しなければ、今の版。 */
+  paper(d: Doc, issued: { reference: string; mark: string } | null = null, number = this.latest(d)): Json {
+    const v = this.fact(d).versions.find((x) => x.number === number)!
     const [y, m, day] = v.birthDate.split('-').map(Number)
     const lines = [...Object.entries(v.cells).filter(([, c]) => (c.text ?? '') !== '').map(([key, c]) => ({ label: key === 'goal' ? '達成の目標' : '記事', text: c.text!, isState: false })), { label: '指導の内容', text: LITERAL, isState: false }]
     return {
@@ -188,8 +188,12 @@ export class Counter extends Desk {
       pages: [{ title: this.titleOf(d), versionText: `第${v.number}版`, patientNameLines: [v.name], birthDateText: `${y}年${m}月${day}日`, copyText: null, registrationChangeText: null, correctionText: v.number > 1 ? '訂正版' : null, lines, referenceText: issued?.reference ?? null, issuedText: issued?.mark ?? null, pageText: '1枚中1枚目' }],
     }
   }
-  /** 刷った紙の番号（文書の番号-何回目）。 */
-  reference = (d: Doc, n: number) => `${squeeze(d.documentId).toUpperCase()}-5E0B-${n}`
+  /** 文書の番号。本物と同じく、ID の先頭8文字・末尾4文字・何回目の印刷か（DocumentPaper.cs の ReferenceOf）。場面の ID は短いので、先頭と末尾が重なる。 */
+  reference = (d: Pick<Doc, 'documentId'>, n: number) => `${d.documentId.slice(0, 8).toUpperCase()}-${d.documentId.slice(-4).toUpperCase()}-${n}`
+  /** 印刷の応答。本物と同じく、患者と文書の ID はない（PrintBody）。 */
+  printBody = (d: Doc, print: { printId: string; printNumber: number; printedAt: string }, version = this.latest(d)): Json => ({
+    ...print, paper: this.paper(d, { reference: this.reference(d, print.printNumber), mark: `出力 2026/12/12〔${d.documentId}-v${version}#${print.printNumber}〕` }, version),
+  })
 
   // ---- 応答 ----
 
@@ -323,7 +327,7 @@ export class Counter extends Desk {
         const number = f.prints.length + 1
         const printedAt = this.tick()
         f.prints.push({ version: this.latest(d), printNumber: number, printedAt, printedByName: this.session.displayName })
-        return reply({ printId: `print-${key}`, printNumber: number, printedAt, paper: this.paper(d, { reference: this.reference(d, number), mark: `出力 2026/12/12〔${currentId}#${number}〕` }) })
+        return reply(this.printBody(d, { printId: `print-${key}`, printNumber: number, printedAt }))
       }
       const today = this.visits.filter((v) => v.patient.patientId === d.patient.patientId && v.serviceDate === TODAY && !v.cancelled).map((v) => v.encounterId)
       const given = (b.handoverEncounterId as string | null | undefined) ?? null
@@ -394,10 +398,13 @@ export class Counter extends Desk {
     return { name, nameKana, birthDate }
   }
 
-  /** 失効したら、どの口も 401。 */
+  /** 失効したら、どの口も 401。ロック中は、本物と同じく本文のない 403（断った要求も数える）。 */
   readonly guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (this.expired) return new Response('', { status: 401 })
-    if (this.locked && !String(input).includes('/api/auth/')) return problem(403, 'session-locked')
+    if (this.locked && !String(input).includes('/api/auth/')) {
+      this.calls.push(callOf(input, init))
+      return new Response('', { status: 403 })
+    }
     return this.fetch(input, init)
   }
 }
@@ -688,6 +695,18 @@ describe('#550 E2b 受入テストの部品（偽のサーバー）', () => {
     const all = JSON.stringify([c.list('p-1'), ...c.docs.map((d) => c.document(d))])
     for (const hidden of [SECRET.draft, SECRET.reason, SECRET.cancel, 'HbA1c', 'unlinked', 'needsAttention', '目標の文']) expect(all, hidden).not.toContain(hidden)
     expect(versionIdOf(c.find('doc-1'))).toBe('doc-1-v1')
+  })
+
+  it('印刷の応答は、本物と同じく患者と文書の ID を持たず、文書の番号は ID の先頭8文字・末尾4文字・印刷の番号', async () => {
+    const c = new Counter(clerk)
+    expect(c.reference({ documentId: '7c21a0d4-1111-7222-8333-444455555e0b' }, 1)).toBe('7C21A0D4-5E0B-1')
+    c.put(withValues('doc-1'))
+    c.corrected('doc-1')
+    const made = await ask(c, 'POST', '/api/documents/doc-1/prints', { patientId: 'p-1', encounterId: 'e-1', versionId: 'doc-1-v2', requestId: 'a', printKind: 'handout' })
+    expect(Object.keys(made.body).sort()).toEqual(['paper', 'printId', 'printNumber', 'printedAt'])
+    const page = (body: Json) => (body.paper as { pages: Json[] }).pages[0]!
+    expect(page(made.body)).toMatchObject({ versionText: '第2版', correctionText: '訂正版', referenceText: 'DOC-1-OC-1-1' })
+    expect(page(c.printBody(c.find('doc-1'), { printId: 'x', printNumber: 1, printedAt: NOW }, 1))).toMatchObject({ versionText: '第1版', correctionText: null })
   })
 
   it('改姓した患者も、受付一覧から患者IDで見つけて開ける', async () => {

@@ -1,10 +1,10 @@
-// 文書の一覧 DO と窓（#550 の E2b）で、遅れて届いた応答を別の患者・別の文書・閉じた窓・消えた画面に当てないことの受入テスト。実装より先に qa が書いた。
-// 仕様：docs/specs/documents.md 20.13（遅れて届いた応答）・20.17（DOC-V13 のうち、一覧・文書・印刷・交付・訂正の開始・取消・破棄・知らせの確かめ）。書く画面の分は documentsLate.acceptance.test.tsx（E2a）。架空の患者・職員・値だけを使う。
+// 文書の一覧 DO と窓（#550 の E2b）で、遅れて届いた応答を別の患者・別の文書・閉じた窓・消えた画面に当てないことと、書き込みが 403 を受けたときの受入テスト。実装より先に qa が書いた。
+// 仕様：docs/specs/documents.md 20.13（遅れて届いた応答）・20.17（DOC-V13 のうち、一覧・文書・印刷・交付・訂正の開始・取消・破棄・知らせの確かめ）。書く画面の分は documentsLate.acceptance.test.tsx（E2a）。書き込みの 403 は 20.13 と ui-guidelines.md の UI-6-6。架空の患者・職員・値だけを使う。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   acknowledgePost, button, cancelPost, checks, choose, clerk, correctionPost, detailText, discardPost, doctor, documentRead, documentsLabel, fixedPlan, HANDED, HANDOVER, handoverPost, handoverWin, haruko, haruko2, itemText, json, know, lastSent, listRead, open, openBilling, openDocuments,
-  openHandover, openPrint, openSelected, openWin, page, papersOnPage, pause, plan, press, pressable, PRINT, printed, printPost, printWin, problem, record, runHandover, runPrint, select, shut, squeeze, afterPrint, sourceOf, tap, type, waitPage, win, withValues, writing, other,
+  openHandover, openPrint, openSelected, openWin, page, papersOnPage, pause, plan, press, pressable, PRINT, printed, printPost, printWin, problem, reasonDialog, record, runHandover, runPrint, select, sessionAsked, shut, squeeze, afterPrint, sourceOf, tap, type, waitPage, win, withValues, writing, other,
 } from './documentsCounterKit.test'
 import type { Call, Counter, Held } from './documentsCounterKit.test'
 
@@ -20,24 +20,32 @@ const world = (c: Counter, first = withValues('doc-1')) => {
   c.put(fixedPlan('doc-9', { patient: haruko2, encounterId: 'e-2' }), { title: Z })
 }
 const inDialog = (name: RegExp, label: RegExp) => within(win(name)!).getAllByRole('button').filter((b) => label.test(squeeze(b.textContent)) && !/^(やめる|閉じる)$/.test(squeeze(b.textContent))).at(-1)!
-type Act = { name: string; match: (c: Call) => boolean; windowed: boolean; prepare?: (c: Counter) => void; draft?: boolean; go: () => Promise<void> }
-/** 書き込み。どれも、文書 A を選んだ所から始める。go は、応答を止めた要求が送られるまで。 */
+type Act = { name: string; match: (c: Call) => boolean; windowed: boolean; prepare?: (c: Counter) => void; draft?: boolean; enter: () => Promise<unknown>; run: () => HTMLElement | null }
+const noticeChecks = () => checks(screen.getByRole('region', { name: '選んだ文書' }))
+/** 書き込み。どれも、文書 A を選んだ所から始める。enter は実行のボタンを押せるまで、run は実行のボタン。 */
 const acts: readonly Act[] = [
-  { name: '印刷', match: printPost, windowed: true, go: async () => { await openPrint(); fireEvent.click(runPrint()!) } },
-  { name: '交付の記録', match: handoverPost, windowed: true, go: async () => { choose(await openHandover(), '窓口で手渡し'); fireEvent.click(runHandover()!) } },
-  { name: '訂正の開始', match: correctionPost, windowed: true, go: async () => { await openWin('訂正を始める', () => win(/訂正/)); fireEvent.click(inDialog(/訂正/, /訂正を始める/)) } },
-  { name: '取消', match: cancelPost, windowed: true, go: async () => { type(within(await openWin('取消にする', () => win(/取消/))).getByRole('textbox'), '架空の理由'); fireEvent.click(inDialog(/取消/, /取消|取り消す/)) } },
-  { name: '破棄', match: discardPost, windowed: true, draft: true, go: async () => { type(within(await openWin('下書きを破棄する', () => win(/破棄/))).getByRole('textbox'), '架空の理由'); fireEvent.click(inDialog(/破棄/, /破棄/)) } },
+  { name: '印刷', match: printPost, windowed: true, enter: openPrint, run: runPrint },
+  { name: '交付の記録', match: handoverPost, windowed: true, enter: async () => choose(await openHandover(), '窓口で手渡し'), run: runHandover },
+  { name: '訂正の開始', match: correctionPost, windowed: true, enter: () => openWin('訂正を始める', () => win(/訂正/)), run: () => inDialog(/訂正/, /訂正を始める/) },
+  { name: '取消', match: cancelPost, windowed: true, enter: async () => type(within(await openWin('取消にする', () => win(/取消/))).getByRole('textbox'), '架空の理由'), run: () => inDialog(/取消/, /取消|取り消す/) },
+  { name: '破棄', match: discardPost, windowed: true, draft: true, enter: async () => type(within(await openWin('下書きを破棄する', () => win(/破棄/))).getByRole('textbox'), '架空の理由'), run: () => inDialog(/破棄/, /破棄/) },
   {
     name: '知らせの確かめ', match: acknowledgePost, windowed: false, prepare: (c) => { sourceOf(c, 'a-nov').blocked = 'rj-1' },
-    go: async () => { await waitFor(() => expect(checks(screen.getByRole('region', { name: '選んだ文書' }))).toHaveLength(1)); fireEvent.click(checks(screen.getByRole('region', { name: '選んだ文書' }))[0]!); fireEvent.click(button('このまま渡してよいと記録する')!) },
+    enter: async () => { await waitFor(() => expect(noticeChecks()).toHaveLength(1)); fireEvent.click(noticeChecks()[0]!) }, run: () => button('このまま渡してよいと記録する'),
   },
 ]
-const begin = async (a: Act): Promise<{ c: Counter; held: Held }> => {
+/** 文書 A を選び、その操作の実行のボタンを押せる所まで。 */
+const ready = async (a: Act): Promise<Counter> => {
   const c = open([], doctor, (x) => { world(x, a.draft === true ? plan('doc-1', { author: other }) : undefined); a.prepare?.(x) })
   await openSelected(c, A)
+  await a.enter()
+  return c
+}
+/** 実行のボタンを押し、応答を止めた要求が送られるまで。 */
+const begin = async (a: Act): Promise<{ c: Counter; held: Held }> => {
+  const c = await ready(a)
   const held = c.hold(a.match)
-  await a.go()
+  fireEvent.click(a.run()!)
   await waitFor(() => expect(held.arrived(), `${a.name}を送っていない`).toBe(true))
   return { c, held }
 }
@@ -118,6 +126,43 @@ describe('HZ-007 DOC-V13(d) 窓を閉じた後に、同じ文書のまま応答�
     expect(page()).not.toMatch(DONE)
     await waitPage('画面に出しませんでした')
     await waitFor(() => expect(c.of(listRead).length, '一覧を読み直していない').toBeGreaterThan(reads))
+  })
+})
+
+describe('HZ-006・UI-6-6 書き込みが 403 を受けたら、セッションを問い直し、患者の情報を残さない', () => {
+  it.each(acts.map((a) => [a.name, a] as const))('%s：別のタブでロックした後に実行すると、ロック画面に替わり、氏名・文書の中身・刷る紙が残らず、完了と書かない', async (_n, a) => {
+    const c = await ready(a)
+    const [prints, handovers, versions] = [c.fact(c.find('doc-1')).prints.length, c.fact(c.find('doc-1')).handovers.length, c.fact(c.find('doc-1')).versions.length]
+    const asked = sessionAsked(c)
+    c.locked = true
+    await tap(a.run(), a.name)
+    await waitFor(() => expect(c.of(a.match), `${a.name}を送っていない`).toHaveLength(1))
+    await waitFor(() => expect(sessionAsked(c), 'セッションを問い直していない').toBeGreaterThan(asked))
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: '業務の行き先' }), 'ロック画面に替わらない').toBeNull())
+    await pause(100)
+    expect(screen.getAllByRole('dialog').map((d) => squeeze(d.querySelector('h1, h2')?.textContent)), 'ロック画面のほかに窓が残っている').toEqual(['画面ロック'])
+    for (const t of ['架空春子', 'カクウハルコ', '0000101', A, B, '目標の文', '架空の今回の目標', '架空の理由']) expect(page(), t).not.toContain(t)
+    expect([papersOnPage(), printed]).toEqual([[], []])
+    expect(page()).not.toMatch(DONE)
+    expect(c.of(a.match)).toHaveLength(1)
+    expect(c.fact(c.find('doc-1'))).toMatchObject({ cancelled: null, acknowledged: [] })
+    expect([c.fact(c.find('doc-1')).prints.length, c.fact(c.find('doc-1')).handovers.length, c.fact(c.find('doc-1')).versions.length]).toEqual([prints, handovers, versions])
+  })
+
+  it('印刷が開く理由を求める 403：権限の断りではないので、理由を選ばずに閉じても、セッションを問い直さず、紙も出さない', async () => {
+    const print = acts.find((a) => a.match === printPost)!
+    const c = await ready(print)
+    const asked = sessionAsked(c)
+    c.answer(printPost, () => problem(403, 'access-reason-required'))
+    await tap(print.run())
+    await waitFor(() => expect(reasonDialog(), '開く理由の窓が出ない').not.toBeNull())
+    await pause()
+    expect(sessionAsked(c)).toBe(asked)
+    await shut(reasonDialog())
+    await pause()
+    expect(sessionAsked(c)).toBe(asked)
+    expect(screen.queryByRole('navigation', { name: '業務の行き先' })).not.toBeNull()
+    expect([papersOnPage(), printed]).toEqual([[], []])
   })
 })
 
