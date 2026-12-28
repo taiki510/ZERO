@@ -1,0 +1,58 @@
+/*
+ * 左の行き先の列の見本（#1365、docs/specs/experience-design.md 3.3.1）。
+ * 項目の文字・余白・幅は、今の画面（web/src/shell/Workspace.module.css）と同じ値にしてある。
+ * 上の 118px は帯1（40px）と帯2（78px）の高さ。.tall は、帯2 が3段になる患者（合わせて 150px）。
+ */
+@import url("visual/tokens.css");
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { overflow: hidden; background: var(--zero-color-bg); color: var(--zero-color-text); font-family: var(--zero-font-sans); font-size: var(--zero-font-size-body); line-height: var(--zero-line-height-body); }
+
+/* 列だけを並べて比べる見本 */
+.compare { display: flex; gap: var(--zero-space-2); height: 100vh; padding: 0 var(--zero-space-2); }
+.case { display: grid; grid-template-rows: 118px minmax(0, 1fr); width: 176px; flex: none; }
+.case.tall { grid-template-rows: 150px minmax(0, 1fr); }
+.label { overflow: hidden; padding: var(--zero-space-1); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); }
+@media (min-width: 1600px) { .case { width: 208px; } }
+
+/* 枠の全体の見本 */
+.app { display: grid; grid-template-rows: 40px 78px minmax(0, 1fr); height: 100vh; }
+.band1, .band2 { display: flex; align-items: center; gap: var(--zero-space-4); padding: 0 var(--zero-space-3); background: var(--zero-color-surface); }
+.band1 { font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); }
+.band2 { flex-wrap: wrap; gap: 0 var(--zero-space-4); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+.pname { font-size: var(--zero-font-size-patient-name); font-weight: var(--zero-font-weight-bold); }
+.mark { padding: 0 var(--zero-space-2); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); font-size: var(--zero-font-size-sub); }
+.mark.allergy { border: var(--zero-border-width-strong) solid var(--zero-color-safety); color: var(--zero-color-safety); font-weight: var(--zero-font-weight-bold); }
+.below { display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 0; }
+@media (min-width: 1600px) { .below { grid-template-columns: 208px minmax(0, 1fr); } }
+.main { padding: var(--zero-space-3) var(--zero-space-4); }
+.main h1 { margin: 0 0 var(--zero-space-2); font-size: var(--zero-font-size-heading-1); }
+.main p { margin: 0; }
+
+/* 列：今・案A・案B は1つの区画でまとめて送る */
+.nav { min-height: 0; overflow: hidden; border-right: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); }
+.nav.one { padding: var(--zero-space-2) 0; }
+/* 採る形（案C）：業務の組と患者の組を、別々に送る区画にする。縮むのは業務の組が先 */
+.nav.split { display: flex; flex-direction: column; }
+.split .biz { position: relative; flex: 0 1000 auto; min-height: 84px; overflow: hidden; }
+.split .pt { flex: 0 1 auto; min-height: 0; overflow: hidden; border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+/* 送る区画のスクロールバー（撮影には写らないので、幅 15px を描いて見込む） */
+.bar, .nav.one.bar { position: relative; padding-right: 15px; }
+.bar::after { content: ""; position: absolute; top: 0; right: 0; width: 15px; height: 100%; border-left: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-neutral-300); }
+/* 一番下まで送った状態 */
+.end { display: flex; flex-direction: column; justify-content: flex-end; }
+.end > div { flex: none; }
+
+.one .group + .group { margin-top: var(--zero-space-2); padding-top: var(--zero-space-1); border-top: var(--zero-border-width) solid var(--zero-color-border); }
+h2, .enc { display: block; margin: var(--zero-space-2) var(--zero-space-3) var(--zero-space-half); color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); line-height: var(--zero-line-height-dense); }
+.pt h2 { color: var(--zero-color-text); font-weight: var(--zero-font-weight-bold); }
+.pt h2 span { display: block; overflow-wrap: anywhere; }
+.pt .pid { white-space: nowrap; }
+.split .pt h2, .split .enc { margin-top: var(--zero-space-1); }
+/* 「業務」の見出しは読み上げにだけ残す（未確認の件数の行を見せる高さに回す） */
+.split .biz h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.mono { font-family: var(--zero-font-mono); }
+ul { margin: 0; padding: 0; list-style: none; }
+.item { display: block; padding: var(--zero-space-1) var(--zero-space-3); border-left: var(--zero-indicator-width) solid transparent; line-height: var(--zero-line-height-dense); }
+.item.in { padding-left: var(--zero-space-6); }
+.item.now { border-left-color: var(--zero-color-accent); background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); }
