@@ -2,7 +2,6 @@
 .section {
   display: grid;
   gap: var(--zero-space-2);
-  margin-top: var(--zero-space-2);
 }
 
 .section > * {
@@ -15,10 +14,6 @@
   flex-wrap: wrap;
   gap: var(--zero-space-1) var(--zero-space-3);
   align-items: baseline;
-}
-
-.head h3 {
-  margin: 0;
 }
 
 .contentsTitle {
@@ -116,6 +111,11 @@
   flex-wrap: wrap;
   gap: var(--zero-space-1) var(--zero-space-2);
   align-items: baseline;
+}
+
+/* 量の出ない処方の行の、確かめ方の文 */
+.ask {
+  display: block;
 }
 
 /* ZERO から送らない検査：送る内容の表の外の別の枠（送る行と読ませない）。 */
