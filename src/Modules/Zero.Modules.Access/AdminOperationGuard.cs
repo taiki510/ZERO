@@ -68,15 +68,18 @@ internal sealed class AdminOperationGuard(
     /// <summary>操作した人のほかに2人以上（対象と申請者）をロックするとき。ロックはまとめて、ID の順に取る。</summary>
     public async Task<bool> LockUsersAsync(UserId actor, IReadOnlyCollection<UserId> others, CancellationToken cancellationToken)
     {
-        await using (var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-        {
-            command.Parameters.AddWithValue("ids", others.Append(actor).Select(u => u.Value).Distinct().ToArray());
-            await command.ExecuteScalarAsync(cancellationToken);
-        }
-
+        await LockUserRowsAsync(unitOfWork, [.. others, actor], cancellationToken);
         return currentUser.UserId == actor && currentUser.SessionId is { } session
             && await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == session && s.UserId == actor && s.EndedAt == null, cancellationToken)
             && await UsableAdmins().AnyAsync(u => u.Id == actor, cancellationToken);
+    }
+
+    /// <summary>利用者の行を ID の順にロックする（7.1 の3）。<see cref="LockTenantAsync"/> の後に呼ぶ。運用者のコマンド（<see cref="StaffAccountOperator"/>）も同じ関数で取る。</summary>
+    internal static async Task LockUserRowsAsync(IUnitOfWork unitOfWork, IReadOnlyCollection<UserId> users, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("ids", users.Select(u => u.Value).Distinct().ToArray());
+        await command.ExecuteScalarAsync(cancellationToken);
     }
 
     /// <summary>

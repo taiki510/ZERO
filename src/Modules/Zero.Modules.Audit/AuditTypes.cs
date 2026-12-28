@@ -413,6 +413,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction StaffChangeRejected = Define("staff.change_rejected", ChainKind.Audit);
     public static readonly AuditAction StaffChangeWithdrawn = Define("staff.change_withdrawn", ChainKind.Audit);
     public static readonly AuditAction ApprovalPolicyChanged = Define("approval_policy.changed", ChainKind.Audit);
+    // 運用者のコマンド（同12・13節。操作した者は system）。対象は access.operator_account_action の行。理由と認めた接続元は、その行にだけ置く。
+    // 接続元を認めたとき（--trust-source）は、ただの解除と符号だけで見分けられるよう、解除の記録に加えてもう1件残す。
+    public static readonly AuditAction UserUnlockedByOperator = Define("user.unlocked_by_operator", ChainKind.Audit);
+    public static readonly AuditAction UserSourceTrustedByOperator = Define("user.source_trusted_by_operator", ChainKind.Audit);
+    public static readonly AuditAction AdminRecovered = Define("admin.recovered", ChainKind.Audit);
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
@@ -488,6 +493,9 @@ public sealed class AuditTargetType
 
     /// <summary>兼務の変更（access.approval_policy_change の行。#84、同13節）。</summary>
     public static readonly AuditTargetType ApprovalPolicyChange = new("approval_policy_change");
+
+    /// <summary>運用者がアカウントに行ったこと（access.operator_account_action の行。#84 の実装D、同13節）。</summary>
+    public static readonly AuditTargetType OperatorAccountAction = new("operator_account_action");
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>
