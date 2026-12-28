@@ -1894,7 +1894,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 職員が開いていた受付（受付一覧へ戻ったときに選ぶ行）。左の列の「この受付」と同じ受付にする：同じ患者の別の受付の画面へ移った後は、
    * 移った先の受付。受付を通らずに患者を開いたとき・患者を閉じたときは null（どの行も選ばない。#1363、HZ-015）。
    */
-  const openEncounterId = hereEncounter?.encounterId ?? nutritionEncounterHere?.encounterId ?? (opened !== null && openedRow?.token === opened.token ? openedRow.encounterId : null)
+  const openEncounterId = hereEncounter?.encounterId ?? (opened !== null && openedRow?.token === opened.token ? openedRow.encounterId : null)
   const encounterHeading =
     hereTime === null
       ? '受付（読み込んでいます）'
