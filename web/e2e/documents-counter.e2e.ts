@@ -80,6 +80,13 @@ async function secondVersion(doctor: Page, v: Visit, documentId: string, baseVer
   })
   return String((await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })).versionId)
 }
+/** 窓の患者の枠の項目（V-47。氏名・患者ID・生年月日と年齢）。紙の中身にも同じ値が出るので、枠の中だけを見る。birth は「1958/03/14」の形。 */
+const patientOf = (dialog: Locator, name: string, number: string, birth: string): [string, Locator][] => {
+  const frame = dialog.locator('[data-part="dialog-patient"]')
+  return [['患者の氏名', frame.getByText(name)], ['患者番号', frame.getByText(number)], ['生年月日と年齢', frame.getByText(new RegExp(`^${birth}（満\\d+歳）$`))]]
+}
+/** prepareLongPatient の患者の生年月日。 */
+const LONG_BIRTH = '1958/03/14'
 const buttonsOf = (dialog: Locator, cancel: RegExp, action: string): [string, Locator][] => [['やめる側のボタン', dialog.getByRole('button', { name: cancel })], [`［${action}］`, button(dialog, action)]]
 
 test('DOC-V8・V11・V14・K-33（HZ-588・HZ-590・HZ-592 のうち、この流れだけ）：医事職員が左の列の件数から文書を開き、内容を確かめて A4 で刷り、渡し方を選んで交付を記録すると、未交付の件数が消える。画面は紙に写らず、刷った中身は残らない', async ({ browser, page }) => {
@@ -165,7 +172,7 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await button(m, PRINT).click()
   for (const size of SIZES) {
     await m.setViewportSize(size)
-    await expectSeen(`印刷の窓 ${size.height}：`, [['患者の氏名', printWindow(m).getByText(v.name).first()], ['患者番号', printWindow(m).getByText(v.number).first()], ...buttonsOf(printWindow(m), /^やめる$/, '印刷する')])
+    await expectSeen(`印刷の窓 ${size.height}：`, [...patientOf(printWindow(m), v.name, v.number, LONG_BIRTH), ...buttonsOf(printWindow(m), /^やめる$/, '印刷する')])
   }
   const paper = await runPrint(m)
 
@@ -190,7 +197,7 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   for (const size of [...SIZES, { width: 1920, height: 1080 }]) {
     await m.setViewportSize(size)
     const d = handoverWindow(m)
-    await expectSeen(`刷った直後の交付の窓 ${size.width}×${size.height}：`, [['患者の氏名', d.getByText(v.name).first()], ['患者番号', d.getByText(v.number).first()], ['［紙が出なかった（もう一度印刷する）］', button(d, '紙が出なかった（もう一度印刷する）')], ...buttonsOf(d, /^まだ渡さない（閉じる）$/, HANDOVER)])
+    await expectSeen(`刷った直後の交付の窓 ${size.width}×${size.height}：`, [...patientOf(d, v.name, v.number, LONG_BIRTH), ['［紙が出なかった（もう一度印刷する）］', button(d, '紙が出なかった（もう一度印刷する）')], ...buttonsOf(d, /^まだ渡さない（閉じる）$/, HANDOVER)])
   }
   await m.setViewportSize(SIZES[0])
   await snap(m, 'document-handover-after-print')
@@ -223,7 +230,7 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await expect(button(dialog, HANDOVER)).toBeDisabled()
   for (const size of SIZES) {
     await m.setViewportSize(size)
-    await expectSeen(`交付の窓 ${size.height}：`, [['患者の氏名', dialog.getByText(renamed).first()], ['患者番号', dialog.getByText(v.number).first()], ['記録できない理由', dialog.getByText(/^記録できない理由：/)], ...buttonsOf(dialog, /^まだ渡さない（閉じる）$/, HANDOVER)])
+    await expectSeen(`交付の窓 ${size.height}：`, [...patientOf(dialog, renamed, v.number, LONG_BIRTH), ['記録できない理由', dialog.getByText(/^記録できない理由：/)], ...buttonsOf(dialog, /^まだ渡さない（閉じる）$/, HANDOVER)])
   }
   await snap(m, 'document-handover-renamed')
   await change.check()
@@ -265,7 +272,7 @@ test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医�
   const cancel = m.getByRole('dialog')
   for (const size of SIZES) {
     await m.setViewportSize(size)
-    await expectSeen(`取消の窓 ${size.height}：`, [['患者の氏名', cancel.getByText(v.name).first()], ['患者番号', cancel.getByText(v.number).first()], ...buttonsOf(cancel, /^やめる$/, '取消にする')])
+    await expectSeen(`取消の窓 ${size.height}：`, [...patientOf(cancel, v.name, v.number, '1955/06/07'), ...buttonsOf(cancel, /^やめる$/, '取消にする')])
   }
   await snap(m, 'document-cancel-window')
   await button(cancel, 'やめる').click()
@@ -376,7 +383,7 @@ test('DOC-V12・V13（HZ-589・HZ-590・HZ-592 のうち、この流れだけ）
   await clerk.close()
 })
 
-test('DOC-V6・V-47（HZ-589 のうち、この窓だけ）：渡した第2版の取消の窓で、知らせがどの組で重なっても、開いた直後・取消にしている間・結果が分からない間に、患者・渡した日・理由の欄・2つのボタンが送らずに見え、取り消す内容を最後まで読める', async ({ browser, page }) => {
+test('DOC-V6・V-47（HZ-589 のうち、この窓だけ）：渡した第2版の取消の窓で、知らせがどの組で重なっても、開いた直後・取消にしている間・結果が分からない間に、患者（氏名・患者ID・生年月日と年齢）・渡した日・理由の欄・2つのボタンが送らずに見え、取り消す内容を最後まで読める', async ({ browser, page }) => {
   await sameDay(page, 240_000)
   const { v, doctor, documentId, versionId } = await finalized(browser, prepareLongPatient, '架空の目標の文')
   const nurse = await staffPage(browser, 'dev-nurse')
@@ -424,7 +431,7 @@ test('DOC-V6・V-47（HZ-589 のうち、この窓だけ）：渡した第2版�
         const at = `取消の窓（${name}）${time} ${size.height}：`
         const height = await content.evaluate((e) => e.clientHeight)
         expect.soft(height, `${at}取り消す内容の高さ`).toBeGreaterThanOrEqual(48)
-        await expectSeen(at, [['患者の氏名', window.getByText(v.name).first()], ['患者番号', window.getByText(v.number).first()], ['理由の欄', reason], ['やめる側のボタン', window.getByRole('button', { name: cancel })], ['実行のボタン', button(window, action)], ...more])
+        await expectSeen(at, [...patientOf(window, v.name, v.number, LONG_BIRTH), ['理由の欄', reason], ['やめる側のボタン', window.getByRole('button', { name: cancel })], ['実行のボタン', button(window, action)], ...more])
         // 内容の区画を送ると、渡した事実の知らせも、最後の欄も読める
         for (const [, target] of [...facts, ...unreadFact, ['最後の欄', content.getByText('架空の最後の欄')] as [string, Locator]]) {
           await target.scrollIntoViewIfNeeded()
