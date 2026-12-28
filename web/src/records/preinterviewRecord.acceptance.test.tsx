@@ -176,7 +176,7 @@ async function toUnknown(how: (c: Call) => Response | Promise<Response> = lost):
 
 // ---- 受入条件1：欄の Enter ----
 
-describe('#1362 受入条件1（UI-7-5）：予診の欄で Enter を押しても記録されない。記録は［予診を記録する］を押したときだけ', () => {
+describe('#1362 受入条件1（UI-7-5・HZ-192）：予診の欄で Enter を押しても記録されない。記録は［予診を記録する］を押したときだけ', () => {
   it('測定の7つの欄と測った日時のどれで Enter を押しても、作成の要求は0件で入力が残り、次の欄へも移らない。押せば1件だけ記録される', async () => {
     await openNurse()
     fill('脈拍', '68')

@@ -128,7 +128,7 @@ const notice = (page: Page, text: string) => main(page).locator('[role="status"]
 
 // ---- 受入条件1 ----
 
-test('#1362 受入条件1・UI-7-5（看護師。測定の7つの欄と測った日時。結果が分からない間も）：欄で実際に Enter を押しても予診が記録されない。［予診を記録する］に移ってからの Enter では記録される', async ({ browser, page: clock }) => {
+test('#1362 受入条件1・UI-7-5・HZ-192（看護師。測定の7つの欄と測った日時。結果が分からない間も）：欄で実際に Enter を押しても予診が記録されない。［予診を記録する］に移ってからの Enter では記録される', async ({ browser, page: clock }) => {
   await sameDay(clock, 180_000)
   await withStaff(browser, async (open) => {
     const clerk = await open('dev-clerk')
