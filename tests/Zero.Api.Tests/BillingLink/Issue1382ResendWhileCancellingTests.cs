@@ -78,7 +78,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Issue", "1382")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     public async Task RC1_HZ107_while_the_receipt_visit_cancellation_is_unknown_a_resend_of_medical_data_is_409_writes_and_sends_nothing_and_passes_once_it_is_known_to_be_present()
     {
         var c = await ReopenedAsync();
@@ -98,7 +97,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Issue", "1382")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     public async Task RC2_HZ107_while_the_result_of_the_cancellation_is_awaited_a_resend_is_409_and_no_medical_data_enters_a_receipt_visit_already_cancelled_by_hand()
     {
         // 職員がレセコンの側で受付を手で取り消した後、ZERO から取消を照会している間に、古い画面から送り直す
@@ -130,7 +128,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Issue", "1382")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     public async Task RC3_HZ107_a_cancellation_that_becomes_unknown_while_the_receipt_side_list_is_being_read_stops_the_resend_on_reentry()
     {
         // 送り直しの送る前の確かめでトランザクションを抜けて一覧を読んでいる間に、取消の照会が「不明」で終わる（入り直しの後に確かめないと落ちる）
@@ -157,7 +154,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Issue", "1382")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RC4_HZ107_the_order_in_the_ticket_medical_data_rejected_then_the_cancellation_sent_and_unknown_then_resend_is_409_visit_cancellation_unsettled(bool rewritten)
@@ -190,7 +186,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Req", "REQ-503-2")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     public async Task RC5_HZ107_the_automatic_resend_also_stops_while_the_cancellation_is_unknown_leaves_one_stop_and_is_not_repeated()
     {
         // 409 は auto_resend_stop に1行（billing-automation.md 7.3）。職員が次の試行をするまで、自動では送り直さない
@@ -340,7 +335,6 @@ public sealed class Issue1382ResendWhileCancellingTests : Issue543ScreenBase
     [Trait("Issue", "1382")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-107")]
-    [Trait("Status", "Pending")]
     [InlineData(1382)]
     [InlineData(13821)]
     public async Task RC11_HZ107_in_any_order_a_resend_reaches_the_receipt_system_only_while_the_result_of_the_cancellation_is_known(int seed)
