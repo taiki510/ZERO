@@ -52,9 +52,10 @@ internal static class DatabasePrivilegeManifest
         ["access.user_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
-        ["access.permission_setting_change"] = new("SELECT", "INSERT"),
-        ["access.auth_setting_change"] = new("SELECT", "INSERT"), // #84 の実装F。追記だけ（AccessModule.AppendOnlyTables で起動時にも確かめる）
-        ["access.security_review"] = new("SELECT", "INSERT"), // 同上
+        // #84 の実装F（docs/specs/staff-administration.md 5.8・5.9・11章）。設定の変更の履歴と、安全設定を確かめた記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。AccessModule.AppendOnlyTables で起動時にも確かめる。
+        ["access.permission_setting_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.auth_setting_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.security_review"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #146（docs/specs/authentication.md 12.9節）。接続元ごとの失敗の回数・ロック・最後の成功。性格は「その他」。
         // #188（docs/specs/login-source-cleanup.md 2・4.1節、ADR-0021）：古い行の片付けのために DELETE を足した。消せる行は
         // DELETE だけに効く RESTRICTIVE のポリシー（login_source_state_delete_only_stale）で、ロックが効いていない・なじみでない・最近の失敗がない行に絞る。
