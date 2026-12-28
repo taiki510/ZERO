@@ -9,7 +9,8 @@ import { isChoiceKind, isListKind, isValueKind, originOf, type ValueOrigin } fro
 export type FieldInput = { readonly text: string; readonly checked: boolean; readonly selected: readonly string[]; readonly value: string; readonly value2: string; readonly valueDate: string }
 
 /** 欄の外の入力（記入日・初回か継続・何回目）。 */
-export type HeadInput = { readonly entryDate: string; readonly roundKind: '' | PlanRound['kind']; readonly roundNumber: string }
+/** correctionReason は、訂正の下書きだけで使う（新しい文書では空のまま）。 */
+export type HeadInput = { readonly entryDate: string; readonly roundKind: '' | PlanRound['kind']; readonly roundNumber: string; readonly correctionReason: string }
 
 export type DraftInput = { readonly head: HeadInput; readonly fields: Readonly<Record<string, FieldInput>> }
 
@@ -26,13 +27,13 @@ export const inputOf = (f: DocumentField): FieldInput => ({
 })
 
 export const draftInputOf = (d: MyDraft): DraftInput => ({
-  head: { entryDate: d.entryDate === null ? '' : formatDate(d.entryDate), roundKind: d.planRound?.kind ?? '', roundNumber: d.planRound?.number == null ? '' : String(d.planRound.number) },
+  head: { entryDate: d.entryDate === null ? '' : formatDate(d.entryDate), roundKind: d.planRound?.kind ?? '', roundNumber: d.planRound?.number == null ? '' : String(d.planRound.number), correctionReason: d.correctionReason ?? '' },
   fields: Object.fromEntries(editableFields(d.fields).map((f) => [f.fieldKey, inputOf(f)])),
 })
 
 export const sameField = (a: FieldInput, b: FieldInput): boolean =>
   a.text === b.text && a.checked === b.checked && a.value === b.value && a.value2 === b.value2 && a.valueDate === b.valueDate && a.selected.length === b.selected.length && a.selected.every((k) => b.selected.includes(k))
-export const sameHead = (a: HeadInput, b: HeadInput): boolean => a.entryDate === b.entryDate && a.roundKind === b.roundKind && a.roundNumber === b.roundNumber
+export const sameHead = (a: HeadInput, b: HeadInput): boolean => a.entryDate === b.entryDate && a.roundKind === b.roundKind && a.roundNumber === b.roundNumber && a.correctionReason === b.correctionReason
 
 const blankToNull = (v: string): string | null => (v.trim() === '' ? null : v.trim().normalize('NFKC'))
 
@@ -79,7 +80,20 @@ export const roundError = (head: HeadInput): string | null =>
 /** 送れない入力のある欄か。 */
 export const fieldInvalid = (f: DocumentField, input: FieldInput): boolean =>
   f.kind === 'text' ? textError(input) !== null : isValueKind(f.kind) && (valueError(f, input) !== null || (datable(inputOrigin(f, input)) && dateError(input.valueDate) !== null))
-export const headInvalid = (head: HeadInput): boolean => dateError(head.entryDate) !== null || roundError(head) !== null
+const datesInvalid = (head: HeadInput): boolean => dateError(head.entryDate) !== null || roundError(head) !== null
+const REASON_MAX = 200
+/** 訂正の理由（1〜200字。空は、書いている間は誤りにしない）。 */
+export const reasonError = (head: HeadInput): string | null => {
+  const n = head.correctionReason.trim().length
+  return n > REASON_MAX ? `${REASON_MAX}文字までで入れてください（今 ${n}文字）` : null
+}
+export const headInvalid = (head: HeadInput): boolean => datesInvalid(head) || reasonError(head) !== null
+/** 今の入力のうち、送れるもの（直すまで送れないものは、保存してある値のまま）。 */
+export const sendableHead = (now: HeadInput, saved: HeadInput): HeadInput => ({
+  ...(datesInvalid(now) ? saved : now),
+  correctionReason: reasonError(now) === null ? now.correctionReason : saved.correctionReason,
+})
+export const sentReason = (head: HeadInput): string | null => (head.correctionReason.trim() === '' ? null : head.correctionReason.trim())
 
 const refOf = (s: SourceRef): SourceRef => ({ sourceKind: s.sourceKind, sourceId: s.sourceId, source2Id: s.source2Id })
 

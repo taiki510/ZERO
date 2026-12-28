@@ -648,12 +648,14 @@ internal sealed partial class AuthService(
         return (AdminCredentialOutcome.Done, user);
     }
 
+    // 次の2つは、職員の一覧が押す前の予告（docs/specs/staff-administration.md 10.1 の credentialActions）を作るときにも使う。判定を2か所に書かない。
+
     /// <summary>いまの2つ目の要素の鍵を登録したのが、この管理者か。</summary>
-    private static bool SecondFactorWasEnrolledBy(UserAccount user, UserId adminId) =>
+    internal static bool SecondFactorWasEnrolledBy(UserAccount user, UserId adminId) =>
         user.SecondFactorSecret is not null && user.SecondFactorEnrolledBy == adminId;
 
     /// <summary>いま有効な仮のパスワードを発行したのが、この管理者か。</summary>
-    private static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
+    internal static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
         user.MustChangePassword && user.TemporaryUntil > now && user.TemporaryIssuedBy == adminId;
 
     /// <summary>

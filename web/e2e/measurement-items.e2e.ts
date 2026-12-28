@@ -79,9 +79,9 @@ async function openP(nurse: Page, v: Visit): Promise<Locator> {
   return form
 }
 /** ［予診を記録する］を押し、サーバーの答えの状態を返す。 */
-async function record(nurse: Page, form: Locator, v: Visit): Promise<number> {
+async function record(nurse: Page, v: Visit): Promise<number> {
   const answered = nurse.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/encounters/${v.encounterId}/preinterviews`)
-  await button(form, '予診を記録する').click()
+  await button(nurse, '予診を記録する').click() // form の外の、下に留めた帯にある（#1362）
   return (await answered).status()
 }
 const recorded = async (nurse: Page, v: Visit) => (await apiOk(nurse, 'GET', `/api/encounters/${v.encounterId}/preinterviews?patientId=${v.patientId}`)).preinterviews as (Json & { preinterviewId: string; measurements: { itemName: string; value: string }[] })[]
@@ -171,12 +171,12 @@ test('V-MS-2・HZ-132（1366×660 と 1366×768。最後の行の、名前が40�
 
 // ---- 本物のサーバー（V-MS-3・範囲を残した「使わない」・V-MS-6 の一部） ----
 
-test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂正で確かめが出て、確かめるまで記録されない。画面で範囲を消すと出ない。記録した予診は変わらない', async ({ browser }) => {
+test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂正で確かめが出て、確かめるまで記録されない。画面で範囲を消すと出ない。記録した予診は変わらない', async ({ browser, page: clock }) => {
   const name = `架空の周囲${suffix()}`
+  await sameDay(clock, 240_000) // ログインの前に待つ（待ちの間に無操作でロックされ 401 になるため。#714）
   await withStaff(browser, async (open) => {
     const admin = await open('dev-admin')
     const clerk = await open('dev-clerk')
-    await sameDay(clerk, 240_000)
     const nurse = await open('dev-nurse')
     const v = await prepareVisit(clerk, '架空 測子', '1960-05-06', uniqueKana())
     await addByApi(admin, name)
@@ -184,7 +184,7 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       // 範囲のないうちに1件記録する
       let form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.5')
-      expect(await record(nurse, form, v)).toBe(201)
+      expect(await record(nurse, v)).toBe(201)
       const first = (await recorded(nurse, v))[0]!
       expect(first.measurements.map((m) => [m.itemName, m.value])).toEqual([[name, '8.5']])
 
@@ -200,9 +200,9 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       await nurse.reload()
       form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.4')
-      expect(await record(nurse, form, v)).toBe(422)
+      expect(await record(nurse, v)).toBe(422)
       await expect(form).toContainText(/入力の確かめ：範囲（40(\.0)?〜200(\.0)?）の外です/)
-      await expect(button(form, '値を確かめたので保存する')).toBeVisible()
+      await expect(button(nurse, '値を確かめたので保存する')).toBeVisible()
       expect(await recorded(nurse, v), '範囲の変更で、記録した予診が変わった・増えた').toEqual([first])
       await form.getByLabel(name).fill('')
       // 訂正：同じ範囲で確かめを求める
@@ -224,7 +224,7 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
       await nurse.reload()
       form = await openP(nurse, v)
       await form.getByLabel(name).fill('8.4')
-      expect(await record(nurse, form, v)).toBe(201)
+      expect(await record(nurse, v)).toBe(201)
       const after = await recorded(nurse, v)
       expect(after).toHaveLength(2)
       expect(after.find((p) => p.preinterviewId === first.preinterviewId), '前に記録した予診が変わった').toEqual(first)
@@ -234,12 +234,12 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
   })
 })
 
-test('範囲のある項目を、範囲を残したまま画面で「使わない」にし、「使う」に戻せる（本物のサーバー）。予診の欄が消えて戻り、範囲と名前は変わらない（HZ-188・HZ-132）', async ({ browser }) => {
+test('範囲のある項目を、範囲を残したまま画面で「使わない」にし、「使う」に戻せる（本物のサーバー）。予診の欄が消えて戻り、範囲と名前は変わらない（HZ-188・HZ-132）', async ({ browser, page: clock }) => {
   const name = `架空の周囲${suffix()}`
+  await sameDay(clock, 180_000) // ログインの前に待つ（#714）
   await withStaff(browser, async (open) => {
     const admin = await open('dev-admin')
     const clerk = await open('dev-clerk')
-    await sameDay(clerk, 180_000)
     const nurse = await open('dev-nurse')
     const v = await prepareVisit(clerk, '架空 測子', '1960-05-06', uniqueKana())
     await addByApi(admin, name)

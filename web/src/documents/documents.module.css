@@ -374,6 +374,11 @@
   align-items: baseline;
 }
 
+/* 起きたことと、確かめること（印を付ける文）を行で分ける */
+.check b {
+  display: block;
+}
+
 /* 診察画面の「文書」の面 */
 .examPane {
   display: grid;
@@ -402,4 +407,233 @@
   padding: 0 var(--zero-space-1);
   color: var(--zero-color-caution);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* ---------- 文書の一覧と窓口（DO。20.6） ---------- */
+.counter {
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+}
+
+.listPane {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.listPane p {
+  margin: var(--zero-space-1) 0;
+}
+
+.listPane:focus-visible,
+.why:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.listPane .group + .group {
+  margin-top: var(--zero-space-4);
+}
+
+.groupTitle,
+.detailTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.detailTitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-2);
+  align-items: center;
+}
+
+/* 組の境目（本日の受付と前の受付を混ぜて読ませない。20.6、見本 do-counter.html） */
+.groupTitle {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+}
+
+.barTarget {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.visitName {
+  margin: var(--zero-space-2) 0 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 会計連携・処方箋の画面に置く1行 */
+.countsLine {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.countsLine p {
+  margin: 0;
+}
+
+.countsLine:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.docItem {
+  position: relative;
+  display: grid;
+  gap: var(--zero-space-1);
+  margin-top: var(--zero-space-2);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  background: var(--zero-color-surface);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.selected {
+  border-color: var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+}
+
+/* 題のボタンが行の全体を受け持つ（行のほかのボタンは、後ろに並ぶので上に来る） */
+.pick {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--zero-font-weight-bold);
+  text-align: left;
+}
+
+.pick::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.pick:focus-visible {
+  outline: none;
+}
+
+.pick:focus-visible::after {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.docItem .line > button:not(.pick) {
+  position: relative;
+}
+
+.versionLine {
+  display: grid;
+  gap: var(--zero-space-half);
+}
+
+/* 未交付だけ（することの残る文書）：文字が主。色を付けない（ui-guidelines.md 4節の文書の印） */
+.need {
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.mark {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 別の患者の値だった：枠を太くする（.mark より後に置かないと、太さが効かない） */
+.mark.strong {
+  border-width: var(--zero-indicator-width);
+}
+
+.detail {
+  display: grid;
+  gap: var(--zero-space-2);
+  align-content: start;
+}
+
+.detail p {
+  margin: 0;
+}
+
+.acked {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+}
+
+.why {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flat {
+  margin: 0;
+}
+
+/* 画面の中で紙の中身を見せる：余白と高さだけを外し、字の大きさは変えない（縮めない。20.6） */
+.paper {
+  overflow-x: auto;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  padding: var(--zero-space-2);
+  background: var(--zero-color-surface);
+}
+
+.paper [data-record-sheet] {
+  width: max-content;
+  margin-inline: auto;
+  height: auto;
+  padding: 0;
+}
+
+.paper [data-record-sheet] + [data-record-sheet] {
+  margin-top: var(--zero-space-5);
+}
+
+.paper [data-record-sheet] > * {
+  flex: none;
+}
+
+.choices {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.choices legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.compare {
+  width: 100%;
+  margin: var(--zero-space-1) 0;
+  border-collapse: collapse;
+}
+
+.compare th,
+.compare td {
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  overflow-wrap: anywhere;
+  text-align: left;
 }

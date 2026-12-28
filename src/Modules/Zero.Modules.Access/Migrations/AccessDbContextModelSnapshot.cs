@@ -1169,6 +1169,39 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.UserNoticeAck", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("ItemKind")
+                        .HasColumnType("text")
+                        .HasColumnName("item_kind");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text")
+                        .HasColumnName("item_id");
+
+                    b.Property<DateTimeOffset>("AcknowledgedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("acknowledged_at");
+
+                    b.HasKey("TenantId", "UserId", "ItemKind", "ItemId")
+                        .HasName("pk_user_notice_ack");
+
+                    b.ToTable("user_notice_ack", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_user_notice_ack_item_id", "item_id ~ '^([1-9][0-9]{0,18}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'");
+
+                            t.HasCheckConstraint("ck_user_notice_ack_item_kind", "item_kind IN ('password_reset', 'second_factor_change', 'staff_role_change', 'user_usage_change', 'operator_account_action', 'permission_setting_change', 'approval_policy_change', 'auth_event')");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.UserUsageChange", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1499,6 +1532,17 @@ namespace Zero.Modules.Access.Migrations
                         .HasPrincipalKey("TenantId", "Id", "RequestedBy")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_staff_role_change_staff_change_requests_tenant_id_change_re");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.UserNoticeAck", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "UserId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_notice_ack_user_account_tenant_id_user_id");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.UserUsageChange", b =>
