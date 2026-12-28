@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 30000 })
 const accept = 'この予約で受け付ける'
 const reread = '読み直す'
 const created = (id = 'e-new') => json({ encounterId: id, status: 'accepted' }, 201)
-/** 段の中の1行（「・10:05 受付　糖尿病内科　担当 試験 一郎　受付済み」）。 */
+/** 段の中の1行（「・10:05 受付 糖尿病内科 担当 試験 一郎 受付済み」）。 */
 const line = (time: string, department = '糖尿病内科', physician = '試験一郎', status = '受付済み') => `${time}受付${department}担当${physician}${status}`
 const panelNow = () => queryPanel() as HTMLElement
 /** 札の中に、主な操作の形（青）のボタンがない。 */
@@ -1008,9 +1008,9 @@ describe('#1302 TE-32 段の知らせが出た・替わった直後の押しで�
     await waitFor(() => expect(sends(calls)).toHaveLength(1))
   })
 
-  it('TE-32：1秒を過ぎれば、欄の Enter でも送れる。0件で知らせを出さないときは、届いた直後の押しも送る', async () => {
+  it('TE-32：1秒を過ぎれば、欄の Enter でも送れる', async () => {
     const clock = stopClock()
-    const calls = fakeServer({ list: [appt(jiro), appt(akiko)], today: (p) => todayOf(p, p === jiro ? [enc('e-1', '10:05')] : []), post: () => created() })
+    const calls = fakeServer({ list: [appt(jiro)], today: (p) => todayOf(p, [enc('e-1', '10:05')]), post: () => created() })
     renderWorkspace()
     await openFromList(jiro)
     await waitFor(() => expect(flat(panelNow())).toContain(AGAIN))
@@ -1018,13 +1018,19 @@ describe('#1302 TE-32 段の知らせが出た・替わった直後の押しで�
     clock.now += 1_001
     enterOn(within(panelNow()).getByLabelText(/^担当医/))
     await waitFor(() => expect(sends(calls)).toHaveLength(1))
-    await within(card()).findByText(/^受付しました/)
+  })
 
-    await openFromList(akiko)
-    await waitFor(() => expect(submit(panelNow()).disabled).toBe(false))
+  it('TE-32：0件で知らせを出さないときは、届いた直後の押しも送る', async () => {
+    stopClock()
+    const late = deferred<Response>()
+    const calls = fakeServer({ list: [appt(jiro)], today: () => late.promise, post: () => created() })
+    renderWorkspace()
+    await openFromList(jiro)
     fill(panelNow())
+    await act(async () => late.resolve(todayOf(jiro, [])))
+    await waitFor(() => expect(submit(panelNow()).disabled).toBe(false))
     press(submit(panelNow()))
-    await waitFor(() => expect(sends(calls)).toHaveLength(2))
+    await waitFor(() => expect(sends(calls)).toHaveLength(1))
   })
 })
 

@@ -33,9 +33,9 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
     private static async Task<JsonNode> TodayOkAsync(Browser browser, string patientId, string? reason = null) =>
         await OkJsonAsync(await TodayAsync(browser, patientId, reason), "今日の受付の読み");
 
-    private static JsonArray ItemsOf(JsonNode today) => today["items"]!.AsArray();
+    private static JsonArray EncountersOf(JsonNode today) => today["items"]!.AsArray();
 
-    private static string[] IdsOf(JsonNode today) => [.. ItemsOf(today).Select(i => (string)i!["encounterId"]!)];
+    private static string[] IdsOf(JsonNode today) => [.. EncountersOf(today).Select(i => (string)i!["encounterId"]!)];
 
     private static string[] KeysOf(JsonNode node) => [.. node.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal)];
 
@@ -87,7 +87,7 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         var today = await TodayOkAsync(s.Clerk, p);
         Assert.Equal(p, (string)today["patientId"]!);
         Assert.Equal(await TokyoTodayAsync(), (string)today["serviceDate"]!);
-        var item = Assert.Single(ItemsOf(today))!;
+        var item = Assert.Single(EncountersOf(today))!;
         Assert.Equal(e, (string)item["encounterId"]!);
         Assert.Equal((DateTime)(await AcceptedAtOfAsync(e))!, item["acceptedAt"]!.GetValue<DateTimeOffset>().UtcDateTime);
         Assert.Equal(s.Internal.ToString(), (string)item["department"]!["id"]!);
@@ -100,7 +100,7 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         Assert.True(item.AsObject().ContainsKey("appointmentId"));
         Assert.Null(item["appointmentId"]);
 
-        async Task<string> Status() => (string)Assert.Single(ItemsOf(await TodayOkAsync(s.Clerk, p)))!["status"]!;
+        async Task<string> Status() => (string)Assert.Single(EncountersOf(await TodayOkAsync(s.Clerk, p)))!["status"]!;
         await PreExamineAsync(nurse, e, p);
         Assert.Equal("pre_examined", await Status());
         await StartOkAsync(s.Physician, e, p);
@@ -115,21 +115,15 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
     {
         var s = await SetUpReceptionAsync();
         var p = await RegisterOkAsync(s.Clerk, Distinct(1));
-        var booked = await s.Clerk.PostAsync("/api/appointments", new JsonObject
-        {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p.Id, ["serviceDate"] = await TokyoTodayAsync(), ["startTime"] = "10:00", ["durationMinutes"] = 15,
-            ["departmentId"] = s.Internal.ToString(), ["attendingPhysician"] = s.PhysicianStaff.StaffId.ToString(), ["kind"] = "consultation", ["memo"] = null,
-            ["sameDayAcknowledged"] = false, ["identityLinkAcknowledged"] = false,
-        });
-        Assert.Equal(HttpStatusCode.Created, booked.StatusCode);
-        var appointmentId = (string)(await JsonOf(booked))!["appointmentId"]!;
+        // 予約の時刻が過ぎていても作れるよう、管理用の接続で入れる（1日のどの時刻に流しても通るように）
+        var appointmentId = await SeedBookedAsync(s, p.Id, await DbTodayAsync(), "00:00");
         var body = CreateBody(p.Id, s);
         body["appointmentId"] = appointmentId;
         body["revertNoShow"] = false;
         var fromAppointment = await CreateOkAsync(s.Clerk, body);
         var walkIn = await CreateOkAsync(s.Clerk, CreateBody(p.Id, s, s.Diabetes));
 
-        var items = ItemsOf(await TodayOkAsync(s.Clerk, p.Id));
+        var items = EncountersOf(await TodayOkAsync(s.Clerk, p.Id));
         Assert.Equal(2, items.Count);
         Assert.Equal(appointmentId, (string?)items.Single(i => (string)i!["encounterId"]! == fromAppointment)!["appointmentId"]);
         Assert.Null(items.Single(i => (string)i!["encounterId"]! == walkIn)!["appointmentId"]);
@@ -146,7 +140,7 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         // 作った順と受付時刻の順を逆にする（作った順・ID の順で返しても落ちるように、入れ替えて2度見る）
         await AcceptedAtAsync(madeSecond, "(SELECT accepted_at - interval '1 minute' FROM reception.encounter WHERE id = '" + Guid.Parse(madeFirst) + "')");
 
-        var items = ItemsOf(await TodayOkAsync(s.Clerk, p));
+        var items = EncountersOf(await TodayOkAsync(s.Clerk, p));
         Assert.Equal([madeSecond, madeFirst], items.Select(i => (string)i!["encounterId"]!));
         Assert.Equal(["糖尿病内科", "内科"], items.Select(i => (string)i!["department"]!["name"]!));
         Assert.Equal(["架空 医師二", "架空 医師一"], items.Select(i => (string)i!["attendingPhysician"]!["displayName"]!));
@@ -172,7 +166,7 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         var response = await TodayAsync(s.Clerk, p);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var text = await response.Content.ReadAsStringAsync(Ct);
-        var status = ItemsOf(JsonNode.Parse(text)!).ToDictionary(i => (string)i!["encounterId"]!, i => (string)i!["status"]!);
+        var status = EncountersOf(JsonNode.Parse(text)!).ToDictionary(i => (string)i!["encounterId"]!, i => (string)i!["status"]!);
         Assert.Equal(new Dictionary<string, string> { [cancelled] = "cancelled", [live] = "accepted", [again] = "accepted" }, status);
         Assert.DoesNotContain(CancelReason, text, StringComparison.Ordinal);
         Assert.DoesNotContain(SecondReason, text, StringComparison.Ordinal);
@@ -186,7 +180,7 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         var (yesterday, p1) = await AcceptedAsync(s, 1);
         await MoveToPastAsync(yesterday);
         var (other, p2) = await AcceptedAsync(s, 2);
-        var none = ItemsOf(await TodayOkAsync(s.Clerk, p1));
+        var none = EncountersOf(await TodayOkAsync(s.Clerk, p1));
         Assert.Empty(none); // 昨日の受付しかなければ 200 で空
 
         var mine = await CreateOkAsync(s.Clerk, CreateBody(p1, s, s.Diabetes));
@@ -341,11 +335,11 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         foreach (var (patient, action, count) in new[] { (none.Id, "patient.viewed_without_appointment", 0), (onlyCancelled, "patient.viewed_without_appointment", 1), (accepted, "patient.viewed", 2) })
         {
             var all = await AllAuditAsync(s.Tenant);
-            Assert.Equal(count, ItemsOf(await TodayOkAsync(s.Clerk, patient)).Count);
+            Assert.Equal(count, EncountersOf(await TodayOkAsync(s.Clerk, patient)).Count);
             Assert.Equal(all + 1, await AllAuditAsync(s.Tenant)); // 1回の読みで1件だけ
             Assert.Equal(1L, await CountAsync(
                 "SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND outcome = 'succeeded' AND patient_id = @p AND target_type = @k AND target_id = @i",
-                ("t", s.Tenant.Id), ("a", action), ("p", Guid.Parse(patient)), ("k", TargetType), ("i", patient)));
+                ("t", s.Tenant.Id), ("a", action), ("p", Guid.Parse(patient)), ("k", TargetType), ("i", Guid.Parse(patient))));
         }
     }
 
@@ -384,8 +378,8 @@ public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
         var text = await response.Content.ReadAsStringAsync(Ct);
         var today = JsonNode.Parse(text)!;
         Assert.Equal(["items", "patientId", "serviceDate"], KeysOf(today));
-        Assert.Equal(2, ItemsOf(today).Count);
-        foreach (var item in ItemsOf(today))
+        Assert.Equal(2, EncountersOf(today).Count);
+        foreach (var item in EncountersOf(today))
         {
             Assert.Equal(["acceptedAt", "appointmentId", "attendingPhysician", "department", "encounterId", "status", "visitKind"], KeysOf(item!));
             Assert.Equal(["code", "id", "name"], KeysOf(item!["department"]!));

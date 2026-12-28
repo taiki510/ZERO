@@ -166,6 +166,29 @@ describe('#1302 TE-15・TE-29 今日の受付を開く（HZ-101・REQ-105。設�
     expect(server.calls.slice(from).filter((c) => c.path.startsWith('/api/encounters/e-1'))).toHaveLength(0)
   })
 
+  it('TE-15・HZ-101：E1 の別の種類の画面（予診）を開いた後に、基本情報から E3 の診察画面を開くと、左の列に E1 の［予診］が残らない', async () => {
+    const server = withToday(serve({}))
+    show(physician)
+    fireEvent.click(await listRow('e-1'))
+    fireEvent.click(await screen.findByRole('button', { name: '予診を開く' }))
+    expect((await screenName()).slice(0, 2)).toBe('予診')
+    expect(nav().queryByRole('button', { name: /^予診/ })).toBeTruthy() // 消える前にあることも確かめる
+    go('基本情報')
+    fireEvent.click(within(await rowIn('e-3')).getByRole('button', { name: '診察画面を開く' }))
+    await screen.findByText(/14:00 受付/)
+    await settle()
+    expect(nav().queryByRole('button', { name: /^診察/ })).toBeTruthy()
+    // 予診の行き先が残るなら、E3 のものでなければならない
+    const left = nav().queryByRole('button', { name: /^予診/ })
+    if (left !== null) {
+      const from = server.calls.length
+      fireEvent.click(left)
+      await settle()
+      expect(server.calls.slice(from).filter((c) => c.path.startsWith('/api/encounters/e-1')), '別の受付（E1）の予診が「この受付」に残っている').toHaveLength(0)
+      expect(await screenName()).toContain('14:00')
+    }
+  })
+
   it('TE-15：保存していない入力があれば確かめが出て、やめれば画面も入力もそのまま。捨てれば押した行の受付が開く', async () => {
     const server = withToday(serve({}))
     show(both)
