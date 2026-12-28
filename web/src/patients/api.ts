@@ -54,7 +54,7 @@ function readErrors(body: Record<string, unknown>): Record<string, string> {
 }
 
 /** API を呼ぶ共通の口（受付の API の口 reception/api.ts も使う）。 */
-export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
   let response: Response
   const writes = method !== 'GET'
   try {
