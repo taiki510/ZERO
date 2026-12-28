@@ -328,14 +328,15 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
   }
   const at = (f: TemplateField) => draft.fields.findIndex((x) => x.fieldKey === f.fieldKey)
   const columns: readonly Column<TemplateField>[] = [
+    // 1行ずつの文は、同じ文が並びうる（項目の名前を読めない間の、同じ符号の2つの会社）。文を key にすると、読めた後に古い行が残る。
     { key: 'no', header: '順', numeric: true, cell: (f) => at(f) + 1 },
     { key: 'label', header: '欄の名前', cell: (f) => <span className={styles.block}>{f.label}</span> },
     { key: 'kind', header: '種類', cell: (f) => fieldKindLabel(f.kind) },
     { key: 'unit', header: '単位', cell: (f) => (isValueKind(f.kind) ? unitText(f.unitText) : '―') },
     {
       key: 'content', header: '何を載せるか',
-      cell: (f) => contentLines(f, catalog, copies).map((line) => (
-        <span key={line} className={styles.block}>
+      cell: (f) => contentLines(f, catalog, copies).map((line, i) => (
+        <span key={i} className={styles.block}>
           {line}
         </span>
       )),
@@ -408,8 +409,8 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
               <div className={styles.gap}>
                 <p>今の版で、あなたが開いたときと違う所です。このまま保存すると、下の表の内容に置き換わります。</p>
                 <ul className={styles.changes}>
-                  {changes.map((line) => (
-                    <li key={line}>{line}</li>
+                  {changes.map((line, i) => (
+                    <li key={i}>{line}</li>
                   ))}
                 </ul>
               </div>

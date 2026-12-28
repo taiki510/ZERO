@@ -21,8 +21,8 @@ export function Messages({ message, failure, what, reading, onRead, ref }: {
     <div ref={ref} tabIndex={-1} className={styles.notices}>
       {message !== null && (
         <Notice kind={message.kind}>
-          {message.lines.map((line) => (
-            <span key={line} className={styles.block}>
+          {message.lines.map((line, i) => (
+            <span key={i} className={styles.block}>
               {line}
             </span>
           ))}
