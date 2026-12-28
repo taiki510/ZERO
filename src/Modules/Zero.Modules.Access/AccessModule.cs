@@ -60,6 +60,7 @@ public static class AccessModule
         // 職種・申請・決定・兼務の履歴（#84 の実装B、staff-administration.md 5.3〜5.6）
         "access.staff_role_change", "access.staff_change_request", "access.staff_change_decision", "access.approval_policy_change",
         "access.second_factor_change", // 2つ目の要素の登録・再登録・解除（#84 の実装C、同 5.8）
+        "access.operator_account_action", // 運用者がアカウントに行ったこと（#84 の実装D、同 5.10。zero_app は SELECT だけで、INSERT も持たない）
     ];
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)

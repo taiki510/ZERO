@@ -73,7 +73,7 @@ internal sealed class ChangeStaffUsageCase : ITenantIsolationCase
 
 /// <summary>
 /// 職員の登録（#84 の実装C）。いまの医療機関にだけ作る。本文に職員や医療機関を指す入力はない（<c>requestId</c> と利用者IDは、別の医療機関で使われていても見えず、
-/// 登録を妨げない。Access/Issue84RegistrationTests の SA20_isolation_* が実際に送って確かめる）。
+/// 登録を妨げない。Access/Issue84RegistrationTests の SA9_a_login_id_and_a_request_id_used_in_another_clinic_* が実際に送って確かめる）。
 /// </summary>
 internal sealed class RegisterStaffCase : ITenantIsolationCase
 {

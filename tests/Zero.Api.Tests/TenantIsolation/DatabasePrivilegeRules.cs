@@ -43,6 +43,9 @@ internal static class DatabasePrivilegeRules
             // 2つ目の要素の登録・再登録・解除の記録（#84 の実装C、docs/specs/staff-administration.md 5.8）。追記だけで、確定版・保存期間あり（誰がどの方法で本人を確かめて登録したかを書き換えさせない。
             // 移行 20261227062006_StaffRegistration が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
             ["access.second_factor_change"] = ["finalized", "retention"],
+            // 運用者がロックを解いた・管理者を戻した理由（#84 の実装D、docs/specs/staff-administration.md 5.10）。追記だけで、確定版・保存期間あり。書くのは所有者の接続の運用者のコマンドだけ
+            // （移行 20261227152225_OperatorAccountActions が zero_app に SELECT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.operator_account_action"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],

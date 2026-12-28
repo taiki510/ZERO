@@ -106,7 +106,7 @@ public static class SelfApprovalOperator
         var trimmed = reason?.Trim() ?? string.Empty;
         return trimmed.Length is > 0 and <= PermissionSettings.ReasonMaxLength && RequestBody.IsStorable(trimmed)
             ? trimmed
-            : throw new ArgumentException($"理由（--reason）を1〜{PermissionSettings.ReasonMaxLength}文字で指定してください。頼んだ人と、本人と確かめた方法を書いてください（患者の情報は書かないでください）。", nameof(reason));
+            : throw new ArgumentException($"理由（--reason）を1〜{PermissionSettings.ReasonMaxLength}文字で指定してください。頼んだ人と、本人と確かめた方法を書いてください（患者の情報は書かないでください）。");
     }
 
     private static async Task<Guid> ApplyAsync(IServiceProvider services, string reason, DateTimeOffset now, CancellationToken cancellationToken)

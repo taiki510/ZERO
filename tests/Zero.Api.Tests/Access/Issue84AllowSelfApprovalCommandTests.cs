@@ -9,7 +9,7 @@ namespace Zero.Api.Tests.Access;
 /// <summary>
 /// 運用者が兼務を許すコマンド `--allow-self-approval`（#84 の実装B。docs/specs/staff-administration.md 4.4・12節、SA-42・SA-43 の実装Bの分）。実装前の受入テスト。
 /// 乗っ取った側がもう1人の管理者を止めてから運用者に頼んでも、二人の承認を外せないことを確かめる。
-/// 確かめていないこと（実装Dの分）：`--disable-user` で無効にした後に通ること（ここでは、無効にした形を DB に作って代える）と、ほかのコマンド。
+/// ここで確かめていないこと：`--disable-user` で無効にした後に通ること（ここでは、無効にした形を DB に作って代える。Issue84DisableAndReactivateCommandTests の SA43_* が見る）と、ほかのコマンド（実装Dの Issue84*Command*Tests）。
 /// 推測：断る理由と案内は、ほかの運用者のコマンドと同じ出力（TryRunAsync に渡す書き込み先）に出る。すでに許しているときの答えは設計メモにないので、試さない。
 /// </summary>
 [Trait("Issue", "84")]

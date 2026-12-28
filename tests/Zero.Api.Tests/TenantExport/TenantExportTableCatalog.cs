@@ -63,6 +63,7 @@ internal static class TenantExportTableCatalog
         ["access.auth_event"] = Excluded("auth_history"),
         // #84 の実装C。書き出さない。鍵は持たず、認証の出来事の履歴（性格「確定版・保存期間あり」）なので、範囲の外として目録に見せる（staff-administration.md 14節、tenant-export.md 35節）
         ["access.second_factor_change"] = Excluded("auth_history"),
+        ["access.operator_account_action"] = Excluded("auth_history"), // #84 の実装D。運用者の操作の理由と認めた接続元（staff-administration.md 14節）
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
         ["access.approval_policy"] = Excluded("settings"), // #84。取り込んだ先は「兼務を認めない」から始める（staff-administration.md 14節）
