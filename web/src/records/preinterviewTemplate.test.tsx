@@ -204,6 +204,21 @@ describe('REQ-304・#993：予診の聞き取りにテンプレートを入れ�
     expect(interview().value).toBe('口渇：なし')
   })
 
+  it('#1362（PR #1410 の画面の確認 U1）：記録した後にテンプレートで聞き取りに入れたときも、完了の知らせに「今入れている内容は、まだ記録していません。」を足し、［入れる前に戻す］で外す', async () => {
+    serve()
+    await open()
+    type('聞いた')
+    fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
+    await screen.findByText(/^予診を記録しました。/)
+    expect(screen.queryByText('今入れている内容は、まだ記録していません。')).toBeNull()
+    await insert()
+    expect(screen.getByText('今入れている内容は、まだ記録していません。')).toBeTruthy()
+    expect(screen.getByText(/^予診を記録しました。/)).toBeTruthy()
+    fireEvent.click(undoButton()!)
+    await tick()
+    expect(screen.queryByText('今入れている内容は、まだ記録していません。')).toBeNull()
+  })
+
   it('TV-15（面の知らせ）：測定値だけ・聞き取りだけで書きかけになり、測った日時だけではならず、記録できると解ける', async () => {
     serve()
     const onDirty = vi.fn()

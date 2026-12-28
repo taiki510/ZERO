@@ -13,6 +13,7 @@ const recorded = '予診を記録しました。受付の状態：予診済み'
 const unknown = '予診を記録できたか、確かめられませんでした。'
 const checkList = '上の並びに、測った日時が 2026/12/17 10:20 の予診があるかを確かめてください。'
 const unread = '今の並びを読み込めませんでした。'
+const notYet = '今入れている内容は、まだ記録していません。'
 
 let kit: Kit
 /** 作成の要求への答え（1つずつ使う。ここでは順番に決めておく）。 */
@@ -156,6 +157,118 @@ describe('#1362 15.6：送り直しが欄の形の誤り（400 errors）で断�
   })
 })
 
+describe('#1362 15.14・UI-4-7・HZ-110：記録した後に続けて入れた値を、記録できたと読ませない（PR #1410 の画面の確認 U1）', () => {
+  const type = (name: string, value: string) => fireEvent.change(entry(name), { target: { value } })
+  /** 脈拍を記録して、完了の知らせへフォーカスが移るまで待つ。 */
+  async function toRecorded(): Promise<void> {
+    await open()
+    type('脈拍', '68')
+    answers.push(record)
+    press(recordName)
+    await expectSays(recorded)
+    await waitFor(() => expect(textOf(document.activeElement)).toContain(recorded))
+    await settle()
+  }
+
+  it.each([['測定値', '体重', '58.4'], ['聞き取り', '聞き取り', '架空の聞き取り']] as const)('%sを入れると、完了の知らせの後ろに「まだ記録していません」が太字で出る。消すと外れる。どちらでも完了の文は残り、フォーカスは打っている欄のまま', async (_, name, value) => {
+    await toRecorded()
+    expect(screenSays(notYet), '記録した直後（欄は空）').toBe(false)
+    entry(name).focus()
+    type(name, value)
+    await expectSays(`${recorded}${notYet}`)
+    expect(screen.getByText(notYet).tagName).toBe('STRONG')
+    await settle()
+    expect(document.activeElement).toBe(entry(name))
+    type(name, ' ') // 空白だけは、入力がないのと同じ
+    await settle()
+    expect(screenSays(notYet)).toBe(false)
+    expect(screenSays(recorded)).toBe(true)
+    expect(document.activeElement).toBe(entry(name))
+  })
+
+  it('測った日時だけを変えたときは足さない', async () => {
+    await toRecorded()
+    fireEvent.change(screen.getByLabelText('測った日時'), { target: { value: '2026-12-17T10:15' } })
+    await settle()
+    expect(screenSays(recorded)).toBe(true)
+    expect(screenSays(notYet)).toBe(false)
+  })
+
+  it('続けて入れた値も記録できたら、足した文は外れる', async () => {
+    await toRecorded()
+    type('体重', '58.4')
+    await expectSays(notYet)
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5_000) // 答えの後1秒の守りを越える
+    try {
+      answers.push(stored)
+      press(recordName)
+      await waitFor(() => expect(posts()).toHaveLength(2))
+      await waitFor(() => expect(screenSays(notYet)).toBe(false))
+      await expectSays(recorded)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('並びを読み直せなかった知らせでも足し、［もう一度読み込む］は残る。読み込めた後も、入力がある間は出し続ける', async () => {
+    await open()
+    type('脈拍', '68')
+    answers.push(() => {
+      listFails = true
+      return record()
+    })
+    press(recordName)
+    await expectSays(unread)
+    type('体重', '58.4')
+    await expectSays(notYet)
+    listFails = false
+    press('もう一度読み込む')
+    await waitFor(() => expect(screenSays(unread)).toBe(false))
+    expect(screenSays(`${recorded}${notYet}`)).toBe(true)
+  })
+
+  it.each([
+    ['取消', () => kit.voidedElsewhere('pi-new'), '予診は記録されていますが、取消されています。'],
+    ['訂正', () => kit.correctedElsewhere('pi-new', { 'i-pulse': '86' }), '予診は記録されています。今は第2版です。'],
+  ] as const)('送り直しで、別の画面での%sが分かった知らせにも足す', async (_, elsewhere, text) => {
+    await toUnknown(true)
+    elsewhere()
+    answers.push(stored)
+    press(resendName)
+    await expectSays(text)
+    expect(screenSays(notYet)).toBe(false)
+    type('体重', '58.4')
+    await expectSays(`${text}${notYet}`)
+  })
+
+  it('誤り・範囲の外・結果が分からない・「上の並びに…」の知らせには、入力があっても足さない', async () => {
+    await open()
+    type('脈拍', '720')
+    answers.push(() => problem(409, 'encounter-cancelled'))
+    press(recordName)
+    await expectSays('取り消された受付です。')
+    expect(screenSays(notYet)).toBe(false)
+    let clock = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5_000))
+    try {
+      answers.push(() => problem(422, 'out-of-range-unconfirmed', { outOfRange: [{ itemId: 'i-pulse', value: '720', rangeLow: '30', rangeHigh: '200' }] }))
+      press(recordName)
+      await expectSays('範囲の外の値があります。')
+      expect(screenSays(notYet)).toBe(false)
+      answers.push(offline)
+      press(recordName)
+      await expectSays(unknown)
+      expect(screenSays(notYet)).toBe(false)
+      answers.push(() => noCode(403))
+      press(resendName)
+      await expectSays(checkList)
+      expect(screenSays(notYet)).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+})
+
 describe('#1362 15.14：実装で決めた細部', () => {
   it('記録できた後に並びを読み直せない：完了の文を残し、読み込めなかったことと［もう一度読み込む］を足す。フォーカスは知らせのまま', async () => {
     await open()
@@ -165,8 +278,7 @@ describe('#1362 15.14：実装で決めた細部', () => {
       return record()
     })
     press(recordName)
-    await expectSays(recorded)
-    await expectSays(unread)
+    await expectSays(`${recorded}。${unread}`) // 状態の名前と次の文をつなげない（PR #1410 の動作確認 R1）
     expect(textOf(document.activeElement)).toContain(recorded.replace(/\s/g, ''))
     listFails = false
     press('もう一度読み込む')

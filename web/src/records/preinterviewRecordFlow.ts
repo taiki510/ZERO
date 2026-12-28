@@ -30,6 +30,8 @@ export type RecordMessage = {
   readonly aboutInput: boolean
   /** 並びを読み直せなかった（［もう一度読み込む］を足す）。 */
   readonly unread: boolean
+  /** 記録できたことの知らせか（続けて入れた値まで記録できたと読ませないよう、入力があれば面が文を足す。UI-4-7・HZ-110）。 */
+  readonly aboutSaved: boolean
 }
 
 /** 送ったもの。values は、送ったときの測定の欄の文字（422 の答えを、どの入力への答えかと一緒に持つ）。 */
@@ -68,7 +70,7 @@ export function useRecordFlow({ encounterId, reread, onSaved, onOutOfRange }: Op
   const saved = useRef<Recorded | null>(null)
 
   const show = (m: Partial<RecordMessage> & Pick<RecordMessage, 'kind' | 'text'>) => {
-    setMessage({ field: null, aboutInput: m.field !== undefined && m.field !== null, unread: false, ...m, n: ++shownAt.current })
+    setMessage({ field: null, aboutInput: m.field !== undefined && m.field !== null, unread: false, aboutSaved: false, ...m, n: ++shownAt.current })
     setInvalid(m.kind === 'error' && m.field !== undefined && m.field !== 'first' ? m.field : null)
   }
   /** 出ている知らせを、読み直した結果に合わせる（新しい知らせにせず、フォーカスも動かさない）。 */
@@ -106,10 +108,10 @@ export function useRecordFlow({ encounterId, reread, onSaved, onOutOfRange }: Op
     setPhase('edit')
     onSaved()
     if (again) {
-      show(savedNotice(done, rows))
+      show({ ...savedNotice(done, rows), aboutSaved: true })
       return
     }
-    show({ ...savedNotice(done, null), unread: false })
+    show({ ...savedNotice(done, null), unread: false, aboutSaved: true })
     const at = shownAt.current
     void reread(false).then((r) => {
       if (r === null) amend(at, { unread: true })

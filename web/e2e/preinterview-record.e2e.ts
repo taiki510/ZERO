@@ -351,3 +351,41 @@ test('#1362・HZ-104・HZ-132（記録できた・範囲の外・結果が分か
         }
   })
 })
+
+// ---- 記録した後に、続けて入れる（実装のPR #1410 の画面の確認 U1 で、実装者が足した） ----
+
+test('#1362 U1・UI-4-7・UI-6-2（1366×660 と 1366×768。氏名14字・病名6件）：記録した後に次の値を入れると、「今入れている内容は、まだ記録していません。」までの全文と［予診を記録する］が、面の一番上でも一番下でも見え、打っている欄のフォーカスも［予診を記録する］の位置も変わらない。消すと足した文だけが外れる', async ({ browser, page: clock }) => {
+  await sameDay(clock, 240_000)
+  await withStaff(browser, async (open) => {
+    const v = await prepareLong(await open('dev-clerk'), await open('dev-doctor'))
+    const nurse = await open('dev-nurse')
+    const notYet = '今入れている内容は、まだ記録していません。'
+    for (const [i, height] of heights.entries()) {
+      await nurse.setViewportSize({ width: 1366, height })
+      await openP(nurse, v)
+      await field(nurse, '脈拍').fill('72')
+      await button(nurse, recordName).click()
+      await expectText(nurse, done)
+      await expect(main(nurse)).not.toContainText(notYet)
+      const place = (await button(nurse, recordName).boundingBox())!
+      const weight = field(nurse, '体重')
+      await weight.click()
+      await nurse.keyboard.type('58.4')
+      await expect(notice(nurse, done)).toContainText(notYet)
+      const full = `${done}　${notYet}`
+      for (const to of ['top', 'end'] as const) {
+        await scrollSurface(nurse, to)
+        const at = `1366×${height}・${to === 'top' ? '一番上' : '一番下'}：`
+        expect.soft(await unseen(notice(nurse, done), full), `${at}知らせの全文`).toBeNull()
+        await expectSeen(at, [[`［${recordName}］`, button(nurse, recordName)]])
+      }
+      await expect(weight).toBeFocused()
+      const after = (await button(nurse, recordName).boundingBox())!
+      expect.soft(Math.abs(after.x - place.x) + Math.abs(after.y - place.y), `1366×${height}：文を足しても［予診を記録する］は動かない`).toBeLessThan(2)
+      expect(await rowsOf(nurse, v), 'まだ記録していない').toHaveLength(i + 1)
+      await weight.fill('')
+      await expect(main(nurse)).not.toContainText(notYet)
+      await expect(notice(nurse, done)).toBeVisible()
+    }
+  })
+})

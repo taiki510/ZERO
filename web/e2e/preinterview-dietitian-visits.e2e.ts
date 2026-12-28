@@ -72,11 +72,13 @@ test('V-PI-17（HZ-131。同じ患者の本日の受付が2つ）：管理栄養
     await page.keyboard.press('Tab')
     await expect(weight).toBeFocused()
     await page.keyboard.type('59.1')
-    // 欄の Enter では記録されない（#1362）。ボタンに移ってからの Enter で記録する
+    // 欄の Enter では記録されない（#1362）。Tab でボタンに着いてからの Enter で記録する
     await page.keyboard.press('Enter')
     await page.waitForTimeout(1_000) // 送っていれば、この間に届く
     expect(await recorded(doctor, again), '体重の欄の Enter で記録された').toEqual([])
-    await button(page, '予診を記録する').focus()
+    const tabs = 10 // 体重の欄からボタンまでの、押してよい Tab の上限（間にあるのは一覧に戻るボタンなど）
+    for (let i = 0; i < tabs && !(await button(page, '予診を記録する').evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+    await expect(button(page, '予診を記録する'), `体重の欄から Tab ${tabs}回までで着かない`).toBeFocused()
     await page.keyboard.press('Enter')
     await expectText(page, '予診を記録しました。受付の状態：受付済み')
 

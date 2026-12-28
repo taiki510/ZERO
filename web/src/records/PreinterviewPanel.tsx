@@ -189,7 +189,9 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   const sending = phase === 'sending' || phase === 'resending'
   const unclear = phase === 'unknown' || phase === 'resending'
 
-  const dirty = canRecord && (unclear || interview.trim() !== '' || Object.values(values).some((v) => v.trim() !== ''))
+  /** 測定値か聞き取りに、記録していない入力がある（測った日時だけを変えたときは含めない）。 */
+  const typed = interview.trim() !== '' || Object.values(values).some((v) => v.trim() !== '')
+  const dirty = canRecord && (unclear || typed)
   // 「書きかけなし」は、記録できて欄が空になったときと、この面が消えるときにだけ知らせる。
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
@@ -463,6 +465,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
               {message.text}
               {message.unread && (
                 <>
+                  {!message.text.endsWith('。') && '。'}
                   今の並びを読み込めませんでした。
                   <Button
                     variant="quiet"
@@ -474,6 +477,13 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
                   >
                     もう一度読み込む
                   </Button>
+                </>
+              )}
+              {/* 記録できた知らせは次に送るまで残るので、続けて入れた値まで記録できたと読ませない（下書きがなく、離れると失われる。UI-4-7・HZ-110） */}
+              {message.aboutSaved && typed && (
+                <>
+                  {'　'}
+                  <strong>今入れている内容は、まだ記録していません。</strong>
                 </>
               )}
             </Notice>
