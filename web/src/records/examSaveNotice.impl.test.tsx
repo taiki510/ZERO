@@ -1,10 +1,25 @@
 // 診察の記録の保存の失敗の知らせの、細かい分かれ（#1361。UI-4-7・UI-7-6・UI-7-9）。受入テスト examSaveNotice.acceptance.test.tsx が見ていない場面を確かめる：
-// 同じ文の、ほかの操作の知らせ／続きを手で消した・読めない日時が残る／下書きが取消で替わる／別の画面での保存との衝突で書けなくなったときのフォーカス。
+// 同じ文の、ほかの操作の知らせ／続きを手で消した・読めない日時が残る／下書きが取消で替わる／別の画面での保存との衝突などで書けなくなったときのフォーカスと帯の文／
+// 保存できて消える診療の日時の欄／衝突の後に残す内容を選んだとき／［状態を戻す］の前の保存。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PermissionContext } from '../auth/permissions'
 import type { PatientDetail } from '../patients/api'
 import { ExamScreen } from './ExamScreen'
+
+// 処方の面は、「保存できない入力があり、通信をせずに保存を断る」形だけに替える（処方の面は open の stoppedRx のときだけ出る）
+vi.mock('../prescriptions/PrescriptionPanel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../prescriptions/PrescriptionPanel')>()),
+  PrescriptionPanel: function StoppedPrescriptions({ registerFlush, onDirtyChange }: { registerFlush: (flush: (() => Promise<boolean>) | null) => void; onDirtyChange: (dirty: boolean) => void }) {
+    useEffect(() => {
+      registerFlush(() => Promise.resolve(false))
+      onDirtyChange(true)
+    }, [registerFlush, onDirtyChange])
+    return null
+  },
+}))
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -46,7 +61,7 @@ function serve(mine: Mine | null = { recordId: 'r-1', revision: 3, subjective: '
       const url = String(input)
       const post = init?.method === 'POST'
       if (url === '/api/encounters/e-1')
-        return reply({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-12', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
+        return reply({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-12', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination', statusSequence: 2, everExaminationFinished: false, manualRevertCount: 0, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, openWork: [] })
       if (url === '/api/encounters/e-1/records' && post) return (server.creates.shift() ?? (() => reply({ recordId: 'r-new', revision: 1 }, 201)))()
       if (url === '/api/encounters/e-1/records')
         return reply({
@@ -69,8 +84,16 @@ const settle = () =>
   act(async () => {
     for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0))
   })
-async function open() {
-  render(<ExamScreen encounterId="e-1" patient={patient} onBack={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined} />)
+/** revert：［状態を戻す］を出す。stoppedRx：処方の面に、通信をせずに保存を断る入力がある。 */
+async function open({ revert = false, stoppedRx = false } = {}) {
+  render(
+    <PermissionContext value={new Set(revert ? ['appointment.manage'] : [])}>
+      <ExamScreen
+        encounterId="e-1" patient={patient} onBack={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined}
+        onReopen={revert ? () => undefined : undefined} canPrescribe={stoppedRx}
+      />
+    </PermissionContext>,
+  )
   await screen.findByRole('heading', { name: /診察　対象/ })
   await settle()
 }
@@ -82,6 +105,17 @@ async function pressSave() {
   await settle()
 }
 const pageText = () => document.body.textContent ?? ''
+/** 下の帯の、保存の状態の文。 */
+const saveState = () => document.querySelector<HTMLElement>('footer .save-state')!
+const clinicalLabel = '診療の日時（日本時間）'
+/** ［直す］で診療の日時の欄を開き、欄にフォーカスを置いたまま書き換える。 */
+function editClinical(value: string): HTMLInputElement {
+  fireEvent.click(screen.getByRole('button', { name: '直す' }))
+  const input = screen.getByLabelText<HTMLInputElement>(clinicalLabel)
+  act(() => input.focus())
+  fireEvent.change(input, { target: { value } })
+  return input
+}
 /** 呼ぶまで答えない保存。 */
 function hold(server: ReturnType<typeof serve>, answer: Answer) {
   let release: () => void = () => undefined
@@ -182,15 +216,16 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
   }
 
   it.each([
-    ['［下書きを保存する］を押した（ボタンが押せなくなる）', () => saveButton().focus()],
-    ['欄を書いている間の保存（欄が並べた表示に替わって消える）', () => box('subjective').focus()],
+    ['［下書きを保存する］を押した（ボタンが押せなくなる）', () => act(() => saveButton().focus())],
+    ['欄を書いている間の保存（欄が並べた表示に替わって消える）', () => act(() => box('subjective').focus())],
+    ['診療の日時の欄を書いている間の保存（欄が使えなくなる）', () => void editClinical('2026-12-12T09:50')],
   ])('別の画面での保存と衝突した：%s ときは、衝突の知らせへ移る', async (_, focus) => {
     const server = serve()
     await open()
     act(() => box('subjective').focus())
     write('この画面の訴え')
     server.saves.push(conflict(server))
-    act(() => focus())
+    focus()
     await pressSave()
     expect(screen.getByRole('button', { name: 'この画面の入力で保存する' })).toBeTruthy()
     expect(document.activeElement).not.toBe(document.body) // body の文にも衝突の文が入っているので、先に照らす
@@ -234,5 +269,177 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     await pressSave()
     expect(pageText()).toContain('保存しました（')
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it.each([
+    ['ふつうの保存', false],
+    ['1回失敗した後の保存', true],
+  ])('診療の日時の欄にいる間に保存できた（%s）：欄は閉じて消えるので、同じ所に戻る［直す］へ移る', async (_, failFirst) => {
+    const server = serve()
+    await open()
+    if (failFirst) server.saves.push(fail500)
+    const input = editClinical('2026-12-12T09:50')
+    if (failFirst) {
+      await pressSave()
+      expect(pageText()).toContain('保存できませんでした。')
+      expect(document.activeElement).toBe(input)
+    }
+    await pressSave() // fireEvent.click はフォーカスを動かさないので、欄にいる間の自動の保存と同じになる
+    expect(saveState().textContent).toMatch(/^保存しました（/)
+    expect(screen.queryByLabelText(clinicalLabel)).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '直す' }))
+  })
+
+  it('診療の日時の保存を待つ間に、日時をさらに書き換えた・ほかの欄へ移った：書いている欄からフォーカスを動かさない', async () => {
+    const server = serve()
+    await open()
+    const input = editClinical('2026-12-12T09:50')
+    const first = hold(server, okSave)
+    await pressSave()
+    fireEvent.change(input, { target: { value: '2026-12-12T09:40' } })
+    await first()
+    expect(document.activeElement).toBe(input)
+    expect(saveState().textContent).toBe('保存していない変更があります')
+    const second = hold(server, okSave)
+    await pressSave()
+    act(() => box('plan').focus())
+    await second()
+    expect(saveState().textContent).toMatch(/^保存しました（/)
+    expect(screen.queryByLabelText(clinicalLabel)).toBeNull()
+    expect(document.activeElement).toBe(box('plan'))
+  })
+
+  it('失敗の知らせの文を押した後に保存できた：続きが残って知らせが消えないうちは動かさず、消えるときに保存の状態の文へ移す', async () => {
+    const server = serve()
+    await open()
+    write('架空の訴え')
+    server.saves.push(fail500)
+    await pressSave()
+    const notice = screen.getAllByRole('alert').find((n) => n.textContent?.includes('保存できませんでした。'))!.closest<HTMLElement>('[tabindex="-1"]')!
+    const release = hold(server, okSave)
+    await pressSave()
+    write('架空の訴えと続き')
+    act(() => notice.focus())
+    await release()
+    expect(notice.isConnected).toBe(true)
+    expect(document.activeElement).toBe(notice)
+    await pressSave()
+    expect(notice.isConnected).toBe(false)
+    expect(document.activeElement).toBe(saveState())
+  })
+
+  it('別の画面での保存と衝突した後に［この画面の入力で保存する］を押した：押したボタンが消えるので保存の状態の文へ移り、保存できた後もそこに残る', async () => {
+    const server = serve()
+    await open()
+    write('この画面の訴え')
+    server.saves.push(conflict(server))
+    await pressSave()
+    const mine = screen.getByRole('button', { name: 'この画面の入力で保存する' })
+    act(() => mine.focus())
+    fireEvent.click(mine)
+    await settle()
+    expect(box('subjective').value).toBe('この画面の訴え')
+    expect(saveState().textContent).toBe('保存していない変更があります')
+    expect(document.activeElement).toBe(saveState())
+    await pressSave()
+    expect(saveState().textContent).toMatch(/^保存しました（/)
+    expect(document.activeElement).toBe(saveState())
+  })
+
+  it('別の画面での保存と衝突した後に、保存されている内容に切り替えた：押したボタンは窓ごと消えるので、切り替えた後の S の欄へ移る', async () => {
+    const server = serve()
+    await open()
+    write('この画面の訴え')
+    server.saves.push(conflict(server))
+    await pressSave()
+    const toServer = screen.getByRole('button', { name: '保存されている内容に切り替える' })
+    act(() => toServer.focus())
+    fireEvent.click(toServer)
+    const discard = within(await screen.findByRole('dialog', { name: 'この画面の入力を捨てます' })).getByRole('button', { name: '入力を捨てて切り替える' })
+    act(() => discard.focus())
+    fireEvent.click(discard)
+    await settle()
+    expect(box('subjective').value).toBe('別の画面の訴え')
+    expect(document.activeElement).toBe(box('subjective'))
+  })
+
+  it('［状態を戻す］の前の保存に失敗した：待つ間に押せなくなって失われたフォーカスを、［状態を戻す］に戻す', async () => {
+    const server = serve()
+    await open({ revert: true })
+    write('架空の訴え')
+    const release = hold(server, fail500)
+    const revert = screen.getByRole<HTMLButtonElement>('button', { name: '状態を戻す' })
+    act(() => revert.focus())
+    fireEvent.click(revert)
+    await settle()
+    expect(revert.disabled).toBe(true)
+    act(() => revert.blur()) // ブラウザは、押せなくなったボタンからフォーカスを外す（jsdom は外さない）
+    expect(document.activeElement).toBe(document.body)
+    await release()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(pageText()).toContain('保存できませんでした。')
+    expect(document.activeElement).toBe(revert)
+  })
+})
+
+describe('#1361 保存を断られた後に、下の帯を「保存しています…」のまま残さない（UI-4-7）', () => {
+  it.each([
+    ['別の画面での保存との衝突', (server: ReturnType<typeof serve>) => ((server.mine = { recordId: 'r-1', revision: 7, subjective: '別の画面の訴え' }), problem(409, 'draft-revision-conflict', { currentRevision: 7 })), /この下書きは、別の画面であなたが .* に保存しています/],
+    ['書き手でない', () => problem(403, 'not-draft-author'), /この下書きは別の利用者のものなので、保存・確定できません/],
+    ['患者・受付の不一致', () => problem(409, 'record-context-mismatch'), /この画面は、開いている患者・受付と合いません/],
+    ['受付の取消', () => problem(409, 'encounter-cancelled'), /この受付は取り消されています/],
+  ])('%s：帯は「保存できませんでした」になり、フォーカスは理由の知らせへ移る', async (_, answer, reason) => {
+    const server = serve()
+    await open()
+    write('この画面の訴え')
+    server.saves.push(() => answer(server))
+    act(() => saveButton().focus())
+    await pressSave()
+    expect(saveState().textContent).toBe('保存できませんでした（下を見てください）')
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.textContent).toMatch(reason)
+  })
+
+  it('保存はサーバーに届いて応答だけ失われ、もう一度の保存が衝突した。この画面の入力を選ぶと、サーバーの内容と同じなので送るものはなく、サーバーに保存した時刻で「保存しました」と出す', async () => {
+    const server = serve()
+    await open()
+    write('届いていた訴え')
+    server.saves.push(() => {
+      server.mine = { recordId: 'r-1', revision: 4, subjective: '届いていた訴え' }
+      throw new TypeError('応答が届かない')
+    })
+    await pressSave()
+    expect(pageText()).toContain('保存できませんでした。')
+    server.saves.push(() => problem(409, 'draft-revision-conflict', { currentRevision: 4 }))
+    await pressSave()
+    const mine = screen.getByRole('button', { name: 'この画面の入力で保存する' })
+    act(() => mine.focus())
+    fireEvent.click(mine)
+    await settle()
+    expect(saveState().textContent).toBe('保存しました（10:12）')
+    expect(saveButton().disabled).toBe(true)
+    expect(document.activeElement).toBe(saveState())
+    // 続けて書けば、読み直した下書きとして保存できる
+    write('届いていた訴えと続き')
+    expect(saveState().textContent).toBe('保存していない変更があります')
+    await pressSave()
+    expect(saveState().textContent).toMatch(/^保存しました（/)
+  })
+})
+
+describe('#1361 ［状態を戻す］の前の保存で、消える前の失敗の知らせを、戻さなかった理由と数えない', () => {
+  it('前の保存の失敗の知らせがあり、記録は保存できたが、処方の面が通信をせずに保存を断った：失敗の知らせは消え、「状態を戻していません」と出す', async () => {
+    const server = serve()
+    await open({ revert: true, stoppedRx: true })
+    write('架空の訴え')
+    server.saves.push(fail500)
+    await pressSave()
+    expect(pageText()).toContain('保存できませんでした。')
+    fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
+    await settle()
+    expect(saveState().textContent).toMatch(/^保存しました（/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(pageText()).not.toContain('保存できませんでした。')
+    expect(pageText()).toContain('保存できなかった入力があるため、状態を戻していません。')
   })
 })

@@ -312,6 +312,12 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
+/** フォーカスがどこにもない（あった要素が消えると、ブラウザは body に落とす）。 */
+const focusIsLost = (): boolean => document.activeElement === null || document.activeElement === document.body
+/** フォーカスのあるボタン・欄（診療の日時）が使えなくなった（ブラウザは、この後の描画でフォーカスを外す）。 */
+const focusedIsOff = (): boolean => (document.activeElement instanceof HTMLButtonElement || document.activeElement instanceof HTMLInputElement) && document.activeElement.disabled
+const dialogIsOpen = (): boolean => document.querySelector('[role="dialog"]') !== null
+
 const noReasonDialog = (): Promise<AccessReason | null> => Promise.resolve(null)
 
 /** 記録を取消した後の知らせの元（文は、今の処方の件数と合わせて voidedLines で作る）。 */
@@ -443,6 +449,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const saveButtonRef = useRef<HTMLButtonElement>(null)
   /** 保存の状態の文（保存の後、押したボタン・消える知らせから、フォーカスをここへ移す）。 */
   const saveStateRef = useRef<HTMLSpanElement>(null)
+  /** 診療の日時の［直す］と、押すと替わる欄（保存できると、欄が閉じて［直す］に戻る）。 */
+  const clinicalEditRef = useRef<HTMLButtonElement>(null)
+  const clinicalInputRef = useRef<HTMLInputElement>(null)
+  /** 保存できた時点（描き直す前）にフォーカスがあった所。どこにもなければ null。 */
+  const focusAtSaved = useRef<'clinical' | 'other' | null>(null)
+  /** 別の画面での保存との衝突の後に選んだ内容（並べた表示とボタンが消えるので、描き直しの後にフォーカスを移す）。 */
+  const conflictChoice = useRef<'mine' | 'server' | null>(null)
   /** 書けなくなった理由の知らせ（別の画面での保存との衝突など。block ごとに1つだけ出る）。 */
   const blockNoticeRef = useRef<HTMLDivElement>(null)
   /** 下書きが別のものに替わったので、記録の面を理由の知らせまで送る求め（毎回新しい値を入れる）。focus：残した入力があるので、書いていた欄・下の帯からフォーカスも移す。done：理由でなく、完了の知らせ（破棄しました）まで送る。 */
@@ -583,8 +596,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const draftRef = useRef(draft)
   const clinicalRef = useRef(clinicalInput)
   const blockRef = useRef(block)
-  /** 記録の面に出ている知らせが、保存の失敗のものか。 */
-  const saveFailureRef = useRef(false)
   /** 依頼の面に、確定か破棄を待つものがあるか（記録の保存を待つあいだに書き始めた依頼も拾う）。 */
   const nrOpenRef = useRef(false)
   useLayoutEffect(() => {
@@ -594,7 +605,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     draftRef.current = draft
     clinicalRef.current = clinicalInput
     blockRef.current = block
-    saveFailureRef.current = paneMessage?.ofSave === true
   })
   // ---- O欄への引用（#535。record-quotations.md 14.3〜14.6） ----
   /** まだ保存していない引用の出し入れ。ref は保存の処理が最新の値を読むため（描き直しを待たない）。 */
@@ -794,17 +804,35 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   // 応答を待つ間に書いた続きが残るうちは消さない（消すと、続きも保存できたと読まれる）。
   if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) setPaneMessage(null)
   // 保存できて［下書きを保存する］が押せなくなるとき、フォーカスがそこにあれば、保存の状態の文へ移す（UI-7-9 の(2)）。書いている欄からは奪わない。
+  // 保存できたことでフォーカスのあった所が消えたとき（診療の日時の欄、失敗の知らせなど）も移す（UI-7-6、#1361）。
+  // 診療の日時は、欄のあった所に戻る［直す］へ。続きが残って消えなかったときは動かさない。
   useLayoutEffect(() => {
+    if (save.kind !== 'saved') return
+    const from = focusAtSaved.current
+    focusAtSaved.current = null
+    const now = document.activeElement
     const button = saveButtonRef.current
-    if (save.kind === 'saved' && !dirty && button !== null && button.disabled && button === document.activeElement) saveStateRef.current?.focus({ preventScroll: true })
+    const pressed = !dirty && button !== null && button.disabled && button === now
+    const vanished = from !== null && focusIsLost() && !dialogIsOpen()
+    if (!pressed && !vanished) return
+    const edit = clinicalEditRef.current
+    ;(vanished && from === 'clinical' && edit !== null && !edit.disabled ? edit : saveStateRef.current)?.focus({ preventScroll: true })
   }, [save, dirty])
   // 保存が断られて書けなくなったとき（別の画面での保存との衝突など）：書いていた欄が消え、［下書きを保存する］も押せなくなる。
   // フォーカスが失われたときだけ、書けなくなった理由の知らせへ移す（UI-7-9 の(4)）。
   useLayoutEffect(() => {
-    const now = document.activeElement
-    const lost = now === null || now === document.body || (now instanceof HTMLButtonElement && now.disabled)
+    const choice = conflictChoice.current
+    conflictChoice.current = null
     // 窓が開いている間は動かさない（窓の中のフォーカスが失われたときは、窓が自分で戻す）
-    if (block === null || blockNoticeRef.current === null || !lost || document.querySelector('[role="dialog"]') !== null) return
+    if (!(focusIsLost() || focusedIsOff()) || dialogIsOpen()) return
+    if (block === null) {
+      // 衝突の後に、残す内容を選んだ：押したボタンが並べた表示ごと消える。この画面の入力なら、これから保存する状態の文へ。
+      // 保存されている内容に切り替えたなら、書き始める S の欄へ（UI-7-6、#1361）
+      if (choice === 'mine') saveStateRef.current?.focus({ preventScroll: true })
+      else if (choice === 'server') firstFieldRef.current?.focus()
+      return
+    }
+    if (blockNoticeRef.current === null) return
     revealBelowHeader(blockNoticeRef.current)
     blockNoticeRef.current.focus({ preventScroll: true })
   }, [block])
@@ -978,6 +1006,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       }
       if (!hasPending(quotes) && sameSoap(content, d.saved) && clinicalAt === d.clinicalAt && (d.versionNumber === 1 || reason === d.savedReason)) return d
       setSave({ kind: 'saving' })
+      /** 保存を断られた：衝突などで書けなくなったときも、帯を「保存しています…」のままにしない（#1361）。下書きが替わったなど、もう別の状態なら触らない。 */
+      const refusedToSave = async (problem: Problem) => {
+        await onProblem(problem, saveFailedText)
+        setSave((now) => (now.kind === 'saving' ? { kind: 'failed', message: '保存できませんでした（下を見てください）' } : now))
+      }
       try {
         let recordId = d.recordId
         let revision = d.revision
@@ -985,7 +1018,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           // 最初の保存で記録を作る（画面を開いただけ・診察を始めただけでは作らない。記録を作ると受付を取り消せなくなる。14.6節）。
           const created = await createRecord(encounterId, patient.patientId, createRequestId.current)
           if (!created.ok) {
-            await onProblem(created.problem, saveFailedText)
+            await refusedToSave(created.problem)
             return null
           }
           recordId = created.value.recordId
@@ -1066,7 +1099,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           return again
         }
         if (!result.ok) {
-          await onProblem(result.problem, saveFailedText)
+          await refusedToSave(result.problem)
           return null
         }
         if (unsure?.recordId === recordId) {
@@ -1096,8 +1129,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setDraft(next)
         if (clinicalRef.current !== null && fromClinicInputValue(clinicalRef.current) === clinicalAt) setClinicalInput(null)
         setClinicalMessage(null)
-        // 保存の失敗の知らせは、この後の描き直しで消える。文を選ぶために押したなど、フォーカスがそこにあれば、消える前に移す（UI-7-6、#1361）
-        if (saveFailureRef.current && messageRef.current?.contains(document.activeElement) === true) saveStateRef.current?.focus({ preventScroll: true })
+        // 日時の欄・失敗の知らせなどは、この後の描き直しで消える。フォーカスがどこにあったかを、消える前に覚える（UI-7-6、#1361）
+        focusAtSaved.current = focusIsLost() ? null : document.activeElement === clinicalInputRef.current ? 'clinical' : 'other'
         setSave({ kind: 'saved', at: result.value.lastDraftedAt })
         return next
       } catch (error) {
@@ -2021,6 +2054,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         flushSync(() => setRevertOpen(true))
         return
       }
+      // 押せる形に戻す。待つ間に押せなくなって失われたフォーカスも戻す（理由の知らせなどへ移っていれば動かさない。UI-7-9 の(4)）。
+      // ここで描き直すので、記録の保存ができて消える前の失敗の知らせを、下で「理由がもう出ている」と数えない（#1361）
+      flushSync(() => setRevertSaving(false))
+      if (alive.current && focusIsLost() && !dialogIsOpen()) revertButtonRef.current?.focus({ preventScroll: true })
       const notReverted = '状態を戻していません。'
       const again = '、もう一度［状態を戻す］を押してください。'
       const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
@@ -2442,14 +2479,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {clinicalInput === null ? (
                   <>
                     {formatDateTime(draft.clinicalAt)}{' '}
-                    <button type="button" disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
+                    <button type="button" ref={clinicalEditRef} disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
                       直す
                     </button>
                   </>
                 ) : (
                   <label>
                     <span className="visually-hidden">診療の日時（日本時間）</span>
-                    <input type="datetime-local" value={clinicalInput} disabled={readOnly} onChange={(e) => setClinicalInput(e.target.value)} onBlur={() => void saveNow()} />
+                    <input type="datetime-local" ref={clinicalInputRef} value={clinicalInput} disabled={readOnly} onChange={(e) => setClinicalInput(e.target.value)} onBlur={() => void saveNow()} />
                   </label>
                 )}
               </span>
@@ -2557,12 +2594,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 noticeRef={blockNoticeRef}
                 onUseMine={() => {
                   const server = block.server
+                  conflictChoice.current = 'mine'
                   setDraft(draftOf(server, draft.other && sameDraft(draft, server)))
+                  // 前の保存が届いていて応答だけ失われたなど、サーバーの内容が画面と同じなら、送るものはもうない。帯に、サーバーに保存した時刻を出す。
+                  // 違うところが残っていれば、帯は「保存していない変更があります」になり、自動の保存が続く（#1361）
+                  setSave({ kind: 'saved', at: server.lastDraftedAt })
                   setTemplateUndo(null)
                   setBlock(null)
                   setMessage(null)
                 }}
                 onUseServer={() => {
+                  conflictChoice.current = 'server'
                   setBlock(null)
                   setMessage(null)
                   takeDraft(block.server, encounter.acceptedAt, draft.other && sameDraft(draft, block.server))
