@@ -83,11 +83,11 @@ type Scene = {
   /** 画面を開いて、入力の前まで進める。返すのは、その画面の偽のサーバー。 */
   open: () => Promise<Server>
   /** 入力を1つ入れる。 */
-  enter: () => Promise<void>
+  enter: () => Promise<unknown>
   /** 入力が残っていることを確かめる。 */
   kept: () => Promise<void> | void
   /** 入力をなくす（消す・元に戻す・捨てる）。 */
-  undo: () => Promise<void>
+  undo: () => Promise<unknown>
 }
 
 const templateName = () => box('名前')
