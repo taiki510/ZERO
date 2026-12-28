@@ -763,8 +763,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     })
   }, [loadDetail, setView])
 
-  /** 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。 */
-  const reload = useCallback(async () => {
+  /**
+   * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
+   * 氏名・カナ・生年月日が変わっていたときの帯2の文は、頼む側が決める：この画面で訂正した後（既定）か、ほかの職員の訂正を読んだだけ（others。#825）か。
+   */
+  const reload = useCallback(async (cause: 'corrected' | 'others' = 'corrected') => {
     // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
     // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
     if (opened === null || openedToken.current !== opened.token) return
@@ -775,7 +778,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
     if (r.kind === 'ok') {
       if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
-        setBannerNotice(`基本情報を訂正しました：${r.detail.name}`)
+        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : '基本情報を訂正しました'}：${r.detail.name}`)
       }
       setOpened({ ref: opened.ref, detail: r.detail, token: opened.token })
     } else {
@@ -2202,7 +2205,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (

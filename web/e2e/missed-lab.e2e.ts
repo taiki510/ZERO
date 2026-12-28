@@ -8,8 +8,10 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e missed-lab
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
+import { cellsOverflowing } from './support/cells.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
-import { resizeAndSettle } from './support/layout.ts'
+import { layoutSettled, resizeAndSettle } from './support/layout.ts'
+import { namesHiddenGoingUp } from './support/rowNames.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
 import { button, main, nav, openPatient, physicianRecord, prepareVisit, sameDay, soap, staffPage, startExamination, uniqueKana } from './support/nutrition.ts'
 
@@ -195,28 +197,6 @@ for (const { size, rows } of [
   })
 }
 
-/** 文字が自分の列（ます）の右の端からはみ出しているます。はみ出すと、隣の列の文字に重なって読めない（PR #1076 の M1）。行の終わりに残る空白は見えないので測らない。 */
-async function cellsOverflowing(rows: Locator): Promise<string[]> {
-  return rows.evaluateAll((trs) =>
-    trs.flatMap((tr, i) =>
-      Array.from(tr.children).flatMap((td, column) => {
-        let right = 0
-        const texts = document.createTreeWalker(td, NodeFilter.SHOW_TEXT)
-        for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
-          for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
-            const range = document.createRange()
-            range.setStart(node, word.index)
-            range.setEnd(node, word.index + word[0].length)
-            for (const r of range.getClientRects()) right = Math.max(right, r.right)
-          }
-        }
-        const over = right - td.getBoundingClientRect().right
-        return over > 0 ? [`${i + 1}行目の${column + 1}列目「${td.textContent}」が ${Math.round(over)}px`] : []
-      }),
-    ),
-  )
-}
-
 test('V-15：K1 の表で、日付と曜日のある最後の予定・担当・括弧書きの文字が、画面の幅 1366〜1920 のどれでも隣の列に重ならない（看護師）', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   const items = busyList()
@@ -325,11 +305,19 @@ test('V-16・HZ-006（遅れて届いた印刷の結果の知らせが出たま�
     const header = m.getByRole('region', { name: 'この作業の患者' })
     await expect(header).toBeVisible()
     await expect(notice, '場面：知らせが出たまま').toHaveCount(1)
-    await m.getByRole('heading', { name: /閉じた理由|担当と引継ぎの履歴/ }).last().scrollIntoViewIfNeeded()
+    const last = m.getByRole('heading', { name: /閉じた理由|担当と引継ぎの履歴/ }).last()
+    await last.scrollIntoViewIfNeeded()
     await m.mouse.move(size.width / 2, size.height / 2)
     await m.mouse.wheel(0, 5000)
-    await expect.poll(() => main(m).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { message: '面を最後まで送った' }).toBeLessThan(2)
-    expect(await main(m).evaluate((el) => el.scrollTop), '場面：面が送られていない').toBeGreaterThan(0)
+    // 送るのは、節を入れた区画（#825 から、本体の全体でなく作業の詳細の中の区画がスクロールする）
+    const pane = () =>
+      last.evaluate((heading) => {
+        let el = heading.parentElement as HTMLElement
+        while (el.parentElement !== null && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement
+        return { left: el.scrollHeight - el.clientHeight - el.scrollTop, top: el.scrollTop }
+      })
+    await expect.poll(async () => (await pane()).left, { message: '面を最後まで送った' }).toBeLessThan(2)
+    expect((await pane()).top, '場面：面が送られていない').toBeGreaterThan(0)
     await expectSeen([
       [`${size.width}×${size.height} 患者ID`, header.getByText(/^0056201$/)],
       [`${size.width}×${size.height} 氏名`, header.getByText(/^架空川原\s美知恵莉$/)],
@@ -337,6 +325,61 @@ test('V-16・HZ-006（遅れて届いた印刷の結果の知らせが出たま�
     ])
   }
   await doctor.close()
+})
+
+// PR #1349 の画面の確認の U1・U2 の直しに、開発担当が足した2種類の試験（K1 の列の見出しと、K4 の日・時刻の誤り）。
+for (const size of sizes) {
+  test(`#825・HZ-010（K1 で ↑ で戻る）：最後の行まで送ってから ↑ で先頭まで戻る間、${size.width}×${size.height} で、選んだ行の氏名が列の見出しに隠れない（同じ読みの2人が隣どうし。看護師）`, async ({ page }) => {
+    await page.setViewportSize(size)
+    const items = busyList()
+    Object.assign(items[4] as Json, { patient: patient('0056221', '架空　夏生', 'カクウ　ナツオ') })
+    Object.assign(items[5] as Json, { patient: patient('0056222', '架空　夏男', 'カクウ　ナツオ', { birthDate: '1951-06-16' }) })
+    const table = await openList(page, 'dev-nurse', { items })
+    expect(await namesHiddenGoingUp(page, table)).toEqual([])
+  })
+}
+
+test('#825（K4 の日・時刻の誤り）：誤ったまま、マウスで結果や次の欄を押しても、欄を離れたときの誤りの文で押す所が動かず、1回で押したことになり、方法は「電話」のまま（看護師。1366×660）', async ({ page }) => {
+  await page.setViewportSize(sizes[1])
+  await openLabTask(page, 'dev-nurse', {})
+  const open = page.getByRole('button', { name: '連絡を記録する', exact: true })
+  const form = page.getByRole('group', { name: /への連絡を記録する/ })
+  const date = form.getByLabel(/試みた日/)
+  const time = form.getByLabel(/時刻/)
+  const phone = form.getByRole('radio', { name: '電話' })
+  const result = form.getByRole('radio', { name: 'つながらない' })
+  const dateError = form.getByText('試みた日は 2026/12/22 の形で入れてください。')
+  const timeError = form.getByText('時刻は 24時間制の 09:55 の形で入れてください。')
+  const cases = [
+    { label: '時刻の誤り → 結果', field: time, typed: '25時', error: timeError, target: form.getByText('つながらない', { exact: true }), pressed: () => expect(result).toBeChecked() },
+    { label: '日の誤り → 結果', field: date, typed: '12月1日', error: dateError, target: form.getByText('つながらない', { exact: true }), pressed: () => expect(result).toBeChecked() },
+    { label: '日の誤り → 時刻の欄', field: date, typed: '12月1日', error: dateError, target: time, pressed: () => expect(time).toBeFocused() },
+  ]
+  for (const { label, field, typed, error, target, pressed } of cases) {
+    await test.step(label, async () => {
+      await open.click()
+      await expect(date).toBeFocused()
+      await expect(phone, '場面：方法の初めの値は「電話」').toBeChecked()
+      await field.fill(typed)
+      await layoutSettled(page)
+      const place = async () => {
+        const b = await target.boundingBox()
+        return b === null ? null : { x: Math.round(b.x), y: Math.round(b.y) }
+      }
+      const before = await place()
+      await target.hover()
+      await page.mouse.down() // ここで欄を離れる
+      await expect(error).toBeVisible()
+      await layoutSettled(page)
+      expect.soft(await place(), `${label}：押す所の位置`).toEqual(before)
+      await page.mouse.up()
+      await pressed()
+      await expect(phone, `${label}：方法`).toBeChecked()
+      await expectSeen([[`${label}：誤りの文`, error], [`${label}：［記録する］`, form.getByRole('button', { name: '記録する' })]])
+      await form.getByRole('button', { name: 'やめる' }).click()
+      await expect(form).toHaveCount(0)
+    })
+  }
 })
 
 // ---- V-17：K6・K7 ----

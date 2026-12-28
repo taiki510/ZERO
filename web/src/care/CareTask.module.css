@@ -1,0 +1,305 @@
+/*
+ * 継続管理の作業の詳細（K2・K4）の器（#825 の画面の設計 3節）。作業の型（experience-design.md 4節）で、面は1つ：
+ * ①作業の患者 ②見出しの行 ③知らせ は動かさず、④の区画だけがスクロールし、⑤操作の帯は本体の下に留まる。
+ * 値は web/src/ui/tokens.css の変数だけを使う。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① この作業の患者（帯2と同じ項目・同じ順。UI-3-1）。区画の外なので、どこを読んでいても見える（HZ-006） */
+.patient {
+  flex: none;
+  margin: var(--zero-space-1) var(--zero-space-4) 0;
+  padding: var(--zero-space-half) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 患者が替わった直後：帯2と同じ focus の 3px の枠（visual-design.md 5.7節）。高さは変えない */
+.patientChanged {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-border-width-strong));
+}
+
+.fields,
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-4);
+  align-items: baseline;
+}
+
+.marks {
+  gap: var(--zero-space-half) var(--zero-space-4);
+  align-items: center;
+}
+
+.patientLabel {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.patientId {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--zero-font-weight-bold);
+  user-select: all;
+}
+
+.patientName {
+  font-size: var(--zero-font-size-patient-name);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* ② 見出しの行 */
+.head {
+  flex: none;
+  display: flex;
+  gap: var(--zero-space-4);
+  align-items: center;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.title {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title:focus-visible,
+.notices:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* ③ 知らせ。区画の外なので、下の方で押した結果も見える（UI-6-9） */
+.notices {
+  flex: none;
+  padding: 0 var(--zero-space-4);
+}
+
+.notices > div {
+  margin: 0 0 var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.notices > p {
+  margin: 0 0 var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ④ スクロールする区画 */
+.region {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-panel-gap);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-1) var(--zero-space-4) var(--zero-space-2);
+}
+
+.region > * {
+  flex: none;
+}
+
+.region p {
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.region ul {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+  line-height: var(--zero-line-height-dense);
+}
+
+.region h3 {
+  margin: var(--zero-space-2) 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 読み直しのボタンだけの行（幅いっぱいに伸ばさない） */
+.alone {
+  align-self: flex-start;
+}
+
+/* ⑤ 操作の帯：軽い操作は左、閉じる・取り消すは右の端に離す（UI-2-6） */
+.actions {
+  flex: none;
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 項目と値の並び：本文の字体（等幅は患者ID・電話番号・日時だけ。VD-3-1） */
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-half) var(--zero-space-4);
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.facts dt {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.facts dd {
+  margin: 0;
+  font-family: var(--zero-font-sans);
+}
+
+.facts .number,
+.number {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 予定の表 */
+.table {
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+}
+
+/* 連絡の記録・履歴 */
+.region .entries {
+  padding: 0;
+  list-style: none;
+}
+
+.entries > li {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+/* 誤記の印のある記録：灰の地と帯の文字で示す。打ち消し線は使わない（UI-4-5） */
+.entries > .retracted {
+  background: var(--zero-color-voided-subtle);
+}
+
+.region .retractedBand {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 書いたとおりの改行を残す（UI-8-10） */
+.note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* K4 連絡を記録する */
+.form {
+  display: block;
+  min-width: 0;
+  margin: 0 0 var(--zero-space-2);
+  padding: 0 var(--zero-space-3) var(--zero-space-2);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.form > legend {
+  padding: 0 var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  align-items: flex-start;
+}
+
+/*
+ * 日・時刻の欄：誤りの文の1行の高さと幅を、いつも空けておく。欄を離れた瞬間に文が出て、押そうとした結果や次の欄が動くと、
+ * 1回目が外れ、押し直しが「方法」に当たって「電話」が「対面」に変わる（K1 の閉じた日と同じ考え方）。誤りの欄は枠が太くなり少し高くなるので、その分も空ける。
+ */
+.when > div {
+  align-content: start;
+  width: calc(var(--zero-font-size-sub) * 24);
+  min-height: calc((var(--zero-font-size-body) + var(--zero-font-size-sub) * 2) * var(--zero-line-height-dense) + var(--zero-control-height) + var(--zero-border-width-strong) + var(--zero-space-half) * 3);
+}
+
+.when input {
+  width: calc(var(--zero-font-size-body) * 7.5);
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 右の説明は、幅が足りなければその場で折り返す（下の段に落として書式を高くしない） */
+.when > .hint {
+  flex: 1 1 0;
+  min-width: calc(var(--zero-font-size-sub) * 12);
+  margin-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-2));
+}
+
+.region .error {
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 方法・結果：見出しを選択肢の左に並べ、書式を低くする（失敗の知らせが出ても、メモと［記録する］が見えるように） */
+.radios {
+  min-width: 0;
+  margin: var(--zero-space-1) 0;
+  padding: 0;
+  border: 0;
+}
+
+.radios > legend {
+  float: left;
+  min-width: calc(var(--zero-font-size-body) * 12.5);
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.radios > label {
+  display: inline-flex;
+  gap: var(--zero-space-1);
+  align-items: baseline;
+  margin-right: var(--zero-space-4);
+}
+
+.formActions {
+  display: flex;
+  gap: var(--zero-space-3);
+  align-items: center;
+  margin-top: var(--zero-space-2);
+}
