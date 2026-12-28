@@ -36,6 +36,8 @@ const acceptedAt = '2026-12-18T00:31:00Z'
 const serverNow = '2026-12-18T05:55:00Z'
 const department = { id: 'dep-1', code: '01', name: '内科' }
 
+const noSettlement = { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] }
+
 type Reply = Response | 'network'
 type Server = {
   /** 中途データの状態。null なら、台帳の応答に中途データの状態がない（古い応答）。 */
@@ -47,6 +49,10 @@ type Server = {
   /** 台帳の読みの返し方。Promise なら、解けるまで返さない。 */
   ledger: 'ok' | 'network' | '500' | '404' | Promise<void>
   blockers: unknown[]
+  /** レセコンの受付の取消の送信の状態（結果待ちは unknown・cancelling）。 */
+  visitCancellation: string | null
+  /** 会計の結果（既定は、まだ照会していない）。 */
+  settlement: Record<string, unknown>
   requests: number
   replies: (() => Reply | Promise<Reply>)[]
   /** 下見の読み。解けるまで返さない（窓を開く前の読み直しを待たせる）。 */
@@ -57,7 +63,7 @@ type Server = {
 }
 
 function serve(init: Partial<Server> & Pick<Server, 'md'>): Server {
-  const s: Server = { changed: false, encounterPatient: 'p-1', encounterStatus: 'awaiting_billing', ledger: 'ok', blockers: [], requests: 0, replies: [], preview: null, previewReads: 0, sent: [], ledgerReads: 0, ...init }
+  const s: Server = { changed: false, encounterPatient: 'p-1', encounterStatus: 'awaiting_billing', ledger: 'ok', blockers: [], visitCancellation: null, settlement: noSettlement, requests: 0, replies: [], preview: null, previewReads: 0, sent: [], ledgerReads: 0, ...init }
   const visitAttempt = { submissionId: 's-visit-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T01:50:00Z', finishedAt: '2026-12-18T01:51:00Z', outcome: 'accepted', errorCode: null, unknownCause: null }
   const stateNow = () => ({
     status: 'accepted',
@@ -74,7 +80,7 @@ function serve(init: Partial<Server> & Pick<Server, 'md'>): Server {
     serverNow,
     changedAfterSubmission: s.changed ? { parts: ['records'], lastChangedAt: '2026-12-18T05:34:00Z' } : null,
     receiptVisitCancellation: null,
-    visitCancellation: null,
+    visitCancellation: s.visitCancellation,
   })
   const mdNow = () =>
     s.md === null
@@ -147,7 +153,7 @@ function serve(init: Partial<Server> & Pick<Server, 'md'>): Server {
           blockers: s.blockers,
         })
       }
-      if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
+      if (url === '/api/encounters/e-1/settlement') return json({ settlement: s.settlement })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: 'RS0001', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })
       if (/^\/api\/patients\/p-1(\?.*)?$/.test(url)) return json(detail)
       return new Response('', { status: 404 })
@@ -940,5 +946,287 @@ describe('14.6：医師コードの誤り（符号14）で拒否された後の�
     expect(text).toContain('送れたかどうか確かめられませんでした')
     expect(text).not.toContain(ENTER_ALL)
     expect(text).not.toContain(ASK_ADMIN)
+  })
+})
+
+// ---- #1330 ----
+
+const LINK_CHANGED = { code: 'patient-link-changed', lines: null }
+const rejected = { status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-md-1' }
+const deleted = { status: 'accepted', submissionId: 's-md-1', deletion: 'deleted', resendRequired: true }
+/** 送る操作：最初の状態と、窓を開くボタン・窓の中のボタン。 */
+const sends = {
+  first: { md: {}, open: SEND, run: '中途データを送る' },
+  retry: { md: rejected, open: '中途データを確かめて送り直す', run: '中途データを送り直す' },
+  replace: { md: deleted, open: '新しい内容で送り直す', run: '新しい内容で送り直す' },
+} as const
+const sectionNow = () => screen.queryByRole('region', { name: /中途データ/ })
+const failReload = async (s: Server, how: 'network' | '500' = '500') => {
+  const reads = s.ledgerReads
+  s.ledger = how
+  await reloadLosingFocus()
+  await waitFor(() => expect(s.ledgerReads).toBe(reads + 1))
+  await readFailed()
+  await waitFor(() => expect(screen.getByRole('button', { name: RELOAD })).toHaveProperty('disabled', false))
+}
+/** 台帳も下見も読み直せるまで待つ（下見の失敗も、読み終えたうちに入る）。 */
+const okReload = async (s: Server) => {
+  s.ledger = 'ok'
+  await reload()
+  await waitFor(() => expect(page()).not.toMatch(READ_FAILED))
+  await waitFor(() => expect(screen.getByRole('button', { name: RELOAD }).getAttribute('aria-disabled')).not.toBe('true'))
+}
+/** 送信が 409 で断られ、続く読み直しも失敗する。 */
+const refused = async (op: keyof typeof sends, type: string, init: Partial<Server> = {}) => {
+  const s = serve({ md: sends[op].md, ...init })
+  s.replies.push(() => {
+    s.ledger = '500'
+    return problem(409, type)
+  })
+  await openBilling()
+  await press(sends[op].open)
+  await confirmIn(sends[op].run)
+  await dialogClosed()
+  await readFailed()
+  return s
+}
+const failedPreview = () => {
+  const p = Promise.reject(new TypeError('Failed to fetch'))
+  p.catch(() => undefined)
+  return p
+}
+const EXISTS = 'レセコンで中身を確かめるまで、レセコンに手で入れないでください（二重になります）。'
+const MIXUP = 'レセコンにも入れないで、管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。'
+
+describe('14.5：送信が 409 receipt-medical-data-exists で断られた後の注意は、台帳を一度読み直せても残す（#1330。HZ-107。台帳は、ZERO から送っていない中途データのことを知らない）', () => {
+  it.each([
+    ['first', 'この患者・この日・この診療科の中途データが既にあります'],
+    ['retry', 'この患者・この日・この診療科の中途データが既にあります'],
+    ['replace', '削除したはずの中途データが残っています'],
+  ] as const)('%s：読めて状態が前のまま → また失敗 → 注意が残る。もう一度読めて、また失敗しても残る。読み直しても、自分から送らない', async (op, lead) => {
+    const s = await refused(op, 'receipt-medical-data-exists')
+    expect(norm(sectionNow())).toContain(EXISTS)
+    for (const how of ['500', 'network'] as const) {
+      await okReload(s)
+      expect(norm(sectionNow())).toContain(lead)
+      await failReload(s, how)
+      expect(norm(sectionNow())).toContain(lead)
+      expect(norm(sectionNow())).toContain(EXISTS)
+      expect(page()).not.toMatch(/1つも送っていません|未送信|を読み直しました/)
+      await waitFor(() => expect(norm(document.activeElement)).toContain(EXISTS))
+    }
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it.each(['accepted', 'accepted_with_warning', 'partial'])('読めて「%s」に進んでいた → また失敗 → 残らない', async (status) => {
+    const s = await refused('first', 'receipt-medical-data-exists')
+    s.md = { status, submissionId: 's-md-1' }
+    await okReload(s)
+    await failReload(s)
+    expect(sectionNow()).toBeNull()
+    expect(page()).not.toContain('入れないで')
+  })
+
+  it('読めて「不明」だった → また失敗 → 台帳の側の注意だけを出し、重ねない', async () => {
+    const s = await refused('first', 'receipt-medical-data-exists')
+    s.md = { status: 'unknown', submissionId: 's-md-1' }
+    await okReload(s)
+    await failReload(s)
+    expect(norm(sectionNow())).toContain('最後に読めたときは「不明」で')
+    expect(norm(sectionNow())).not.toContain(EXISTS)
+    expect(norm(sectionNow()).match(/入れないで/g)).toHaveLength(1)
+  })
+
+  it.each([
+    ['レセコンの受付の取消が結果待ち', { visitCancellation: 'unknown' }, '取り消す受付に入るおそれがあります'],
+    ['患者番号の対応が変わった', { blockers: [LINK_CHANGED] }, MIXUP],
+  ])('断られた後に読めた台帳で「%s」と分かっていれば、その注意も並べて残す（断られたときより新しい。害が違う）', async (_name, next, caution) => {
+    const s = await refused('first', 'receipt-medical-data-exists')
+    Object.assign(s, next)
+    await okReload(s)
+    await failReload(s)
+    expect(norm(sectionNow())).toContain(EXISTS)
+    expect(norm(sectionNow())).toContain(caution)
+  })
+
+  it('次の送る操作を始めたら、前に断られた理由は残さない', async () => {
+    const s = await refused('first', 'receipt-medical-data-exists')
+    s.replies.push(sentAs('accepted'))
+    await okReload(s)
+    await press(SEND)
+    s.md = { status: 'accepted', submissionId: 's-md-1' }
+    await confirmIn('中途データを送る')
+    await dialogClosed()
+    await waitFor(() => expect(norm(sectionNow())).toContain('レセコンが受理しました。'))
+    await failReload(s)
+    expect(sectionNow()).toBeNull()
+  })
+})
+
+describe('14.5：送信が 409 で断られた後の表示（#1330）', () => {
+  it.each([
+    ['first', 'visit-cancellation-unsettled'],
+    ['first', 'patient-link-changed'],
+    ['first', 'already-submitted'],
+    ['first', 'receipt-medical-data-exists'],
+    ['retry', 'submission-in-progress'],
+    ['retry', 'already-accepted'],
+    ['retry', 'inquiry-required'],
+    ['retry', 'not-latest-generation'],
+    ['retry', 'partial-needs-manual-fix'],
+    ['replace', 'replace-not-allowed'],
+  ] as const)('%s が %s で断られた後の読み直しが終わるまで、「状態を読み直しています…」にし、前に読んだ状態を出さない。読めたら台帳の状態に替わる', async (op, type) => {
+    const s = serve({ md: sends[op].md })
+    let release = () => undefined as void
+    s.replies.push(() => {
+      release = pendingLedger(s)
+      return problem(409, type)
+    })
+    await openBilling()
+    const before = { first: '未送信', retry: '拒否', replace: '削除済み' }[op]
+    /** 見出しの行（状態の文字）。 */
+    const head = () => norm(within(sectionNow()!).getByRole('heading', { level: 3 }).parentElement)
+    expect(head()).toContain(before)
+    await press(sends[op].open)
+    await confirmIn(sends[op].run)
+    await dialogClosed()
+    await waitFor(() => expect(head()).toContain('状態を読み直しています…'))
+    expect(head()).not.toContain(before)
+    s.md = { status: 'accepted', submissionId: 's-md-2' }
+    release()
+    await waitFor(() => expect(head()).toContain('受理'))
+    expect(head()).not.toContain('状態を読み直しています…')
+  })
+
+  it('partial-needs-manual-fix（ほかの職員の送り直しが一部だけ登録）では、読めたときも「1つも送っていません」と書かない（レセコンに一部が入っている）', async () => {
+    const s = serve({ md: rejected })
+    s.replies.push(() => {
+      s.md = { status: 'partial', submissionId: 's-md-1', partialRegistered: ['prescriptions'] }
+      return problem(409, 'partial-needs-manual-fix')
+    })
+    await openBilling()
+    await press(sends.retry.open)
+    await confirmIn(sends.retry.run)
+    await waitFor(() => expect(norm(sectionNow())).toContain('この操作は受け付けられませんでした（ここからは送っていません）。状態を読み直しました。'))
+    expect(page()).not.toContain('1つも送っていません')
+  })
+
+  it('［削除］を送っている間に台帳を読めなくなり、403 で断られた：節が消えても、フォーカスは body に落ちない', async () => {
+    const s = serve({ md: ops.delete.md, changed: true })
+    let settlement: (r: Response) => void = () => undefined
+    let answer: (r: Response) => void = () => undefined
+    s.replies.push(
+      () => new Promise<Response>((resolve) => (settlement = resolve)),
+      () => new Promise<Response>((resolve) => (answer = resolve)),
+    )
+    await openBilling()
+    await press('会計の結果を照会する')
+    await press(ops.delete.open)
+    await confirmIn(ops.delete.run)
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    s.ledger = '500'
+    await act(async () => settlement(json({ settlement: noSettlement, autoSettleSkipped: null }, 201)))
+    await readFailed()
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+    await act(async () => answer(problem(403, 'forbidden')))
+    await dialogClosed()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: RELOAD })))
+    expect(sectionNow()).toBeNull()
+  })
+})
+
+describe('14.5：患者番号の対応が変わったときの注意（#1330。HZ-106）', () => {
+  it('相違の受付で対応も変わっていたら、相違の注意に続けて「管理者に知らせて」まで、1つの知らせで残す', async () => {
+    const s = serve({ md: { status: 'conflict', submissionId: 's-md-1', differentItems: [] }, blockers: [LINK_CHANGED] })
+    await openBilling()
+    await failReload(s)
+    expect(norm(sectionNow())).toContain(
+      `最後に読めたときは「相違」で、レセコンに内容の違う中途データがありました。${NOT_ENTER}レセコンの患者番号の対応も変わっていました。管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。`,
+    )
+    expect(norm(sectionNow()).match(/中途データの状態を読み直せていません/g)).toHaveLength(1)
+  })
+
+  it('台帳は読めたが下見だけ読めず、その後に台帳も読めなくなった：前に読めた下見の理由を残す。理由のない下見を読めたら残さない', async () => {
+    const s = serve({ md: {}, blockers: [LINK_CHANGED] })
+    await openBilling()
+    s.preview = failedPreview()
+    await okReload(s)
+    expect(norm(sectionNow())).toContain('中途データの内容を読めませんでした')
+    await failReload(s)
+    expect(norm(sectionNow())).toContain(MIXUP)
+    s.preview = null
+    s.blockers = []
+    await okReload(s)
+    await failReload(s)
+    expect(sectionNow()).toBeNull()
+  })
+
+  it('下見だけ読めない間に、台帳が送る番でなくなった（受理）：捨てる。その後に未送信へ戻っても戻さない', async () => {
+    const s = serve({ md: {}, blockers: [LINK_CHANGED] })
+    await openBilling()
+    s.preview = failedPreview()
+    for (const md of [{ status: 'accepted', submissionId: 's-md-1' }, {}]) {
+      s.md = md
+      await okReload(s)
+      await failReload(s)
+      expect(sectionNow()).toBeNull()
+    }
+  })
+
+  it('送信が patient-link-changed で断られた後、台帳だけ読めて下見を読めないまま、また台帳を読めなくなっても残す（下見では1度も読めていない）', async () => {
+    const s = await refused('first', 'patient-link-changed')
+    s.preview = failedPreview()
+    await okReload(s)
+    await failReload(s)
+    expect(norm(sectionNow())).toContain(MIXUP)
+  })
+
+  it('取消の受付では、読めている間も2つの知らせを出していないので、残さない', async () => {
+    const s = serve({ md: {}, encounterStatus: 'cancelled', visitCancellation: 'unknown', blockers: [LINK_CHANGED] })
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
+    await waitFor(() => expect(norm(sectionNow())).toContain('取り消された受付です。'))
+    // 取消の受付の節には［状態を読み直す］がないので、会計の結果の照会の後の読み直しで失敗させる
+    s.replies.push(() => {
+      s.ledger = '500'
+      return json({ settlement: noSettlement, autoSettleSkipped: null }, 201)
+    })
+    await press('会計の結果を照会する')
+    await readFailed()
+    expect(sectionNow()).toBeNull()
+  })
+})
+
+describe('UI-7-6：ほかの窓を開いている間に届いた照会の結果で、フォーカスを窓の後ろへ移さない（#1330）', () => {
+  it('［中途データを照会する］の答えを待つ間に［会計済みにする…］の窓を開いた：フォーカスは窓の中に残り、［やめる］で開いたボタンに戻る', async () => {
+    const found = {
+      ...noSettlement,
+      state: 'found',
+      inquiryId: 'q-1',
+      inquiredAt: serverNow,
+      inquiredBy: clerkStaff,
+      invoices: [{ invoiceNumber: 'I-1', groupInvoiceNumber: null, billed: { obtained: true, yen: 1000 }, paid: { obtained: true, yen: 1000 }, unpaid: { obtained: true, yen: 0 } }],
+      allowedActions: ['inquire', 'confirm'],
+    }
+    let answer: (r: Response) => void = () => undefined
+    const s = serve({ md: { status: 'unknown', submissionId: 's-md-1' }, settlement: found, replies: [() => new Promise<Response>((resolve) => (answer = resolve))] })
+    await openBilling()
+    await press('中途データを照会する')
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    await waitFor(() => expect(button('会計済みにする…')).toHaveProperty('disabled', false))
+    button('会計済みにする…')!.focus()
+    fireEvent.click(button('会計済みにする…')!)
+    const dialog = await screen.findByRole('dialog')
+    within(dialog).getByRole('button', { name: 'やめる' }).focus()
+    await act(async () => answer(json({ status: 'accepted', submissionId: 's-md-1', serverNow })))
+    await waitFor(() => expect(norm(sectionNow())).toContain('照会しました'))
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))))
+    expect(dialog.contains(document.activeElement), norm(document.activeElement)).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
+    await dialogClosed()
+    await waitFor(() => expect(document.activeElement).toBe(button('会計済みにする…')))
+    expect(s.sent).toHaveLength(1)
   })
 })

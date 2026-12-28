@@ -163,6 +163,48 @@ internal sealed class ChangeApprovalPolicyCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+/// <summary>
+/// 一覧・CSV・知らせの読み（#84 の実装E）。いまの医療機関のものだけを返し、対象を指定する入力はない。別の医療機関の職員・知らせが出ないことは、
+/// Access/Issue84StaffListTests・Issue84StaffExportTests・Issue84NoticeTests が、2つの医療機関に行を置いて実際に読んで確かめる。
+/// </summary>
+internal abstract class OwnTenantReadCase(string pattern) : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => pattern;
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) => clientOfA.GetAsync(pattern.TrimEnd('/'), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ListStaffCase() : OwnTenantReadCase("/api/admin/staff");
+
+internal sealed class ExportStaffCase() : OwnTenantReadCase("/api/admin/staff/export");
+
+internal sealed class ListPrivilegesCase() : OwnTenantReadCase("/api/admin/privileges");
+
+internal sealed class ExportPrivilegesCase() : OwnTenantReadCase("/api/admin/privileges/export");
+
+internal sealed class ListUserNoticesCase() : OwnTenantReadCase("/api/auth/notices/");
+
+internal sealed class CountUserNoticesCase() : OwnTenantReadCase("/api/auth/notices/count");
+
+/// <summary>知らせを確かめる（#84 の実装E）。別の医療機関に実在する行（利用状態の変更の行）の番号を渡す。存在しない番号と同じ 404 で、1つも残らない。</summary>
+internal sealed class AcknowledgeUserNoticeCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/auth/notices/ack";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) => SendAsync(clientOfA, b.ResourceIds["usageChangeId"].ToString(), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => SendAsync(clientOfA, AuthorizationCaseData.NonexistentStaffId, ct);
+
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, string id, CancellationToken ct) =>
+        client.PostAsJsonAsync("/api/auth/notices/ack", new { items = new[] { new { kind = "user_usage_change", id } } }, ct);
+}
+
 internal sealed class ListPermissionSettingsCase : ITenantIsolationCase
 {
     public string Method => "GET";
