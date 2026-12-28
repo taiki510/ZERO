@@ -1,0 +1,31 @@
+/* 予診の画面（画面P）の器。上の区画だけがスクロールし、記録の操作の帯（PreinterviewPanel の .bar）は本体の下に留める（experience-design.md 4節。#1362）。 */
+.screen {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+/* position: relative は、絶対配置の子をこの区画の中に留めるため（Workspace.module.css の冒頭） */
+.scroll {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 左に予診の入力、右の面に段D6（今の病名。diseases-ui.md 14.6・DC-V6）。入力を上に置き、病名で押し下げない。 */
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--zero-space-4);
+  align-items: start;
+}
+
+.column {
+  min-width: 0;
+}
