@@ -4,6 +4,7 @@
 // 状態ごとに出す文と操作を一つに決める（14.8節の表。REQ-502 の2、REQ-503 の3）。「不明」には照会だけを出し、送り直しを出さない。
 // 送信・送り直しの鍵（idempotencyKey・attemptKey）は、確かめの画面を開くたびに作り、結果が分かるまで作り直さない（新しい鍵で送り直す経路を作らない）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+import { DocumentCountsLine, type DocumentCountsUse } from '../documents/DocumentCountsLine'
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { UnauthorizedError } from '../auth/session'
@@ -37,6 +38,8 @@ import {
 const PERM = { operate: 'billing.operate' } as const
 
 type Props = {
+  /** 文書の件数の1行（読める職種だけ。documents.md 20.6 の2）。 */
+  documents?: DocumentCountsUse | undefined
   encounterId: string
   /** 帯2で開いている患者（この画面の要求の patientId はこの患者）。 */
   patient: PatientDetail
@@ -68,7 +71,7 @@ function newKey(): string {
   return crypto.randomUUID()
 }
 
-export function BillingScreen({ encounterId, patient, accessReason, onBack, onOpenEncounter }: Props) {
+export function BillingScreen({ encounterId, patient, accessReason, onBack, onOpenEncounter, documents }: Props) {
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const canOperate = useHasPermission(PERM.operate)
@@ -528,7 +531,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
 
   // ---- 描く ----
 
-  const header = (
+  const heading = (
     // exam-header：見た目は持たない（CSS は BillingScreen.module.css）。通し試験（case01.e2e.ts）がこの名前で見出しの行を探すので残す（#666）
     <header className={`${styles.header} exam-header`}>
       <h2 id="billing-title" ref={headingRef} tabIndex={-1}>
@@ -547,6 +550,12 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         </button>
       </p>
     </header>
+  )
+  const header = (
+    <>
+      {heading}
+      {documents !== undefined && <DocumentCountsLine use={documents} />}
+    </>
   )
 
   const busy = loading || inquiring || confirm !== null || linkConfirm !== null

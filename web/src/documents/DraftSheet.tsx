@@ -4,13 +4,13 @@ import { todayIso } from '../billing/receiptFormat'
 import type { PatientDetail } from '../patients/api'
 import { Button, formatDate, Notice, TextArea, TextField } from '../ui'
 import type { DocumentField, FieldSource } from './api'
-import { dateError, datable, inputOrigin, maxTextLength, roundBlank, roundError, textError, valueError, type FieldInput } from './draftInput'
+import { dateError, datable, inputOrigin, maxTextLength, reasonError, roundBlank, roundError, textError, valueError, type FieldInput } from './draftInput'
 import type { DraftSession, SessionState } from './draftSession'
-import { isLocked } from './draftSession'
+import { isLocked, REASON_KEY } from './draftSession'
 import { SourceMarks } from './DocumentContentView'
 import styles from './documents.module.css'
 import { OpenResultButton } from './DocumentWindows'
-import { copiedAs, copiedMarks, copiedTag, fixedFieldText, isChoiceKind, isListKind, isValueKind, listItemText, originText, sourceMarks, unitLabel } from './text'
+import { OTHER_PATIENT, copiedAs, copiedMarks, copiedTag, fixedFieldText, isChoiceKind, isListKind, isValueKind, listItemText, originText, sourceMarks, unitLabel } from './text'
 import { focusField } from './writeView'
 
 const dateHint = () => `例：${formatDate(todayIso())}`
@@ -63,7 +63,27 @@ export function DraftSheet({ session, s, patient, onOpenResult, onShowCandidates
       )
     return <InputRow key={f.fieldKey} f={f} value={value} session={session} s={s} locked={locked} notes={notesOf(f)} onOpenResult={onOpenResult} onShowCandidates={onShowCandidates} />
   }
-  return <>{draft.fields.map(row)}</>
+  return (
+    <>
+      {draft.kind === 'correction' && (
+        <Row label="訂正の理由" notes={['必須']}>
+          <TextArea
+            label="訂正の理由（必須。200文字まで）"
+            labelHidden
+            rows={2}
+            fill
+            value={head.correctionReason}
+            readOnly={locked}
+            error={reasonError(head)}
+            data-focus={REASON_KEY}
+            onChange={(e) => session.typeHead({ correctionReason: e.target.value })}
+          />
+          <span className={styles.sub}>{OTHER_PATIENT}</span>
+        </Row>
+      )}
+      {draft.fields.map(row)}
+    </>
+  )
 }
 
 function RoundRow({ f, session, s, locked, notes }: { f: DocumentField; session: DraftSession; s: SessionState; locked: boolean; notes: readonly string[] }) {

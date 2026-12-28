@@ -297,11 +297,14 @@ describe('U3 押したボタンが消えても、フォーカスを body に落�
 })
 
 describe('HZ-104 U4 確定・破棄した文書を「下書き」と見せない（UI-4-1・UI-4-2）', () => {
-  const doneInExam = async () => {
-    await waitFor(() => expect(within(docPane()).queryByText(/第1版を確定しました|確定しました/)).not.toBeNull())
+  /** 文書の一覧（DO）へ移り、確定した文書が選ばれ、知らせにフォーカスがある（E2b で、診察画面から行き先を変えた。documents.md 28節）。 */
+  const doneInList = async (text: RegExp) => {
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'この患者の文書' })).not.toBeNull())
+    await waitFor(() => expect(squeeze(document.activeElement?.textContent)).toMatch(text))
+    expect(document.activeElement?.getAttribute('data-focus')).toBe('notice')
     expect(screen.queryByRole('region', { name: '文書の欄' })).toBeNull()
   }
-  it('窓を閉じた後に確定できたと分かった：診察画面の「文書」の面へ戻って知らせる', async () => {
+  it('窓を閉じた後に確定できたと分かった：文書の一覧へ移って知らせる', async () => {
     const desk = start([mine()])
     await openWriting()
     const held = desk.hold(finalizePost)
@@ -310,16 +313,16 @@ describe('HZ-104 U4 確定・破棄した文書を「下書き」と見せない
     hit('閉じる', finalizeDialog()!)
     await focusOn(notices)
     await held.release()
-    await doneInExam()
+    await doneInList(/療養計画書第1版を確定しました.*診察に戻る/)
     expect(document.activeElement).not.toBe(document.body)
   })
-  it('結果が分からないまま閉じ、［確定されたか確かめる］で分かった：同じく戻って知らせる', async () => {
+  it('結果が分からないまま閉じ、［確定されたか確かめる］で分かった：同じく移って知らせる', async () => {
     const desk = start([mine()])
     await openWriting()
     await unknownFinalize(desk, true)
     await focusOn(notices)
     hit('確定されたか確かめる', sheet())
-    await doneInExam()
+    await doneInList(/療養計画書第1版を確定しました.*診察に戻る/)
   })
   it('ほかの窓が開いていて戻れない：札を「確定」にし、「下書き」も下書きの形も残さない', async () => {
     const desk = start([mine()])
@@ -343,7 +346,7 @@ describe('HZ-104 U4 確定・破棄した文書を「下書き」と見せない
       other.remove()
     }
   })
-  it('窓を閉じた後に破棄できたと分かった：同じく戻って知らせる', async () => {
+  it('窓を閉じた後に破棄できたと分かった：同じく移って知らせる', async () => {
     const desk = start([mine()])
     await openWriting()
     const held = desk.hold(discardPost)
@@ -355,7 +358,7 @@ describe('HZ-104 U4 確定・破棄した文書を「下書き」と見せない
     hit('閉じる', dialog)
     await focusOn(notices)
     await held.release()
-    await waitFor(() => expect(within(docPane()).queryByText(/下書きを破棄しました/)).not.toBeNull())
+    await doneInList(/下書きを破棄しました/)
   })
   it.each([
     ['確定', (d: Desk) => d.finalizedElsewhere('doc-1'), '確定', '破棄第1版'],
@@ -442,7 +445,11 @@ describe('Q1 破棄した文書を、状態のない行として残さない（2
     const dialog = await screen.findByRole('dialog')
     type(within(dialog).getByRole('textbox'), '架空の理由')
     fireEvent.click(within(dialog).getByRole('button', { name: /破棄する$/ }))
-    await waitFor(() => expect(within(docPane()).queryByText(/下書きを破棄しました/)).not.toBeNull())
+    const list = await screen.findByRole('region', { name: 'この患者の文書' })
+    await waitFor(() => expect(squeeze(document.activeElement?.textContent)).toMatch(/下書きを破棄しました.*診察に戻る/))
+    await waitFor(() => expect(within(list).queryByText('この患者の文書はありません。')).not.toBeNull())
+    // 診察に戻っても、破棄した下書きの行は残らない
+    press('診察に戻る')
     await waitFor(() => expect(within(docPane()).queryByText('この受付の文書はありません。')).not.toBeNull())
     await act(async () => undefined)
   })
