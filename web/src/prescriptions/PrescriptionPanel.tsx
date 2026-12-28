@@ -7,10 +7,11 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
-import { Button, Dialog, DialogActions, formatDateOf, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
+import { visitReceptionText } from '../reception/visit'
 import {
   cancelPrescription,
   createPrescription,
@@ -62,6 +63,8 @@ import {
   cancelStillUnknown,
   cancelUnknown,
   changedParts,
+  copiedFromText,
+  copySourceText,
   diffLines,
   dispensingText,
   doseText,
@@ -309,9 +312,6 @@ function cardFromDraft(d: MyRxDraft, usages: readonly Usage[]): Card {
 function newRequestId(): string {
   return crypto.randomUUID()
 }
-
-// 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
-const formatDate = (iso: string) => formatDateOf(iso)
 
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
@@ -1737,13 +1737,13 @@ export function PrescriptionPanel({
             ) : (
               <>
                 <h3 id="rx-sources-title">
-                  患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。新しい順）
+                  患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。受診の新しい順）
                 </h3>
                 <table>
                   <thead>
                     <tr>
-                      <th scope="col">確定日</th>
-                      <th scope="col">医師</th>
+                      <th scope="col">受診の日</th>
+                      <th scope="col">確定</th>
                       <th scope="col">院外/院内</th>
                       <th scope="col">薬（量・用法・日数）</th>
                       <th scope="col">印</th>
@@ -1753,8 +1753,17 @@ export function PrescriptionPanel({
                   <tbody>
                     {sources.data.items.map((s) => (
                       <tr key={s.versionId}>
-                        <td>{formatDate(s.finalizedAt)}</td>
-                        <td>{staffName(s.finalizedBy)}</td>
+                        {/* 選ぶ手がかりは受診の日。後の日に訂正した確定の日時は、隣の列に分けて出す（#1397） */}
+                        <td>
+                          <div>{formatDate(s.serviceDate)}</div>
+                          <div>{visitReceptionText(s)}</div>
+                          {s.encounterId === encounterId && <Mark kind="neutral">この受付</Mark>}
+                        </td>
+                        <td>
+                          <div>{staffName(s.finalizedBy)}</div>
+                          <div>{formatDateTime(s.finalizedAt)}</div>
+                          {s.versionNumber > 1 && <StateLabel kind="corrected">{`訂正あり（第${s.versionNumber}版）`}</StateLabel>}
+                        </td>
                         <td>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
                         <td>{s.lines.map((l) => lineSummary(l)).join('／')}</td>
                         <td>
@@ -1937,7 +1946,7 @@ function DraftCard({
         {card.lastDraftedAt !== null && `（最後に保存 ${formatTime(card.lastDraftedAt)}）`}
         {!correction && !closed && card.copiedFrom !== null && (
           <>
-            　写し（元：{formatDate(card.copiedFrom.finalizedAt)} {staffName(card.copiedFrom.finalizedBy)} 確定）
+            　{copiedFromText(card.copiedFrom)}
             <button type="button" onClick={() => onChange((c) => ({ ...c, showSource: !c.showSource }))}>
               元を見る
             </button>
@@ -1970,9 +1979,7 @@ function DraftCard({
               <Mark kind="caution">訂正中</Mark>　訂正する前の内容です。
             </p>
           )}
-          <p>
-            元の処方：{formatDate(card.copiedFrom.finalizedAt)} {staffName(card.copiedFrom.finalizedBy)} 確定（第{card.copiedFrom.versionNumber}版）。写した元の処方は変わりません。
-          </p>
+          <p>{copySourceText(card.copiedFrom)}</p>
           <ul>{(card.copiedFrom.lines ?? []).map((l) => <li key={l.lineNo}>{lineSummary(l)}</li>)}</ul>
         </div>
       )}
