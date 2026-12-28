@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Reception;
 /// 架空の患者だけを使う。
 /// </summary>
 [Trait("Issue", "1302")]
-[Trait("Status", "Pending")]
 public sealed class Issue1302TodayEncountersAcceptanceTests : Issue545Base
 {
     private const string TargetType = "patient_today_encounters";

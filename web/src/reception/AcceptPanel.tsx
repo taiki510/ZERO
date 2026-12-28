@@ -5,7 +5,9 @@
 // 予約から受け付ける形（docs/specs/appointments.md 13.6）：結び付ける予約を見せ、診療科・担当医に予約の値を入れ（14.4 の例外）、
 // 同じ読みの患者・同一人物の疑いの印がある患者では来院した方の生年月日を照らさせる（HZ-205）。本日の予約がある患者を［受付する］から
 // 開いたときは、どの予約で受け付けるか（予約なしを含む）を選ばせる（HZ-204）。
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+// 本日の受付の知らせ（docs/specs/patient-today-encounters.md 9.5）：診療科が違えばサーバーは2つ目の受付を止めないので、この知らせが守りになる。
+// 読み終えるまで送らせず、知らせが出た・替わった直後の押しも受けない（読む前の押しで2つ目を作らない）。
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import type { AppointmentRow } from '../appointments/api'
 import { BirthCheck } from '../appointments/BirthCheck'
 import { appointmentText, checkBirth, kindLabels, timeRange } from '../appointments/format'
@@ -13,6 +15,8 @@ import { NetworkError } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
+import type { TodayEncountersState } from '../patients/usePatientToday'
+import { guardMs, usePressGuard } from '../records/pressGuard'
 import { Choice, Choices } from '../patients/Choices'
 import { Button, Notice, PatientNumber, SelectField, TextField } from '../ui'
 import styles from './AcceptPanel.module.css'
@@ -27,6 +31,8 @@ import {
   type VisitKind,
 } from './api'
 import { formatTime, visitKindLabels } from './format'
+import { useStatusLabels } from './statusLabelsContext'
+import { isLive, physicianName, readFailedText } from './todayEncounters'
 
 /** 段の見出しに出す、受付の対象の患者。 */
 export type AcceptTarget = {
@@ -64,6 +70,12 @@ type Props = {
   onAbort?: (text: string) => void
   /** ［受付一覧で見る］（409 appointment-already-arrived）。 */
   onShowEncounter?: (encounterId: string | null) => void
+  /** この患者の本日の受付（画面Cの読み。段を開いたときに読み直したもの）。受付を見る権限がなければ null。 */
+  encounters?: TodayEncountersState | null
+  /** 本日の受付を読み直す（［読み直す］と、409 same-day-encounter-exists の後）。 */
+  onRereadEncounters?: () => void
+  /** 送信中・結果が分からない間か（この間は、開く理由の窓を出さない。9.5）。 */
+  onHoldChange?: (held: boolean) => void
 }
 
 type Phase = 'input' | 'sending' | 'unknown'
@@ -78,7 +90,7 @@ function bookable(rows: readonly AppointmentRow[], today: string | null | undefi
   return rows.filter((r) => r.serviceDate === today && (r.status === 'booked' || r.status === 'noshow') && !r.encounterMismatch)
 }
 
-export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirtyChange, fromAppointment = null, todays = null, today = null, onAbort, onShowEncounter }: Props) {
+export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirtyChange, fromAppointment = null, todays = null, today = null, onAbort, onShowEncounter, encounters = null, onRereadEncounters, onHoldChange }: Props) {
   const todaysRows = Array.isArray(todays) ? (todays as readonly AppointmentRow[]) : []
   /** 画面Cの［受付する］から開き、本日の予約があるときは、どの予約で受け付けるかを選ばせる（最初はどれも選ばない）。 */
   const choices = fromAppointment === null ? bookable(todaysRows, today) : []
@@ -136,6 +148,49 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   /** 選んでいる診療科に、本日すでに受付がある（409 を受けた診療科と同じ）。 */
   const sameDayActive = sameDay !== null && sameDay.departmentId === departmentId
   const locked = phase !== 'input'
+
+  /**
+   * 知らせに出している本日の受付。送信中・結果が分からない間は動かさず、入力に戻ったら、届いていた分に替える
+   * （今送った受付そのものを「既にある受付」と読ませないため。9.5）。
+   */
+  const [shown, setShown] = useState(encounters)
+  if (!locked && shown !== encounters) setShown(encounters)
+  const checking = shown?.kind === 'loading'
+  const existing = shown?.kind === 'ok' ? shown.items.filter(isLive) : []
+  const hasNotice = shown?.kind === 'failed' || existing.length > 0
+  const statusLabels = useStatusLabels()
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const noticeRef = useRef<HTMLDivElement>(null)
+  /** 知らせが出た・替わった時（その後に受けなかった押しがあれば、最後のその押し）。知らせがなければ null。 */
+  const noticeSince = useRef<number | null>(null)
+  const drawn = options !== null
+  useLayoutEffect(() => {
+    noticeSince.current = drawn && hasNotice ? performance.now() : null
+  }, [shown, hasNotice, drawn])
+  /**
+   * 知らせを読む前の押しを受けない（9.5）。受けなければ、その時から数え直し、フォーカスを知らせへ移す。clicks は click の detail。
+   * records/pressGuard.ts と違い、キーボードの押し（0）も数える：フォーカスが欄に残ったまま Enter を続けて押す使い方があるため。
+   */
+  const refuses = (clicks: number) => {
+    if (noticeSince.current === null) return false
+    const now = performance.now()
+    if (clicks < 2 && now - noticeSince.current >= guardMs) return false
+    noticeSince.current = now
+    noticeRef.current?.focus()
+    return true
+  }
+  /** ［読み直す］で知らせが縮むと、［やめる］がその場所へ上がってくる。続けての2回目の押しで、段を閉じて入力を捨てない。 */
+  const cancelPress = usePressGuard()
+  const reread = (e: MouseEvent<HTMLButtonElement>) => {
+    const at = document.activeElement
+    if (at === null || at === document.body || at === e.currentTarget) titleRef.current?.focus()
+    cancelPress.arm()
+    onRereadEncounters?.()
+  }
+  useEffect(() => {
+    onHoldChange?.(locked)
+    return () => onHoldChange?.(false)
+  }, [locked, onHoldChange])
 
   /** 予約の値で入れた診療科・担当医（職員が入れた値ではないので、入力があることに数えない）。 */
   const [prefilledValues, setPrefilledValues] = useState<{ departmentId: string; physician: string }>({ departmentId: '', physician: '' })
@@ -239,6 +294,8 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
       } else if (p.status === 409 && p.type === 'same-day-encounter-exists') {
         setSameDay({ departmentId: body.departmentId, acceptedAt: existingAcceptedAt(p.body) })
         setPhase('input')
+        // 段を開いた後に受け付けられていた。読み直して出す（診療科を変えて 409 の知らせが消えても、受付があることが残る）
+        onRereadEncounters?.()
       } else if (p.status === 409 && p.type === 'identity-link-acknowledgement-required') {
         setServerLinks(linkedPatientsOf(p.body))
         setAcknowledged(false)
@@ -294,8 +351,9 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     )
   }
 
-  const submit = () => {
-    if (phase !== 'input' || options === null || empty || todaysLoading) return
+  const submit = (clicks: number) => {
+    if (phase !== 'input' || options === null || empty || todaysLoading || checking) return
+    if (refuses(clicks)) return
     if (needsChoice) {
       setFormError('この患者には本日の予約があります。どれで受け付けるか（予約なしを含む）を選んでください。')
       choiceRef.current?.focus()
@@ -346,9 +404,10 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   }
 
   const onEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+    // 知らせの上の Enter では送らない（読む前の押しの後、フォーカスは知らせにある）
+    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && noticeRef.current?.contains(e.target as Node) !== true) {
       e.preventDefault()
-      submit()
+      submit(0)
     }
   }
 
@@ -361,7 +420,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
 
   return (
     <section aria-labelledby={titleId} className={styles.panel} onKeyDown={locked ? undefined : onEnter}>
-      <h3 id={titleId} className={styles.title}>
+      <h3 id={titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
         {appointment !== null ? '受付を作る（予約から）' : '受付を作る'}　対象：患者ID <PatientNumber value={target.patientNumber} />　{target.name}（{target.nameKana}）
         {formatBirth(target.birthDate, target.age)}
         {target.sex !== undefined ? `　${sexLabels[target.sex]}` : ''}
@@ -477,6 +536,34 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               ))}
             </Choices>
           </div>
+          {shown !== null && (
+            <div ref={noticeRef} tabIndex={-1} className={styles.today}>
+              {checking && (
+                <p role="status" className={styles.text}>
+                  本日の受付を確かめています…
+                </p>
+              )}
+              {existing.length > 0 && (
+                <Notice kind="warning">
+                  <p className={styles.text}>この患者には、本日の受付が{existing.length}件あります。</p>
+                  <ul className={styles.todayList}>
+                    {existing.map((e) => (
+                      <li key={e.encounterId}>
+                        ・{formatTime(e.acceptedAt)} 受付　{e.department.name}　担当 {physicianName(e)}　{statusLabels[e.status]}
+                      </li>
+                    ))}
+                  </ul>
+                  {!locked && <p className={styles.text}>受け付けると別の受付がもう1つでき、予診・記録・会計が分かれます。続きの診療なら［やめる］を押し、上の受付を開いてください。</p>}
+                </Notice>
+              )}
+              {shown.kind === 'failed' && (
+                <Notice kind="warning">
+                  <p className={styles.text}>{readFailedText({ next: locked ? 'none' : 'accept' })}</p>
+                  {!locked && <Button onClick={reread}>読み直す</Button>}
+                </Notice>
+              )}
+            </div>
+          )}
           {sameDay !== null && sameDayActive && (
             <Notice kind="warning">
               <p className={styles.text}>
@@ -516,10 +603,16 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
             </Notice>
           )}
           <div className={styles.actions}>
-            <Button onClick={onCancel} disabled={phase !== 'input'}>
+            <Button
+              onClick={(e) => {
+                if (cancelPress.takes(e.detail)) onCancel()
+              }}
+              disabled={phase !== 'input'}
+            >
               やめる
             </Button>
             <span className={styles.spacer} />
+            {checking && <span className={styles.hint}>本日の受付を確かめ終わると押せます</span>}
             {ackMissing && <span className={styles.hint}>先に、この患者で受け付けるかを選んでください</span>}
             {needsChoice && <span className={styles.hint}>先に、どの予約で受け付けるかを選んでください</span>}
             {!birthOk && <span className={styles.hint}>来院した方の生年月日が対象の患者と合うと押せます</span>}
@@ -529,11 +622,11 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               </Button>
             ) : (
               <Button
-                variant="primary"
+                variant={checking || hasNotice ? 'normal' : 'primary'}
                 busy={phase === 'sending'}
                 busyText="受け付けています…"
-                disabled={empty || ackMissing || needsChoice || !birthOk || todaysLoading || (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
-                onClick={submit}
+                disabled={empty || ackMissing || needsChoice || !birthOk || todaysLoading || checking || (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
+                onClick={(e) => submit(e.detail)}
               >
                 {sameDayActive ? '理由を付けて受付する' : revert ? '来院せずを戻して受け付ける' : appointmentContext ? '受け付ける' : '受付する'}
               </Button>

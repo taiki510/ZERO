@@ -33,6 +33,8 @@ internal static class ReceptionEndpoints
         api.MapPost("/encounters", CreateAsync).RequireOperation(Operation.AppointmentManage);
         api.MapGet("/encounters", ListAsync).RequireOperation(Operation.AppointmentManageView);
         api.MapGet("/encounters/{encounterId}", GetAsync).RequireOperation(Operation.AppointmentManageView);
+        // 患者ごとの今日の受付（#1302、patient-today-encounters.md 4節）。患者を指した閲覧なので、閲覧の記録（IPatientAccessAudit.OpenAsync）を通す。
+        api.MapGet("/patients/{patientId}/encounters/today", PatientTodayAsync).RequireOperation(Operation.AppointmentManageView);
         api.MapPost("/encounters/{encounterId}/start-examination", StartExaminationAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/encounters/{encounterId}/cancel", CancelAsync).RequireOperation(Operation.AppointmentManage);
     }
@@ -576,6 +578,59 @@ internal static class ReceptionEndpoints
             insuranceVerificationRecorded = c.PatientVerificationId is not null,
         }).ToList();
         return (selection, rows, eligibility);
+    }
+
+    // ---- 患者ごとの今日の受付（#1302、patient-today-encounters.md 4・5節） ----
+
+    /// <summary>
+    /// 開いている患者の今日の受付（取消も含む。受付時刻の順）。患者の識別情報・理由・記録や会計連携の状態は返さない。
+    /// 「今日の受付がある」は、返す行と同じ照会の結果から決める（返す中身と監査の「受付あり・なし」が食い違わない）。
+    /// 404・400・403 の応答には、読んだ受付の有無を入れない。
+    /// </summary>
+    private static async Task<IResult> PatientTodayAsync(
+        PatientId patientId, string? accessReason, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IPatientAccessAudit access,
+        IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        if (!await patients.ExistsAsync(patientId, ct))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var (today, encounters) = await store.TodayOfPatientAsync(patientId, ct);
+        var hasVisitToday = encounters.Any(e => e.Status != EncounterStatus.Cancelled);
+        var target = new AuditTarget(AuditTargetType.PatientTodayEncounters, AuditTargetId.From(patientId.Value));
+        switch (await access.OpenAsync(patientId, hasVisitToday, accessReason, target, ct))
+        {
+            case PatientOpenDecision.ReasonRequired:
+                return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                await unitOfWork.RollbackAsync(ct);
+                return Invalid("accessReason", "開く理由の指定が正しくありません");
+            case PatientOpenDecision.Allowed:
+                break;
+            default:
+                throw new InvalidOperationException("患者を開く判断の結果が想定外です。");
+        }
+
+        var physicians = await StaffRefsAsync(staff, encounters.Select(e => e.AttendingPhysician), ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new
+        {
+            patientId = patientId.Value,
+            serviceDate = Iso(today),
+            items = encounters.Select(e => new
+            {
+                encounterId = e.EncounterId.Value,
+                acceptedAt = e.AcceptedAt,
+                department = new { id = e.DepartmentId.Value, code = e.DepartmentCode, name = e.DepartmentName },
+                attendingPhysician = physicians(e.AttendingPhysician),
+                visitKind = VisitKinds.Code(e.VisitKind),
+                status = EncounterStatusCodes.Code(e.Status),
+                appointmentId = e.AppointmentId?.Value,
+            }).ToList(),
+        });
     }
 
     // ---- 診察を始める（REQ-301 の2） ----
