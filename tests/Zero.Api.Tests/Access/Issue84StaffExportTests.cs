@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 一覧の CSV と、管理者権限の一覧（#84 の実装E。docs/specs/staff-administration.md 10.2・10.3・13節、SA-50・51、NFR-007 の3、NFR-010 の2・3）。実装前の受入テスト。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
 {
     // ---- CSV（10.2） ----
@@ -244,7 +243,6 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
 /// 登録のときの氏名（#1312 のレビューの申し送り。設計メモ 21.6節）。一覧と CSV でだれの行か分からない、見えない文字だけの氏名を作らせない。実装前の受入テスト。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84RegistrationNameTests : Issue84DirectoryTestBase
 {
     [Theory]

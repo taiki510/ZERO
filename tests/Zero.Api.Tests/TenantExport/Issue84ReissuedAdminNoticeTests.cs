@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-52")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ReissuedAdminNoticeTests : TenantExportTestBase
 {
     private sealed record EventRow(string Id, string Action, string UserId, DateTimeOffset At);

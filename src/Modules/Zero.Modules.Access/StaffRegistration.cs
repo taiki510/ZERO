@@ -62,7 +62,8 @@ internal static class StaffRegistrationEndpoints
 
     /// <summary>
     /// 氏名として登録できるか。制御文字（Cc）・見えない文字や向きを変える文字（Cf）・行と段落の区切り（Zl・Zp）を断る：見えない違いで別の職員に見せたり、
-    /// 承認の画面の文字の並びを変えたりさせない。異体字の指定（Mn）と、姓と名の間の空白は通す。
+    /// 承認の画面の文字の並びを変えたりさせない。異体字の指定（Mn）と、姓と名の間の空白は通す。ただし、見えない文字と空白だけでできた氏名は断る：
+    /// 一覧と CSV で、だれの行か分からない（#84 の実装E、21.6節）。
     /// </summary>
     internal static bool IsPersonName(string? name)
     {
@@ -71,7 +72,7 @@ internal static class StaffRegistrationEndpoints
             return false;
         }
 
-        var length = 0;
+        var (length, visible) = (0, false);
         foreach (var rune in name.EnumerateRunes())
         {
             length++;
@@ -79,10 +80,20 @@ internal static class StaffRegistrationEndpoints
             {
                 return false;
             }
+
+            visible |= !Rune.IsWhiteSpace(rune) && !IsUnseen(rune);
         }
 
-        return length <= NameMaxLength;
+        return visible && length <= NameMaxLength;
     }
+
+    /// <summary>
+    /// 分類（Cc・Cf）では見つからない、見えない文字。docs/specs/preinterview.md の「比べる形」で除く文字と同じ一覧（Records の MeasurementItemNames）：
+    /// 異体字の指定、ハングルの埋め草、点字の空白。加えて、文字でない符号位置（U+FFFE など。表示できない）。
+    /// </summary>
+    private static bool IsUnseen(Rune rune) => rune.Value is (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF) or (>= 0x180B and <= 0x180D) or 0x180F
+        or 0x034F or 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800
+        or (>= 0xFDD0 and <= 0xFDEF) || (rune.Value & 0xFFFE) == 0xFFFE;
 }
 
 /// <summary>

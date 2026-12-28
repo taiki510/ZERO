@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Access;
 /// 失敗の文には、種と操作の列だけを出す。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
 {
     private const int Steps = 45;

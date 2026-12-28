@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Access;
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-52")]
-[Trait("Status", "Pending")]
 public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
 {
     private const string TrustedSource = "192.0.2.77"; // 文書用の番地

@@ -9,7 +9,7 @@ namespace Zero.Api.Tests.Orders;
 /// <summary>
 /// 今ログインできない医師と、検査結果の確認者（#84 の実装E。【相談への答え】（2026-12-28）の1、HZ-527、docs/specs/staff-administration.md 15節、lab-results-import.md 7.5、lab-results-review.md 3.3・6.6）。
 /// 確認はログインできないと行えないので、利用状態が有効でも、未発行・再発行待ち・鍵なし・仮のパスワードの期限切れの医師は、新しく選べず、すでに確認者なら「使えない医師」として先に並ぶ。
-/// 停止・無効の医師は <see cref="Issue84StoppedReviewerTests"/>。<c>Status=Pending</c> の付いた試験は、実装前の受入テスト。付いていない1つは、今も成り立っていて、実装の後も変わらないこと。
+/// 停止・無効の医師は <see cref="Issue84StoppedReviewerTests"/>。実装前の受入テスト。ロック中・新しい仮のパスワードの医師を選べる試験だけは、実装の前から成り立っていて、実装の後も変わらないことを見る。
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-7")]
@@ -125,7 +125,6 @@ public sealed class Issue84ReviewerWhoCannotLogInTests : Issue534LabReviewTestBa
     [InlineData(FactorRemoved)]
     [InlineData(TemporaryExpired)]
     [Trait("Req", "REQ-602-7")]
-    [Trait("Status", "Pending")]
     public async Task SA7_a_physician_who_cannot_log_in_now_cannot_be_chosen_as_the_reviewer_until_the_credentials_are_complete(string why)
     {
         var v = await LvSetupAsync();
@@ -152,7 +151,6 @@ public sealed class Issue84ReviewerWhoCannotLogInTests : Issue534LabReviewTestBa
     [InlineData(FactorRemoved)]
     [InlineData(TemporaryExpired)]
     [Trait("Req", "REQ-604-1")]
-    [Trait("Status", "Pending")]
     public async Task SA7_LV10_reports_of_a_reviewer_who_can_no_longer_log_in_are_listed_first_counted_and_reviewable_by_another_physician(string why)
     {
         var v = await LvSetupAsync();
@@ -178,7 +176,6 @@ public sealed class Issue84ReviewerWhoCannotLogInTests : Issue534LabReviewTestBa
 
     [Fact]
     [Trait("Req", "REQ-604-1")]
-    [Trait("Status", "Pending")]
     public async Task SA7_a_result_with_an_order_is_linked_even_if_the_author_cannot_log_in_and_is_shown_as_having_no_usable_reviewer()
     {
         // 確認者は指示の書き手で、選べない。結び付けを止めると、結果がだれの一覧にも出ない

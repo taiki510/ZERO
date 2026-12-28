@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Access;
 /// 一覧は、止める・資格情報を渡す相手を選ぶ場所なので、項目が本人のものか（別の人の値と組になっていないか）と、押す前の予告が実際の結果と合うかを見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84StaffListTests : Issue84DirectoryTestBase
 {
     // ---- 項目（SA-50） ----
