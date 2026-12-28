@@ -374,6 +374,11 @@
   align-items: baseline;
 }
 
+/* 起きたことと、確かめること（印を付ける文）を行で分ける */
+.check b {
+  display: block;
+}
+
 /* 診察画面の「文書」の面 */
 .examPane {
   display: grid;
@@ -437,6 +442,13 @@
 .detailTitle {
   margin: 0;
   font-size: var(--zero-font-size-heading-2);
+}
+
+.detailTitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-2);
+  align-items: center;
 }
 
 /* 組の境目（本日の受付と前の受付を混ぜて読ませない。20.6、見本 do-counter.html） */
@@ -527,7 +539,7 @@
   gap: var(--zero-space-half);
 }
 
-/* することの残る状態（未交付・渡せない など）：文字が主。色を付けない */
+/* 未交付だけ（することの残る文書）：文字が主。色を付けない（ui-guidelines.md 4節の文書の印） */
 .need {
   border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   border-radius: var(--zero-radius-control);
@@ -545,6 +557,11 @@
   color: var(--zero-color-caution);
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* 別の患者の値だった：枠を太くする（.mark より後に置かないと、太さが効かない） */
+.mark.strong {
+  border-width: var(--zero-indicator-width);
 }
 
 .detail {

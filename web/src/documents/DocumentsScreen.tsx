@@ -8,7 +8,7 @@ import type { DocumentList, DocumentRow, DraftHead, Target, VersionRow } from '.
 import type { CounterDocument } from './counterApi'
 import { CounterSession, type CounterEnv, type CounterNotice, type CounterState } from './counterSession'
 import { blockReason, DO_NOT_HAND, DOCUMENT_UNREAD, handoutNoticeText, isCancelled, isUndelivered, lastHandover, rowMarks, visitDay, visitName, type BlockReason } from './counterText'
-import { CounterWindows, PaperView } from './CounterWindows'
+import { CounterWindows, PaperView, StopText } from './CounterWindows'
 import { countsText, useCounts, type CountsBoard } from './documentCounts'
 import { ContentTable, SourceMarks } from './DocumentContentView'
 import styles from './documents.module.css'
@@ -43,6 +43,7 @@ export function DocumentsScreen({ patient, accessReason, counts, env, start, sta
     return session.close
   }, [session])
   useFocusRequest(s, root)
+  const gate = useWindowGate()
   const summary = board === null || board.kind === 'loading' ? '' : countsText(board)
   return (
     <ZeroLook>
@@ -54,8 +55,11 @@ export function DocumentsScreen({ patient, accessReason, counts, env, start, sta
           {summary !== '' && <b>{summary}</b>}
           {s.list.kind === 'ok' && <span className={styles.sub}>{formatTime(s.list.at)} 時点の内容</span>}
           <span className={styles.spacer} />
-          <Button busy={s.refreshing} busyText="読み直しています…" onClick={session.reload}>
-            読み直す
+          {/* 待つ間も押したボタンにフォーカスを残す（disabled にすると、フォーカスが body に落ちる。UI-7-6） */}
+          <Button aria-disabled={s.refreshing || undefined} aria-busy={s.refreshing || undefined} onClick={() => {
+              if (!s.refreshing) session.reload()
+            }}>
+            {s.refreshing ? '読み直しています…' : '読み直す'}
           </Button>
         </div>
         {s.notice !== null && <ScreenNotice session={session} notice={s.notice} onBackToExam={onBackToExam} onReopenPatient={onReopenPatient} />}
@@ -69,7 +73,7 @@ export function DocumentsScreen({ patient, accessReason, counts, env, start, sta
         </div>
         <Bar session={session} s={s} onOpenResult={onOpenResult} />
       </section>
-      {s.window !== null && <CounterWindows session={session} w={s.window} />}
+      {s.window !== null && <CounterWindows session={session} w={s.window} gate={gate} />}
     </ZeroLook>
   )
 }
@@ -78,7 +82,7 @@ function ScreenNotice({ session, notice, onBackToExam, onReopenPatient }: { sess
   return (
     <div className={styles.notices} tabIndex={-1} data-focus="notice">
       <Notice kind={notice.kind}>
-        {notice.text}{' '}
+        <StopText text={notice.text} />{' '}
         {notice.action === 'verify' && <Button onClick={() => void session.verifyRecorded()}>読み直す</Button>}
         {notice.action === 'reopen' && <Button onClick={onReopenPatient}>患者を開き直す</Button>}
         {notice.action === 'exam' && onBackToExam !== null && <Button onClick={onBackToExam}>診察に戻る</Button>}
@@ -196,6 +200,7 @@ function Item({ session, d, selected, busy, env }: { session: CounterSession; d:
         <button type="button" className={styles.pick} aria-pressed={selected} onClick={() => session.select(d)}>
           {d.title}
         </button>
+        {selected && <span className={styles.tag}>選択中</span>}
         {cancelled && <StateLabel kind="voided" />}
         {round !== null && <span className={styles.sub}>{roundText(round)}</span>}
         <span className={styles.sub}>{visitDay(d)}</span>
@@ -227,13 +232,15 @@ function VersionLine({ d, v, newer }: { d: DocumentRow; v: VersionRow; newer: Ve
         <StateLabel kind="confirmed">{`確定　第${v.versionNumber}版`}</StateLabel>
         {newer !== null && <StateLabel kind="superseded">{`訂正済み（第${newer.versionNumber}版に置き換え）`}</StateLabel>}
         {live && v.handoverState === 'not-handed' && <span className={styles.need}>未交付</span>}
-        {v.handoverState === 'corrected-after-handover' && <span className={styles.need}>交付後に訂正</span>}
-        {v.handoverState === 'cancelled-after-handover' && <span className={styles.need}>交付後に取消</span>}
+        {v.handoverState === 'corrected-after-handover' && <StateLabel kind="plain">交付後に訂正</StateLabel>}
+        {v.handoverState === 'cancelled-after-handover' && <StateLabel kind="plain">交付後に取消</StateLabel>}
         {handed !== null && (
           <StateLabel kind="plain">{`交付済み（${formatDateTime(handed.handedAt)}${handed.methodLabel === null ? '' : `　${handed.methodLabel}`}）`}</StateLabel>
         )}
-        {block !== null && (block === 'correction-in-progress' ? <span className={styles.need}>{v.handoverState === 'not-handed' ? '渡せない：訂正中' : '訂正中'}</span> : <span className={styles.need}>{block === 'document-source-unreadable' ? '確かめられない' : '渡せない'}</span>)}
-        {block === null && d.needsAttention === null && !marks.includes('確かめられない') && <span className={styles.need}>確かめられない</span>}
+        {block !== null && (
+          <span className={styles.mark}>{block === 'correction-in-progress' ? (v.handoverState === 'not-handed' ? '渡せない：訂正中' : '訂正中') : block === 'document-source-unreadable' ? '確かめられない' : '渡せない'}</span>
+        )}
+        {block === null && d.needsAttention === null && !marks.includes('確かめられない') && <span className={styles.mark}>確かめられない</span>}
         {marks
           .filter((m) => !(m === '確かめられない' && block === 'document-source-unreadable'))
           .map((m) => (
@@ -294,7 +301,11 @@ function DetailPane({ session, s, onReopenPatient }: { session: CounterSession; 
   if (selected === null) return <p>左の一覧から文書を選んでください。</p>
   return (
     <div className={styles.detail}>
-      <h2 className={styles.detailTitle}>{shown.kind === 'ok' ? shown.doc.title : selected.title}</h2>
+      <h2 className={styles.detailTitle}>
+        {shown.kind === 'ok' ? shown.doc.title : selected.title}
+        {shown.kind === 'ok' && shown.doc.current !== null && `　第${shown.doc.current.versionNumber}版`}
+        {shown.kind === 'ok' && !isCancelled(shown.doc) && shown.doc.current?.handoverState === 'not-handed' && <span className={styles.need}>未交付</span>}
+      </h2>
       {shown.kind === 'loading' && <p role="status">文書を読み込んでいます…</p>}
       {shown.kind === 'failed' && (
         <Notice kind="error">

@@ -16,8 +16,13 @@ export const NAME_CHANGED = '窓を開いた後に、患者の氏名が変わり
 export const VISIT_CHANGED = '本日の受付が変わりました。渡す受付を選んでください。'
 export const METHOD_GONE = '選んだ渡し方は、今は使えません。渡し方を選び直してください。'
 export const WINDOW_UNREAD = '文書と患者の今の内容を読み込めませんでした。窓は開いていません。もう一度押してください。'
+export const VISITS_UNREAD = '本日の受付を読み込めませんでした。窓は開いていません。もう一度押してください。'
+export const VISITS_UNREAD_AFTER = '本日の受付を読み込めませんでした。交付を記録するまで、この紙は渡さないでください。'
 export const DOCUMENT_UNREAD = '選んだ文書を読み込めませんでした。'
 export const NOTICES_CHANGED = '確かめている間に知らせが変わりました。もう一度確かめてください。'
+
+/** 「渡さないで」と言う文だけを太字にするために、文を分ける（奇数番目が「渡さないで」。20.9）。 */
+export const splitStop = (text: string): string[] => text.split(/((?:この)?紙(?:が手元にあれば、|は|を)渡さないでください。)/)
 
 export const isCancelled = (d: DocumentHead): boolean => d.status === 'cancelled'
 /** 未交付：取消していない文書の、まだ渡していない今の版（20.6）。 */
@@ -90,7 +95,7 @@ export function blockReason(code: string, d: CounterDocument, physician: boolean
     return { text: reason(`医師が訂正中です。訂正を確定するか破棄するよう、${doctor(d.draft?.authorName ?? null)}に頼んでください。`), ...none }
   }
   if (code === 'document-notices-unacknowledged')
-    return { text: reason(physician ? 'まだ確かめていない知らせがあります。下の知らせを1件ずつ確かめてください。' : '医師がまだ確かめていない知らせがあります。［文書］の画面で確かめるよう、医師に頼んでください。'), ...none }
+    return { text: reason(physician ? 'まだ確かめていない知らせがあります。右の面の知らせを1件ずつ確かめてください。' : '医師がまだ確かめていない知らせがあります。［文書］の画面で確かめるよう、医師に頼んでください。'), ...none }
   if (code === 'patient-birth-date-changed')
     return { text: reason(`確定した後に、患者の生年月日の登録が直されました。紙の生年月日と年齢が今の登録と違います。${physician ? '訂正して、新しい版にしてください。' : `${by}に、訂正を頼んでください。`}`), ...none }
   if (code === 'document-source-unreadable') return { text: '差し込んだ値の元を読めませんでした。渡してよいか分からないので、印刷できません。少し待って［読み直す］を押してください。', ...none }

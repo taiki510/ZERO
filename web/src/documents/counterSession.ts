@@ -64,13 +64,15 @@ export type HandoverWindow = WindowBase & {
   readonly notPrintedChecked: boolean
   readonly body: HandoverBody | null
 }
-export type SimpleWindow = WindowBase & { readonly kind: 'correct' | 'cancel'; readonly phase: Phase; readonly unsure: boolean; readonly versions: readonly VersionRow[] }
+/** versions：渡した事実を見る版の並び。older が偽なら、前の版を読めていない（今の版だけが入る）。 */
+export type SimpleWindow = WindowBase & { readonly kind: 'correct' | 'cancel'; readonly phase: Phase; readonly unsure: boolean; readonly versions: readonly VersionRow[]; readonly older: boolean }
 export type DiscardWindow = { readonly kind: 'discard'; readonly n: number; readonly requestId: string; readonly alert: string | null; readonly phase: Phase; readonly unsure: boolean; readonly row: DocumentRow; readonly draft: DraftHead; readonly patient: PatientDetail }
 export type CounterWindow = PrintWindow | HandoverWindow | SimpleWindow | DiscardWindow
 
-/** 交付は記録されているが、今も渡してよいかを確かめている記録（20.9 の「200 の後」）。 */
-type Recorded = { readonly handedAt: string; readonly documentId: string; readonly target: Target; readonly name: string; readonly nameKana: string }
-export type CounterNotice = { readonly kind: 'done' | 'warning' | 'error'; readonly text: string; readonly action: 'verify' | 'reopen' | 'exam' | null }
+/** 交付は記録されているが、手元の紙（versionId の版）を今も渡してよいかを確かめている記録（20.9 の「200 の後」）。 */
+type Recorded = { readonly handedAt: string; readonly documentId: string; readonly target: Target; readonly versionId: string; readonly versionNumber: number; readonly read: Named; readonly name: string; readonly nameKana: string }
+/** wait：結果を待っている間の知らせ（閉じる操作を置かない）。 */
+export type CounterNotice = { readonly kind: 'done' | 'warning' | 'error'; readonly text: string; readonly action: 'verify' | 'wait' | 'reopen' | 'exam' | null }
 export type AckState = { readonly checks: ReadonlySet<string>; readonly phase: 'idle' | 'sending' | 'unknown'; readonly body: AcknowledgeBody | null; readonly alert: string | null }
 export type Opening = 'print' | 'handover' | 'correct' | 'cancel' | 'discard'
 
@@ -134,8 +136,24 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.set({ focus: { n: ++this.focusCount, at, lost } })
   }
   private notify(kind: CounterNotice['kind'], text: string, action: CounterNotice['action'] = null): void {
+    this.leaveRecorded()
     this.set({ notice: { kind, text, action } })
     this.focusOn('notice')
+  }
+  /** 操作を始めるときに、前の知らせを消す。 */
+  private clearNotice(): void {
+    this.leaveRecorded()
+    this.set({ notice: null })
+  }
+  /**
+   * 交付の後の確かめが済まないうちに、別の文書・別の窓・別の画面・別の患者へ移った（知らせが替わる）：
+   * 後から届く結果は当てず、「確かめるまで、紙を渡さないでください」を枠の知らせに残す（20.13 の5。HZ-007・HZ-592）。
+   */
+  private leaveRecorded(): void {
+    const r = this.recorded
+    if (r === null) return
+    this.recorded = null
+    this.env?.onLate({ documentName: documentName(r.read), write: '交付の記録', saveFailed: false })
   }
 
   readonly open = (): void => {
@@ -146,21 +164,24 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (this.s.selected !== null) void this.loadShown()
   }
   readonly close = (): void => {
+    this.leaveRecorded()
     this.alive = false
     this.openToken++
   }
 
   // ---- 読み ----
 
-  private readonly loadList = async (): Promise<void> => {
+  /** 読めた一覧を返す（読めない・後から始めた読みに追い越された・画面が消えたなら null）。 */
+  private readonly loadList = async (): Promise<DocumentList | null> => {
     const round = ++this.listRound
     const ticket = this.counts.begin()
     this.set({ refreshing: true, ...(this.s.list.kind === 'ok' ? {} : { list: { kind: 'loading' } }) })
     const out = await this.attempt(() => this.withReason((reason) => fetchDocuments(this.patientId, reason, this.physician)))
-    if (!this.alive || round !== this.listRound) return
+    if (!this.alive || round !== this.listRound) return null
     if (out.kind !== 'ok' || out.value.patientId !== this.patientId) {
       this.counts.settle(ticket, 'failed')
-      return this.set({ refreshing: false, list: { kind: 'failed' } })
+      this.set({ refreshing: false, list: { kind: 'failed' } })
+      return null
     }
     const first = this.s.list.kind !== 'ok'
     this.counts.settle(ticket, { counts: out.value.counts })
@@ -169,12 +190,13 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (selected !== null) {
       // 選んでいた文書が一覧から消えた（下書きだけの文書を破棄した）
       if (!out.value.documents.some((d) => d.documentId === selected.documentId && d.status !== 'discarded')) this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
-      return
+      return out.value
     }
-    if (!first) return
+    if (!first) return out.value
     // 最初に選ぶのは、本日の受付の全部を合わせて未交付が1つのときだけ（別の文書を刷らせない。20.6）
     const waiting = out.value.documents.filter((d) => d.encounter.isToday && C.isUndelivered(d))
     if (waiting.length === 1) this.choose(waiting[0]!)
+    return out.value
   }
 
   private targetOf = (d: { readonly encounter: { readonly encounterId: string } }): Target => ({ patientId: this.patientId, encounterId: d.encounter.encounterId })
@@ -187,7 +209,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   /** 一覧の行を選ぶ。 */
   readonly select = (d: DocumentRow): void => {
     if (this.s.window !== null || (this.s.selected?.documentId === d.documentId && this.s.shown.kind !== 'failed')) return
-    this.set({ notice: null })
+    this.clearNotice()
     this.choose(d)
   }
 
@@ -257,10 +279,9 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.notify('error', mismatchText(MISMATCH, false), 'reopen')
   }
 
-  private rowOf = (documentId: string): DocumentRow | null => (this.s.list.kind === 'ok' ? (this.s.list.list.documents.find((d) => d.documentId === documentId) ?? null) : null)
   /** 一覧の版の並びに、読み直した今の版を当てたもの。 */
-  private versionsOf(doc: CounterDocument): readonly VersionRow[] {
-    const old = (this.rowOf(doc.documentId)?.versions ?? []).filter((v) => v.versionId !== doc.current?.versionId)
+  private versionsOf(list: DocumentList | null, doc: CounterDocument): readonly VersionRow[] {
+    const old = (list?.documents.find((d) => d.documentId === doc.documentId)?.versions ?? []).filter((v) => v.versionId !== doc.current?.versionId)
     return doc.current === null ? old : [doc.current, ...old]
   }
 
@@ -268,14 +289,18 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     return { ...seen, n: ++this.windowCount, requestId: crypto.randomUUID(), alert: null, nameChecked: false }
   }
 
-  /** 帯のボタン。読み直して、渡せるときだけ窓を開く。待つ間に別の文書を選んだら開かない。 */
-  /** mayOpen：読み直しを待った後に、窓を開いてよいか（離れる途中・ほかの窓が出ているなら開かない。UI-5-11。shell/leaving.ts）。 */
-  readonly openWindow = async (what: Exclude<Opening, 'discard'>, mayOpen: () => boolean = () => true): Promise<void> => {
+  /**
+   * 帯のボタン。読み直して、渡せるときだけ窓を開く。待つ間に別の文書を選んだら開かない。
+   * 本日の受付（交付）と前の版を渡した事実（取消）は一覧にだけあるので、その窓では一覧も読み直す。
+   * mayOpen：読み直しを待った後に、窓を開いてよいか（離れる途中・ほかの窓が出ているなら開かない。UI-5-11。shell/leaving.ts）。
+   */
+  readonly openWindow = async (what: Exclude<Opening, 'discard'>, mayOpen: () => boolean): Promise<void> => {
     const { selected, opening, window } = this.s
     if (selected === null || opening !== null || window !== null) return
     const token = ++this.openToken
-    this.set({ opening: what, notice: null })
-    const seen = await this.readPair(selected.documentId, selected.target)
+    this.clearNotice()
+    this.set({ opening: what })
+    const [seen, list] = await Promise.all([this.readPair(selected.documentId, selected.target), what === 'handover' || what === 'cancel' ? this.loadList() : null])
     if (!this.alive || token !== this.openToken) return
     this.set({ opening: null })
     if ('kind' in seen) {
@@ -284,15 +309,15 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     }
     this.showDocument(seen.doc)
     if (!mayOpen()) return
-    const { doc, version } = seen
-    const cancelled = C.isCancelled(doc)
-    if (what === 'print' || what === 'handover') {
-      if (version.handoutBlock !== null || cancelled || doc.paper === null) return this.focusOn('reason')
-      if (what === 'print') return this.set({ window: { ...this.base(seen), kind: 'print', phase: 'confirm', unsure: false, paper: doc.paper, body: null, issued: null } })
-      return this.openHandover(seen, null)
+    const { doc } = seen
+    if (what === 'print' || what === 'handover' ? stopCode(seen, seen.version.versionId) !== null : C.isCancelled(doc) || (what === 'correct' && doc.draft !== null) || doc.content === null) {
+      // 右の面だけが新しくならないように、一覧と件数も読み直す
+      if (what === 'print' || what === 'correct') void this.loadList()
+      return this.focusOn('reason')
     }
-    if (cancelled || (what === 'correct' && doc.draft !== null) || doc.content === null) return this.focusOn('reason')
-    this.set({ window: { ...this.base(seen), kind: what, phase: 'confirm', unsure: false, versions: this.versionsOf(doc) } })
+    if (what === 'handover') return list === null ? this.notify('error', C.VISITS_UNREAD) : this.openHandover(seen, list, null)
+    if (what === 'print') return this.set({ window: { ...this.base(seen), kind: 'print', phase: 'confirm', unsure: false, paper: doc.paper!, body: null, issued: null } })
+    this.set({ window: { ...this.base(seen), kind: what, phase: 'confirm', unsure: false, versions: this.versionsOf(list, doc), older: list !== null || seen.version.versionNumber === 1 } })
   }
 
   /** 今の窓が、覚えた回のままなら書き換える。 */
@@ -342,9 +367,11 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (!this.alive || this.s.window?.n !== w.n) return
     if ('kind' in seen) return this.patch(w, { phase: 'stopped', alert: `${C.STOP_PAPER}${C.WINDOW_UNREAD.replace('窓は開いていません。もう一度押してください。', '閉じて、もう一度開いてください。')}` })
     this.showDocument(seen.doc)
-    if (seen.version.handoutBlock !== null || seen.doc.paper === null) return this.stopWith(w, seen.version.handoutBlock ?? '', seen.doc)
+    // 待つ間に版が替わっていれば、刷った紙・確かめた中身と違う（新しい版を「刷った」「確かめた」ことにしない）
+    const code = stopCode(seen, w.version.versionId)
+    if (code !== null) return this.stopWith(w, code, seen.doc)
     const next = { ...seen, requestId: crypto.randomUUID(), alert, nameChecked: false, unsure: false, body: null, phase: 'confirm' as const }
-    this.patch(w, w.kind === 'print' ? { ...next, paper: seen.doc.paper } : next)
+    this.patch(w, w.kind === 'print' ? { ...next, paper: seen.doc.paper! } : next)
   }
 
   /** 渡せない理由の 409：理由と［閉じる］だけにする。欄で何が起きたかは、読み直した文書から出す。 */
@@ -356,9 +383,12 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (this.s.window?.n === w.n) this.stopWith(w, code, out.value)
   }
   private stopWith(w: PrintWindow | HandoverWindow, code: string, doc: CounterDocument): void {
+    this.patch(w, { phase: 'stopped', doc, alert: `${w.kind === 'handover' ? `${w.unsure ? '' : C.NOT_RECORDED}${C.STOP_PAPER}` : w.unsure ? C.PRINT_UNKNOWN : '印刷していません。'}${this.whyNot(code, doc)}${w.kind === 'print' ? C.DO_NOT_HAND : ''}` })
+  }
+  /** 渡せない理由と、医師にだけ出す、欄で起きたこと。 */
+  private whyNot(code: string, doc: CounterDocument): string {
     const reason = C.blockReason(code, doc, this.physician)
-    const facts = reason.marks.map((m) => `${m.mark}：${m.text}`).join('')
-    this.patch(w, { phase: 'stopped', doc, alert: `${w.kind === 'handover' ? `${w.unsure ? '' : C.NOT_RECORDED}${C.STOP_PAPER}` : '印刷していません。'}${reason.text}${facts}${w.kind === 'print' ? C.DO_NOT_HAND : ''}` })
+    return `${reason.text}${reason.marks.map((m) => `${m.mark}：${m.text}`).join('')}`
   }
 
   // ---- 印刷（20.8） ----
@@ -389,26 +419,25 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const w = this.s.window
     if (w?.kind !== 'print' || (w.phase !== 'printing' && w.phase !== 'after-failed')) return
     this.set({ window: { ...w, phase: 'after', alert: null } })
-    const [seen] = await Promise.all([this.readPair(w.doc.documentId, this.targetOf(w.doc)), this.loadList()])
+    const [seen, list] = await Promise.all([this.readPair(w.doc.documentId, this.targetOf(w.doc)), this.loadList()])
     if (!this.alive || this.s.window?.n !== w.n) return
     if ('kind' in seen) {
       if (seen.kind === 'problem' && seen.problem.type === MISMATCH) return this.mismatched()
       return this.patch(w, { phase: 'after-failed', alert: C.HANDOVER_UNREAD })
     }
     this.showDocument(seen.doc)
-    if (seen.version.versionId !== w.version.versionId || seen.version.handoutBlock !== null || seen.doc.paper === null || C.isCancelled(seen.doc)) {
-      const code = seen.version.handoutBlock ?? (C.isCancelled(seen.doc) ? 'document-cancelled' : 'version-not-latest')
-      const reason = C.blockReason(code, seen.doc, this.physician)
-      return this.patch(w, { phase: 'stopped', alert: `${C.STOP_PAPER}${reason.text}${reason.marks.map((m) => `${m.mark}：${m.text}`).join('')}${C.DO_NOT_HAND}` })
-    }
-    this.openHandover(seen, w.issued)
+    const code = stopCode(seen, w.version.versionId)
+    if (code !== null) return this.patch(w, { phase: 'stopped', alert: `${C.STOP_PAPER}${this.whyNot(code, seen.doc)}${C.DO_NOT_HAND}` })
+    // 本日の受付を読めないことを「受付がない」と読ませない
+    if (list === null) return this.patch(w, { phase: 'after-failed', alert: C.VISITS_UNREAD_AFTER })
+    this.openHandover(seen, list, w.issued)
   }
 
   // ---- 交付（20.9） ----
 
-  private openHandover(seen: Seen, issued: IssuedPaper | null): void {
-    const visits = this.s.list.kind === 'ok' ? this.s.list.list.todayEncounters : []
-    const last = C.lastPrinted(this.versionsOf(seen.doc))
+  private openHandover(seen: Seen, list: DocumentList, issued: IssuedPaper | null): void {
+    const visits = list.todayEncounters
+    const last = C.lastPrinted(this.versionsOf(list, seen.doc))
     const base = this.base(seen)
     this.set({
       window: {
@@ -432,10 +461,10 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (w?.kind === 'handover' && w.phase === 'confirm') this.set({ window: { ...w, ...patch } })
   }
   /** 紙が出なかった：印刷の窓を、読み直して開き直す（新しい番号）。 */
-  readonly printAgain = async (): Promise<void> => {
+  readonly printAgain = async (mayOpen: () => boolean): Promise<void> => {
     if (this.s.window?.kind !== 'handover' || this.s.window.phase !== 'confirm') return
     this.set({ window: null })
-    await this.openWindow('print')
+    await this.openWindow('print', mayOpen)
   }
 
   readonly handOver = async (): Promise<void> => {
@@ -453,7 +482,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
         this.notify('done', `交付を記録しました（${formatTime(out.value.handedAt)}）。紙を患者に渡してください。`)
         return void this.reloadNow()
       }
-      this.recorded = { handedAt: out.value.handedAt, documentId: w.doc.documentId, target: this.targetOf(w.doc), name: w.patient.name, nameKana: w.patient.nameKana }
+      this.recorded = { handedAt: out.value.handedAt, documentId: w.doc.documentId, target: this.targetOf(w.doc), versionId: body.versionId, versionNumber: w.version.versionNumber, read: w.doc.read, name: w.patient.name, nameKana: w.patient.nameKana }
       return this.verifyRecorded()
     }
     const code = out.kind === 'problem' ? out.problem.type : ''
@@ -472,9 +501,8 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     }
     if (code === 'handover-encounter-required' || code === 'handover-encounter-invalid') {
       this.patch(w, { ...again, visitId: null, choosesVisit: true, alert: `${C.NOT_RECORDED}${C.VISIT_CHANGED}` })
-      await this.loadList()
-      const { list } = this.s
-      if (this.alive) this.patch(w, list.kind === 'ok' ? { visits: list.list.todayEncounters } : { phase: 'stopped', alert: `${C.NOT_RECORDED}本日の受付を読み込めませんでした。閉じて、もう一度開いてください。` })
+      const list = await this.loadList()
+      if (this.alive) this.patch(w, list !== null ? { visits: list.todayEncounters } : { phase: 'stopped', alert: `${C.NOT_RECORDED}本日の受付を読み込めませんでした。閉じて、もう一度開いてください。` })
       return
     }
     if (code === 'handover-method-unavailable') {
@@ -484,23 +512,36 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.patch(w, { ...again, alert: `${C.NOT_RECORDED}${refusalText(out)}` })
   }
 
-  /** 交付は記録されている。今も渡してよいかを、読み直した文書と患者で決める（20.9 の「200 の後」）。 */
+  /**
+   * 交付は記録されている。手元の紙（記録した版）を今も渡してよいかを、読み直した文書と患者で決める（20.9 の「200 の後」）。
+   * 待つ間も「渡さないで」を出し続ける。待つ間に別の文書・窓・患者へ移ったら、leaveRecorded が覚えを消すので、ここでは何も当てない。
+   */
   readonly verifyRecorded = async (): Promise<void> => {
     const r = this.recorded
     if (r === null) return
-    const [seen] = await Promise.all([this.readPair(r.documentId, r.target), this.loadList()])
+    const what = `${documentName(r.read)}第${r.versionNumber}版の交付は記録されています`
+    // 書き換えるのは自分の知らせだけ。フォーカスは、押したボタンが消えたときに知らせへ移し、結果が届いたときは奪わない
+    const tell = (kind: CounterNotice['kind'], text: string, action: CounterNotice['action'], lost = true): void => {
+      this.set({ notice: { kind, text: `${what}${text}`, action } })
+      this.focusOn('notice', lost)
+    }
+    const at = `（${formatTime(r.handedAt)}）`
+    tell('warning', `${at}。今も渡してよいかを確かめています。確かめるまで紙を渡さないでください。`, 'wait', false)
+    void this.loadList()
+    const seen = await this.readPair(r.documentId, r.target)
     if (!this.alive || this.recorded !== r) return
-    const at = formatTime(r.handedAt)
     if ('kind' in seen) {
       if (this.s.selected?.documentId === r.documentId) void this.loadShown()
-      return this.notify('warning', `交付は記録されています。渡してよいかを確かめられませんでした。確かめるまで紙を渡さないでください。`, 'verify')
+      return tell('warning', '。渡してよいかを確かめられませんでした。確かめるまで紙を渡さないでください。', 'verify')
     }
     this.recorded = null
-    if (this.s.selected?.documentId === r.documentId) this.showDocument(seen.doc)
-    const code = C.isCancelled(seen.doc) ? 'document-cancelled' : seen.version.handoutBlock
-    const renamed = seen.patient.name !== r.name || seen.patient.nameKana !== r.nameKana
-    if (code === null && !renamed) return this.notify('done', `交付は記録されています（${at}）。紙を患者に渡してください。`)
-    this.notify('warning', `交付は記録されていますが、紙を渡さないでください。${code === null ? '窓を開いた後に、患者の氏名が変わりました。' : C.blockReason(code, seen.doc, this.physician).text}`)
+    const code = stopCode(seen, r.versionId)
+    // 手元の紙と違う版に置き換わった：新しい版を選んだままにしない（窓を閉じたときと同じ）
+    if (code === 'version-not-latest') this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
+    else if (this.s.selected?.documentId === r.documentId) this.showDocument(seen.doc)
+    if (code !== null) return tell('warning', `が、紙を渡さないでください。${this.whyNot(code, seen.doc)}${code === 'version-not-latest' ? '一覧から選び直してください。' : ''}`, null)
+    if (seen.patient.name !== r.name || seen.patient.nameKana !== r.nameKana) return tell('warning', 'が、紙を渡さないでください。窓を開いた後に、患者の氏名が変わりました。', null)
+    tell('done', `${at}。紙を患者に渡してください。`, null)
   }
 
   // ---- 訂正の開始・取消・破棄（20.10） ----
@@ -526,10 +567,11 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   }
 
   /** ほかの医師の下書きを破棄する窓。中身は返らないので、一覧の行から作る。 */
-  readonly openDiscard = async (row: DocumentRow, mayOpen: () => boolean = () => true): Promise<void> => {
+  readonly openDiscard = async (row: DocumentRow, mayOpen: () => boolean): Promise<void> => {
     if (this.s.window !== null || this.s.opening !== null || row.draft === null) return
     const token = ++this.openToken
-    this.set({ opening: 'discard', notice: null })
+    this.clearNotice()
+    this.set({ opening: 'discard' })
     const patient = await this.attempt(() => this.withReason((reason) => getPatient(this.patientId, reason as AccessReason | null)))
     if (!this.alive || token !== this.openToken) return
     this.set({ opening: null })
@@ -620,6 +662,13 @@ const changedElsewhere: Readonly<Record<string, string>> = {
   'version-not-latest': 'この文書は、新しい版に置き換わっています。',
 }
 
+/** 版 versionId の紙を、今も渡してよいか。渡せないなら理由の符号（空の符号は、理由が分からない）、渡せるなら null。 */
+function stopCode({ doc, version }: Seen, versionId: string): string | null {
+  if (C.isCancelled(doc)) return 'document-cancelled'
+  if (version.versionId !== versionId) return 'version-not-latest'
+  return version.handoutBlock ?? (doc.paper === null ? '' : null)
+}
+
 /** 交付を記録できない理由（足りない選び・チェック）。 */
 export function handoverMissing(w: HandoverWindow): string[] {
   const missing: string[] = []
@@ -629,4 +678,3 @@ export function handoverMissing(w: HandoverWindow): string[] {
   if (w.methodId === null) missing.push('渡し方')
   return missing
 }
-

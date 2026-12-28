@@ -7,7 +7,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext,
 import type { VersionRow } from './api'
 import { referenceOf, type DocumentPaperPage } from './counterApi'
 import { handoverMissing, type CounterSession, type CounterWindow, type DiscardWindow, type HandoverWindow, type PrintWindow, type SimpleWindow } from './counterSession'
-import { CLOSABLE, handedOn, visitName } from './counterText'
+import { CLOSABLE, handedOn, lastHandover, splitStop, visitName } from './counterText'
 import { ContentTable } from './DocumentContentView'
 import { PatientFrame } from './DocumentWindows'
 import styles from './documents.module.css'
@@ -20,9 +20,13 @@ export const PaperView = ({ pages }: { pages: readonly DocumentPaperPage[] }) =>
   </div>
 )
 
-export function CounterWindows({ session, w }: { session: CounterSession; w: CounterWindow }) {
+/** 知らせの文。「渡さないで」と言う所だけを太字にする（20.9）。 */
+export const StopText = ({ text }: { text: string }) => splitStop(text).map((t, i) => (i % 2 === 1 ? <b key={i}>{t}</b> : t))
+
+/** gate：窓を閉じて開き直す操作（紙が出なかった）の、開いてよいかの印。窓より長く残る画面が持つ（shell/leaving.ts）。 */
+export function CounterWindows({ session, w, gate }: { session: CounterSession; w: CounterWindow; gate: () => () => boolean }) {
   if (w.kind === 'print') return <PrintDialog key={w.n} session={session} w={w} />
-  if (w.kind === 'handover') return <HandoverDialog key={w.n} session={session} w={w} />
+  if (w.kind === 'handover') return <HandoverDialog key={w.n} session={session} w={w} gate={gate} />
   if (w.kind === 'correct') return <CorrectDialog key={w.n} session={session} w={w} />
   if (w.kind === 'cancel') return <CancelDialog key={w.n} session={session} w={w} />
   return w.kind === 'discard' ? <DiscardOtherDialog key={w.n} session={session} w={w} /> : null
@@ -52,7 +56,7 @@ function Alert({ text, kind = 'warning', children }: { text: string | null; kind
   return text === null ? null : (
     <div ref={ref} tabIndex={-1} className={styles.notice}>
       <Notice kind={kind}>
-        {text}
+        <StopText text={text} />
         {children}
       </Notice>
     </div>
@@ -186,7 +190,7 @@ function PrintSheet({ w }: { w: PrintWindow }) {
 
 // ---------- 交付の記録（20.9） ----------
 
-function HandoverDialog({ session, w }: { session: CounterSession; w: HandoverWindow }) {
+function HandoverDialog({ session, w, gate }: { session: CounterSession; w: HandoverWindow; gate: () => () => boolean }) {
   const missing = handoverMissing(w)
   const { phase } = w
   const title = `${w.doc.title}の交付を記録する`
@@ -202,6 +206,7 @@ function HandoverDialog({ session, w }: { session: CounterSession; w: HandoverWi
       </Dialog>
     )
   const editing = phase === 'confirm'
+  const handed = lastHandover(w.version)
   return (
     <Dialog title={title} onCancel={session.closeWindow} focusTitle>
       <PatientFrame patient={w.patient} />
@@ -209,6 +214,11 @@ function HandoverDialog({ session, w }: { session: CounterSession; w: HandoverWi
       <Alert text={w.alert} />
       <DialogBody label="交付の記録">
         <div className={styles.dialogBody}>
+          {handed !== null && (
+            <Notice kind="warning">
+              第{n}版は、{formatDateTime(handed.handedAt)} に {handed.handedByName ?? '（氏名を読めません）'} が渡したと記録しています{handed.methodLabel === null ? '' : `（${handed.methodLabel}）`}。もう一度記録すると、交付の記録が1件増えます。
+            </Notice>
+          )}
           {w.issued !== null && (
             <p>
               第{n}版を印刷の画面に送りました（{formatTime(w.issued.printedAt)}。文書の番号 {referenceOf(w.doc.documentId, w.issued.printNumber)}。A4 で{w.issued.pages.length}枚）。紙の氏名と文書の番号を確かめてください。
@@ -238,13 +248,15 @@ function HandoverDialog({ session, w }: { session: CounterSession; w: HandoverWi
       </DialogBody>
       {editing && missing.length > 0 && <DialogCannot>記録できない理由：{missing.join('、')}が済んでいません</DialogCannot>}
       {!editing && <Progress />}
+      {editing && w.issued !== null && (
+        <div className={styles.line}>
+          <Button variant="quiet" onClick={() => void session.printAgain(gate())}>
+            紙が出なかった（もう一度印刷する）
+          </Button>
+        </div>
+      )}
       <DialogActions
-        cancel={
-          <>
-            <Button onClick={session.closeWindow}>{editing ? 'まだ渡さない（閉じる）' : '閉じる'}</Button>
-            {editing && w.issued !== null && <Button onClick={() => void session.printAgain()}>紙が出なかった（もう一度印刷する）</Button>}
-          </>
-        }
+        cancel={<Button onClick={session.closeWindow}>{editing ? 'まだ渡さない（閉じる）' : '閉じる'}</Button>}
         action={
           phase === 'retry' ? (
             <Button variant="heavy" onClick={() => void session.handOver()}>
@@ -365,6 +377,7 @@ function CancelDialog({ session, w }: { session: CounterSession; w: SimpleWindow
           {others && <b>別の患者の値が載っていました。渡した相手への連絡が要るかを決めてください。</b>}
         </Notice>
       )}
+      {!w.older && <Notice kind="warning">前の版を渡したかを確かめられません（文書の一覧を読み込めませんでした）。渡していれば、取消にしても、渡した紙は戻りません。</Notice>}
       <DialogBody label="取消にする内容">
         <div className={styles.dialogBody}>
           <p>次の文書を取消にします。取消にした後は、印刷も交付もできません。</p>

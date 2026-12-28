@@ -43,16 +43,13 @@ export class CountsBoard {
   /** 読みを始めた順の番号。一覧の応答の件数も、この番号で当てる。 */
   readonly begin = (): number => ++this.begun
   /**
-   * 読んだ結果を当てる。読めた数は、最後に当てた数より後に始めた読みのものだけ、読めなかったことは、最後に始めた読みのものだけを当てる
-   * （遅れて届いた古い数で新しい数を戻さず、後から始めた読みがあるうちに「読めない」にもしない）。
+   * 読んだ結果を当てる。読めた数は、最後に当てた結果より後に始めた読みのものだけ、読めなかったことは、最後に始めた読みのものだけを当てる
+   * （遅れて届いた古い数で、新しい数も「読めない」も戻さず、後から始めた読みがあるうちに「読めない」にもしない）。
    */
   readonly settle = (n: number, next: { readonly counts: DocumentCounts } | 'failed' | 'reason'): void => {
-    if (typeof next === 'object') {
-      if (n < this.applied) return
-      this.applied = n
-      return this.set({ kind: 'ok', counts: next.counts, at: new Date() })
-    }
-    if (n === this.begun) this.set({ kind: next })
+    if (n < this.applied || (typeof next === 'string' && n !== this.begun)) return
+    this.applied = n
+    this.set(typeof next === 'string' ? { kind: next } : { kind: 'ok', counts: next.counts, at: new Date() })
   }
   /** 職員が選んだ開く理由（以後の読みに付ける）。 */
   readonly useReason = (reason: string): void => {

@@ -136,7 +136,7 @@ export function noticeText(n: DocumentNotice): { readonly fact: string; readonly
 /** 値の由来。edited・manual だけが日付を付けられる（20.5）。 */
 export type ValueOrigin = 'empty' | 'inserted' | 'edited' | 'manual'
 
-/** 画面が書かせない欄（確定した時点の値を、サーバーが入れる）。 */
+/** 画面が書かせない欄（確定した時点の値を、サーバーが入れる）。下書きについての文。 */
 export const fixedFieldText: Record<string, string> = {
   patient_identity: '確定した時点の氏名・生年月日を載せます',
   patient_sex: '確定した時点の性別を載せます',
@@ -162,7 +162,9 @@ export function contentText(content: DocumentContent, f: DocumentField): string 
   if (isChoiceKind(f.kind)) return f.selected.length === 0 ? '（空）' : f.choices.filter((c) => f.selected.includes(c.choiceKey)).map((c) => c.label).join('、')
   if (isValueKind(f.kind)) return f.value === null ? '（空）' : amount(f.value, f.value2, f.unitText)
   if (isListKind(f.kind)) return f.sources.length === 0 ? '（空）' : ''
-  return fixedFieldText[f.kind] ?? '確定した時点の値を載せます'
+  const text = fixedFieldText[f.kind] ?? '確定した時点の値を載せます'
+  // 確定した版では、もう載っている（値そのものは応答にない）
+  return 'versionId' in content ? text.replace(/載せます$/, '載せています') : text
 }
 
 export const originOf = (f: Pick<DocumentField, 'value' | 'value2' | 'source'>): ValueOrigin =>
