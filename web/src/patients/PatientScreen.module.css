@@ -68,21 +68,19 @@
   overflow-wrap: anywhere;
 }
 
-.today th:nth-child(1) {
-  width: 12%;
+/* 残りが操作の列。ボタン2つ（［会計連携を開く］［受付一覧で見る］）が1段に並ぶ幅を残す（折れると行が高くなり、下の札が画面の外へ出る。PT-V2） */
+.today th:nth-child(1),
+.today th:nth-child(5) {
+  width: 10%;
 }
 
 .today th:nth-child(2),
 .today th:nth-child(3) {
-  width: 15%;
+  width: 14%;
 }
 
 .today th:nth-child(4) {
-  width: 18%;
-}
-
-.today th:nth-child(5) {
-  width: 11%;
+  width: 17%;
 }
 
 .rowActions {

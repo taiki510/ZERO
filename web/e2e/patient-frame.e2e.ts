@@ -1070,7 +1070,8 @@ test('#1302・PT-V3・HZ-001・HZ-108：1366×660、同じ読みと同一人物�
   await page.setViewportSize({ width: 1366, height: 660 })
   await servePatients(page, { appointments: twoBookings, encounters: (p) => encountersToday(p, twoEncounters) })
   const linked = { ...detailOf(longest), hasActiveIdentityLink: true, identityLinks: [{ linkId: 'l-1', createdAt: '2026-12-05T01:00:00Z', createdBy: staff, reason: '架空の理由', otherPatient: people[1] }] }
-  await page.route(`**/api/patients/${longest.patientId}`, (route) => reply(route, { status: 200, body: linked }))
+  // 詳細の読みは ?include=… が付くので、問い合わせの付いた形も差し替える
+  await page.route((url) => url.pathname === `/api/patients/${longest.patientId}`, (route) => reply(route, { status: 200, body: linked }))
   await login(page)
   await openPatient(page, longest)
   await expect(bookingTable(page).getByRole('row')).toHaveCount(3)
@@ -1086,7 +1087,7 @@ test('#1302・PT-V3・HZ-001・HZ-108：1366×660、同じ読みと同一人物�
 })
 
 for (const [height, count] of [[768, 1], [768, 2], [660, 1], [660, 2]] as const) {
-  test(`#1302・PT-V4・HZ-204：1366×${height}、最も長い氏名・受け付けられる予約2件・本日の受付${count}件の患者で受付の段を開いた直後に、知らせの全文${height === 660 && count === 2 ? '' : 'と［やめる］［受付する］'}が、送らずに全部見える`, async ({ page }) => {
+  test(`#1302・PT-V4・HZ-204：1366×${height}、最も長い氏名・受け付けられる予約2件・本日の受付${count}件の患者で受付の段を開いた直後に、知らせの全文${height === 660 && count === 2 ? '' : 'と［やめる］［受け付ける］'}が、送らずに全部見える`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height })
     const items = [encounter(5, { status: 'pre_examined' }), encounter(8, { department: { id: 'dep-2', code: '02', name: '内科' } })].slice(0, count)
     await servePatients(page, {
@@ -1107,8 +1108,8 @@ for (const [height, count] of [[768, 1], [768, 2], [660, 1], [660, 2]] as const)
     ])
       expect.soft(await unseen(panel, text), `「${text}」の全部が見えない`).toBeNull()
     if (height === 660 && count === 2) return // 送信のボタンの下は切れてよい（9.9）。知らせは上で全部を見た
-    for (const name of ['やめる', '受付する']) await expect.soft(panel.getByRole('button', { name, exact: true }), `［${name}］の全部が見えない`).toBeInViewport({ ratio: 1 })
-    await expectSeen(['やめる', '受付する'].map((name): [string, Locator] => [`［${name}］`, panel.getByRole('button', { name, exact: true })]))
+    for (const name of ['やめる', '受け付ける']) await expect.soft(panel.getByRole('button', { name, exact: true }), `［${name}］の全部が見えない`).toBeInViewport({ ratio: 1 })
+    await expectSeen(['やめる', '受け付ける'].map((name): [string, Locator] => [`［${name}］`, panel.getByRole('button', { name, exact: true })]))
   })
 }
 
