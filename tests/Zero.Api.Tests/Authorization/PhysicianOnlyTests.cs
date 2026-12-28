@@ -51,7 +51,11 @@ public sealed class PhysicianOnlyTests : AuthzTestBase
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (admin, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
         var (approver, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
-        foreach (var key in WidenableKeys) await ChangePermissionSettingAsync(admin, approver, key, NurseAndClerk);
+        foreach (var key in WidenableKeys)
+        {
+            await ChangePermissionSettingAsync(admin, approver, key, NurseAndClerk);
+            Assert.Contains("nurse", Access.StaffDirectoryApi.Names((await Access.SecuritySettings.ItemAsync(admin, key))["value"])); // 承認しただけでなく、広がっている
+        }
 
         var n = 0;
         foreach (var roles in Req701Table.NonPhysicianCombinations)

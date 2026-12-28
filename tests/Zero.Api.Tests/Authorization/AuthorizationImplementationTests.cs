@@ -348,7 +348,8 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
         foreach (var response in responses) response.Dispose();
         var changes = await SecuritySettings.PermissionChangesAsync(Root, tenant);
         Assert.Equal([1L, 2L], changes.Select(c => c.Revision));
-        Assert.Equal((byA ? "test-admin-01" : "test-admin-02", byA ? "[\"clerk\"]" : "[\"nurse\", \"clerk\"]"), (changes[1].ChangedBy, changes[1].New)); // 残ったのは、通った人の値
+        Assert.Equal((byA ? "test-admin-01" : "test-admin-02", byA ? "clerk" : "clerk,nurse"),
+            (changes[1].ChangedBy, string.Join(",", StaffDirectoryApi.Names(System.Text.Json.Nodes.JsonNode.Parse(changes[1].New!))))); // 残ったのは、通った人の値
     }
 
     private static readonly string[] ClerkOnly = ["clerk"];
