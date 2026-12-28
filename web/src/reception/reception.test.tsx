@@ -137,6 +137,9 @@ function fakeServer(server: Server = {}) {
       const next = server.cancels?.shift()
       return next ? next() : json({ encounterId: cancel[1], status: 'cancelled' })
     }
+    // 患者の本日の受付（#1302）。0件
+    const today = /^\/api\/patients\/([^/?]+)\/encounters\/today/.exec(url)
+    if (today) return json({ patientId: today[1], serviceDate: '2026-12-04', items: [] })
     const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
     if (m && method === 'GET') {
       const p = patients.find((x) => x.patientId === m[1])
