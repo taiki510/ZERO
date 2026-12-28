@@ -808,6 +808,7 @@ const refusedSends: readonly (readonly [string, RefusalType])[] = [
   [FIRST, 'patient-link-changed'],
   [FIRST, 'already-submitted'],
   [FIRST, 'receipt-medical-data-exists'],
+  [RETRY, 'visit-cancellation-unsettled'], // #1382 で、送り直しでも返るようになった
   [RETRY, 'patient-link-changed'],
   [RETRY, 'submission-in-progress'],
   [RETRY, 'already-accepted'],
