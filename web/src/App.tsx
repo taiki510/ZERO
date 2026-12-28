@@ -33,6 +33,7 @@ import { LockScreen, type LockReason } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
 import type { PatientRef } from './shell/PatientBanner'
 import { activityReportIntervalMs, useIdleTimer } from './shell/useIdleTimer'
+import { LockGuardStore } from './documents/lockGuard'
 import { Workspace } from './shell/Workspace'
 
 type LockedUser = PendingUser & { readonly displayName?: string }
@@ -44,8 +45,9 @@ type AppState =
   // このページに結び付いた利用者と違う人がログインし、ページの読み込み直しを待っている。ここからほかの状態には移らない
   | { kind: 'reloading' }
   // questionnaireLost：問診の画面に、保存していない入力がある状態でロックした（あったかどうかだけ。患者も中身も持たない。questionnaire-intake.md 17.16 の Q3）。
-  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean }
-  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason; questionnaireLost?: boolean }
+  // documentLost：文書を書く画面の入力が、ロックで失われた（同じく、あったかどうかだけ。documents.md 28節）。
+  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean; documentLost?: boolean }
+  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason; questionnaireLost?: boolean; documentLost?: boolean }
   | { kind: 'passwordChange'; user: PendingUser }
 
 const sessionExpiredNotice = 'セッションが終了しました。もう一度ログインしてください。'
@@ -71,6 +73,8 @@ function App({ reloadPage = reloadThisPage }: Props) {
   const lockNotified = useRef(false)
   // いま、問診の画面に保存していない入力があるか。問診の画面が知らせ、消えると false に戻る。
   const questionnaireDirty = useRef(false)
+  // 文書を書く画面の、ロックの前の保存と、保存していない入力の有無（documents.md 28節）。
+  const [documentLock] = useState(() => new LockGuardStore())
   const handleQuestionnaireDirty = useCallback((dirty: boolean) => {
     questionnaireDirty.current = dirty
   }, [])
@@ -113,19 +117,25 @@ function App({ reloadPage = reloadThisPage }: Props) {
   const followServer = useCallback((server: SessionState) => {
     if (server.kind === 'locked') lockNotified.current = true
     const dirty = questionnaireDirty.current
+    const documentDirty = documentLock.isDirty()
     setState((current) => {
       if (current.kind !== 'active' && current.kind !== 'locked') return current
       if (isAnotherUser(current.kind === 'active' ? current.session : current.user, userOf(server))) return userSwitched
       // 同じ利用者。画面がロックしていれば、サーバーがどう答えてもロックのまま（再認証で解く）
       if (current.kind === 'locked' || server.kind === 'active') return current
-      if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost: dirty }
+      if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost: dirty, documentLost: documentDirty }
       return { kind: 'passwordChange', user: server.user }
     })
-  }, [setState])
+  }, [documentLock, setState])
 
   // 画面をロックする。自動ロック（'idle'）と帯1の「ロック」（'manual'、#185）は同じ経路を通る。
   const lockScreen = useCallback((reason: 'idle' | 'manual') => {
     const questionnaireLost = questionnaireDirty.current
+    // 書きかけの文書を、ロックの知らせより先に送る。画面は待たずにロックし、失われた入力があったことだけを後から当てる。
+    // 結果が解いた後に分かっても当てる（別の利用者が入るとページごと読み込み直すので、前の利用者のことは知らせない。acceptUser）
+    void documentLock.saveNow().then((lost) => {
+      if (lost) setState((current) => (current.kind === 'locked' || current.kind === 'active' ? { ...current, documentLost: true } : current))
+    })
     setState((current) =>
       current.kind === 'active'
         ? { kind: 'locked', user: current.session, patient: current.patient, reason, questionnaireLost }
@@ -146,7 +156,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
           setState((current) => (current.kind === 'locked' ? { kind: 'loggedOut', notice: sessionExpiredNotice } : current))
         }
       })
-  }, [followServer, setState])
+  }, [documentLock, followServer, setState])
 
   const handleIdle = useCallback(() => lockScreen('idle'), [lockScreen])
   const handleManualLock = useCallback(() => lockScreen('manual'), [lockScreen])
@@ -200,7 +210,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
       const sameUser = current.user.tenantCode !== undefined && !isAnotherUser(current.user, session)
       const patient = sameUser ? current.patient : null
       // 書きかけが消えたことも、同じ利用者にだけ知らせる。別の利用者が入ったら捨てる（REQ-204）。
-      return { kind: 'active', session, patient, questionnaireLost: sameUser && current.questionnaireLost === true }
+      return { kind: 'active', session, patient, questionnaireLost: sameUser && current.questionnaireLost === true, documentLost: sameUser && current.documentLost === true }
     })
   }, [acceptUser, setState])
 
@@ -316,6 +326,8 @@ function App({ reloadPage = reloadThisPage }: Props) {
           onForbidden={handleForbidden}
           onPatientChange={handlePatientChange}
           questionnaireLost={state.questionnaireLost === true}
+          documentLost={state.documentLost === true}
+          documentLock={documentLock}
           onQuestionnaireDirtyChange={handleQuestionnaireDirty}
           // 帯1の「ロック」は、自動ロックと同じ経路（画面をロックし、サーバーに1回だけ知らせる。authentication.md 3.4節）。
           onLock={handleManualLock}

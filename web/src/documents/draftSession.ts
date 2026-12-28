@@ -1,33 +1,28 @@
 // 文書を書く画面（DW）の、下書きの保管役（docs/specs/documents.md 20.5「保存の順」・20.7・20.13・26.4・26.7）。
 // 書き込みは1つの列に並べて順に送り、開いたときの患者・受付・下書きの番号を持ち続ける。画面（React）は、ここの状態を描くだけにする。
 // 応答を待つたびに「この画面がまだ残っているか（alive）」を確かめ、消えた後は続きの要求を1つも送らない（HZ-006・HZ-007）。
-import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, type ApiResult, type Problem } from '../patients/api'
+import type { Problem } from '../patients/api'
 import { formatTime } from '../ui'
 import {
   copyToDraft, discardDocumentDraft, fetchCandidates, fetchCopySources, fetchDocument, fetchVersionNumbered, finalizeDocument, saveDocumentDraft,
-  type Candidate, type CopySource, type DocumentField, type DocumentRead, type DraftNumbers, type FinalizeBody, type FinalizedVersion, type MyDraft, type SentField, type Target,
+  type Candidate, type CopySource, type DocumentField, type DocumentRead, type DraftNumbers, type FinalizeBody, type FinalizedVersion, type MyDraft, type SaveBody, type SentField, type Target,
 } from './api'
 import {
-  draftInputOf, editableFields, emptyRequired, fieldInvalid, hasContent, headInvalid, roundBlank, sameField, sameHead, sentEntryDate, sentField, sentRound,
+  draftInputOf, editableFields, emptyRequired, fieldInvalid, hasContent, headInvalid, reasonError, roundBlank, sameField, sameHead, sendableHead, sentEntryDate, sentField, sentReason, sentRound,
   type DraftInput, type FieldInput, type HeadInput, type SourceChange,
 } from './draftInput'
+import { because, SessionBase, titleOf, type BaseEnv, type Outcome } from './sessionBase'
 import * as T from './text'
 
 /** 送った書き込みの種類（捨てた結果の知らせの名前）。 */
-export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄'
+export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄' | '印刷' | '交付の記録' | '訂正の開始' | '取消' | '知らせの確かめ'
 /** 画面が消えた後に届いた書き込みの結果。 */
 export type LateWrite = { readonly documentName: string; readonly write: WriteName; readonly saveFailed: boolean }
 
-export type SessionEnv = {
-  /** サーバーが開く理由を求めたときに聞く（選ばずに閉じたら null）。 */
-  readonly askReason: () => Promise<string | null>
-  readonly onUnauthorized: () => void
-  /** 403 を受けた。まずセッションを問い直す（別のタブでロックされていれば、患者の情報を消してロック画面に替わる。UI-6-6）。 */
-  readonly onForbidden: () => void
+export type SessionEnv = BaseEnv & {
   readonly onLate: (late: LateWrite) => void
-  /** 確定・破棄を終えた。診察画面の「文書」の面へ戻って知らせる。 */
-  readonly onDone: (notice: string) => void
+  /** 確定・破棄を終えた。文書の一覧（DO）へ移って知らせる。 */
+  readonly onDone: (notice: string, title: string) => void
 }
 
 export type Loadable<V> = { readonly kind: 'idle' } | { readonly kind: 'loading' } | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly value: V }
@@ -89,19 +84,16 @@ export type SessionState = {
 }
 
 export type FocusAsk = boolean | 'lost'
-type Outcome<V> = { readonly kind: 'ok'; readonly value: V } | { readonly kind: 'problem'; readonly problem: Problem } | { readonly kind: 'forbidden' } | { readonly kind: 'unknown' }
 type Step = 'ok' | 'refused' | 'dropped'
 /** 届いたか分からない書き込み。sent が null なら、届いたことは分かっていて、読み直しだけが済んでいない。 */
 type Uncertain = { readonly base: number; readonly sent: string | null; readonly force: readonly string[]; readonly what: 'save' | 'insert' | 'copy' }
 
-const emptyInput: DraftInput = { head: { entryDate: '', roundKind: '', roundNumber: '' }, fields: {} }
+const emptyInput: DraftInput = { head: { entryDate: '', roundKind: '', roundNumber: '', correctionReason: '' }, fields: {} }
 const mismatchCodes = ['document-context-mismatch', 'document-source-not-of-patient', 'copy-source-not-of-patient']
 const AUTO_SAVE_MS = 3000
 const PREPARE_UNREAD = '確定の前に、下書きを読み直せませんでした。確定していません。入力は残っています。'
 const GONE_UNREAD = 'この下書きは、別の画面で確定されたか破棄されています。入力は残っていますが、保存できません。今の内容を読み込めませんでした。'
 
-const titleOf = (p: Problem): string => Object.values(p.errors)[0] ?? (typeof p.body.title === 'string' ? p.body.title : '')
-const because = (text: string): string => (text === '' ? '' : /[。）]$/.test(text) ? text : `${text}。`)
 const without = <V>(all: Readonly<Record<string, V>>, keys: readonly string[]): Record<string, V> => Object.fromEntries(Object.entries(all).filter(([k]) => !keys.includes(k)))
 
 const initial: SessionState = {
@@ -131,6 +123,10 @@ export const losesOnLeave = (s: SessionState): boolean => isDirty(s) && !endingS
 /** 直すまで送れない入力の欄。 */
 export const invalidFields = (s: SessionState): DocumentField[] => (s.draft === null ? [] : editableFields(s.draft.fields).filter((f) => fieldInvalid(f, s.input.fields[f.fieldKey]!)))
 
+const REASON = '訂正の理由'
+/** 訂正の理由の欄を名指しする名前（様式の欄ではない。サーバーの document-incomplete も、この名前で返す）。 */
+export const REASON_KEY = 'correctionReason'
+
 /** 確定できない理由（なければ null）。元の値のこと、入力の途中、空の欄の順に出す。 */
 export function finalizeBlock(s: SessionState): string | null {
   const { draft, input } = s
@@ -147,17 +143,14 @@ export function finalizeBlock(s: SessionState): string | null {
   const wrong = invalidFields(s)[0]
   if (wrong !== undefined) return `${wrong.label} の入力を直してください`
   if (roundBlank(input.head)) return `${draft.fields.find((f) => f.kind === 'plan_round')?.label ?? '継続'} の「何回目」が空です`
+  if (reasonError(input.head) !== null) return `${REASON} の入力を直してください`
   if (headInvalid(input.head)) return '記入日か回の入力を直してください'
   const empty = emptyRequired(draft.fields, input)
-  return empty.length === 0 ? null : `${empty.map((f) => f.label).join('、')} が空です`
+  const names = [...(draft.kind === 'correction' && sentReason(input.head) === null ? [REASON] : []), ...empty.map((f) => f.label)]
+  return names.length === 0 ? null : `${names.join('、')} が空です`
 }
 
-export class DraftSession {
-  private s: SessionState = initial
-  private readonly listeners = new Set<() => void>()
-  private alive = false
-  private env: SessionEnv | null = null
-  private reason: string | null
+export class DraftSession extends SessionBase<SessionState, SessionEnv> {
   /** 開いたときの下書き。読み直した別の下書きの番号に替えない（26.7）。 */
   private numbers: DraftNumbers | null = null
   private revision = 0
@@ -166,6 +159,8 @@ export class DraftSession {
   /** 前の操作が断られるたびに進む。前の番号で並んだ操作は送らない（20.5 の5）。 */
   private generation = 0
   private uncertain: Uncertain | null = null
+  /** 画面が消えた後に保存できた中身。 */
+  private arrivedLate: DraftInput | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private prepareToken = 0
   private focusCount = 0
@@ -173,23 +168,11 @@ export class DraftSession {
   readonly target: Target
 
   constructor(documentId: string, target: Target, accessReason: string | null) {
+    super(initial, accessReason)
     this.documentId = documentId
     this.target = target
-    this.reason = accessReason
   }
 
-  readonly subscribe = (f: () => void): (() => void) => {
-    this.listeners.add(f)
-    return () => this.listeners.delete(f)
-  }
-  readonly get = (): SessionState => this.s
-  readonly connect = (env: SessionEnv): void => {
-    this.env = env
-  }
-  private set(patch: Partial<SessionState>): void {
-    this.s = { ...this.s, ...patch }
-    for (const f of this.listeners) f()
-  }
   private focusOn(at: string, ask: FocusAsk): void {
     this.set({ focus: { n: ++this.focusCount, at, ask } })
   }
@@ -225,37 +208,6 @@ export class DraftSession {
     const input = draftInputOf(read.mine)
     this.set({ load: { kind: 'ready' }, doc: read, draft: read.mine, input, saved: input })
     this.focusOn('first', true)
-  }
-
-  private async withReason<V>(run: (reason: string | null) => Promise<V>): Promise<V> {
-    try {
-      return await run(this.reason)
-    } catch (e) {
-      if (!(e instanceof ForbiddenError && e.reasonRequired) || !this.alive || this.env === null) throw e
-      const chosen = await this.env.askReason()
-      if (chosen === null || !this.alive) throw e
-      this.reason = chosen
-      return run(chosen)
-    }
-  }
-
-  /** 401・403 を枠に知らせる。画面が消えた後と、開く理由の求め（権限の断りではない）では知らせない。 */
-  private noteRefused(e: unknown): void {
-    if (!this.alive) return
-    if (e instanceof UnauthorizedError) this.env?.onUnauthorized()
-    else if (e instanceof ForbiddenError && !e.reasonRequired) this.env?.onForbidden()
-  }
-
-  private async attempt<V>(run: () => Promise<ApiResult<V>>): Promise<Outcome<V>> {
-    try {
-      const r = await run()
-      if (r.ok) return { kind: 'ok', value: r.value }
-      // 符号のない 5xx は、書いた後に落ちたこともある。断られたとは言い切らない（HZ-104）
-      return r.problem.status >= 500 && r.problem.type === '' ? { kind: 'unknown' } : { kind: 'problem', problem: r.problem }
-    } catch (e) {
-      this.noteRefused(e)
-      return { kind: e instanceof ForbiddenError ? 'forbidden' : 'unknown' }
-    }
   }
 
   /** この文書を読む。患者・受付・文書のどれかが違う応答は当てず、取り違えとして止める（20.13 の4）。読めなければ null。 */
@@ -316,7 +268,7 @@ export class DraftSession {
   /** 送れる入力の変わりがあるか（直すまで送れない欄しか変わっていなければ、送らない）。 */
   private canSend(): boolean {
     const { s } = this
-    return (!sameHead(s.input.head, s.saved.head) && !headInvalid(s.input.head)) || dirtyFields(s).some((f) => !fieldInvalid(f, s.input.fields[f.fieldKey]!))
+    return !sameHead(sendableHead(s.input.head, s.saved.head), s.saved.head) || dirtyFields(s).some((f) => !fieldInvalid(f, s.input.fields[f.fieldKey]!))
   }
 
   // ---- 書き込みの列 ----
@@ -352,15 +304,13 @@ export class DraftSession {
       if (this.alive && this.s.save.kind === 'saving') this.set({ save: { kind: 'failed', text: T.SAVE_UNKNOWN } })
       return false
     }
-    const { draft, input, saved } = this.s
-    if (draft === null || this.numbers === null) return false
-    const fields = editableFields(draft.fields)
-    const head = headInvalid(input.head) ? saved.head : input.head
-    const sent: DraftInput = { head, fields: Object.fromEntries(fields.map((f) => [f.fieldKey, fieldInvalid(f, input.fields[f.fieldKey]!) ? saved.fields[f.fieldKey]! : input.fields[f.fieldKey]!])) }
-    const sentFields = fields.map((f) => sentField(f, sent.fields[f.fieldKey]!, change?.fieldKey === f.fieldKey ? change : null))
-    const body = { ...this.target, ...this.numbers, expectedRevision: this.revision, entryDate: sentEntryDate(head), planRound: sentRound(head), correctionReason: draft.correctionReason, fields: sentFields }
+    if (this.s.draft === null || this.numbers === null) return false
+    const { sent, body } = this.saveBody(change)
+    const { head } = sent
+    const sentFields = body.fields
     const out = await this.attempt(() => saveDocumentDraft(this.documentId, body))
     if (!this.alive) {
+      this.arrivedLate = out.kind === 'ok' ? sent : null
       this.late(write, out, auto)
       return false
     }
@@ -371,10 +321,12 @@ export class DraftSession {
       return false
     }
     if (out.kind !== 'ok') {
-      const why = out.kind === 'forbidden' ? 'この操作をする権限がありません。' : because(titleOf(out.problem))
+      const why = out.kind === 'forbidden' ? 'この操作をする権限がありません。' : (this.invalidText(out.problem) ?? because(titleOf(out.problem)))
       if (change !== null) this.set({ waits: without(this.s.waits, force), fieldNotes: { ...this.s.fieldNotes, [change.fieldKey]: `${change.add === null ? '差し込みを外せませんでした。' : '差し込めませんでした。'}${why}` } })
       this.set({ save: { kind: 'failed', text: `${T.SAVE_FAILED}${why}` } })
       if (out.kind === 'problem') await this.stopFor(out.problem, 'save')
+      // 差し込もうとした元が、読んだ後に変わっていた：古い候補を選ばせ続けない（HZ-588）
+      if (change !== null && this.alive && this.s.blocked === null && this.s.conflict === null) void this.loadCandidates()
       return false
     }
     this.revision = out.value
@@ -384,6 +336,31 @@ export class DraftSession {
     if (await this.settle()) return true
     this.markUnknown(force, true)
     return false
+  }
+
+  /** 送る中身。直すまで送れない欄は、保存してある値のまま送る。 */
+  private saveBody(change: SourceChange | null): { readonly sent: DraftInput; readonly body: SaveBody } {
+    const { draft, input, saved } = this.s
+    const fields = editableFields(draft!.fields)
+    const head = sendableHead(input.head, saved.head)
+    const sent: DraftInput = { head, fields: Object.fromEntries(fields.map((f) => [f.fieldKey, fieldInvalid(f, input.fields[f.fieldKey]!) ? saved.fields[f.fieldKey]! : input.fields[f.fieldKey]!])) }
+    const sentFields = fields.map((f) => sentField(f, sent.fields[f.fieldKey]!, change?.fieldKey === f.fieldKey ? change : null))
+    return { sent, body: { ...this.target, ...this.numbers!, expectedRevision: this.revision, entryDate: sentEntryDate(head), planRound: sentRound(head), correctionReason: sentReason(head), fields: sentFields } }
+  }
+
+  /**
+   * 画面をロックする直前の保存（28節）。画面はこの後すぐ消えるので、待たずに今すぐ1回だけ送る（ロックの知らせより先に出す）。
+   * 答えは「失われた入力があるか」：送れない入力が残った・届かなかったときに true。
+   */
+  readonly saveBeforeLock = (): Promise<boolean> => {
+    this.stopTimer()
+    const { s } = this
+    if (s.draft === null || !isDirty(s)) return Promise.resolve(false)
+    const same = (a: DraftInput) => sameHead(a.head, s.input.head) && editableFields(s.draft!.fields).every((f) => sameField(a.fields[f.fieldKey]!, s.input.fields[f.fieldKey]!))
+    if (this.pending > 0) return this.tail.then(() => this.arrivedLate === null || !same(this.arrivedLate)) // 送っている途中：その中身と今の入力が同じなら、届けば失われない
+    if (s.blocked !== null || s.conflict !== null || this.uncertain !== null || !this.canSend()) return Promise.resolve(true)
+    const { sent, body } = this.saveBody(null)
+    return saveDocumentDraft(this.documentId, body).then((r) => !r.ok || !same(sent), () => true)
   }
 
   private markUnknown(keys: readonly string[], blank: boolean): void {
@@ -436,6 +413,14 @@ export class DraftSession {
     }
     const head = sameHead(input.head, saved.head) ? read.head : input.head
     this.set({ doc, draft: mine, input: { head, fields: next }, saved: { head: read.head, fields: base }, waits: without(this.s.waits, force), fieldNotes: without(this.s.fieldNotes, force) })
+  }
+
+  /** 400 field-invalid：どの欄を直すか（28節）。 */
+  private invalidText(problem: Problem): string | null {
+    if (problem.type !== 'field-invalid') return null
+    const f = this.s.draft?.fields.find((x) => x.fieldKey === problem.body.fieldKey)
+    const label = f?.label ?? (problem.body.fieldKey === REASON_KEY ? REASON : null)
+    return label === null ? null : f?.kind === 'text' || f === undefined ? `「${label}」に、使えない文字があります。貼り付けた文なら、その所を消して打ち直してください。` : `「${label}」の入力を直してください。`
   }
 
   /** 書き込みの 409 のうち、下書きそのものが止まるもの。 */
@@ -508,17 +493,19 @@ export class DraftSession {
     if (this.alive && this.s.blocked === null && this.s.conflict === null) this.focusOn(fieldKey, 'lost')
   }
 
+  /** 待っている印だけを外す（「分からない」印は残す）。 */
+  private waitingOff = (keys: readonly string[]) => Object.fromEntries(Object.entries(this.s.waits).filter(([k, w]) => !(keys.includes(k) && w.state === 'waiting')))
   readonly copy = async (source: CopySource, keys: readonly string[]): Promise<void> => {
     if (isLocked(this.s) || this.s.conflict !== null || this.s.copying || keys.length === 0) return
-    this.set({ copying: true, copyNote: null })
+    // 写す先の欄は、押した時から読むだけにする（保存を待つ間に打った文が、写しで消えない。HZ-110・HZ-593）
+    this.set({ copying: true, copyNote: null, waits: { ...this.s.waits, ...Object.fromEntries(keys.map((k) => [k, { state: 'waiting' as const, blank: false }])) } })
     const step = await this.enqueue(async () => {
       if ((this.canSend() || this.uncertain !== null) && !(await this.writeSave(null, '写し', true))) {
-        if (this.alive) this.set({ copyNote: T.COPY_AFTER_SAVE_FAILED })
+        if (this.alive) this.set({ copyNote: T.COPY_AFTER_SAVE_FAILED, waits: this.waitingOff(keys) })
         return false
       }
       const { draft, saved } = this.s
       if (!this.alive || draft === null || this.numbers === null) return false
-      this.set({ waits: { ...this.s.waits, ...Object.fromEntries(keys.map((k) => [k, { state: 'waiting' as const, blank: false }])) } })
       const overwrite = draft.fields.filter((f) => keys.includes(f.fieldKey) && hasContent(f, saved.fields[f.fieldKey]!)).map((f) => f.fieldKey)
       const base = this.revision
       const out = await this.attempt(() => copyToDraft(this.documentId, { ...this.target, ...this.numbers!, expectedRevision: base, sourceVersionId: source.versionId, fieldKeys: keys, overwrite }))
@@ -543,7 +530,7 @@ export class DraftSession {
       return false
     })
     if (!this.alive) return
-    this.set({ copying: false, ...(step === 'dropped' && this.s.copyNote === null ? { copyNote: T.COPY_AFTER_SAVE_FAILED } : {}) })
+    this.set({ copying: false, ...(step === 'dropped' ? { copyNote: this.s.copyNote ?? T.COPY_AFTER_SAVE_FAILED, waits: this.waitingOff(keys) } : {}) })
     const first = this.s.draft?.fields.find((f) => keys.includes(f.fieldKey))
     if (step === 'ok' && first !== undefined) this.focusOn(first.fieldKey, true)
     else if (step !== 'ok' && this.s.blocked === null && this.s.conflict === null) this.focusOn('copy-note', 'lost')
@@ -636,7 +623,7 @@ export class DraftSession {
    * 開いていれば、その下で画面を替えず、ここで知らせて、札と面を終わった形にする（UI-4-1）。
    */
   private finish(text: string, ended: 'finalized' | 'discarded', open: boolean): void {
-    if (open || document.querySelector('[role="dialog"]') === null) return this.env?.onDone(text)
+    if (open || document.querySelector('[role="dialog"]') === null) return this.env?.onDone(text, this.s.doc?.title ?? '文書')
     this.set({ window: null, discard: null, blocked: { kind: 'done', text, ended } })
     this.focusOn('notice', true)
   }
@@ -652,7 +639,7 @@ export class DraftSession {
     const out = await this.attempt(() => finalizeDocument(this.documentId, { ...w.body, acknowledged }))
     if (!this.alive) return this.late('確定', out, false)
     const open = this.s.window?.open ?? false
-    if (out.kind === 'ok') return this.finish(T.finalizedText(w.doc.title, out.value.versionNumber, new Date()), 'finalized', open)
+    if (out.kind === 'ok') return this.finish(`${T.finalizedText(w.doc.title, out.value.versionNumber, new Date())}窓口で印刷して渡せます。`, 'finalized', open)
     const code = out.kind === 'problem' ? out.problem.type : ''
     if (out.kind === 'unknown' && !recheck) return this.set({ window: { ...this.s.window!, phase: 'unknown', alert: T.FINALIZE_UNKNOWN } })
     if (out.kind === 'problem' && (await this.stopFor(out.problem, 'finalize'))) return
@@ -661,8 +648,9 @@ export class DraftSession {
     if (code === 'document-incomplete') {
       const keys = out.kind === 'problem' && Array.isArray(out.problem.body.fields) ? (out.problem.body.fields as unknown[]) : []
       const first = w.draft.fields.find((f) => keys.includes(f.fieldKey))
-      this.set({ window: null, finalizeNote: `確定していません。${first === undefined ? '要る欄' : first.label} が空です。` })
-      return this.focusOn(first?.fieldKey ?? 'notice', false)
+      const reason = first === undefined && keys.includes(REASON_KEY)
+      this.set({ window: null, finalizeNote: `確定していません。${reason ? REASON : first === undefined ? '要る欄' : first.label} が空です。` })
+      return this.focusOn(reason ? REASON_KEY : (first?.fieldKey ?? 'notice'), false)
     }
     const why =
       code === 'document-too-long' ? '紙が10枚を超えるため確定できません。長い欄を短くしてください。'
@@ -790,7 +778,7 @@ export class DraftSession {
 
 /** 送った中身と読み直した中身が同じかを比べる文字（force の欄は、値をサーバーが入れるので外す）。 */
 function fingerprint(fields: readonly SentField[], head: HeadInput, force: readonly string[]): string {
-  return JSON.stringify([sentEntryDate(head), sentRound(head), fields.filter((f) => !force.includes(f.fieldKey))])
+  return JSON.stringify([sentEntryDate(head), sentRound(head), sentReason(head), fields.filter((f) => !force.includes(f.fieldKey))])
 }
 const contentPrint = (mine: MyDraft, force: readonly string[]): string => {
   const read = draftInputOf(mine)
