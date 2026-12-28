@@ -6,11 +6,19 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
 import { addTemplate, finalizedPlan, sourceIds, type Template } from './support/documents.ts'
 import { K_TARGETS } from './support/kTargets.ts'
-import { apiOk, button, expectSeen, nav, openPatient, own, prepareLongPatient, prepareVisit, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
+import { hiddenBecause } from './support/visibleInWindow.ts'
 
 const SIZES = [{ width: 1366, height: 768 }, { width: 1366, height: 660 }] as const
 const squeeze = (t: string | null) => (t ?? '').replace(/\s/g, '')
+/** 項目ごとに、全部が送らずに見えること。 */
+async function expectSeen(at: string, items: [string, Locator][]): Promise<void> {
+  for (const [name, target] of items) {
+    await expect(target.first(), `${at}${name} がない`).toBeVisible()
+    expect.soft(await hiddenBecause(target.first()), `${at}${name} の全部が見えない`).toBeNull()
+  }
+}
 const PRINT = '内容を確かめて印刷する'
 const HANDOVER = '交付を記録する'
 
@@ -66,6 +74,7 @@ test('DOC-V8・V11・V14・K-33（HZ-588・HZ-590・HZ-592 のうち、この流
   const m = clerk.page
   await countPrints(m)
   await m.reload()
+  await expect(nav(m)).toBeVisible()
   await openPatient(m, v)
   await expect(place(m)).toContainText('未交付 1')
 
@@ -96,7 +105,7 @@ test('DOC-V8・V11・V14・K-33（HZ-588・HZ-590・HZ-592 のうち、この流
   for (const p of paper.pages) for (const words of [p.pageText, p.issuedText, p.referenceText, ...p.lines.map((l) => l.text)]) expect(text, `紙に「${String(words)}」がない`).toContain(squeeze(String(words)))
   expect(text).toContain(squeeze(v.name))
   await expect(m.locator('#root')).toBeHidden()
-  expect(text, 'アプリの画面が紙に写る').not.toMatch(/ログアウト|内容を確かめて印刷する|この画面は処方箋ではありません/)
+  expect(text, 'アプリの画面が紙に写る').not.toMatch(/ログアウト|内容を確かめて印刷する|この画面は、渡すための紙ではありません/)
   const pdf = (await m.pdf({ preferCSSPageSize: true })).toString('latin1')
   expect(pdf.match(/\/Type\s*\/Page[^s]/g), '紙の枚数').toHaveLength(paper.pageCount)
   const [, width, height] = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf)!
@@ -130,6 +139,7 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   const m = clerk.page
   await countPrints(m)
   await m.reload()
+  await expect(nav(m)).toBeVisible()
   await openCounter(m, v)
   await expect(detail(m)).toContainText('架空の長い目標の文')
   for (const size of SIZES) {
@@ -163,11 +173,10 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await button(handoverWindow(m), 'まだ渡さない（閉じる）').click()
 
   // 刷った後に氏名が訂正された（DOC-V10 の (b)）
-  const before = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
-  const now = before.current as Json
+  const now = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
   const renamed = '架空 改姓春子左衛門尉子'
   await apiOk(m, 'POST', `/api/patients/${v.patientId}/demographics-versions`, {
-    expectedVersionId: now.versionId, reason: null, name: renamed, nameKana: now.nameKana, birthDate: now.birthDate, sex: now.sex, postalCode: now.postalCode, address: now.address, phone: now.phone,
+    expectedVersionId: (now.demographicsVersion as Json).versionId, reason: '架空の改姓', name: renamed, nameKana: now.nameKana, birthDate: now.birthDate, sex: now.sex, postalCode: now.postalCode, address: now.address, phone: now.phone,
   })
   await openCounter(m, v)
   await button(m, HANDOVER).click()
@@ -194,7 +203,8 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await button(dialog, '閉じる').click()
   await expect(button(m, PRINT)).toHaveAttribute('aria-disabled', 'true')
   await expect.poll(() => m.evaluate(() => document.activeElement === document.body), { message: '窓を閉じた後のフォーカスが body にある' }).toBe(false)
-  await expect(place(m)).toContainText('書きかけ')
+  await expect(list(m)).toContainText('渡せない：訂正中')
+  await expect(place(m)).toHaveText('文書（未交付 1）') // 未交付の版の訂正中は、書いている途中に数えない（6.10）
   await doctor.close()
   await clerk.close()
 })
@@ -209,6 +219,7 @@ test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医�
   const m = doctor.page
   await countPrints(m)
   await m.reload()
+  await expect(nav(m)).toBeVisible()
   await openCounter(m, v)
   await expect(detail(m)).toContainText('架空の目標の文')
   await snap(m, 'documents-physician')

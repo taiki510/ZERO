@@ -439,6 +439,18 @@
   font-size: var(--zero-font-size-heading-2);
 }
 
+/* 組の境目（本日の受付と前の受付を混ぜて読ませない。20.6、見本 do-counter.html） */
+.groupTitle {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+}
+
+.barTarget {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .visitName {
   margin: var(--zero-space-2) 0 0;
   font-weight: var(--zero-font-weight-bold);
@@ -569,6 +581,7 @@
 
 .paper [data-record-sheet] {
   width: max-content;
+  margin-inline: auto;
   height: auto;
   padding: 0;
 }

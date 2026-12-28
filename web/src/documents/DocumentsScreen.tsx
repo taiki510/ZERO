@@ -417,7 +417,7 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
   const canAmend = doc !== null && doc.current !== null && !isCancelled(doc) && doc.draft === null && opening === null && s.window === null
   const describedBy = reason === null ? undefined : 'documents-why'
   // 開くまでの読み直しの間も、押したボタンにフォーカスを残す（disabled にしない。UI-7-6）
-  const bar = (what: 'print' | 'handover' | 'correct' | 'cancel', can: boolean, label: string, variant: 'normal' | 'heavy') => (
+  const bar = (what: 'print' | 'handover' | 'correct' | 'cancel', can: boolean, label: string, variant: 'normal' | 'primary' | 'heavy') => (
     <Button variant={variant} aria-disabled={!can || undefined} aria-describedby={describedBy} onClick={(e) => {
         if (!can) return
         e.currentTarget.focus() // 窓を閉じたら、押したボタンへ戻る（押してもフォーカスの移らないブラウザがある）
@@ -430,9 +430,14 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
     <div className={styles.foot}>
       {session.physician && (
         <>
-          {bar('correct', canAmend, '訂正を始める', 'normal')}
-          {bar('cancel', canAmend, '取消にする', 'normal')}
+          {bar('correct', canAmend, '訂正を始める', 'heavy')}
+          {bar('cancel', canAmend, '取消にする', 'heavy')}
         </>
+      )}
+      {doc?.current != null && reason === null && (
+        <span className={styles.barTarget}>
+          対象：{doc.title}　第{doc.current.versionNumber}版
+        </span>
       )}
       <span className={styles.finalize}>
         {selected !== null && reason !== null && (
@@ -447,7 +452,7 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
           </span>
         )}
         {bar('handover', canHand, '交付を記録する', 'normal')}
-        {bar('print', canHand, '内容を確かめて印刷する', 'heavy')}
+        {bar('print', canHand, '内容を確かめて印刷する', 'primary')}
       </span>
     </div>
   )

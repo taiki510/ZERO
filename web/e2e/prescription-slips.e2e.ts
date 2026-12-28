@@ -197,9 +197,9 @@ test('PS-V1（8行の処方。開いた直後・最後までスクロールし�
   await loginByScreen(page, 'dev-clerk')
   await openSlips(page, p1)
 
-  // PS-V7：刷るものがない PS を印刷すると、処方箋の見本でなく「この画面は処方箋ではありません」だけになる
+  // PS-V7：刷るものがない PS を印刷すると、処方箋の見本でなく「この画面は、渡すための紙ではありません」だけになる
   await page.emulateMedia({ media: 'print' })
-  await expect(page.getByText(/^この画面は処方箋ではありません。/)).toBeVisible()
+  await expect(page.getByText(/^この画面は、渡すための紙ではありません。/)).toBeVisible()
   await expect(page.locator('#root')).toBeHidden()
   await page.emulateMedia({ media: null })
 
