@@ -79,7 +79,7 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
         </span>
       </div>
       {/* 何の数か。ここまでは動かさず、下の区画だけがスクロールする */}
-      <div className={`${styles.what} ${frame.notices}`}>
+      <div className={styles.what}>
         <p ref={title} tabIndex={-1} className={styles.whatTitle}>
           {drillTitle(drill, state.kind === 'ok' ? rows.length : null)}
         </p>

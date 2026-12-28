@@ -323,7 +323,9 @@
 }
 
 /* 氏名（押すと作業を開く）：18px の太字、語の切れ目で折る（VD-6-2） */
+/* 「選択中」の場所（.selectedRoom）の左に収め、長い文でも下の行へ落ちないようにする */
 .name {
+  max-width: calc(100% - var(--zero-font-size-sub) * 3 - var(--zero-space-1));
   padding: 0;
   border: 0;
   background: transparent;

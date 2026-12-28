@@ -138,7 +138,7 @@ export function TaskTable({ rows, caption, mode, selected, onSelect, onOpen, sam
         ),
     },
     { key: 'assignee', header: '担当', cell: assigneeText },
-    { key: 'contacts', header: '連絡', cell: (row) => (row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`) },
+    { key: 'contacts', header: '連絡', cell: (row) => (row.contactCount === 0 ? 'なし' : <>{row.contactCount}回・最後：<Unbroken>{resultLabel(row.lastContactResult)}</Unbroken></>) },
     { key: 'last', header: mode === 'closed' ? '閉じた内容' : mode === 'status' ? 'いまの状態' : '抽出の後の印', cell: lastColumn },
   ]
   return (
