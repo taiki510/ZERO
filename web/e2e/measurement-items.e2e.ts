@@ -171,12 +171,12 @@ test('V-MS-2・HZ-132（1366×660 と 1366×768。最後の行の、名前が40�
 
 // ---- 本物のサーバー（V-MS-3・範囲を残した「使わない」・V-MS-6 の一部） ----
 
-test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂正で確かめが出て、確かめるまで記録されない。画面で範囲を消すと出ない。記録した予診は変わらない', async ({ browser }) => {
+test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂正で確かめが出て、確かめるまで記録されない。画面で範囲を消すと出ない。記録した予診は変わらない', async ({ browser, page: clock }) => {
   const name = `架空の周囲${suffix()}`
+  await sameDay(clock, 240_000) // ログインの前に待つ（待ちの間に無操作でロックされ 401 になるため。#714）
   await withStaff(browser, async (open) => {
     const admin = await open('dev-admin')
     const clerk = await open('dev-clerk')
-    await sameDay(clerk, 240_000)
     const nurse = await open('dev-nurse')
     const v = await prepareVisit(clerk, '架空 測子', '1960-05-06', uniqueKana())
     await addByApi(admin, name)
@@ -234,12 +234,12 @@ test('V-MS-3・HZ-132：画面で範囲を入れると、予診の入力と訂�
   })
 })
 
-test('範囲のある項目を、範囲を残したまま画面で「使わない」にし、「使う」に戻せる（本物のサーバー）。予診の欄が消えて戻り、範囲と名前は変わらない（HZ-188・HZ-132）', async ({ browser }) => {
+test('範囲のある項目を、範囲を残したまま画面で「使わない」にし、「使う」に戻せる（本物のサーバー）。予診の欄が消えて戻り、範囲と名前は変わらない（HZ-188・HZ-132）', async ({ browser, page: clock }) => {
   const name = `架空の周囲${suffix()}`
+  await sameDay(clock, 180_000) // ログインの前に待つ（#714）
   await withStaff(browser, async (open) => {
     const admin = await open('dev-admin')
     const clerk = await open('dev-clerk')
-    await sameDay(clerk, 180_000)
     const nurse = await open('dev-nurse')
     const v = await prepareVisit(clerk, '架空 測子', '1960-05-06', uniqueKana())
     await addByApi(admin, name)
