@@ -252,7 +252,8 @@ test('#1310 D 案・V-05：短い氏名だけの日、1366×660：印が1段の�
   const markLines = (i: number) =>
     bodyRows(page).nth(i).locator('td').nth(status).evaluate((td) => new Set(Array.from(td.querySelectorAll('[data-mark]')).map((m) => Math.round(m.getBoundingClientRect().top))).size)
 
-  // 開いたときは先頭の行が選ばれているので、先頭の行は、ほかの行を選んだ後で確かめる
+  // 開いたときは、画面の側から行を選ばない（#1363 で変えた。前は先頭の行が選ばれていた）
+  await expect(table(page).getByText('選択中', { exact: true })).toHaveCount(0)
   const order = [...items.keys()].slice(1).concat(0)
   const checked = new Set<number>()
   for (const [n, i] of order.entries()) {
