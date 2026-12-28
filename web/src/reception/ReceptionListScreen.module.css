@@ -139,6 +139,12 @@
   background: var(--zero-color-surface);
 }
 
+/* どの行も選んでいないときは、区画がフォーカスを持つ（#1363）。中がスクロールするので、枠は内側に描く */
+.list:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(var(--zero-focus-width) * -1);
+}
+
 .message {
   margin: 0;
   padding: var(--zero-space-3) var(--zero-space-4);

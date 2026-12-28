@@ -4,9 +4,10 @@
 // 一覧は今日の受付だけ。読み直すのは、開いたとき・［一覧を読み直す］・自分の操作の後と、見えている間の15秒ごとの自動の反映（#545。reception-list-remaining.md 14.5）。
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
 // 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
+// 画面の側から行を選ばない（#1363、HZ-015）：選ばれるのは、職員が選んだ受付と、職員が開いていた受付（initialSelect）だけ。なければ、どの行も選ばず、帯に操作を出さない。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
 import { remainingRecordsText } from './remainingRecords'
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { guideMark, guideText, nextAppointmentText } from '../nextVisit/format'
 import { UnauthorizedError } from '../auth/session'
@@ -72,7 +73,7 @@ type Props = {
   slips?: { readonly count: number | 'error' | null; readonly onReread: () => void; readonly onOpenAttention: () => void; readonly onOpen: (row: EncounterRow) => void } | null
   /** 職員が［一覧を読み直す］を押した（自動の反映では呼ばない。左の列の処方の訂正の下書きの件数を読み直す。prescriptions-ui.md 14.9）。 */
   onReread?: () => void
-  /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
+  /** 開いたときに選ぶ受付（［受付一覧で見る］の受付か、職員が開いていた受付。appointments.md 13.4、#1363）。なければ、どの行も選ばない。 */
   initialSelect?: string | null
 }
 
@@ -284,6 +285,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [list, setList] = useState<EncounterList | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** 選んでいた受付が、読み直した一覧になかったので選びを外した（帯の文で知らせる。別の行を選んだら消す）。 */
+  const [selectionGone, setSelectionGone] = useState(false)
   /**
    * 会計連携の絞り込み（billing-link-m3-ui.md 6.3）。画面の中だけで絞り、API は変えない。タブの中に持ち、読み直しでは保つ。
    * 画面を開き直したら「すべて」に戻す（この部品を作り直すので、初めの値に戻る）。
@@ -335,6 +338,17 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  /** 職員が行を選んだ。 */
+  const choose = (row: EncounterRow) => {
+    setSelectedId(row.encounterId)
+    setSelectionGone(false)
+  }
+  /** 一覧の区画。どの行も選んでいないときのフォーカスの置き場（areaFocus を進めるたびに1回移す）。 */
+  const listAreaRef = useRef<HTMLDivElement>(null)
+  const [areaFocus, setAreaFocus] = useState(0)
+  useLayoutEffect(() => {
+    if (areaFocus > 0) listAreaRef.current?.focus()
+  }, [areaFocus])
   /** 状態の［すべて］（［絞り込みを外す］を押したら、ここへフォーカスを移す。押したボタンが消えるため。14.3、UI-7-6。PR #924 の M5）。 */
   const allStatusRef = useRef<HTMLButtonElement>(null)
   /**
@@ -378,12 +392,18 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         applied.current = mine
         setStalled(false)
         const wanted = request.select ?? selectedRef.current
-        const chosen = wanted !== null && r.value.items.some((i) => i.encounterId === wanted) ? wanted : (r.value.items[0]?.encounterId ?? null)
+        // 選ぶ受付が分からない・一覧にないときは、代わりの行を選ばない（#1363、HZ-015）
+        const chosen = wanted !== null && r.value.items.some((i) => i.encounterId === wanted) ? wanted : null
         setList(r.value)
         setLoad({ kind: 'ok' })
         setSelectedId(chosen)
+        setSelectionGone(wanted !== null && chosen === null)
         // 初めの読み込みは、その間に利用者がフォーカスを動かしていなければ移す。読み直しの求め（取消・保険の窓の後）は、求めのとおり移す
-        if (request.focus && chosen !== null && (request.n > 0 || focusUntouchedSince(focusAtOpen.current))) setFocusTarget({ key: chosen, n: request.n })
+        // 移す先は選んだ行。どの行も選んでいなければ一覧の区画（そこから ↓ か Tab で先頭の行に入る。Enter では何も開かない）
+        if (request.focus && (request.n > 0 || focusUntouchedSince(focusAtOpen.current))) {
+          if (chosen !== null) setFocusTarget({ key: chosen, n: request.n })
+          else if (wanted !== null || r.value.items.length > 0) setAreaFocus((n) => n + 1)
+        }
       })
       .catch((e: unknown) => {
         if (!live) return
@@ -435,8 +455,16 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         if (mine < applied.current) return // 後に頼んだ読みを当てた後（HZ-165）
         applied.current = mine
         const v = r.value
-        if (v.changed) setList(v.list)
-        else setList((l) => (l === null ? l : { ...l, serverNow: v.serverNow }))
+        if (v.changed) {
+          setList(v.list)
+          const chosen = selectedRef.current
+          if (chosen !== null && !v.list.items.some((i) => i.encounterId === chosen)) {
+            // 選んでいた受付が消えた：選びを外す。消える行にあったフォーカスは一覧の区画に残す（ほかの所にあれば奪わない）
+            setSelectedId(null)
+            setSelectionGone(true)
+            if (listAreaRef.current?.contains(document.activeElement) === true) setAreaFocus((n) => n + 1)
+          }
+        } else setList((l) => (l === null ? l : { ...l, serverNow: v.serverNow }))
       })
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) {
@@ -808,7 +836,19 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           </div>
         )}
         {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
-        <div className={styles.list}>
+        <div
+          ref={listAreaRef}
+          className={styles.list}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            // 区画にフォーカスがあるとき：↓ で表に入る（選んでいる行、なければ先頭の行。Tab で入る行と同じ）。Enter は何もしない
+            if (e.target !== e.currentTarget || e.key !== 'ArrowDown') return
+            const entry = e.currentTarget.querySelector<HTMLElement>('tbody tr[tabindex="0"]')
+            if (entry === null) return
+            e.preventDefault()
+            entry.focus()
+          }}
+        >
           {list === null && busy && (
             <p role="status" className={styles.message}>
               本日の受付を読み込んでいます…
@@ -835,8 +875,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               emptyText=""
               selectedKey={selectedId}
               isVoided={(row) => row.status === 'cancelled'}
-              onSelect={(row) => setSelectedId(row.encounterId)}
-              onRowFocus={(row) => setSelectedId(row.encounterId)}
+              onSelect={choose}
+              onRowFocus={choose}
               onOpen={defaultAction}
               focusRequest={focusTarget}
               onFocusRequestHandled={() => setFocusTarget(null)}
@@ -852,6 +892,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   {selected === null ? (
                     selectionHidden ? (
                       '選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'
+                    ) : selectionGone ? (
+                      '選んだ受付は一覧にありません。一覧の行を選んでください。'
                     ) : (
                       '受付を選んでいません。一覧の行を選んでください。'
                     )
