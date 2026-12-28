@@ -1367,6 +1367,46 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 
 **同じ PR で直したもの**：分離の目録（`TenantIsolation/AuthorizationCases.cs`）にこの段の7つの口、`user_notice_ack` を足すときの一覧（5.8節）、`audit-integrity-chain.md` 12節。
 
+### 21.7 実装Fの受入テストで決めたこと
+
+5.9・6.5・11節に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの節を一緒に直す（試験の中身はテスト担当が直す）。
+
+**応答と表の形**（人はどれも `{ userId, displayName }`、前後は申請の応答と同じ `{ roles, usageStatus, selfApproval, settingValue }` のうち関わる項目）
+
+| 口・表 | 形 |
+| --- | --- |
+| `GET /api/settings/security-review/diff` | `{ asOf, snapshotHash, previous, differences: [...], unchanged: [{ settingKey, staff, after }] }`。`previous` は `{ reviewedAt, reviewedBy }`、一度も確かめていなければ `null` |
+| 同じ口の差ごと | `category`・`settingKey`・`staff`・`before`・`after`・`unrecordedReason`・`changes: [{ requestedBy, approvedBy, at, reason }]`。`settingKey` と `staff` は、関わらなければ `null`（兼務の可否と、確かめた記録の項目は両方 `null`） |
+| `POST /api/settings/security-review` | 成功は 200。ハッシュがない・形が違うと 400、今の写しと違うと 409 `snapshot-changed` |
+| `access.auth_setting_change` | `id`・`tenant_id`・`key`・`old_value`・`new_value`・`reason`・`revision`・`changed_by`・`changed_at`。既定値は `NULL`、`revision` はキーごと |
+| `access.security_review` | `id`・`tenant_id`・写し・ハッシュ・`app_version`・`reviewed_by`・`reviewed_at` |
+| 設定の一覧（`GET /api/settings`）の `auth.*` | `min`・`max`・`source`・`revision` を付ける |
+
+**決めたこと**
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| `unrecordedReason` は、11.2 の1が `current_mismatch`、2が `audit_mismatch`、3が `missing_row`。申請が決まっているのに決定の行がないものは3、監査に接続元の承認があるのに運用者の行の `trusted_source` が空のものは2 | 画面が理由を言い分ける | `Issue84SecurityReviewIntegrityTests` の全部 |
+| `changes` の `requestedBy` は申請した人。申請を経ない変更では変えた人。承認がなければ `approvedBy` は `null` | 1人で変えたことが、行から分かる | `Issue84SecurityReviewTests.SA61_a_changed_setting_shows_…` |
+| 一度も確かめていないときは、`changed`・`removed`・`physician` を出さず、今の値の全部を `differences`（`added`）か `unchanged` のどちらかに出す | 比べる相手がないのに「変わった」と出すと、読む人が誤る | `….SA61_before_the_first_confirmation_…` |
+| 緩めてから元の値に戻した変更も、`changed` に出す（版の番号の差で分かる） | 値だけを比べると、緩んでいた間があったことに気づけない | `….SA61_a_setting_that_was_loosened_and_put_back_…` |
+| `current_mismatch`・`audit_mismatch`・`missing_row`・`invalid` は、確かめた後も出続ける | 確かめる操作で、記録のない変更を消せてはいけない | `Issue84SecurityReviewIntegrityTests.SA61_a_value_changed_directly_in_the_database_…`・`Issue84SecurityReviewTests.SA61_settings_that_appear_disappear_…` |
+| 医師の無効化も `physician` に出す | 医師の職種の付け外しと同じく、確定できる人が変わる | `….SA61_changes_to_people_show_the_person_…` |
+| 予診の測定の範囲の項目は、`settingKey` に行の ID を含む | 同じ測定項目に行が2つ以上ありうる | `….SA61_the_ranges_of_the_preinterview_measurements_…` |
+| 差の一覧と確かめる口は、口の定義で `settings.read` と `staff.read` の両方を求める | 差に職員の氏名と職種が出る。今は片方だけを持つ職種がなく、職種を替えた試験では見えない | `….SA61_SA9_only_people_who_may_read_both_…` |
+| `auth.*` の変更の口も職員の操作の勧告ロックを取り、取った後に操作した人を読み直す | 待つ間に止められた管理者の変更を通さない | `Issue84AuthSettingTests.SA60_only_an_admin_whose_session_is_open_…` |
+| 監査の対象の種類は `auth_setting_change`・`security_review`。権限の設定の `settings.changed` は、行為者が承認した人、対象が申請 | 11.2 の2で、履歴の行と監査を1行ずつ結び付ける | `….SA60_a_change_keeps_who_when_…`・`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` |
+| 知らせの `kind` に `auth_setting_change`（`settingKey` と前後の `settingValue`。初めての変更でも、前の値に既定値を出す）と `security_review` を足す | 11節・9節。1人の管理者が緩めて自分で確かめても、ほかの管理者に出る | `Issue84AuthSettingTests.SA60_the_other_admins_are_told_…`・`Issue84SecurityReviewTests.SA61_an_admin_who_loosens_a_setting_…` |
+
+**決めていないこと**（試験は比べていない。実装で決め、この節に書く）
+
+- 同じハッシュで2度押したとき、確かめた記録の行が1つか2つか。差がないまま確かめたときの扱い。
+- 今と同じ値への変更（権限の設定、`auth.*`）を断るか。
+- 写しの JSON の中の形と、ハッシュの計算の細部（人が ID だけで入ることは試している）。`auth.*` の一覧での `category`。
+- 履歴の行が消えた項目（`missing_row`）に、だれの・どの設定かを出せるか。
+- 11.2 の2には「監査の記録がない」と「操作した人が違う」の両方が入り、どちらも `audit_mismatch` になる。画面の文（20章の安全設定の確かめ、まとまりの2）は「記録した人が合わない」としか言わないので、監査の記録がないときに合わない。応答に見分ける項目を足すか、文を両方に当たるものにする。
+- 取り込んだ医療機関の照合を時刻で区切るか（#1241 の R9）。元と先の時計がずれている場合は試していない。
+
 ## 22. 未決事項・別のチケットの候補
 
 1. **氏名の変更**（結婚・入力の誤り）。変えると過去の記録の書き手の表示も変わり、別人に見せかけられる。氏名の版を持つ設計が要る。それまでは、登録の誤りは無効化して登録し直す（利用者IDは別のものになる。医師コードは 15節の手順で移す）。
