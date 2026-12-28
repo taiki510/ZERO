@@ -342,6 +342,16 @@ describe('照会と、送る窓の失敗（HZ-107）', () => {
     expect(s.sent).toHaveLength(1)
   })
 
+  it('#1382_HZ-107_拒否の後の送り直しが、レセコンの受付の取消の結果待ちで断られたら（409 visit-cancellation-unsettled）、窓を閉じて理由を書き、もう一度送らない', async () => {
+    const s = scene({ md: { status: 'rejected', submissionId: 's-md-1' }, replies: [() => problem(409, 'visit-cancellation-unsettled')] })
+    await open()
+    fireEvent.click(await ready('中途データを確かめて送り直す'))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを送り直す' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain('レセコンの受付の状態が変わったため、1つも送っていません。状態を読み直しました。来院の状態を確かめてください。'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(s.sent.map((x) => x.url)).toEqual(['/api/billing-submissions/s-md-1/resends'])
+  })
+
   it('14.4_止まる理由の 409 の後、読み直した下見に理由がなくても黙らず、送れなかったことを書く', async () => {
     scene({ replies: [() => problem(409, 'open-order-drafts')] })
     await open()
