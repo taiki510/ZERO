@@ -154,6 +154,14 @@ async function openReception() {
   await act(async () => {})
 }
 
+/** 受付一覧は、画面の側から行を選ばない（#1363 の【画面の設計】2節）。帯の操作を試す試験は、職員が先頭の行を選んだところから始める（ブラウザではクリックで行にフォーカスも移る）。 */
+async function openReceptionAndPick() {
+  await openReception()
+  const first = bodyRows()[0] as HTMLElement
+  act(() => first.focus())
+  fireEvent.click(first)
+}
+
 /** 共通部品のボタンの種類ごとのクラス（CSS Modules の名前を固定で書かず、部品から取る）。 */
 function buttonClass(variant: 'primary' | 'normal' | 'heavy'): string {
   const { container, unmount } = render(<Button variant={variant}>見本</Button>)
@@ -371,7 +379,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
       lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-15T00:31:00Z', department: { id: 'dep-3', code: '03', name: '糖尿病内科' } })]))],
     })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     const text = () => band().textContent ?? ''
     expect(text()).toContain(`患者ID ${num7(taro)}`)
     expect(text()).toContain(`${taro.name}（${taro.nameKana}）`)
@@ -393,7 +401,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
     const rejected: BillingView = { ...notSubmitted, status: 'rejected', rejectionCategory: 'auth_failure' }
     fakeServer({ lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', status: 'awaiting_billing', billing: rejected })]))] })
     renderWorkspace(session(['clerk'], [...clerkPermissions, 'billing.operate.view']))
-    await openReception()
+    await openReceptionAndPick()
     expect(band().textContent).toContain(num7(taro))
 
     fireEvent.change(screen.getByLabelText('会計連携で絞る'), { target: { value: 'rejected' } })
@@ -457,7 +465,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
   it('HZ-010・7節：ほかの行を選んでいるときにダブルクリックすると、選んでいた行ではなく、ダブルクリックした行の患者だけを開く', async () => {
     const calls = fakeServer({ lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2' }), row(hanako, { encounterId: 'e-3' })]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     expect(band().textContent).toContain(num7(taro))
     expect(selectedRows()[0]?.getAttribute('aria-label')).toContain(num7(taro))
 
@@ -510,7 +518,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
       }
       const calls = fakeServer({ lists: [() => json(listBody(base)), () => json(listBody(shuffled()))] })
       renderWorkspace()
-      await openReception()
+      await openReceptionAndPick()
 
       const patientOf = (r: HTMLElement): Patient => {
         const label = r.getAttribute('aria-label') ?? ''
@@ -519,7 +527,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
         return found[0] as Patient
       }
       const ops: string[] = []
-      let expected = taro // 開いたときは先頭の行を選ぶ（今のまま）
+      let expected = taro // 職員が先頭の行を選んだところから始める（#1363 で変えた。前は画面の側が選んでいた）
       for (let step = 0; step < 25; step++) {
         const op = pick(['down', 'up', 'click', 'reload'] as const)
         ops.push(op)
@@ -571,7 +579,7 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
     it(`#819 画面の設計⑤（${c.who}）：ボタンの並びは固定の順で、先頭（Enter の既定の操作）だけが主な操作の形。主な操作の形は画面に1つ`, async () => {
       fakeServer({ lists: [() => json(listBody([row(taro)]))] })
       renderWorkspace(c.s)
-      await openReception()
+      await openReceptionAndPick()
       const buttons = within(band()).getAllByRole('button')
       expect(buttons.map((b) => b.textContent)).toEqual(c.order)
       const primary = buttonClass('primary')
@@ -586,7 +594,7 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
   it('#819 画面の設計⑤・VD-4-2：［受付を取り消す］は重い操作の形（共通部品 heavy）で、今の button.danger を使わない', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     const cancel = within(band()).getByRole('button', { name: '受付を取り消す' })
     expect(cancel.className).toBe(buttonClass('heavy'))
     expect(cancel.classList.contains('danger')).toBe(false)
@@ -595,7 +603,7 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
   it('#775-3・VD-5-8：取り消せない理由は帯の中に文字で出すが、ボタンの名前には含めない（ボタンと同じ並びで押し縮めない）', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro, { status: 'settled' })]))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     const cancel = within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement
     expect(cancel.disabled).toBe(true)
     const hint = within(band()).getByText('会計済みのため、ここでは取り消せません（レセコンの側で確かめてください）')
@@ -619,7 +627,7 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
       ],
     })
     renderWorkspace(session(['clerk'], [...clerkPermissions, 'billing.operate.view']))
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
     await screen.findByText('読み込んでいます…')
     // 読み込み中の［一覧を読み直す］は disabled でなく aria-disabled で押せない形にし、フォーカスを残す（#545 の 14.5）。押しても読み直さない
@@ -709,7 +717,7 @@ describe('#819 状態ごとの表示と失敗したときの扱い（画面の�
   it('同時に別の人が変えた：取消の 409 record-context-mismatch は窓の中に文を出し、閉じたら一覧を読み直す（窓の中身は変えない）', async () => {
     const calls = fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(409, 'record-context-mismatch')] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '試験の理由' } })
@@ -741,7 +749,7 @@ describe('#545 14.3・14.4（PR #924 の画面の確認の M5・M6・M8）：選
   it('M6・HZ-001：選んだ行の帯の識別の文に、生年月日（年齢）の後へ性別を入れる（性別の列が状態の列に覆われても帯で読める）', async () => {
     fakeServer({ lists: [() => json(listBody(twoRows()))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     await waitFor(() => expect(band().textContent).toContain(num7(taro)))
     expect(band().textContent).toContain(`${birth(taro)}　男　09:02 受付`)
     fireEvent.click(bodyRows()[1])
@@ -752,7 +760,7 @@ describe('#545 14.3・14.4（PR #924 の画面の確認の M5・M6・M8）：選
   it('M8・HZ-010：選んだ受付が状態の絞り込みで隠れたら、帯に「選んだ受付は一覧にありません（絞り込みから外れました）。…」を出して操作を出さず、見えている別の行を自動で選ばない', async () => {
     fakeServer({ lists: [() => json(listBody(twoRows()))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     await waitFor(() => expect(band().textContent).toContain(num7(taro)))
     fireEvent.click(within(screen.getByRole('group', { name: '状態で絞る' })).getByRole('button', { name: '診察終了' }))
     await waitFor(() => expect(band().textContent).toContain('選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'))
@@ -766,7 +774,7 @@ describe('#545 14.3・14.4（PR #924 の画面の確認の M5・M6・M8）：選
   it('M5・UI-7-6：［絞り込みを外す］を押すと、押したボタンは消え、フォーカスは body でなく状態の［すべて］に移る。帯は隠れたことの文を出し続けない', async () => {
     fakeServer({ lists: [() => json(listBody(twoRows()))] })
     renderWorkspace()
-    await openReception()
+    await openReceptionAndPick()
     await waitFor(() => expect(band().textContent).toContain(num7(taro)))
     const statusGroup = screen.getByRole('group', { name: '状態で絞る' })
     fireEvent.click(within(statusGroup).getByRole('button', { name: '診察終了' }))
