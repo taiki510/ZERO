@@ -281,6 +281,10 @@ test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医�
   await button(m, '訂正を始める').click()
   const correct = m.getByRole('dialog')
   await expect(correct).toContainText('今の版（第1版）を印刷・交付できません')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`訂正の窓 ${size.height}：`, [...patientOf(correct, v.name, v.number, '1955/06/07'), ...buttonsOf(correct, /^やめる$/, '訂正を始める')])
+  }
   await correct.getByRole('button', { name: /^訂正を始める$/ }).click()
   const sheet = m.getByRole('region', { name: '文書の欄' })
   await expect(sheet).toBeVisible()
@@ -290,6 +294,10 @@ test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医�
   const finalize = m.getByRole('dialog')
   await expect(finalize).toContainText('架空の書き誤り')
   await expect(finalize).toContainText('架空の直した目標')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`訂正の版の確定の窓 ${size.height}：`, [...patientOf(finalize, v.name, v.number, '1955/06/07'), ...buttonsOf(finalize, /^やめる$/, '確定する')])
+  }
   await snap(m, 'document-correction-finalize')
   await button(finalize, '確定する').click()
   await expect(m.locator('[data-focus="notice"]')).toContainText('第2版を確定しました')
