@@ -22,6 +22,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from './Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 
 type Row = { patientId: string; patientNumber: string; name: string; nameKana: string; birthDate: string; sex: string; address: string }
 type Staff = { staffId: string; displayName: string }
@@ -1298,6 +1299,36 @@ describe('#90 どの患者のどの件への操作か（13.6。HZ-013・HZ-006�
     expect(input(s, /^保険者番号/).value).toBe('')
     expect(input(s, /^番号/).value).toBe('')
     expect(within(s).getByRole('heading', { name: /主保険を記録する：試験　夏子（患者ID 0012357）/ })).toBeTruthy()
+    expect(writes(calls)).toHaveLength(0)
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：保険の入力の段（同じ患者のまま別の画面へ移っても、タブが入力を持ち続ける）', () => {
+  it('入力すると出て、画面の中の移動では止まらない別の画面へ移った後も出る（再読み込みでは消えるため）。戻ると入力が残っている。別の患者を開いて捨てた後は出ない', async () => {
+    const calls = fakeServer([haruko, natsuko], { 'p-1': [], 'p-2': [] })
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    await loadedSectionI()
+    await expectNoAsk('患者を開いただけ')
+    await openMedicalInput(document.body)
+    await expectAsks('保険の入力の段')
+
+    fireEvent.click(navButton(/患者を探す/))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await screen.findByLabelText('患者ID')
+    await expectAsks('保険の入力を残したまま、患者を探すへ移った後')
+    fireEvent.click(navButton(/基本情報/))
+    expect(input(await loadedSectionI(), /^保険者番号/).value).toBe('06000003')
+    await expectAsks('基本情報へ戻った後')
+
+    fireEvent.click(navButton(/患者を探す/))
+    fireEvent.change(screen.getByLabelText('患者ID'), { target: { value: '12357' } })
+    fireEvent.click(screen.getByRole('button', { name: '探す' }))
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012357/ }), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '入力を捨てて移る' }))
+    await screen.findByRole('heading', { name: /基本情報：試験　夏子/ })
+    await expectNoAsk('捨てて別の患者を開いた後')
     expect(writes(calls)).toHaveLength(0)
   })
 })

@@ -7,7 +7,7 @@ import type { Target } from './api'
 import styles from './documents.module.css'
 import { DiscardDialog, FinalizeDialog, PendingFinalize } from './DocumentWindows'
 import { emptyRequired } from './draftInput'
-import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, type SessionEnv, type SessionState } from './draftSession'
+import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, losesOnLeave, type SessionEnv, type SessionState } from './draftSession'
 import { DraftSheet } from './DraftSheet'
 import { ReferencePane } from './ReferencePane'
 import { CONFLICT, DRAFT_UNREAD, isCopyable, visitText } from './text'
@@ -24,9 +24,11 @@ type Props = {
   onOpenResult: (reportId: string | null) => void
   onReopenPatient: () => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  /** 離れると失われる入力があるか（再読み込み・閉じる・戻るのブラウザの確かめに使う。#1363）。 */
+  onDirtyChange: (dirty: boolean) => void
 }
 
-export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, onBack, onOpenResult, onReopenPatient, registerFlush }: Props) {
+export function DocumentWriteScreen({ patient, documentId, target, accessReason, env, onBack, onOpenResult, onReopenPatient, registerFlush, onDirtyChange }: Props) {
   const [session] = useState(() => new DraftSession(documentId, target, accessReason))
   const s = useSyncExternalStore(session.subscribe, session.get)
   const [picked, setPicked] = useState<RefTab | null>(null)
@@ -41,6 +43,9 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
       session.close()
     }
   }, [session, registerFlush])
+  const dirty = losesOnLeave(s)
+  useLayoutEffect(() => onDirtyChange(dirty), [onDirtyChange, dirty])
+  useLayoutEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   const ready = s.load.kind === 'ready'
   const copies = ready && s.draft?.fields.some(isCopyable) === true

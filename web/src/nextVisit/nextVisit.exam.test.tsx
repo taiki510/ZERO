@@ -2,6 +2,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import { acceptedAt, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, nutrition, otherDoctor, physician, prior, problem, removedVersion, serviceDate, setVersion, type Call } from './testkit'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -417,5 +418,31 @@ describe('HZ-549 目安の面は、開いている患者・受付にだけ結び
     expect(pane().textContent).not.toContain('保存しました')
     expect(pane().textContent).not.toContain('春子のメモ')
     expect(band().textContent).toContain('次回の目安：未記録')
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：次回の目安の入力があるあいだと、保存できたか分からない間だけ、ブラウザの確かめが出る', () => {
+  it('入力すると出て、保存し終えたら出ない', async () => {
+    server({ write: () => json({ guideId: 'g-1', currentVersionNumber: 1, version: setVersion(), changed: true }, 201) })
+    await start()
+    await screen.findByRole('tab', { name: '次回の目安（未記録）' })
+    await expectNoAsk('診察画面を開いただけ')
+    enterWeeks('4')
+    await expectAsks('次回の目安の入力')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(pane().textContent).toContain('保存しました'))
+    await expectNoAsk('目安を保存した後')
+  })
+
+  it('保存の応答が届かず、記録できたか分からない間は出たまま', async () => {
+    const calls = server({ write: () => Promise.reject(new TypeError('offline')) })
+    await start()
+    await screen.findByRole('tab', { name: '次回の目安（未記録）' })
+    enterWeeks('4')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+    await act(async () => undefined)
+    await expectAsks('次回の目安の結果不明')
   })
 })

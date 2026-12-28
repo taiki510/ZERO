@@ -124,6 +124,10 @@ export function dirtyFields(s: SessionState): DocumentField[] {
   })
 }
 export const isDirty = (s: SessionState): boolean => s.draft !== null && (!sameHead(s.input.head, s.saved.head) || dirtyFields(s).length > 0)
+/** 確定か破棄を送った後か。結果を待たずに離れられる（後から届いた結果は、枠で知らせる）。 */
+const endingSent = (s: SessionState): boolean => (s.window !== null && s.window.phase !== 'confirm' && s.window.phase !== 'stuck') || (s.discard !== null && s.discard.phase !== 'confirm')
+/** 今離れると失われる入力があるか（保存の途中・失敗・もう保存できない入力を含む）。flush が偽を返しうる条件と同じ。 */
+export const losesOnLeave = (s: SessionState): boolean => isDirty(s) && !endingSent(s)
 /** 直すまで送れない入力の欄。 */
 export const invalidFields = (s: SessionState): DocumentField[] => (s.draft === null ? [] : editableFields(s.draft.fields).filter((f) => fieldInvalid(f, s.input.fields[f.fieldKey]!)))
 
@@ -734,8 +738,7 @@ export class DraftSession {
     const { s } = this
     if (s.draft === null) return true
     if (s.preparing) this.set({ preparing: false })
-    // 送った後の確定・破棄は、結果を待たずに離れられる（後から届いた結果は、枠で知らせる）
-    if ((s.window !== null && s.window.phase !== 'confirm' && s.window.phase !== 'stuck') || (s.discard !== null && s.discard.phase !== 'confirm')) return true
+    if (endingSent(s)) return true
     const waiting = this.pending > 0
     const before = await this.tail
     if (!this.alive || !isDirty(this.s)) return true
