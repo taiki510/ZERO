@@ -4,7 +4,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e documents-counter（CI は ci.yml の e2e）。
 import type { Browser, Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
-import { addTemplate, finalizedPlan, sourceIds, type Template } from './support/documents.ts'
+import { addTemplate, finalizedPlan, isoToday, sourceIds, type Template } from './support/documents.ts'
 import { K_TARGETS } from './support/kTargets.ts'
 import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
@@ -170,7 +170,26 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await m.emulateMedia({ media: null })
   await closePrint(m)
   await expect(handoverWindow(m)).toBeVisible()
+  // V-07：印刷から続けて開いた窓（紙が出たかを確かめる段と、もう一度印刷するボタンがある）。帯から開く窓とは段の数が違う
+  for (const size of [...SIZES, { width: 1920, height: 1080 }]) {
+    await m.setViewportSize(size)
+    const d = handoverWindow(m)
+    await expectSeen(`刷った直後の交付の窓 ${size.width}×${size.height}：`, [['患者の氏名', d.getByText(v.name).first()], ['患者番号', d.getByText(v.number).first()], ['［紙が出なかった（もう一度印刷する）］', button(d, '紙が出なかった（もう一度印刷する）')], ...buttonsOf(d, /^まだ渡さない（閉じる）$/, HANDOVER)])
+  }
+  await m.setViewportSize(SIZES[0])
+  await snap(m, 'document-handover-after-print')
   await button(handoverWindow(m), 'まだ渡さない（閉じる）').click()
+
+  // 見出しの［読み直す］をキーボードで押しても、フォーカスが body に落ちない（UI-7-6）
+  const reread = button(m, '読み直す').first()
+  await reread.focus()
+  const [again] = await Promise.all([m.waitForResponse((r) => new RegExp(`/patients/${v.patientId}/documents(\\?|$)`).test(r.url())), m.keyboard.press('Enter')])
+  expect(again.status()).toBe(200)
+  await expect(reread).toBeFocused()
+
+  // 「未交付」は太い実線、枠の強さがほかの印と違う（UI-4-2・VD-1-3）
+  const border = (text: string) => list(m).getByText(text, { exact: true }).first().evaluate((e) => `${getComputedStyle(e).borderTopWidth} ${getComputedStyle(e).borderTopStyle}`)
+  expect(await border('未交付')).toBe('2px solid')
 
   // 刷った後に氏名が訂正された（DOC-V10 の (b)）
   const now = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
@@ -204,6 +223,7 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   await expect(button(m, PRINT)).toHaveAttribute('aria-disabled', 'true')
   await expect.poll(() => m.evaluate(() => document.activeElement === document.body), { message: '窓を閉じた後のフォーカスが body にある' }).toBe(false)
   await expect(list(m)).toContainText('渡せない：訂正中')
+  expect(await border('渡せない：訂正中'), '「未交付」と同じ枠で並ぶ').toBe('2px dashed')
   await expect(place(m)).toHaveText('文書（未交付 1）') // 未交付の版の訂正中は、書いている途中に数えない（6.10）
   await doctor.close()
   await clerk.close()
@@ -277,4 +297,72 @@ test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医�
   await expect(m.locator('#document-print')).toBeEmpty()
   await expect(m.getByRole('dialog')).toHaveCount(0)
   await doctor.close()
+})
+
+test('DOC-V12・V13（HZ-589・HZ-590・HZ-592 のうち、この流れだけ）：交付の応答が失われている間に、医師が訂正の第2版を確定した。確かめ直すと「記録済み」でも、手元の第1版の紙を渡さないよう書き、一覧から選び直させる。確かめを待つ間も「渡さないで」が見えたまま', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const { v, doctor, documentId, versionId } = await finalized(browser, prepareLongPatient, '架空の目標の文')
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const m = clerk.page
+  await countPrints(m)
+  await m.reload()
+  await expect(nav(m)).toBeVisible()
+  await openCounter(m, v)
+  await button(m, PRINT).click()
+  await runPrint(m)
+  await expect.poll(() => prints(m), { message: '印刷の画面を1回開く' }).toBe(1)
+  await closePrint(m)
+  const dialog = handoverWindow(m)
+  await dialog.getByRole('radio', { name: '窓口で手渡し' }).check()
+
+  // サーバーには記録され、応答だけが届かない
+  await m.route(/\/handovers$/, async (route) => {
+    await route.fetch()
+    await route.abort()
+  })
+  await button(dialog, HANDOVER).click()
+  await expect(dialog).toContainText('記録できたか分かりません。確かめるまで紙を渡さないでください。')
+  await m.unroute(/\/handovers$/)
+
+  // その間に、医師が訂正の第2版を確定した
+  const started = await apiOk(doctor.page, 'POST', `/api/documents/${documentId}/corrections`, { ...own(v), requestId: crypto.randomUUID(), baseVersionId: versionId })
+  const numbers = { ...own(v), versionNumber: started.versionNumber, attemptNumber: started.attemptNumber }
+  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
+  const saved = await apiOk(doctor.page, 'PUT', `/api/documents/${documentId}/draft`, {
+    ...numbers, expectedRevision: started.revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: '架空の書き誤り',
+    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), { fieldKey: 'goal', text: '架空の直した目標' }, { fieldKey: 'behavior_goal', text: '' }, { fieldKey: 'achievement', text: '' }],
+  })
+  await apiOk(doctor.page, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })
+  await doctor.close()
+
+  // 確かめ直す。文書の読み直しを待つ間も「渡さないで」を出したまま
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const detailUrl = new RegExp(`/api/documents/${documentId}\\?`)
+  await m.route(detailUrl, async (route) => {
+    await gate
+    await route.continue()
+  })
+  await button(dialog, '記録されたか確かめる').click()
+  const notice = m.locator('[data-focus="notice"]')
+  await expect(notice).toContainText('今も渡してよいかを確かめています。確かめるまで紙を渡さないでください。')
+  await expect(notice).toContainText('療養計画書')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`確かめを待つ間 ${size.height}：`, [['知らせ', notice]])
+  }
+  await snap(m, 'documents-verify-waiting')
+  release()
+  await expect(notice).toContainText('第1版の交付は記録されていますが、紙を渡さないでください。新しい版（第2版）があります。一覧から選び直してください。')
+  await expect(m.locator('main')).not.toContainText('紙を患者に渡してください')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`版が替わっていた ${size.height}：`, [['知らせ', notice]])
+  }
+  await expect(detail(m)).toContainText('左の一覧から文書を選んでください。')
+  for (const name of [PRINT, HANDOVER]) await expect(button(m, name)).toHaveAttribute('aria-disabled', 'true')
+  await expect.poll(() => m.evaluate(() => document.activeElement === document.body), { message: 'フォーカスが body にある' }).toBe(false)
+  await expect(list(m)).toContainText('交付後に訂正')
+  await snap(m, 'documents-verify-replaced')
+  await clerk.close()
 })
