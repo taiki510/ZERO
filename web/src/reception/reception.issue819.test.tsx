@@ -714,6 +714,29 @@ describe('#819 状態ごとの表示と失敗したときの扱い（画面の�
     expect(calls.filter((c) => c.url.endsWith('/cancel'))).toEqual([{ method: 'POST', url: '/api/encounters/e-2/cancel', body: { patientId: taro2.patientId, reason: '試験の理由：患者の取り違え' } }])
   })
 
+  it('#1363・HZ-015：取り消した後の読み直しを待つ間に職員が別の行を選んだら、応答が届いても、取り消した受付の行へ選びもフォーカスも戻さない', async () => {
+    const first = [row(taro), row(taro2, { encounterId: 'e-2' }), row(hanako, { encounterId: 'e-3' })]
+    const after = [row(taro), row(taro2, { encounterId: 'e-2', status: 'cancelled' }), row(hanako, { encounterId: 'e-3' })]
+    let release: (() => void) | undefined
+    fakeServer({ lists: [() => json(listBody(first)), () => new Promise<Response>((resolve) => { release = () => resolve(json(listBody(after))) })] })
+    renderWorkspace()
+    await openReception()
+    fireEvent.click(bodyRows()[1])
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '試験の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    await waitFor(() => expect(release).toBeDefined())
+
+    fireEvent.click(bodyRows()[2])
+    bodyRows()[2].focus()
+    await act(async () => release?.())
+    await waitFor(() => expect(bodyRows()[1].textContent).toContain('取消'))
+    expect(selectedRows().map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringContaining(num7(hanako))])
+    expect(band().textContent).toContain(num7(hanako))
+    expect(document.activeElement).toBe(bodyRows()[2])
+  })
+
   it('同時に別の人が変えた：取消の 409 record-context-mismatch は窓の中に文を出し、閉じたら一覧を読み直す（窓の中身は変えない）', async () => {
     const calls = fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(409, 'record-context-mismatch')] })
     renderWorkspace()

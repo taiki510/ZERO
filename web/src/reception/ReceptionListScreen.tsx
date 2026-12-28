@@ -338,8 +338,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  /** 読み直しを頼んだ後に、職員が行を選んだか。選んでいれば、届いた応答で前の行へ戻さない（#1363、HZ-015）。 */
+  const chosenSince = useRef(false)
   /** 職員が行を選んだ。 */
   const choose = (row: EncounterRow) => {
+    chosenSince.current = true
     setSelectedId(row.encounterId)
     setSelectionGone(false)
   }
@@ -364,6 +367,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const reload = useCallback((after?: { select?: string; focus?: boolean }) => {
     setLoad({ kind: 'loading' })
     setFocusTarget(null)
+    chosenSince.current = false
     setRequest((r) => ({ n: r.n + 1, select: after?.select, focus: after?.focus ?? false }))
   }, [])
 
@@ -391,7 +395,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         }
         applied.current = mine
         setStalled(false)
-        const wanted = request.select ?? selectedRef.current
+        const wanted = chosenSince.current ? selectedRef.current : (request.select ?? selectedRef.current)
         // 選ぶ受付が分からない・一覧にないときは、代わりの行を選ばない（#1363、HZ-015）
         const chosen = wanted !== null && r.value.items.some((i) => i.encounterId === wanted) ? wanted : null
         setList(r.value)
@@ -400,7 +404,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         setSelectionGone(wanted !== null && chosen === null)
         // 初めの読み込みは、その間に利用者がフォーカスを動かしていなければ移す。読み直しの求め（取消・保険の窓の後）は、求めのとおり移す
         // 移す先は選んだ行。どの行も選んでいなければ一覧の区画（そこから ↓ か Tab で先頭の行に入る。Enter では何も開かない）
-        if (request.focus && (request.n > 0 || focusUntouchedSince(focusAtOpen.current))) {
+        // 待つ間に職員が行を選んでいたら動かさない（選んだ行が消えたときだけ、一覧の区画へ）
+        if (chosenSince.current) {
+          if (chosen === null && listAreaRef.current?.contains(document.activeElement) === true) setAreaFocus((n) => n + 1)
+        } else if (request.focus && (request.n > 0 || focusUntouchedSince(focusAtOpen.current))) {
           if (chosen !== null) setFocusTarget({ key: chosen, n: request.n })
           else if (wanted !== null || r.value.items.length > 0) setAreaFocus((n) => n + 1)
         }
