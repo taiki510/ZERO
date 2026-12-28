@@ -230,6 +230,9 @@ public abstract class Issue530Base : ReceptionTestBase
         public Task<IReadOnlyDictionary<StaffId, StaffAccount>> GetAccountsAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
             inner.GetAccountsAsync(staff, cancellationToken);
 
+        public Task<IReadOnlyDictionary<StaffId, bool>> GetLoginStatesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
+            inner.GetLoginStatesAsync(staff, cancellationToken);
+
         public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken) =>
             !removed(staff, operation) && await inner.CanStaffPerformAsync(staff, operation, cancellationToken);
 

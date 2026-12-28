@@ -14,6 +14,7 @@ import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { formatDateTime } from '../records/historyFormat'
 import { Dialog, Notice, PatientNumber } from '../ui'
 import type { EncounterDetail } from '../reception/api'
+import { dialogOpen } from './focus'
 import { amountText } from './format'
 import { confirmSettlement, fetchSettlement, inquireSettlement, type Settlement } from './settlementApi'
 
@@ -163,6 +164,8 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
       // ボタンが押せないのは読み直し・照会・確かめの間だけ（この効果がもう一度動く）。
       if (action !== null && action.disabled) return
       focusHandled.current = focusRequest
+      // 待つ間に中途データの確かめの窓などを開いていたら、窓の後ろへ奪わない（窓を閉じると、開いたボタンに戻る。UI-7-6。#1330）
+      if (dialogOpen()) return
       if (action !== null) action.focus()
       else headingRef.current?.focus()
     }, 0)

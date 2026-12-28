@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using NpgsqlTypes;
 using Zero.Kernel;
@@ -37,6 +38,7 @@ public static class AccessPortability
         services.AddTenantScopedDbContext<AccessDbContext>(
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema),
             options => options.UseSnakeCaseNamingConvention());
+        services.TryAddSingleton(TimeProvider.System); // StaffDirectory の「今ログインできるか」の時刻
         services.AddScoped<IStaffDirectory, StaffDirectory>();
         services.AddScoped<ICurrentUser, PortabilityUser>();
         return services;

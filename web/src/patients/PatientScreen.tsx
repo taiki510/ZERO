@@ -41,8 +41,8 @@ export type CompareRequest = {
 
 type Props = {
   detail: PatientDetail
-  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。 */
-  reload: () => Promise<void>
+  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。others：この画面の訂正でなく、ほかの職員の訂正を読んだだけ（帯2の文が変わる）。 */
+  reload: (cause?: 'corrected' | 'others') => Promise<void>
   /** 枠が残す知らせ（「登録しました。患者ID …」など）。 */
   notices: readonly ReactNode[]
   compare: CompareRequest | null
@@ -372,7 +372,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                 )}
               </Panel>
               <div className={styles.cell}>
-                <EnrollmentCard detail={detail} reloadPatient={reload} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
+                <EnrollmentCard detail={detail} reloadPatient={() => reload('others')} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
               </div>
               <div className={styles.full}>
                 <History detail={detail} />

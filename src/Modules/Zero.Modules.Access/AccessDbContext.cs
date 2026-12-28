@@ -53,6 +53,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     /// <summary>運用者がロックの解除・管理者の復旧を行った記録と理由（#84 の実装D、5.10）。追記だけ。</summary>
     public DbSet<OperatorAccountAction> OperatorAccountActions => Set<OperatorAccountAction>();
 
+    /// <summary>本人が知らせを確かめた記録（#84 の実装E、5.8）。追記だけ。</summary>
+    public DbSet<UserNoticeAck> UserNoticeAcks => Set<UserNoticeAck>();
+
     /// <summary>兼務の今の値と、変更の履歴（5.6。履歴は追記だけ）。</summary>
     public DbSet<ApprovalPolicyRecord> ApprovalPolicies => Set<ApprovalPolicyRecord>();
 
@@ -230,6 +233,20 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.TrustedSource).HasColumnType("cidr");
             entity.Property(x => x.Reason).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.UserId });
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<UserNoticeAck>(entity =>
+        {
+            entity.ToTable("user_notice_ack", t =>
+            {
+                t.HasCheckConstraint("ck_user_notice_ack_item_kind", $"item_kind IN ({string.Join(", ", NoticeKinds.All.Select(k => $"'{k}'"))})");
+                // 元の表の行の番号（UUID か、1から始まる連番）。元の表が8つに分かれるので、外部キーは張れない。自分あての行だけを残すことは、書く口が確かめる。
+                t.HasCheckConstraint("ck_user_notice_ack_item_id", "item_id ~ '^([1-9][0-9]{0,18}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'");
+            });
+            entity.HasKey(x => new { x.TenantId, x.UserId, x.ItemKind, x.ItemId }); // 同じ項目を2回確かめても1行
+            entity.Property(x => x.UserId).HasConversion(userId);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
@@ -608,8 +625,11 @@ internal sealed class AuthEvent : ITenantScoped
         "second_factor.enrol", "second_factor.replace", "second_factor.remove",
         "password.changed", "password.change_failed", "password.reset",
         "initial_admin.created",
-        "imported_admin.reissued",
+        ImportedAdminReissued,
     ];
+
+    /// <summary>運用者が、取り込んだ管理者を戻した（tenant-export.md 6.3.2節）。本人とほかの管理者への知らせにも出る（staff-administration.md 9節）。</summary>
+    public const string ImportedAdminReissued = "imported_admin.reissued";
 
     public Guid Id { get; set; }
 

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { UnexpectedResponseError } from '../auth/session'
 import { parseMedicalDataView } from '../reception/api'
-import { deletionCaution, parsePreview, requestsText, stopOf, unreadCaution, type Blocker } from './medicalData'
+import { deletionCaution, heldCaution, parsePreview, refusedUnreadText, requestsText, stopOf, unreadCaution, type Blocker } from './medicalData'
 
 const b = (code: string, names: string[] = []): Blocker => ({ code, names, count: names.length, authors: [] })
 const LAB = b('lab-claim-code-missing', ['架空血糖'])
@@ -119,4 +119,53 @@ describe('下見の応答を読む（読めない内容を「送るものがな�
   ])('%s応答は、形の誤りとして扱う', (_name, over) => {
     expect(() => parsePreview({ ...ok, ...over })).toThrow(UnexpectedResponseError)
   })
+})
+
+describe('14.5：台帳を読み直せない間に残す、取消の結果待ちと患者番号の対応の注意（#1330。HZ-107・HZ-106）', () => {
+  const of = (md: Record<string, unknown> | null, visitStop: 'cancelled' | 'unsettled' | null, linkChanged: boolean) =>
+    heldCaution(md === null ? null : parseMedicalDataView({ submissionId: 's-md-1', ...md }), { visitStop, linkChanged })
+  const absent = { status: 'rejected' }
+
+  it('取消の結果待ちは、対応の変更と重なっても、取消の文だけにする', () => {
+    for (const linkChanged of [false, true]) expect(of(absent, 'unsettled', linkChanged)).toMatchObject({ about: 'visit' })
+    expect(of(absent, 'unsettled', true)?.text).not.toContain('患者番号')
+  })
+
+  it.each([
+    ['拒否', absent, true],
+    ['削除済み（送り直すものがある）', { status: 'accepted', deletion: 'deleted', resendRequired: true }, true],
+    ['削除済み（送り直すものがない）', { status: 'accepted', deletion: 'deleted', resendRequired: false }, false],
+    ['受理', { status: 'accepted' }, false],
+    ['一部だけ登録', { status: 'partial' }, false],
+  ])('対応の変更は、送る番の受付でだけ残す：%s', (_name, md, held) => {
+    expect(of(md, null, true)?.about).toBe(held ? 'mixup' : undefined)
+    expect(of(md, 'cancelled', true)).toBeNull()
+    expect(of(md, null, false)).toBeNull()
+  })
+
+  it('不明・状態がないときは、送信の側の注意のまま', () => {
+    expect(of({ status: 'unknown' }, null, true)).toEqual(unreadCaution(parseMedicalDataView({ submissionId: 's-md-1', status: 'unknown' })))
+    expect(of(null, 'unsettled', true)).toEqual(unreadCaution(null))
+  })
+})
+
+describe('14.5：送信が 409 で断られ、台帳も読み直せない間に残す文（#1330。HZ-107・HZ-106）', () => {
+  const by = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（二重になります）。'
+  it.each([
+    ['visit-cancellation-unsettled', '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（取り消す受付に入るおそれがあります）。'],
+    ['patient-link-changed', 'レセコンにも入れないで、管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。'],
+    ...['already-submitted', 'submission-in-progress', 'already-accepted', 'inquiry-required', 'not-latest-generation', 'partial-needs-manual-fix', 'replace-not-allowed'].map((type) => [type, by]),
+    ['receipt-medical-data-exists', 'レセコンで中身を確かめるまで、レセコンに手で入れないでください（二重になります）。'],
+  ])('%s：入れないでと書き、「1つも送っていません」「状態を読み直しました」と書かない', (type, ending) => {
+    for (const replacing of [false, true]) {
+      const text = refusedUnreadText(type, replacing)
+      expect(text?.endsWith(`中途データの状態も読み直せていません。${ending}`)).toBe(true)
+      expect(text).not.toMatch(/1つも|読み直しました/)
+    }
+  })
+
+  it.each(['contents-changed', 'source-changed-since-submission', 'encounter-not-finished', 'lab-claim-code-missing', 'medical-data-empty', 'visit-link-missing', 'visit-link-changed', 'receipt-visit-cancelled', 'encounter-cancelled', 'record-context-mismatch', 'some-new-code'])(
+    '%s：残さない',
+    (type) => expect(refusedUnreadText(type, false)).toBeNull(),
+  )
 })

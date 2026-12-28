@@ -596,6 +596,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 - `replacesSubmissionId` がなく、すでに中途データの送信があれば今のまま（手順2）。
 
 **同じ世代の送り直し（BL-4 メモ 6.2）に足す確かめ**：送り直しは明細をそのまま送るので、トランザクション1の受付のロックの後に 12.3 の比べを行い、送信の後に中身が変わっていれば 409 `source-changed-since-submission`（何も書かない。画面は新しい世代の送り直しへ案内する）。変わった中身の古い明細を送らないため（HZ-111）。照会は止めない（相手にあるかを確かめるだけで、中身を送らない）。続けて、最初の送信と同じ止まる理由（訂正の下書き、患者番号の対応の変更など）も確かめる（`billing-medical-data.md` 6.2。#1039）。
+- **レセコンの受付の取消の結果待ち・不明**（#1382。HZ-107）：同じ世代の送り直しも、最初の送信・新しい世代と同じく 409 `visit-cancellation-unsettled` で止める（12.13 の8。何も書かず、相手に送らない）。中身の比べより先に答える（`source-changed-since-submission` の案内する新しい世代も、取消の結果が分かるまでは断られるため）。
 
 **状態**：中途データの状態（BL-4 メモ 6.3）は最大の `generation` の中途データの送信で決め、その世代に削除の送信があれば削除の状態を重ねて返す（`medicalData.deletion`：`deleting`・`deleted`・`rejected`・`unknown`・`still_present`・`not_delivered` 系）。「一部だけ登録」（`partial`）からの道は、削除 → 新しい世代（BL-4 メモ 6.3 の最後の項をこれで満たす）。
 
@@ -810,6 +811,11 @@ public sealed record ReceiptVisitCancellation(
 6. **`cancellation_reason`**：取消の行だけが持つ（`(kind = 'visit_cancellation') = (cancellation_reason IS NOT NULL)`。PR #476 のセキュリティの推奨）。200文字まで、空白だけを拒む。取消の行は `generation = 1` に縛る。
 7. **照会・送り直しの状態**：削除・取消の送信は、`rejected`・`still_present`・`not_delivered` 系から送り直せ、`unknown` を含むそれらから照会できる。`deleted`・`cancelled` の後は 409 `already-completed`。取消の送り直しは、外へ送る前に 12.6 の手順3・4（中途データ・送信中・記録の有無）を確かめ直す。中途データの照会は、相手にない・届かなかった（`not_submitted`）後も受ける（同じ世代の送り直しが 409 `source-changed-since-submission` のときに、相手にあるかを確かめる道を残す）。最大の世代でない中途データの送信の照会・送り直しは 409 `not-latest-generation`。
 8. **取消の送信中の中途データの送信**：取消の送信が送信中・不明の間は 409 `visit-cancellation-unsettled`、取消の結果が `cancelled` になった受付は 409 `receipt-visit-cancelled`（来院の送信・照会・送り直しも同じ）。
+   - `visit-cancellation-unsettled` は、最初の送信・新しい世代・同じ世代の送り直し（自動の送り直しを含む）のどれでも返す。中途データの照会は、中身を送らないので止めない（#1382）。
+   - 取消の**送信**は記録の残る受付では断られるが、取消の**照会**は記録の有無を見ない。取消が拒まれた後に記録を作り直して中途データを送った受付では、中身が変わらないまま取消が不明になる。中身の比べ（12.4）では止まらないので、この確かめが要る。
+   - 送り直しでの順番：患者・受付の照らし合わせ、同じ鍵の試行、最大の世代か、中途データの状態（`already-accepted`・`inquiry-required` など）の後、中身の比べ（`source-changed-since-submission`）の前。中途データの状態を先に答えるのは、ほかの職員が送った分がある受付で、画面が「1つも送っていません」と書かないため（`billing-link-m3-ui.md` 14.5。HZ-107）。一覧を読んだ後の入り直しでも、もう一度確かめる。
+   - 自動の送り直しがこれで止まったら、取消の結果が分かっても自動では再開しない（`billing-automation.md` 7.3。職員が送り直す）。
+   - 来院の送信の送り直しには足さない：取消を送れるのは来院が受理された受付だけで、受理された来院の送り直しは 409 `already-accepted` で止まる。
 9. **予約の戻し**：レセコンの受付を取り消した後の「会計待ち」の受付の取消でも、予約を予約済みに戻す（`ReturnAppointmentOnCancelAsync` の戻せる状態に会計待ちを足した。#422 の「診察終了」と同じ扱い）。
 10. **取消・削除の送信の読み出し**（PR #478 の臨床安全の必須1）：12.6 の「`billing.operate` だけを持つ職員は `visit_cancellation` の送信の状態を見ることはできる」を、画面Bの台帳の応答（`GET /api/encounters/{id}/billing-submissions`。権限は今のまま）で満たす。応答に `visitCancellation`（取消の送信）と `medicalDataDeletion`（中途データの最大の世代の削除の送信）を足し、どちらも `{submissionId, targetSubmissionId, status, needsInquiry, lastAttempt}`（なければ `null`。`status` は 12.4・12.6 の状態、`needsInquiry` は `unknown` のとき。理由・相手の識別子は入れない）。受付一覧の行の `billing` と画面Bの `state` にも取消の送信の状態 `visitCancellation`（なければ `null`）を足す。`receiptVisitCancellation` に値 `cancelled_at_receipt`（取消の送信が `cancelled` なのに ZERO の受付が取消でない。12.6 の最後の形）を足す。画面を開き直した後も、照会・送り直しに要る送信の ID を API から読めるようにするため（送った直後の応答の鍵だけに頼ると、取消・削除が閉じない）。照会・送り直しのボタンの出し分け（`allowedActions`）は画面の節（12.12）で決める。
 11. **取消の照会・送り直しで印を取る位置**（PR #478 のコードレビューの推奨1）：12.6 は「種類が `visit_cancellation` と分かった直後」に印を取るとしたが、実装は、本文の患者・受付と送信の行の照らし合わせ（409 `record-context-mismatch`。何も書かず部品も呼ばない）の後に印を取る。照らし合わせで止まるものは台帳にも外にも何も残さないので、印の前に行っても権限の確かめの漏れにはならない。
