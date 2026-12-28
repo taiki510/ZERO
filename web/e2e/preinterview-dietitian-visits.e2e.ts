@@ -63,7 +63,7 @@ test('V-PI-17（HZ-131。同じ患者の本日の受付が2つ）：管理栄養
       ['身長の欄', height],
       ['体重の欄', weight],
       ['測った日時の欄', form.getByLabel('測った日時')],
-      ['［予診を記録する］', button(form, '予診を記録する')],
+      ['［予診を記録する］', button(page, '予診を記録する')],
       ['［栄養指導の一覧に戻る］', button(main(page), '栄養指導の一覧に戻る')],
     ])
     // マウスを使わずに記録する
@@ -72,6 +72,11 @@ test('V-PI-17（HZ-131。同じ患者の本日の受付が2つ）：管理栄養
     await page.keyboard.press('Tab')
     await expect(weight).toBeFocused()
     await page.keyboard.type('59.1')
+    // 欄の Enter では記録されない（#1362）。ボタンに移ってからの Enter で記録する
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(1_000) // 送っていれば、この間に届く
+    expect(await recorded(doctor, again), '体重の欄の Enter で記録された').toEqual([])
+    await button(page, '予診を記録する').focus()
     await page.keyboard.press('Enter')
     await expectText(page, '予診を記録しました。受付の状態：受付済み')
 
@@ -80,7 +85,7 @@ test('V-PI-17（HZ-131。同じ患者の本日の受付が2つ）：管理栄養
     await expect(main(page)).not.toContainText('59.1')
     await expect(weight).toHaveValue('')
     await weight.fill('58.4')
-    await button(form, '予診を記録する').click()
+    await button(page, '予診を記録する').click()
     await expectText(page, '予診を記録しました。受付の状態：受付済み')
 
     // 保存された中身は、絞られずに全部を読む医師で照らす

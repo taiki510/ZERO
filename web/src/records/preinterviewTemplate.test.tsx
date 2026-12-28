@@ -188,7 +188,7 @@ describe('REQ-304・#993：予診の聞き取りにテンプレートを入れ�
     expect(undoButton()).toBeNull()
   })
 
-  it('TV-12(4)：予診を送ると、応答が届かなくても［入れる前に戻す］は出ず、送っている間はテンプレートも押せない（HZ-104 の型）', async () => {
+  it('TV-12(4)：予診を送ると、応答が届かなくても［入れる前に戻す］は出ず、送っている間と、結果が分からない間はテンプレートも押せない（HZ-104 の型。#1362：分からない間は聞き取りを書き換えない）', async () => {
     let fail: () => void = () => undefined
     serve({ post: () => new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('network')) }) })
     await open()
@@ -197,7 +197,9 @@ describe('REQ-304・#993：予診の聞き取りにテンプレートを入れ�
     await waitFor(() => expect(templateButton().disabled).toBe(true))
     expect(undoButton()).toBeNull()
     await act(async () => fail())
-    await waitFor(() => expect(templateButton().disabled).toBe(false))
+    await screen.findByRole('button', { name: 'もう一度送って確かめる' })
+    expect(templateButton().disabled).toBe(true)
+    expect(interview().readOnly || interview().disabled).toBe(true)
     expect(undoButton()).toBeNull()
     expect(interview().value).toBe('口渇：なし')
   })

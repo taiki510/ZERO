@@ -495,7 +495,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await meter.click(interview)
   await meter.type(interview, p1Interview)
   const measuredField = await preinterviewForm.getByLabel('測った日時').inputValue()
-  await meter.click(preinterviewForm.getByRole('button', { name: '予診を記録する' }))
+  await meter.click(page.getByRole('button', { name: '予診を記録する' }))
   await meter.ready(page.getByText('予診を記録しました。受付の状態：予診済み'))
   // R3：P1 の受付に、値と単位・測った日時（欄に出ていた日本時間のまま）・記録した看護師の予診が1件だけ残る。画面にも同じものが出る。
   const p1Preinterviews = await readPreinterviews(page, p1Encounter, p1.patientId)
@@ -1087,8 +1087,8 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     await page.keyboard.press('Enter')
     const form = page.getByRole('form', { name: '予診を記録する' })
     await expect(page.getByRole('heading', { name: new RegExp(`予診\\s対象：患者ID ${number}`) })).toBeVisible()
-    const submit = form.getByRole('button', { name: '予診を記録する' })
-    const confirm = form.getByRole('button', { name: '値を確かめたので保存する' })
+    const submit = page.getByRole('button', { name: '予診を記録する' }) // form の外の、下に留めた帯にある（#1362）
+    const confirm = page.getByRole('button', { name: '値を確かめたので保存する' })
     const posted = () => page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/encounters/${encounterId}/preinterviews`)
     const send = async (button: Locator) => {
       const response = posted()
@@ -1107,10 +1107,11 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
     expect((await api(page, 'GET', `/api/encounters/${encounterId}`)).json.status).toBe('accepted')
 
-    // 2. 値を変えると、項目ごとの答えと［値を確かめたので保存する］が消える（上の知らせは次に送るまで残る）。変えた値も範囲の外なら、改めて 422 で確かめを求める。
+    // 2. 値を変えると、項目ごとの答えと［値を確かめたので保存する］と上の知らせが消える（#1362）。変えた値も範囲の外なら、改めて 422 で確かめを求める。
     await form.getByLabel('脈拍').fill('28')
     await expect(confirm).toHaveCount(0)
     await expect(form).not.toContainText('の外です')
+    await expect(page.getByText('範囲の外の値があります')).toHaveCount(0)
     expect((await send(submit)).status()).toBe(422)
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
 
