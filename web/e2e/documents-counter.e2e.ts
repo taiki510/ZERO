@@ -1,0 +1,269 @@
+// 文書の一覧と窓口（DO）の通し試験（#550 の E2b。docs/specs/documents.md 20.6・20.8・20.9・20.13・20.17）。
+// 画面の試験（web/src/documents/documents*.test.tsx）は偽のサーバーで動くので、ここでは、本物のサーバーで刷って交付を記録できること、紙（A4）、窓の大きさを確かめる。
+// 印刷の画面は開かず、window.print を差し替えて回数だけ数える。紙は印刷用の表示（emulateMedia）と page.pdf() で見る。架空の患者・値だけを使う。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e documents-counter（CI は ci.yml の e2e）。
+import type { Browser, Locator, Page } from '@playwright/test'
+import { snap } from './support/album.ts'
+import { addTemplate, finalizedPlan, sourceIds, type Template } from './support/documents.ts'
+import { K_TARGETS } from './support/kTargets.ts'
+import { apiOk, button, expectSeen, nav, openPatient, own, prepareLongPatient, prepareVisit, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { expect, test } from './support/test.ts'
+
+const SIZES = [{ width: 1366, height: 768 }, { width: 1366, height: 660 }] as const
+const squeeze = (t: string | null) => (t ?? '').replace(/\s/g, '')
+const PRINT = '内容を確かめて印刷する'
+const HANDOVER = '交付を記録する'
+
+const place = (page: Page) => button(nav(page), /^文書/)
+const list = (page: Page) => page.getByRole('region', { name: 'この患者の文書' })
+const detail = (page: Page) => page.getByRole('region', { name: '選んだ文書' })
+const printWindow = (page: Page) => page.getByRole('dialog', { name: /を印刷する$/ })
+const handoverWindow = (page: Page) => page.getByRole('dialog', { name: /の交付を記録する$/ })
+
+const countPrints = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { zeroPrints: number }
+    w.zeroPrints = 0
+    window.print = () => {
+      w.zeroPrints += 1
+    }
+  })
+const prints = (page: Page) => page.evaluate(() => (window as unknown as { zeroPrints: number }).zeroPrints)
+const closePrint = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+/** 今の表示（画面・印刷）で見えている文字。 */
+const seen = async (page: Page) => squeeze(await page.evaluate(() => document.body.innerText))
+
+/** 様式を1つ足し、医師が受付の診察を始め、療養計画書を1つ確定したところまで。 */
+async function finalized(browser: Browser, make: (clerk: Page) => Promise<Visit>, goal: string, behavior = '架空の行動の目標'): Promise<{ v: Visit; doctor: Awaited<ReturnType<typeof staffPage>>; template: Template; documentId: string; versionId: string }> {
+  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
+  const code = `C${suffix()}`
+  await apiOk(admin.page, 'POST', '/api/admin/lab-result-sources', { code, name: `架空検査センター ${code}`, format: 'zero-fictional-v1', active: true })
+  const template = await addTemplate(admin.page, (await sourceIds(admin.page))[0]!)
+  const v = await make(clerk.page)
+  await admin.close()
+  await clerk.close()
+  await startExamination(doctor.page, v)
+  return { v, doctor, template, ...(await finalizedPlan(doctor.page, v, template, goal, behavior)) }
+}
+async function openCounter(page: Page, v: Visit): Promise<void> {
+  await openPatient(page, v)
+  await place(page).click()
+  await expect(list(page)).toBeVisible()
+}
+/** ［印刷する］を押し、応答の紙を返す。 */
+async function runPrint(page: Page): Promise<{ pageCount: number; pages: (Json & { lines: { label: string; text: string }[] })[] }> {
+  const [response] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/prints') && r.request().method() === 'POST'), button(printWindow(page), '印刷する').click()])
+  expect(response.status()).toBe(201)
+  return ((await response.json()) as { paper: { pageCount: number; pages: (Json & { lines: { label: string; text: string }[] })[] } }).paper
+}
+const buttonsOf = (dialog: Locator, cancel: RegExp, action: string): [string, Locator][] => [['やめる側のボタン', dialog.getByRole('button', { name: cancel })], [`［${action}］`, button(dialog, action)]]
+
+test('DOC-V8・V11・V14・K-33（HZ-588・HZ-590・HZ-592 のうち、この流れだけ）：医事職員が左の列の件数から文書を開き、内容を確かめて A4 で刷り、渡し方を選んで交付を記録すると、未交付の件数が消える。画面は紙に写らず、刷った中身は残らない', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const { v, doctor } = await finalized(browser, (clerk) => prepareVisit(clerk, '架空 交付花子', '1959-08-07', uniqueKana()), '架空の目標の文')
+  await doctor.close()
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const m = clerk.page
+  await countPrints(m)
+  await m.reload()
+  await openPatient(m, v)
+  await expect(place(m)).toContainText('未交付 1')
+
+  let operations = 0
+  const act = async (target: Locator) => {
+    operations += 1
+    await target.click()
+  }
+  await act(place(m))
+  await expect(list(m)).toContainText('未交付')
+  await expect(detail(m)).toContainText('架空の目標の文') // 本日の未交付が1件だけなので、選んだ状態で開く（20.6）
+  await snap(m, 'documents-counter')
+  await act(button(m, PRINT))
+  await expect(printWindow(m)).toContainText(v.name)
+  await expect(printWindow(m)).toContainText('A4 で1枚')
+
+  // 刷る中身がないとき（Ctrl+P）：窓を開いたままでも、画面を紙に写さない
+  await m.emulateMedia({ media: 'print' })
+  expect(await seen(m), '刷る中身がないのに、患者の氏名が紙に写る').not.toContain(squeeze(v.name))
+  await m.emulateMedia({ media: null })
+  await snap(m, 'document-print-window')
+
+  operations += 1
+  const paper = await runPrint(m)
+  await expect.poll(() => prints(m), { message: '印刷の画面を1回開く' }).toBe(1)
+  await m.emulateMedia({ media: 'print' })
+  const text = await seen(m)
+  for (const p of paper.pages) for (const words of [p.pageText, p.issuedText, p.referenceText, ...p.lines.map((l) => l.text)]) expect(text, `紙に「${String(words)}」がない`).toContain(squeeze(String(words)))
+  expect(text).toContain(squeeze(v.name))
+  await expect(m.locator('#root')).toBeHidden()
+  expect(text, 'アプリの画面が紙に写る').not.toMatch(/ログアウト|内容を確かめて印刷する|この画面は処方箋ではありません/)
+  const pdf = (await m.pdf({ preferCSSPageSize: true })).toString('latin1')
+  expect(pdf.match(/\/Type\s*\/Page[^s]/g), '紙の枚数').toHaveLength(paper.pageCount)
+  const [, width, height] = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf)!
+  expect([Math.round(Number(width)), Math.round(Number(height))], 'A4 縦').toEqual([595, 842])
+  await m.emulateMedia({ media: null })
+
+  // 印刷の画面を閉じると、交付の記録の窓へ進む。刷った中身は残らない
+  operations += 1
+  await closePrint(m)
+  const dialog = handoverWindow(m)
+  await expect(dialog).toBeVisible()
+  await expect(m.locator('#document-print')).toBeEmpty()
+  await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0)
+  await expect(button(dialog, HANDOVER)).toBeDisabled()
+  await snap(m, 'document-handover-window')
+  await act(dialog.getByRole('radio', { name: '窓口で手渡し' }))
+  await act(button(dialog, HANDOVER))
+  await expect(m.locator('[data-focus="notice"]')).toContainText('交付を記録しました')
+  await expect(m.locator('[data-focus="notice"]')).toBeFocused()
+  expect(operations, '操作の数').toBeLessThanOrEqual(K_TARGETS.find((k) => k.id === 'K-33')!.operations)
+  await expect(list(m)).toContainText('交付済み')
+  await expect(place(m)).not.toContainText('未交付')
+  expect(await prints(m)).toBe(1)
+  await clerk.close()
+})
+
+test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだけ）：氏名とカナが長い患者で刷った後に氏名が訂正されると、交付の窓に2つの氏名が出て、確かめるまで記録できない。窓の患者と2つのボタンは送らずに見える。医師が訂正を始めると、交付は断られ「渡さないでください」が出る', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const { v, doctor, documentId, versionId } = await finalized(browser, prepareLongPatient, '架空の長い目標の文。'.repeat(40), '架空の長い行動の文。'.repeat(40))
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const m = clerk.page
+  await countPrints(m)
+  await m.reload()
+  await openCounter(m, v)
+  await expect(detail(m)).toContainText('架空の長い目標の文')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`文書の一覧 ${size.height}：`, [['見出しの患者', m.getByRole('heading', { level: 1 })], [`［${PRINT}］`, button(m, PRINT)], [`［${HANDOVER}］`, button(m, HANDOVER)]])
+  }
+  await button(m, PRINT).click()
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`印刷の窓 ${size.height}：`, [['患者の氏名', printWindow(m).getByText(v.name).first()], ['患者番号', printWindow(m).getByText(v.number).first()], ...buttonsOf(printWindow(m), /^やめる$/, '印刷する')])
+  }
+  const paper = await runPrint(m)
+
+  // V15（この場面だけ）：紙のすべてのページの中身が、紙の右の端と下の端の中に収まる
+  await m.emulateMedia({ media: 'print' })
+  const outside = await m.locator('#document-print').evaluate((root) =>
+    [...root.children].flatMap((sheet) => {
+      const s = sheet.getBoundingClientRect()
+      return [...sheet.querySelectorAll<HTMLElement>('*')].filter((e) => {
+        const r = e.getBoundingClientRect()
+        return r.width > 0 && (r.right > s.right + 1 || r.bottom > s.bottom + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'hidden')
+      }).map((e) => (e.textContent ?? '').slice(0, 30))
+    }),
+  )
+  expect(outside, '紙からはみ出した・切れた中身').toEqual([])
+  const pdf = (await m.pdf({ preferCSSPageSize: true })).toString('latin1')
+  expect(pdf.match(/\/Type\s*\/Page[^s]/g), '紙の枚数').toHaveLength(paper.pageCount)
+  await m.emulateMedia({ media: null })
+  await closePrint(m)
+  await expect(handoverWindow(m)).toBeVisible()
+  await button(handoverWindow(m), 'まだ渡さない（閉じる）').click()
+
+  // 刷った後に氏名が訂正された（DOC-V10 の (b)）
+  const before = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
+  const now = before.current as Json
+  const renamed = '架空 改姓春子左衛門尉子'
+  await apiOk(m, 'POST', `/api/patients/${v.patientId}/demographics-versions`, {
+    expectedVersionId: now.versionId, reason: null, name: renamed, nameKana: now.nameKana, birthDate: now.birthDate, sex: now.sex, postalCode: now.postalCode, address: now.address, phone: now.phone,
+  })
+  await openCounter(m, v)
+  await button(m, HANDOVER).click()
+  const dialog = handoverWindow(m)
+  const change = dialog.getByRole('checkbox', { name: /^紙の氏名が前のものであること/ })
+  await expect(change).not.toBeChecked()
+  await expect(dialog.getByRole('table')).toContainText(squeeze(renamed).slice(2))
+  await dialog.getByRole('radio', { name: '窓口で手渡し' }).check()
+  await expect(button(dialog, HANDOVER)).toBeDisabled()
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`交付の窓 ${size.height}：`, [['患者の氏名', dialog.getByText(renamed).first()], ['患者番号', dialog.getByText(v.number).first()], ['記録できない理由', dialog.getByText(/^記録できない理由：/)], ...buttonsOf(dialog, /^まだ渡さない（閉じる）$/, HANDOVER)])
+  }
+  await snap(m, 'document-handover-renamed')
+  await change.check()
+
+  // 窓を開いた後に、医師が訂正を始めた：断られ、この紙を渡さないよう書く（HZ-590）
+  await apiOk(doctor.page, 'POST', `/api/documents/${documentId}/corrections`, { ...own(v), requestId: crypto.randomUUID(), baseVersionId: versionId })
+  await button(dialog, HANDOVER).click()
+  await expect(dialog).toContainText('渡さないでください')
+  await expect(button(dialog, HANDOVER)).toHaveCount(0)
+  await expect(dialog.getByRole('button')).toHaveCount(1)
+  await snap(m, 'document-handover-stopped')
+  await button(dialog, '閉じる').click()
+  await expect(button(m, PRINT)).toHaveAttribute('aria-disabled', 'true')
+  await expect.poll(() => m.evaluate(() => document.activeElement === document.body), { message: '窓を閉じた後のフォーカスが body にある' }).toBe(false)
+  await expect(place(m)).toContainText('書きかけ')
+  await doctor.close()
+  await clerk.close()
+})
+
+test('DOC-V6・V13(a)（HZ-006・HZ-105 のうち、この流れだけ）：医師の訂正・取消の窓で患者と2つのボタンが見え、訂正を確定すると第2版に替わる。印刷の応答が遅れている間に別の患者を開くと、前の患者の紙は出ない', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const kana = uniqueKana()
+  const { v, doctor, documentId } = await finalized(browser, (clerk) => prepareVisit(clerk, '架空 訂正花子', '1955-06-07', kana), '架空の目標の文')
+  const desk = await staffPage(browser, 'dev-clerk')
+  const same = await prepareVisit(desk.page, '架空 訂正華子', '1966-07-08', kana)
+  await desk.close()
+  const m = doctor.page
+  await countPrints(m)
+  await m.reload()
+  await openCounter(m, v)
+  await expect(detail(m)).toContainText('架空の目標の文')
+  await snap(m, 'documents-physician')
+
+  // 取消の窓（やめる）
+  await button(m, '取消にする').click()
+  const cancel = m.getByRole('dialog')
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    await expectSeen(`取消の窓 ${size.height}：`, [['患者の氏名', cancel.getByText(v.name).first()], ['患者番号', cancel.getByText(v.number).first()], ...buttonsOf(cancel, /^やめる$/, '取消にする')])
+  }
+  await snap(m, 'document-cancel-window')
+  await button(cancel, 'やめる').click()
+
+  // 訂正を始め、書く画面で理由と文を直して確定する
+  await button(m, '訂正を始める').click()
+  const correct = m.getByRole('dialog')
+  await expect(correct).toContainText('今の版（第1版）を印刷・交付できません')
+  await correct.getByRole('button', { name: /^訂正を始める$/ }).click()
+  const sheet = m.getByRole('region', { name: '文書の欄' })
+  await expect(sheet).toBeVisible()
+  await sheet.getByLabel(/^訂正の理由/).fill('架空の書き誤り')
+  await sheet.getByLabel('達成の目標').fill('架空の直した目標')
+  await button(m, '内容を確かめて確定する').click()
+  const finalize = m.getByRole('dialog')
+  await expect(finalize).toContainText('架空の書き誤り')
+  await expect(finalize).toContainText('架空の直した目標')
+  await snap(m, 'document-correction-finalize')
+  await button(finalize, '確定する').click()
+  await expect(m.locator('[data-focus="notice"]')).toContainText('第2版を確定しました')
+  await expect(detail(m)).toContainText('架空の直した目標')
+  await expect(list(m)).toContainText('訂正済み（第2版に置き換え）')
+  const read = await apiOk(m, 'GET', `/api/documents/${documentId}?patientId=${v.patientId}&encounterId=${v.encounterId}`)
+  expect((read.version as Json).versionNumber).toBe(2)
+
+  // 印刷の応答を待つ間に、同じ読みの別の患者を開く
+  await button(m, PRINT).click()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let held = 0
+  await m.route(/\/prints$/, async (route) => {
+    const response = await route.fetch()
+    held += 1
+    await gate
+    await route.fulfill({ response }).catch(() => undefined)
+  })
+  await button(printWindow(m), '印刷する').click()
+  await expect.poll(() => held, { message: '印刷の記録' }).toBe(1)
+  await button(printWindow(m), '閉じる').click()
+  await openPatient(m, same)
+  release()
+  await expect.poll(async () => await seen(m)).toContain(squeeze(same.name))
+  await m.waitForTimeout(500) // 遅れた応答が当たるなら、この間に紙が出る
+  expect(await prints(m), '別の患者を開いた画面から刷った').toBe(0)
+  await expect(m.locator('#document-print')).toBeEmpty()
+  await expect(m.getByRole('dialog')).toHaveCount(0)
+  await doctor.close()
+})

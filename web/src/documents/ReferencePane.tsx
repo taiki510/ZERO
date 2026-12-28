@@ -126,7 +126,7 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
         >
           {all.value.map((v) => (
             <option key={v.versionId} value={v.versionId}>
-              {v.entryDate === null ? '記入日なし' : formatDate(v.entryDate)}　第{v.versionNumber}版
+              {v.entryDate === null ? '記入日なし' : formatDate(v.entryDate)}　第{v.versionNumber}版　確定 {formatTime(v.finalizedAt)}
             </option>
           ))}
         </SelectField>

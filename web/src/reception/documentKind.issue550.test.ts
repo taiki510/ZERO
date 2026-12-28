@@ -15,4 +15,8 @@ describe('#550 E2a 受付に残っている文書を「文書」と書く', () =
     expect(openWorkSummary([item])).toBe('文書（下書き）1件')
     expect(openWorkCleanup(item)).toBe('診察画面の文書の面（破棄）')
   })
+
+  it('状態を戻す窓：確定した文書は、取消を置いた「文書」（左の列）を片付ける所に書く', () => {
+    expect(openWorkCleanup({ kind: 'document', state: 'finalized', count: 1 })).toBe('左の列の「文書」（取消）')
+  })
 })
