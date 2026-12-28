@@ -54,35 +54,7 @@ internal static class Issue1397Support
         await tx.CommitAsync(ct);
     }
 
-    public static Task<JsonNode> HistoryAsync(Browser browser, string patientId, CancellationToken ct, string query = "") => ShimAsync(browser, patientId, query, ct);
-
-    public static async Task<JsonNode> ShimAsync(Browser browser, string patientId, string query, CancellationToken ct)
-    {
-        var from = System.Text.RegularExpressions.Regex.Match(query, "from=([0-9-]+)") is { Success: true } a ? a.Groups[1].Value : null;
-        var to = System.Text.RegularExpressions.Regex.Match(query, "to=([0-9-]+)") is { Success: true } b ? b.Groups[1].Value : null;
-        var h = await RawHistoryAsync(browser, patientId, ct, System.Text.RegularExpressions.Regex.Replace(query, "(from|to)=[0-9-]+&?", ""));
-        var fixedRows = await FixAsync(browser, h["otherItems"]!.AsArray(), ct);
-        h["otherItems"] = new JsonArray(fixedRows.Where(x => (from is null || string.CompareOrdinal(x.Day, from) >= 0) && (to is null || string.CompareOrdinal(x.Day, to) <= 0)).Select(x => (JsonNode?)x.Row).ToArray());
-        if (from is not null || to is not null) h["records"] = (await RawHistoryAsync(browser, patientId, ct, query))["records"]!.DeepClone();
-        return h;
-    }
-
-    public static async Task<List<(string Day, JsonNode Row)>> FixAsync(Browser browser, JsonArray source, CancellationToken ct)
-    {
-        var keyed = new List<(string Day, JsonNode Row)>();
-        foreach (var r in source)
-        {
-            var row = r!.DeepClone();
-            if (row["encounterId"] is null || row["finalizedAt"] is null) { keyed.Add((TokyoDay(row["clinicalAt"]!.GetValue<DateTimeOffset>()), row)); continue; }
-            var en = JsonNode.Parse(await (await browser.GetAsync("/api/encounters/" + (string)row["encounterId"]!)).Content.ReadAsStringAsync(ct))!;
-            row["serviceDate"] = (string)en["serviceDate"]!; row["acceptedAt"] = en["acceptedAt"]!.DeepClone(); row["department"] = en["department"]!.DeepClone();
-            keyed.Add(((string)row["serviceDate"]!, row));
-        }
-
-        return keyed.ToList();
-    }
-
-    public static async Task<JsonNode> RawHistoryAsync(Browser browser, string patientId, CancellationToken ct, string query = "")
+    public static async Task<JsonNode> HistoryAsync(Browser browser, string patientId, CancellationToken ct, string query = "")
     {
         var response = await browser.GetAsync($"/api/record-history/{patientId}{query}");
         var body = await response.Content.ReadAsStringAsync(ct);

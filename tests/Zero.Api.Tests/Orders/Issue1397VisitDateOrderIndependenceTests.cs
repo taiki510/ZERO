@@ -118,7 +118,7 @@ public sealed class Issue1397VisitDateOrderIndependenceTests : Issue540Base
                 Assert.True(row["acceptedAt"]?.GetValue<DateTimeOffset>() == expected["acceptedAt"]!.GetValue<DateTimeOffset>(), Where("過去の記録の受付の時刻が受付と違う"));
             }
 
-            var sources = (await FixAsync(s.Physician, SourceItems(await SourcesOkAsync(s.Physician, visits[patient][^1])), Ct)).Select(x => x.Row).ToArray();
+            var sources = SourceItems(await SourcesOkAsync(s.Physician, visits[patient][^1])).Select(x => x!).ToArray();
             Check(sources, mine.Where(r => !r.Cancelled).ToList(), "写す元");
 
             void Check(JsonNode[] actual, List<Order> expected, string list)
