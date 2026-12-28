@@ -57,6 +57,7 @@ import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
 import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
+import { LeavingContext, type Leaving } from './leaving'
 import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import styles from './Workspace.module.css'
@@ -532,6 +533,24 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * reload が呼ばれても、前の患者の読み直しを後から開いた患者に当てない（コードのレビューの必須：25e9dc4 の残り）。
    */
   const openedToken = useRef(0)
+  /** 離れる操作の印と、終わりを待っている離れる前の保存の数。画面は、待った後に確かめの窓を開いてよいかをこれで決める（leaving.ts。UI-5-11、#1296）。 */
+  const leaveMark = useRef(0)
+  const leaveWaits = useRef(0)
+  const leaving = useMemo<Leaving>(
+    () => ({
+      mark: () => leaveMark.current,
+      inProgress: () => leaveWaits.current > 0 || pendingOpen.current !== null || logoutInFlight.current,
+      begin: () => {
+        leaveMark.current++
+        leaveWaits.current++
+        return () => {
+          leaveMark.current++
+          leaveWaits.current--
+        }
+      },
+    }),
+    [],
+  )
 
   const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
 
@@ -656,6 +675,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
+      leaveMark.current++
       // 前に開き始めた患者の、まだ出していない窓は出さない（後から頼んだほうだけを開く）
       dropWaitingReasons('open')
       setOpenError(null)
@@ -936,10 +956,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const guard = useCallback(
     (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
       const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
+      leaveMark.current++
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
       if (view === 'exam' && examDirty && examFlush.current !== null) {
-        const flush = examFlush.current
-        void flush().then((left) => {
+        const flushed = leaving.begin()
+        void examFlush.current().finally(flushed).then((left) => {
           if (left.length === 0) {
             setExamDirty(false)
             proceed()
@@ -1117,7 +1138,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, nutritionDirty, preinterviewDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, nutritionDirty, preinterviewDirty, leaving],
   )
 
   /**
@@ -1928,6 +1949,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   return (
     <PermissionProvider permissions={session.permissions}>
       <StatusLabelsProvider>
+      <LeavingContext.Provider value={leaving}>
       <PatientsEnvContext.Provider value={env}>
         <div className={styles.frame}>
         <header className={styles.header}>
@@ -2892,6 +2914,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           </Dialog>
         )}
       </PatientsEnvContext.Provider>
+      </LeavingContext.Provider>
       </StatusLabelsProvider>
     </PermissionProvider>
   )

@@ -10,6 +10,7 @@ import { createReadStream, mkdirSync, readdirSync, realpathSync, statSync } from
 import { createServer } from 'node:http'
 import { extname, join, sep } from 'node:path'
 import { albumSizes, sizeLabel } from '../support/album.ts'
+import { waitForFrames } from '../support/layout.ts'
 
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -84,7 +85,7 @@ async function main(): Promise<void> {
         await page.goto(`${origin}/mocks/${file}`, { waitUntil: 'load' })
         for (const size of albumSizes) {
           await page.setViewportSize(size)
-          await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+          await waitForFrames(page, 2)
           const out = join(outArg, `${name}-${sizeLabel(size)}.png`)
           await page.screenshot({ path: out, animations: 'disabled' })
           count += 1

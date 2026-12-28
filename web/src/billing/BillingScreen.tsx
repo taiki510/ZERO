@@ -209,13 +209,19 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   }, [canOperate])
 
   // 開いたときのフォーカス（14.11節）：「次にすること」の最初の操作。無ければ見出し。
+  // guide は描き直すたびに作り直されるので、依存には「読めたか」だけを置く。置いた印は実際に置くときに付ける
+  // （先に付けると、置く前の描き直しでタイマーが取り消されたとき、二度と置かれず body に残る）。
+  const opened = encounter !== null && guide !== null
   useEffect(() => {
-    if (focused.current || encounter === null || guide === null) return
-    focused.current = true
+    if (focused.current || !opened) return
     // 患者を開いた直後の描画（帯2・前の画面のフォーカスの片付け）の後に移す（診察画面と同じ。ExamScreen）。
-    const timer = window.setTimeout(focusNext, 0)
+    const timer = window.setTimeout(() => {
+      focused.current = true
+      // 置く前に職員が確かめの窓を開いていたら、窓の中のフォーカスを後ろの画面へ奪わない（UI-7-6）
+      if (document.querySelector('[role="dialog"]') === null) focusNext()
+    }, 0)
     return () => window.clearTimeout(timer)
-  }, [encounter, guide, focusNext])
+  }, [opened, focusNext])
 
   // 確かめの画面を閉じた後・照会の後・対応づけの後（UI-7-6）：開いた元のボタンは読み直しの間に押せなくなるか別の操作に替わるので、
   // 読み直しが終わってから、開いたときと同じ規則でフォーカスを置く（body に落としたままにしない）。

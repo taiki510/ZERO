@@ -116,6 +116,7 @@ function serve(init: { md: Record<string, unknown>; changed?: boolean; replies: 
         if (server.ledger === 'network') throw new TypeError('Failed to fetch')
         if (server.ledger === '500') return html(500)
         return json({
+          correctionContentsVersion: 'ccv-1', // 職員が見た内容の印（#1327）。［レセコンで直した］の本文に入れる
           state,
           attempts: [visitAttempt],
           mode: 'submission',

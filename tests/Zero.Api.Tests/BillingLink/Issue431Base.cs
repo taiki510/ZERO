@@ -377,15 +377,40 @@ public abstract class Issue431Base : Issue430Base
     protected static Task<HttpResponseMessage> ReplaceMdAsync(Ready431 r, string replaces, Guid? key = null) =>
         ReplaceMdAsync(r.S.Clerk, r.EncounterId, r.PatientId, replaces, key);
 
-    protected static Task<HttpResponseMessage> ResolveAsync(Browser browser, string encounterId, string patientId, string kind, string? submissionId, string? note = null, Guid? key = null) =>
-        browser.PostAsync($"{Enc}/{encounterId}/billing-manual-resolutions", new JsonObject
+    /// <summary>「直した」の本文に付ける、見た内容の印の項目の名前（#1327。設計担当の答えの2節）。</summary>
+    protected const string ExpectedCorrectionVersion = "expectedCorrectionContentsVersion";
+
+    /// <summary>台帳の応答の一番外側の、見た内容の印の項目の名前（#1327）。</summary>
+    protected const string CorrectionVersion = "correctionContentsVersion";
+
+    /// <summary>
+    /// 「直した」の記録（12.5）。<c>fixed_at_receipt</c> では、送る直前に台帳を読み、その印を付ける（#1327。<see cref="CurrentCorrectionVersionAsync"/>）。
+    /// 「見た後に変わった」ことを確かめる試験は、この補助を使わず印を自分で渡す（Issue1327CorrectionContentsVersionTests）。
+    /// </summary>
+    protected static async Task<HttpResponseMessage> ResolveAsync(Browser browser, string encounterId, string patientId, string kind, string? submissionId, string? note = null, Guid? key = null)
+    {
+        var body = new JsonObject
         {
             ["patientId"] = patientId,
             ["kind"] = kind,
             ["submissionId"] = submissionId,
             ["note"] = note,
             ["idempotencyKey"] = (key ?? Guid.NewGuid()).ToString(),
-        });
+        };
+        if (kind == "fixed_at_receipt" && await CurrentCorrectionVersionAsync(browser, encounterId) is { } version) body[ExpectedCorrectionVersion] = version;
+        return await browser.PostAsync($"{Enc}/{encounterId}/billing-manual-resolutions", body);
+    }
+
+    /// <summary>
+    /// 台帳の応答の印（#1327）。台帳を読めない（401・403・404 など）・応答に項目がない（#1327 の実装の前。今の口は知らない項目を 400 で断る）なら null（本文に付けない）。
+    /// 印が <c>null</c>（記録の基準の送信がない）なら <see cref="ShapeOnlyContentsVersion"/>。
+    /// </summary>
+    protected static async Task<string?> CurrentCorrectionVersionAsync(Browser browser, string encounterId)
+    {
+        var ledger = await GetBillingAsync(browser, encounterId);
+        if (ledger.StatusCode != HttpStatusCode.OK) return null;
+        return (await JsonOf(ledger))!.AsObject().TryGetPropertyValue(CorrectionVersion, out var version) ? (string?)version ?? ShapeOnlyContentsVersion : null;
+    }
 
     protected static Task<HttpResponseMessage> FixedAtReceiptAsync(Ready431 r, string submissionId, string? note = null) =>
         ResolveAsync(r.S.Clerk, r.EncounterId, r.PatientId, "fixed_at_receipt", submissionId, note);

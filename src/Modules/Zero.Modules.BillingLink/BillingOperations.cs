@@ -672,7 +672,8 @@ internal sealed class BillingOperations(
         var medicalData = (await ledger.ReadStatesAsync([summary], SubmissionKinds.MedicalData, ct)).Single();
 
         // 会計連携の形と結び付けの中身（billing-link-m3-ui.md 6.2・10節の2）。形の決め方は受付一覧と同じ1つの口（GetStatusesAsync）。
-        var view = (await ledger.GetStatusesAsync([summary], ct))[encounterId];
+        // 「レセコンで直した」の前に職員が見る内容の印は、「送った後に変わった」と同じ読みから作る（billing-link-m3.md 12.5。#1327）。
+        var (view, correctionContents) = await ledger.GetStatusWithCorrectionContentsAsync(summary, ct);
         state = state with { View = view };
         medicalData = medicalData with { View = view.MedicalData ?? medicalData.View };
         var link = await ledger.FindVisitLinkAsync(encounterId, ct);
@@ -713,6 +714,8 @@ internal sealed class BillingOperations(
                 : null,
             visitCancellation = cancellation,
             medicalDataDeletion = deletion,
+            // 一番外側だけに置く。state・medicalData・受付一覧・書き込みの応答に入れると、画面が state だけを差し替えたときに印だけが表より新しくなる（#1327。HZ-111）。
+            correctionContentsVersion = correctionContents?.Value,
         });
     }
 

@@ -1,7 +1,9 @@
+// @vitest-environment node
 // 撮影集のページの組み立て（albumPages.ts）を確かめる（#665）。
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import type { FlowRecord } from './album.ts'
-import { escapeMarkdown, renderAlbum } from './albumPages.ts'
+import { escapeMarkdown, IMAGE_BUDGET_BYTES, renderAlbum, trimToBudget } from './albumPages.ts'
 
 const meta = { createdAt: '2026-12-13T01:02:00Z', commit: 'a'.repeat(40), runUrl: 'https://github.com/o/r/actions/runs/123' }
 
@@ -67,5 +69,45 @@ describe('Issue665 撮影集：見本とアプリの流れを、2つの画面の
 
   it('試験の名前の Markdown の記号は文字として出す', () => {
     expect(escapeMarkdown('[a](http://x) <b> *c*')).toBe('\\[a\\]\\(http://x\\) \\<b\\> \\*c\\*')
+  })
+})
+
+describe('Issue1343 撮影集：画面が増えても、大きさの上限で全体が置けなくならない', () => {
+  const last = (spec: string, testIndex: number, status = 'passed'): FlowRecord[] => [
+    { kind: 'shot', spec, test: `t${testIndex}`, testId: `${spec}${testIndex}`, testIndex, seq: 1, name: 'last', files: [`flows/${spec}/0${testIndex}-01-last-1366x768.png`] },
+    { kind: 'result', spec, test: `t${testIndex}`, status },
+  ]
+  const scene: FlowRecord = { kind: 'shot', spec: 'a', test: 't9', testId: 'a9', testIndex: 9, seq: 1, name: 'scene', files: ['flows/a/09-01-scene-1366x768.png'] }
+  const records = [...last('a', 1), ...last('a', 2), ...last('a', 3, 'failed'), scene, ...last('b', 1), ...last('b', 2)]
+  const sizes = new Map(records.flatMap((r) => (r.kind === 'shot' ? r.files : [])).map((f) => [f, 10]))
+
+  it('目安に収まっていれば何も省かない（ちょうどでも）', () => {
+    expect(trimToBudget(records, sizes, 40, 100)).toEqual({ records, omitted: [] })
+  })
+
+  it('超えたら、収まるまでだけ、試験のファイルの中で後ろの最後の画面から省く', () => {
+    expect(trimToBudget(records, sizes, 40, 99).omitted).toEqual(['flows/a/02-01-last-1366x768.png'])
+    expect(trimToBudget(records, sizes, 40, 80).omitted).toEqual(['flows/a/02-01-last-1366x768.png', 'flows/b/02-01-last-1366x768.png'])
+  })
+
+  it('それでも超えるときも、名前を付けて撮った場面と、通らなかった試験の最後の画面は省かない', () => {
+    const { records: kept, omitted } = trimToBudget(records, sizes, 40, 0)
+    expect(omitted).toHaveLength(4)
+    expect(kept.flatMap((r) => (r.kind === 'shot' ? r.files : []))).toEqual(['flows/a/03-01-last-1366x768.png', 'flows/a/09-01-scene-1366x768.png'])
+  })
+
+  it('省いたことを、入口と、その試験のページに出す', () => {
+    const { records: kept, omitted } = trimToBudget(records, sizes, 40, 80)
+    const pages = renderAlbum({ ...meta, omittedLast: omitted.length }, [], kept)
+    expect(pages.get('README.md')).toContain('最後の画面を 2枚省きました')
+    expect(pages.get('flows-b.md')).toContain('大きさの上限に収めるため省きました。')
+    expect(pages.get('flows-b.md')).toContain('01-01-last-1366x768.png')
+    expect(pages.get('flows-b.md')).not.toContain('02-01-last-1366x768.png')
+    expect(renderAlbum(meta, [], records).get('README.md')).not.toContain('省きました')
+  })
+
+  it('目安は、置き場の上限（scripts/album-publish.sh）より小さい', () => {
+    const m = /^readonly MAX_TOTAL_BYTES=[$][(][(](\d+) [*] 1024 [*] 1024[)][)]$/m.exec(readFileSync(new URL('../../../scripts/album-publish.sh', import.meta.url), 'utf8'))
+    expect(IMAGE_BUDGET_BYTES).toBeLessThan(Number(m?.[1]) * 1024 * 1024)
   })
 })
