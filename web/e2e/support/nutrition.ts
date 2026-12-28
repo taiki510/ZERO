@@ -41,7 +41,11 @@ export async function staffPage(browser: Browser, userId: DevUserId, clientNow?:
   await loginByScreen(page, userId, { exact: true })
   return { page, close: () => context.close() }
 }
-/** 流している途中で日付をまたぐと、本日の受付が一覧から消える。日付の変わる前は、変わるまで待つ（caseClock.ts）。 */
+/**
+ * 流している途中で日付をまたぐと、本日の受付が一覧から消える。日付の変わる前は、変わるまで待つ（caseClock.ts）。
+ * どの職員のログインよりも前に呼ぶ。待ちは最長22分30秒で、無操作の期限（既定10分）より長く、ログインした後に待つと 401 になる（#714）。
+ * page には、ログインしていないもの（試験の page）を渡す。
+ */
 export async function sameDay(page: Page, baseMs: number): Promise<void> {
   const wait = waitBeforeDayChange(new Date())
   test.setTimeout(baseMs + wait)
