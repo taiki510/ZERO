@@ -315,7 +315,7 @@ const stops: readonly Stop[] = [
   { name: '結び付け直した検査結果を医師が確認していない', make: (c) => { sourceOf(c, 'a-nov').linkReviewMissing = true }, staff: '渡せない理由：差し込んだ検査結果を、医師がまだ確認していません。医師に、検査結果の確認を頼んでください。確認が済んだら［読み直す］を押してください。', physician: ['結び付け直した後、未確認', '渡せない理由：HbA1c（採取 2026/11/20）の検査結果を、結び付け直した後、医師がまだ確認していません。'] },
 ]
 
-describe('HZ-589・HZ-595 DOC-V9 渡せない文書：理由と次にすることを出し、印刷も交付も押せない', () => {
+describe('HZ-589・HZ-591・HZ-600 DOC-V9 渡せない文書：理由と次にすることを出し、印刷も交付も押せない', () => {
   it.each(stops.flatMap((s) => ([['医事職員', clerk], ['看護師', nurse]] as const).map(([who, session]) => [who, s.name, session, s] as const)))('%s：%s。理由の文は決まったとおりで、欄の名前・値・印・理由の自由記述・結び付けの取消を出さない', async (_w, _n, session, s) => {
     const c = open([], session, (x) => { x.put(withValues('doc-1'), { title: '療養計画書A' }); s.make(x) })
     await openSelected(c, '療養計画書A')
@@ -333,7 +333,7 @@ describe('HZ-589・HZ-595 DOC-V9 渡せない文書：理由と次にするこ�
   it.each([
     ['別の患者の値だった', (c: Counter) => { sourceOf(c, 'a-nov').state = 'unlinked' }], ['出所が訂正された', (c: Counter) => { sourceOf(c, 'a-nov').state = 'superseded' }], ['出所が取消された', (c: Counter) => { sourceOf(c, 'a-nov').state = 'withdrawn' }],
     ['確かめられない', (c: Counter) => { sourceOf(c, 'a-nov').state = 'unknown' }], ['取り込めていない訂正あり', (c: Counter) => { sourceOf(c, 'a-nov').blocked = 'rj-1' }], ['結び付け直した後、未確認', (c: Counter) => { sourceOf(c, 'a-nov').linkReviewMissing = true }],
-  ] as const)('HZ-586 DOC-V24 医師：印「%s」が一覧の行にも出る（渡した古い版の行にも）', async (mark, make) => {
+  ] as const)('HZ-588・HZ-589 DOC-V24 医師：印「%s」が一覧の行にも出る（渡した古い版の行にも）', async (mark, make) => {
     const c = open([], doctor, (x) => {
       x.put(withValues('doc-1', OLD), { title: '療養計画書A', handovers: [{}] })
       // 値を外して訂正した：今の版には印がなく、渡した第1版にだけ残る

@@ -136,7 +136,7 @@ describe('HZ-110 持ち越し4・9：ロックの前に書きかけを送り、�
   })
 })
 
-describe('HZ-586 持ち越し5・11：差し込む値の候補を、今の状態で選び直せる', () => {
+describe('HZ-586・HZ-588 持ち越し5・11：差し込む値の候補を、今の状態で選び直せる', () => {
   it('5：差し込んだら元が変わっていた（409 document-source-not-current）：候補を読み直すか［読み直す］を出し、古い候補を選ばせ続けない', async () => {
     const desk = start([mine()])
     await openWriting()

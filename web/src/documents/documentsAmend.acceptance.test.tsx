@@ -31,7 +31,7 @@ const beginCorrection = async () => {
 const correctionReason = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /訂正の理由/ })
 const NO_NAMES = 'ほかの患者の氏名や患者IDは書かないでください。'
 
-describe('REQ-333・HZ-593 訂正の開始：対象と、訂正中は渡せないことを確かめてから始める', () => {
+describe('REQ-333・HZ-591 訂正の開始：対象と、訂正中は渡せないことを確かめてから始める', () => {
   it('窓に患者・版と「確定するか破棄するまで、今の版を印刷・交付できません」が出る。始めると、今の版を元にした第2版を書く画面へ移り、理由の欄がある', async () => {
     const c = await start()
     const d = await openWin('訂正を始める', correctWin)
@@ -342,7 +342,7 @@ describe('REQ-333・HZ-104 ほかの医師の下書きの破棄（書き手で�
   })
 })
 
-describe('HZ-585・HZ-593 DOC-V20（知らせの確かめだけ。写しの窓は E2c）確定の後の知らせを、1件ずつ確かめて1回で記録する', () => {
+describe('HZ-584・HZ-588 DOC-V20（知らせの確かめだけ。写しの窓は E2c）確定の後の知らせを、1件ずつ確かめて1回で記録する', () => {
   const RUN = 'このまま渡してよいと記録する'
   /** 知らせが2件ある未交付の文書：写した元が訂正され、検査結果に取り込めていない訂正がある。 */
   const two = async () => {
@@ -418,7 +418,7 @@ describe('HZ-585・HZ-593 DOC-V20（知らせの確かめだけ。写しの窓�
   })
 })
 
-describe('HZ-006・HZ-007 DOC-V13 患者の取り違えの 409：記録していないと書き、［患者を開き直す］だけを置く', () => {
+describe('HZ-008 DOC-V13 患者の取り違えの 409：記録していないと書き、［患者を開き直す］だけを置く', () => {
   const MIX = () => problem(409, 'document-context-mismatch')
   it.each([
     ['印刷', PRINT, /を印刷する/, '印刷する'], ['交付', HANDOVER, /の交付を記録する/, HANDOVER], ['訂正の開始', '訂正を始める', /訂正/, null], ['取消', '取消にする', /取消/, null],

@@ -142,7 +142,7 @@ describe('REQ-331 印刷の窓：何を・誰の紙として刷るかを確か�
   })
 })
 
-describe('HZ-595・HZ-006 DOC-V10 氏名・生年月日が確定の後に変わった（画面の試験の分）', () => {
+describe('HZ-590・HZ-006 DOC-V10 氏名・生年月日が確定の後に変わった（画面の試験の分）', () => {
   it('(a) 改姓 → 印刷 → 続けて交付：どちらも表とチェックで通り、交付のチェックは空から始まる。見せた氏名の版の ID を送る', async () => {
     const c = await start((x) => x.rename('p-1', ...KAMEI))
     const d = await openPrint()
@@ -286,7 +286,7 @@ describe('REQ-332 DOC-V11 交付の窓：渡し方・渡す受付を選ぶまで
     expect(lastSent(c, handoverPost)).toMatchObject({ encounterId: 'e-old', handoverEncounterId: null })
   })
 
-  it('HZ-590 刷っていない第2版：最後に刷ったのは第1版と書き、手元の紙の版を確かめるチェックがないと記録できない', async () => {
+  it('HZ-591 刷っていない第2版：最後に刷ったのは第1版と書き、手元の紙の版を確かめるチェックがないと記録できない', async () => {
     const c = open([], clerk, (x) => { x.put(withValues('doc-1'), { title: TITLE, prints: [{}] }); x.corrected('doc-1') })
     await openSelected(c, TITLE)
     const d = await openHandover()
@@ -335,7 +335,7 @@ describe('REQ-332 DOC-V11 交付の窓：渡し方・渡す受付を選ぶまで
   })
 })
 
-describe('HZ-589・HZ-590 DOC-V11 交付が断られた：「まだ記録していません」と理由を出し、渡さないよう書く', () => {
+describe('HZ-589・HZ-591・HZ-592 DOC-V11 交付が断られた：「まだ記録していません」と理由を出し、渡さないよう書く', () => {
   const stops = [
     ['document-source-changed（別の患者の値だった）', (c: Counter) => { sourceOf(c, 'a-nov').state = 'unlinked' }, '差し込んだ値の元が変わりました。医師（架空 一郎）に、訂正か取消を頼んでください。'],
     ['document-notices-unacknowledged', (c: Counter) => { sourceOf(c, 'a-nov').blocked = 'rj-1' }, '医師がまだ確かめていない知らせがあります。'],
@@ -439,7 +439,7 @@ describe('HZ-589・HZ-590 DOC-V11 交付が断られた：「まだ記録して�
   })
 })
 
-describe('HZ-589・HZ-590 DOC-V12 交付の応答がない：記録できたとも、できていないとも、渡してよいとも言い切らない', () => {
+describe('HZ-589・HZ-592 DOC-V12 交付の応答がない：記録できたとも、できていないとも、渡してよいとも言い切らない', () => {
   const ASK = '記録されたか確かめる'
   const lost = async (effect = true) => {
     const c = await start()
@@ -527,7 +527,7 @@ describe('HZ-589・HZ-590 DOC-V12 交付の応答がない：記録できたと�
   })
 })
 
-describe('HZ-592 DOC-V14 印刷用の中身が残らず、応答なしに文書の紙ができない（画面の試験の分）', () => {
+describe('HZ-006・HZ-592 DOC-V14 印刷用の中身が残らず、応答なしに文書の紙ができない（画面の試験の分）', () => {
   const put = async () => {
     const c = await start()
     await openPrint()
