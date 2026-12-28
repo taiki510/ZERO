@@ -45,6 +45,41 @@ public sealed class Issue84SecuritySettingsExportImplementationTests : TenantExp
         Assert.Equal(["null"], await TextsAsync(target.Database, "SELECT requested_setting_value::text FROM access.staff_change_request WHERE tenant_id = @t AND base_setting_revision = 1", ("t", tenant.Id)));
     }
 
+    [Fact]
+    [Trait("Req", "SA-61")]
+    [Trait("Hazard", "HZ-809")]
+    public async Task SA70_SA61_an_approved_self_approval_left_behind_by_the_import_is_not_unrecorded_but_one_approved_after_it_still_is()
+    {
+        // 兼務の値と履歴は書き出さず、承認された申請だけが残る（14節）。差にすると、確かめても消す方法がない
+        var tenant = await CreateTenantAsync("kakuu-84", "架空八四医院");
+        var (sourceA, sourceAStaff) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (sourceB, sourceBStaff) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        static async Task AllowAsync(Browser requester, Browser approver)
+        {
+            using var asked = await StaffApproval.PutPolicyAsync(requester, true, 0);
+            using var approved = await StaffApproval.ApproveAsync(approver, await StaffApproval.AcceptedIdAsync(asked));
+            Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        }
+
+        await AllowAsync(sourceA, sourceB);
+        SecurityReview.AssertNothingUnrecorded(await SecurityReview.ConfirmOkAsync(sourceA), "元の医療機関：");
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, await ExportOkAsync(tenant));
+        Assert.Equal(1, await CountAsync(target.Database, "SELECT count(*) FROM access.staff_change_request WHERE tenant_id = @t AND kind = 'self_approval'", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM access.approval_policy_change WHERE tenant_id = @t", ("t", tenant.Id)));
+        var (a, _) = await ReissueAndLoginAsync(target, tenant, sourceAStaff.User.UserId, sourceAStaff.User.DisplayName);
+        var (b, _) = await ReissueAndLoginAsync(target, tenant, sourceBStaff.User.UserId, sourceBStaff.User.DisplayName);
+
+        SecurityReview.AssertNothingUnrecorded(await SecurityReview.ConfirmOkAsync(a), "取り込んだ直後：");
+        SecurityReview.AssertNothingUnrecorded(await SecurityReview.DiffAsync(b), "確かめた後：");
+
+        await AllowAsync(a, b); // 取り込んだ先で、もう一度認める
+        SecurityReview.AssertNothingUnrecorded(await SecurityReview.DiffAsync(b), "取り込んだ後の承認：");
+        await ExecAsync(target.Database, "SET session_replication_role = replica; DELETE FROM access.approval_policy_change WHERE tenant_id = @t; DELETE FROM access.approval_policy WHERE tenant_id = @t", ("t", tenant.Id));
+        var missing = SecurityReview.Of(await SecurityReview.DiffAsync(b), Difference.Unrecorded).Where(e => (bool?)e["after"]?["selfApproval"] == true).ToList();
+        Assert.Equal([Difference.MissingRow], missing.Select(e => (string?)e["unrecordedReason"])); // 取り込みの後に承認されたのに行がないものは、今までどおり差に出る
+    }
+
     [Theory]
     [InlineData("""["nurse\u0000ZQNUL"]""")]
     [InlineData("""["\ud800ZQNUL"]""")]
