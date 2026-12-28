@@ -217,7 +217,7 @@ describe('新しく作る（DOC-V22 の「様式を新しく作れ」。様式0�
     expect(server.templates).toHaveLength(1)
   })
 
-  // 今のサーバーは、同じ requestId の送り直しで様式の名前の違いを見ない（200 で、前の名前のまま）。画面が中身を変えて同じ requestId を使うと、直した名前が黙って捨てられる
+  // サーバーは、同じ requestId で様式の名前だけが違う送り直しを 409 request-id-reused で断る（作ったままの様式のとき。documents.md 29節の2）。画面が名前を変えて同じ requestId を使うと、直した名前では保存できない
   it('応答が届かない後に名前を直せる作りなら、直した名前を新しい requestId で送る（黙って前の名前で完了にしない）。直せない作りなら、同じ中身のまま送る', async () => {
     const server = await open(serveSettings([]))
     await openNew()

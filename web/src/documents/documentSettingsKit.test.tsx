@@ -8,7 +8,7 @@
 // T2 様式を直す画面の見出しは、見本の「文書の様式を直す：（名前）」。作る画面は「新しい様式を作る」。どちらも［設定に戻る］で一覧へ戻る。
 // T3 欄の窓は dialog「欄を足す」「欄を直す」。選ぶ欄は combobox でもラジオでもよい（choose）。実行のボタンは「足す」「直す」を含めばよい。
 // T4 欄の種類の言葉（kindLabels）と役割の言葉（roleLabels）。20.12 と見本にある言葉は、そのまま。
-// T5 一覧の「今の版と日付」の日付は、今の応答にないので、versionCreatedAt（今の版を作った時刻）を足す。応答に足す分の API の試験は、まだない（実装の PR で足す。PR 本文に書いた）。
+// T5 一覧の「今の版と日付」の日付は、応答の versionCreatedAt（今の版を作った時刻。実装の PR #1420 で足した）。API の試験は Issue550TemplateSettingsApiTests の DOC22。
 // T6 見直しの月数の保存は、理由が要る（今の API）。確かめの窓はあってもなくてもよい（saveMonths）。
 // ファイルの名前が *.test.tsx なのは questionnaires/testkit.test.tsx と同じ理由（CI の判定）。末尾に偽のサーバー自身の試験を置く。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -179,11 +179,13 @@ export function serveSettings(templates: TemplateRow[] = usual(), methods: Metho
   const newVersion = (t: TemplateRow, title: string, fields: FieldRow[]) => {
     Object.assign(t, { title, fields: stored(fields), versionNumber: t.versionNumber + 1, versionId: `${t.templateId}-v${t.versionNumber + 1}`, versionCreatedAt: '2026-12-12T01:20:00Z' })
   }
-  /** 同じ requestId の送り直し。版の追加では、作る番号も照らす。作成では、様式の名前は照らさない（今のサーバーのまま）。 */
-  const resent = (requestId: string, templateId: string | null, number: number, sent: string): Response | null => {
+  /** 同じ requestId の送り直し。版の追加では、作る番号も照らす。作成（name あり）では、様式が作ったまま（revision が 1）なら名前も照らし、設定を変えた後は照らさない（作った時の名前が残っていないため。documents.md 29節の2）。 */
+  const resent = (requestId: string, templateId: string | null, number: number, sent: string, name: string | null): Response | null => {
     const before = done.get(requestId)
     if (before === undefined) return null
-    return (templateId === null || before.templateId === templateId) && before.number === number && before.sent === sent ? reply(before.body) : problem(409, 'request-id-reused')
+    const t = find(before.templateId)
+    const sameName = name === null || t.revision > 1 || t.name === name
+    return (templateId === null || before.templateId === templateId) && before.number === number && sameName && before.sent === sent ? reply(before.body) : problem(409, 'request-id-reused')
   }
   const finish = (requestId: string, t: TemplateRow, sent: string) => {
     const body = { templateId: t.templateId, versionId: t.versionId, versionNumber: t.versionNumber }
@@ -208,7 +210,7 @@ export function serveSettings(templates: TemplateRow[] = usual(), methods: Metho
       if (t === undefined) return problem(404, 'not-found')
       const kind = t?.kind ?? String(body.kind)
       const sent = JSON.stringify([kind, body.title, stored(fields!)])
-      const again = resent(requestId, t?.templateId ?? null, making ? 1 : Number(body.expectedVersion) + 1, sent)
+      const again = resent(requestId, t?.templateId ?? null, making ? 1 : Number(body.expectedVersion) + 1, sent, making ? String(body.name) : null)
       if (again !== null) return again
       const refused = check(kind, fields!, catalog)
       if (refused !== null) return refused
@@ -495,6 +497,20 @@ if (expect.getState().testPath?.endsWith('documentSettingsKit.test.tsx') === tru
       expect(await call('PATCH', `${templatesPath}/t-old`, { expectedRevision: 2, active: true })).toMatchObject({ status: 409, type: 'template-name-taken' })
       expect(await call('PATCH', `${templatesPath}/t-care`, { expectedRevision: 1, active: false })).toMatchObject({ status: 409, type: 'version-conflict' })
       expect(await call('PATCH', `${templatesPath}/t-care`, { expectedRevision: 3, active: false })).toMatchObject({ status: 200, json: { revision: 4 } })
+    })
+
+    it('様式を作る送り直し：同じ中身は 200。名前だけ違えば 409 で前の名前のまま。様式の名前を変えた後は名前を照らさず、元の中身に 200（API の DOC23 の2件と同じ）', async () => {
+      const server = serveSettings([])
+      const made = { requestId: id(1), kind: 'care_plan', name: '架空の様式', title: '紙', fields: [identity()] }
+      const first = await call('POST', templatesPath, made)
+      expect(first).toMatchObject({ status: 201, json: { versionNumber: 1 } })
+      expect(await call('POST', templatesPath, made)).toMatchObject({ status: 200, json: first.json })
+      expect(await call('POST', templatesPath, { ...made, name: '架空の直した名前' })).toMatchObject({ status: 409, type: 'request-id-reused' })
+      expect(server.templates.map((t) => t.name)).toEqual(['架空の様式'])
+      expect((await call('PATCH', `${templatesPath}/${String(first.json.templateId)}`, { expectedRevision: 1, name: '架空の新しい名前' })).status).toBe(200)
+      expect(await call('POST', templatesPath, made)).toMatchObject({ status: 200, json: first.json })
+      expect(await call('POST', templatesPath, { ...made, title: '別の紙' })).toMatchObject({ status: 409, type: 'request-id-reused' })
+      expect(server.templates.map((t) => t.name)).toEqual(['架空の新しい名前'])
     })
 
     it('渡し方は窓口で手渡しを使わないにできない。見直しの月数は1〜24の整数か、既定に戻す（値なし）だけで、理由と今の版が要る', async () => {
