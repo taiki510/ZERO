@@ -268,7 +268,8 @@ test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬�
     }
     await expect(page.getByRole('region', { name: '開いている患者' })).toContainText(v.number)
     await expect(box).toHaveValue(typed)
-    await button(page.getByRole('form', { name: '予診を記録する' }), /記録する$/).click()
+    // ボタンは form の外の、本体の下に留めた帯にある（#1362）
+    await button(page.getByRole('group', { name: '予診の記録の操作' }), /記録する$/).click()
     await expect.poll(preinterviews, { message: '残った入力を、その受付に記録できない' }).toBe(1)
     return true
   })
