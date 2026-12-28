@@ -86,8 +86,13 @@ async function tallVisit(clerk: Page, recorder: Page, kana = tallKana(), birthDa
   await addAllergy(recorder, v)
   return v
 }
-/** 帯1と帯2が、帯2が2段の患者（118px）より高い。設計の「帯2が3段」の患者で測っていることの前提。 */
+/**
+ * 帯1と帯2が、帯2が2段の患者（118px）より高い。設計の「帯2が3段」の患者で測っていることの前提。
+ * 帯2の高さは、アレルギーを読み込んでいる間は 127.98px、読み終わると 129.58px なので、読み終わった文（tallVisit が足した薬のアレルギー。どの職種にも出る）を待ってから測る。
+ */
 async function expectTallBand(page: Page): Promise<void> {
+  const allergy = page.getByRole('region', { name: '開いている患者', exact: true }).getByText(/^アレルギー：あり（薬/)
+  await expect(allergy, '前提：帯2のアレルギーを読み終わっていない').toBeVisible()
   await layoutSettled(page)
   expect((await page.getByRole('banner').boundingBox())!.height, '前提：帯2が3段になっていない').toBeGreaterThanOrEqual(128)
 }
