@@ -4,6 +4,24 @@
 import type { Page } from '@playwright/test'
 
 /**
+ * 次の描画を count 回待つ。ページの時計を止めた試験（page.clock.pauseAt）でも終わる：requestAnimationFrame は page.clock.install() で
+ * 偽物に替わり、時計を進めるまで呼ばれないので使わない（撮影のときだけ、時計を止めたまま終わる試験が時間切れになっていた。#1343）。
+ */
+export async function waitForFrames(page: Page, count: number): Promise<void> {
+  await page.evaluate(async (n) => {
+    for (let i = 0; i < n; i += 1) {
+      await new Promise<void>((resolve) => {
+        const observer = new IntersectionObserver(() => {
+          observer.disconnect()
+          resolve()
+        })
+        observer.observe(document.documentElement)
+      })
+    }
+  }, count)
+}
+
+/**
  * 画面の中の要素すべての位置と大きさが、続けて5回の描画で変わらなくなるまで待つ。
  * 合否は見ない：重なり・はみ出しのまま落ち着けば、後の確かめが落ちる。落ち着かなければ、試験の持ち時間で落ちる。
  */
