@@ -31,7 +31,7 @@ internal sealed class AuthSettingChange : ITenantScoped
 }
 
 /// <summary>
-/// 安全設定の差の一覧を確かめた記録（access.security_review。追記だけ。同11.3）。写しは消せないので、職員は ID だけで持ち、
+/// 安全設定の差の一覧を確かめた記録（access.security_review。追記だけ。同11.2）。写しは消せないので、職員は ID だけで持ち、
 /// 氏名・利用者ID・理由は入れない。監査ログはこの行を対象として指す。
 /// </summary>
 internal sealed class SecurityReview : ITenantScoped

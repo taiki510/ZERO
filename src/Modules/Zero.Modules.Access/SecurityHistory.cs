@@ -7,7 +7,7 @@ using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
-/// <summary>「変更の記録がない差」の理由の符号（docs/specs/staff-administration.md 11.2 の1〜3）。</summary>
+/// <summary>「変更の記録がない差」の理由の符号（docs/specs/staff-administration.md 11.2 の1〜4）。</summary>
 internal static class UnrecordedReasons
 {
     /// <summary>1：履歴の最後の「後」・版番号と、今の値・版番号が違う。</summary>
@@ -18,6 +18,9 @@ internal static class UnrecordedReasons
 
     /// <summary>3：監査に記録があるのに、それが指す行がない。</summary>
     public const string MissingRow = "missing_row";
+
+    /// <summary>4：履歴の行が指す承認された申請と、行の中身（種類・対象・「後」の値・申請した人）が合わない。別の申請の承認を使い回した行など。</summary>
+    public const string RequestMismatch = "request_mismatch";
 }
 
 /// <summary><see cref="UnrecordedReasons.AuditMismatch"/> の細目。画面が「記録がない」と「別の人の記録になっている」を言い分けられるように返す。</summary>
@@ -201,16 +204,33 @@ internal sealed class SecurityHistory
         }
     }
 
-    // ---- 2・3：申請を経た変更 ----
+    // ---- 2〜4：申請を経た変更 ----
 
-    /// <summary>申請ごとに、申請・決定・履歴の行と、監査の申請・承認の記録がそろっているかを見る。</summary>
+    /// <summary>承認された申請を指す履歴の1行。<paramref name="Fits"/> は、対象と中身がその申請のとおりか。</summary>
+    private sealed record Applied(Guid Request, UserId? RequestedBy, UserId? Approver, DateTimeOffset At, Subject Subject, Func<StaffChangeRequest, bool> Fits);
+
+    // DB は、行が承認された申請を指すことまでしか守らない（どの申請かは守らない）。種類・対象・「後」の値が申請のとおりかを、ここで照らす。
+
+    private static bool Fits(StaffChangeRequest request, StaffRoleChange row) =>
+        request.Kind == StaffChangeKinds.Roles && request.StaffId == row.StaffId && request.RequestedRoles is { } roles && roles.ToHashSet(StringComparer.Ordinal).SetEquals(row.RolesAfter);
+
+    private bool Fits(StaffChangeRequest request, UserUsageChange row) =>
+        request.StaffId is { } id && _staff.TryGetValue(id, out var staff) && staff.UserId == row.UserId
+        && request.Kind == row.StatusAfter switch { UsageStatuses.Disabled => StaffChangeKinds.Disable, UsageStatuses.Active => StaffChangeKinds.Reactivate, _ => null };
+
+    private static bool Fits(StaffChangeRequest request, ApprovalPolicyChange row) => request.Kind == StaffChangeKinds.SelfApproval && row.SelfApprovalAfter;
+
+    private static bool Fits(StaffChangeRequest request, PermissionSettingChange row) =>
+        request.Kind == StaffChangeKinds.PermissionSetting && request.SettingKey == row.Key && request.RequestedSettingValue is { } value && SameJson(PermissionSettings.FromRequested(value), row.NewValue);
+
+    /// <summary>申請ごとに、申請・決定・履歴の行と、監査の申請・承認の記録がそろい、行の中身が申請のとおりかを見る。</summary>
     private IEnumerable<SecurityDifference> FindRequestMismatches()
     {
-        var applied = _roles.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => (Request: c.ChangeRequestId!.Value, Approver: c.ApprovedBy, At: c.ChangedAt, Subject: SubjectOf(c)))
-            .Concat(_usage.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => (c.ChangeRequestId!.Value, c.ApprovedBy, c.ChangedAt, SubjectOf(c))))
-            .Concat(_policy.Where(c => c.ChangeRequestId is not null).Select(c => (c.ChangeRequestId!.Value, c.ApprovedBy, c.ChangedAt, SubjectOf(c))))
-            .Concat(_permissions.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => (c.ChangeRequestId!.Value, c.ApprovedBy, c.ChangedAt, SubjectOf(c))))
-            .ToLookup(c => c.Item1, c => (Approver: c.Item2, At: c.Item3, Subject: c.Item4));
+        var applied = _roles.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => new Applied(c.ChangeRequestId!.Value, c.ChangedBy, c.ApprovedBy, c.ChangedAt, SubjectOf(c), r => Fits(r, c)))
+            .Concat(_usage.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => new Applied(c.ChangeRequestId!.Value, c.ChangedBy, c.ApprovedBy, c.ChangedAt, SubjectOf(c), r => Fits(r, c))))
+            .Concat(_policy.Where(c => c.ChangeRequestId is not null).Select(c => new Applied(c.ChangeRequestId!.Value, c.ChangedBy, c.ApprovedBy, c.ChangedAt, SubjectOf(c), r => Fits(r, c))))
+            .Concat(_permissions.SelectMany(g => g).Where(c => c.ChangeRequestId is not null).Select(c => new Applied(c.ChangeRequestId!.Value, c.ChangedBy, c.ApprovedBy, c.ChangedAt, SubjectOf(c), r => Fits(r, c))))
+            .ToLookup(c => c.Request);
         foreach (var request in _requests)
         {
             var subject = SubjectOf(request);
@@ -223,12 +243,19 @@ internal sealed class SecurityHistory
             var approved = decision?.Outcome == StaffChangeOutcomes.Approved;
             var rows = applied[request.Id].ToList();
             var approvals = Records(AuditTargetType.StaffChangeRequest, request.Id, AuditAction.StaffChangeApproved);
-            // 権限の設定と、その変更の履歴は書き出さない（tenant-export.md）。取り込みより前に承認された申請だけが残り、履歴の行がないのが正しい。
-            var leftBehind = request.Kind == StaffChangeKinds.PermissionSetting && approved && rows.Count == 0 && approvals.Count == 0 && decision!.DecidedAt < _importedAt;
+            // 権限の設定・兼務と、その変更の履歴は書き出さない（14節、tenant-export.md）。取り込みより前に承認された申請だけが残り、履歴の行がないのが正しい。
+            var leftBehind = request.Kind is StaffChangeKinds.PermissionSetting or StaffChangeKinds.SelfApproval && approved && rows.Count == 0 && approvals.Count == 0 && decision!.DecidedAt < _importedAt;
             // 決定だけ・履歴だけが残っている形も、監査の有無によらず「行がない」。
             if (!leftBehind && (approved || rows.Count > 0 || approvals.Count > 0) && (!approved || rows.Count == 0))
             {
                 yield return Unrecorded(UnrecordedReasons.MissingRow, rows.Count > 0 ? rows[0].Subject : subject);
+            }
+            else if (approved && rows.Where(r => r.RequestedBy != request.RequestedBy || !r.Fits(request)).ToList() is { Count: > 0 } misfits)
+            {
+                foreach (var row in misfits)
+                {
+                    yield return Unrecorded(UnrecordedReasons.RequestMismatch, row.Subject);
+                }
             }
             else if (approved && rows.Select(r => Mismatch(AuditTargetType.StaffChangeRequest, request.Id, AuditAction.StaffChangeApproved, r.Approver, r.At)).FirstOrDefault(m => m is not null) is { } mismatch)
             {

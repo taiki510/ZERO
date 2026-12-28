@@ -19,7 +19,9 @@ internal static class DocumentsSettingKeys
 
     public const int MonthsMax = 24;
 
-    public static bool IsKnown(string key) => key == ReviewAfterMonths;
+    public static readonly IReadOnlyList<string> All = [ReviewAfterMonths];
+
+    public static bool IsKnown(string key) => All.Contains(key, StringComparer.Ordinal);
 
     /// <summary>値（JSON の整数。小数・文字列の数・指数の形は受けない）を読む。書き出しの取り込みも使う。</summary>
     public static bool TryParseMonths(JsonElement value, out int months)
@@ -82,7 +84,7 @@ internal sealed partial class DocumentsSettingStore(DocumentsDb db, IUnitOfWork 
 {
     private const string Savepoint = "documents_setting";
 
-    public bool Owns(string key) => DocumentsSettingKeys.IsKnown(key);
+    public IReadOnlyCollection<string> Keys => DocumentsSettingKeys.All;
 
     private async Task<(string? Value, long Revision)?> RowAsync(string key, bool forUpdate, CancellationToken ct) =>
         (await db.QueryAsync(forUpdate ? "SELECT value::text, revision FROM documents.setting WHERE key = @k FOR UPDATE" : "SELECT value::text, revision FROM documents.setting WHERE key = @k",
@@ -126,7 +128,7 @@ internal sealed partial class DocumentsSettingStore(DocumentsDb db, IUnitOfWork 
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("Documents の設定のキーではありません。", nameof(request));
         }

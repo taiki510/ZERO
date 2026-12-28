@@ -166,7 +166,7 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
 {
     private const int ReasonMaxLength = 500;
 
-    public bool Owns(string key) => BillingLinkSettingKeys.IsKnown(key);
+    public IReadOnlyCollection<string> Keys => BillingLinkSettingKeys.All;
 
     /// <summary>
     /// 設定の一覧と、安全設定の差の一覧（staff-administration.md 11章）に並べる値。ここで出す値は、実際に使う読み方
@@ -341,7 +341,7 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("会計連携の設定のキーではありません。", nameof(request));
         }

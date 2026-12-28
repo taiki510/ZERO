@@ -508,7 +508,7 @@ public sealed class AuditTargetType
     /// <summary>認証の設定（auth.*）の変更（access.auth_setting_change の行。#84 の実装F、同11.1・13節）。</summary>
     public static readonly AuditTargetType AuthSettingChange = new("auth_setting_change");
 
-    /// <summary>安全設定を確かめた記録（access.security_review の行。#84 の実装F、同11.3・13節）。</summary>
+    /// <summary>安全設定を確かめた記録（access.security_review の行。#84 の実装F、同11.2・13節）。</summary>
     public static readonly AuditTargetType SecurityReview = new("security_review");
 
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");

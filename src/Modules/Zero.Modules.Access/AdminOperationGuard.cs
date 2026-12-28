@@ -186,7 +186,7 @@ internal static class StaffProblems
     public static IResult AlreadyDecided(StaffChangeService.DecisionView decision) => Problem(
         StatusCodes.Status409Conflict, "already-decided", "この申請は、すでに決まっています。", ("decision", decision));
 
-    /// <summary>安全設定の差の一覧：画面が見た写しと、今の値が違う（11.3）。</summary>
+    /// <summary>安全設定の差の一覧：画面が見た写しと、今の値が違う（11.2）。</summary>
     public static IResult SnapshotChanged() => Problem(
         StatusCodes.Status409Conflict, "snapshot-changed", "一覧を開いた後に、設定か職種が変わっています。読み直して、差を確かめてください。");
 

@@ -20,7 +20,8 @@ public interface ISecurityReviewContributor
 /// <param name="Category">区分（<see cref="TenantSettingListItem.Category"/> と同じ列挙）。</param>
 /// <param name="Value">表示用の値。患者・職員を指す値を入れない（写しは消せない表に残る）。</param>
 /// <param name="LastChange">最後に変えた職員と時刻（変えていなければ null）。</param>
-public sealed record ReviewItem(string Key, string Category, JsonElement? Value, ReviewItemChange? LastChange = null);
+/// <param name="Revision">値を変えるたびに増える番号。値を元に戻しても戻らないので、間に緩めていたことが差に出る。</param>
+public sealed record ReviewItem(string Key, string Category, JsonElement? Value, ReviewItemChange? LastChange = null, long Revision = 0);
 
 /// <summary>項目の最後の変更。</summary>
 public sealed record ReviewItemChange(StaffId ChangedBy, DateTimeOffset ChangedAt);

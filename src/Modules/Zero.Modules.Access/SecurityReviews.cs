@@ -51,7 +51,7 @@ internal sealed record SecuritySnapshot(int Format, SecuritySnapshot.Policy Self
     /// <summary>兼務の値。</summary>
     public sealed record Policy(bool Value, int Revision);
 
-    /// <summary>設定の有効な値・出どころ・版番号。ほかのモジュールの項目で、版番号を持たないものは 0。</summary>
+    /// <summary>設定の有効な値・出どころ・版番号。</summary>
     public sealed record Setting(string Key, string Category, JsonElement? Value, string Source, long Revision);
 
     public sealed record Person(Guid Id, IReadOnlyList<string> Roles, string UsageStatus, int RolesRevision, int UsageRevision);
@@ -203,7 +203,7 @@ internal sealed class SecurityReviewService(
             var prefix = KeyPrefixOf(contributor.GetType());
             foreach (var item in await contributor.GetReviewItemsAsync(cancellationToken))
             {
-                if (!item.Key.StartsWith(prefix, StringComparison.Ordinal) || !settings.TryAdd(item.Key, new SecuritySnapshot.Setting(item.Key, item.Category, item.Value, "stored", 0)))
+                if (!item.Key.StartsWith(prefix, StringComparison.Ordinal) || !settings.TryAdd(item.Key, new SecuritySnapshot.Setting(item.Key, item.Category, item.Value, "stored", item.Revision)))
                 {
                     refused.Add(item.Key);
                 }

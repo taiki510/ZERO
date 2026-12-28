@@ -47,7 +47,7 @@ internal sealed class AuditSettingStore(AuditDbContext db, IUnitOfWork unitOfWor
 {
     private const int ReasonMaxLength = 500;
 
-    public bool Owns(string key) => AuditSettingKeys.All.Contains(key);
+    public IReadOnlyCollection<string> Keys => AuditSettingKeys.All;
 
     /// <summary>いまの値（最も新しい revision）。なければ、または既定値に戻したなら null。</summary>
     public async Task<(string? Value, long Revision)> ReadAsync(string key, CancellationToken cancellationToken)
@@ -106,7 +106,7 @@ internal sealed class AuditSettingStore(AuditDbContext db, IUnitOfWork unitOfWor
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("監査の設定のキーではありません。", nameof(request));
         }

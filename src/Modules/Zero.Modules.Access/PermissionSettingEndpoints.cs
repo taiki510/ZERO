@@ -34,7 +34,7 @@ internal static class PermissionSettingEndpoints
         var others = new List<TenantSettingListItem>();
         foreach (var listing in listings)
         {
-            others.AddRange(await listing.ListAsync(cancellationToken));
+            others.AddRange((await listing.ListAsync(cancellationToken)).Where(item => item.ShownInSettings));
         }
 
         await unitOfWork.RollbackAsync(cancellationToken);
@@ -71,7 +71,7 @@ internal static class PermissionSettingEndpoints
     }
 
     /// <summary>
-    /// 権限の設定は、1人で変えられない：申請を足し、別の管理者の承認で適用する（staff-administration.md 5.9・11.1）。承認待ちなら 202、
+    /// 権限の設定は、1人で変えられない：申請を足し、別の管理者の承認で適用する（staff-administration.md 5.9・11.3）。承認待ちなら 202、
     /// 兼務を認めている医療機関で自分が承認したことになれば 200。ほかの設定（auth.* を含む）は、設定を持つ側が1人の変更として保存する。
     /// </summary>
     private static async Task<IResult> PutAsync(

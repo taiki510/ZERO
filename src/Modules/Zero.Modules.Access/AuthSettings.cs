@@ -42,7 +42,7 @@ internal static class AuthSettings
 /// </summary>
 internal sealed class AuthSettingStore(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, TimeProvider clock, IAuditRecorder audit) : ITenantSettingWriter, ITenantSettingListing
 {
-    public bool Owns(string key) => AuthSettings.Find(key) is not null;
+    public IReadOnlyCollection<string> Keys { get; } = [.. AuthSettings.All.Select(s => s.Key)];
 
     /// <summary>設定ごとの、最も新しい版番号（変えたことがなければ項目がない）。</summary>
     private async Task<Dictionary<string, long>> RevisionsAsync(CancellationToken cancellationToken) =>
