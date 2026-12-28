@@ -236,6 +236,17 @@ describe('表（5.5節。UI-7-1）', () => {
     expect(onOpen).toHaveBeenCalledWith(rows[1])
   })
 
+  it('5.5節・#1310：「選択中」は、指定のない表では先頭の列に、showsSelected の列がある表ではその列に、ますの中身の後で1つだけ出る', () => {
+    const cellsOf = (shown: Column<Row>[]) => {
+      render(<Table caption="本日の受付" columns={shown} rows={rows} rowKey={(r) => r.id} rowLabel={(r) => r.name} emptyText="なし" selectedKey="b" onSelect={() => undefined} />)
+      const texts = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))
+      cleanup()
+      return texts
+    }
+    expect(cellsOf(columns)).toEqual([['架空 五月', '受付済み'], ['架空 春子選択中', '受付済み'], ['架空 三郎', '取消']])
+    expect(cellsOf(columns.map((c) => (c.key === 'state' ? { ...c, showsSelected: true } : c)))).toEqual([['架空 五月', '受付済み'], ['架空 春子', '受付済み選択中'], ['架空 三郎', '取消']])
+  })
+
   it('UI-4-3：取消の行は、地の色に加えて状態の列に「取消」の文字が出る', () => {
     render(<TableHarness onOpen={() => undefined} />)
     expect(within(screen.getByRole('row', { name: '架空 三郎' })).getByText('取消')).toBeTruthy()

@@ -30,6 +30,8 @@ export type CaseMeter = {
   /** 場面を始める。前の場面は閉じる。 */
   scene(id: string, who: string): Promise<void>
   click(target: Locator): Promise<void>
+  /** 開いた選択の欄で値を選ぶ1回（欄を押す click と合わせて、開く・選ぶの2回。case-comparison.md の3.1）。クリックに数える。 */
+  select(target: Locator, label: string): Promise<void>
   /** 今の場所（フォーカスのある所）でキーを押す。 */
   key(key: string): Promise<void>
   /**
@@ -100,6 +102,14 @@ export function caseMeter(page: Page): CaseMeter {
       const s = scene()
       await observe()
       await target.click()
+      s.operations++
+      s.clicks++
+      lastActionEnd = performance.now()
+    },
+    async select(target, label) {
+      const s = scene()
+      await observe()
+      await target.selectOption({ label })
       s.operations++
       s.clicks++
       lastActionEnd = performance.now()
