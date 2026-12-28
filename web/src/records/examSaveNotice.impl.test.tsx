@@ -210,6 +210,22 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     expect(document.activeElement).toBe(back)
   })
 
+  it('別の画面での保存と衝突した：窓を開いている間は、窓の中のフォーカスが失われていても、後ろの知らせへ移さない', async () => {
+    const server = serve()
+    await open()
+    write('この画面の訴え')
+    const release = hold(server, conflict(server))
+    await pressSave()
+    fireEvent.click(screen.getByRole('button', { name: '下書きを破棄する' }))
+    const dialog = await screen.findByRole('dialog', { name: '下書きを破棄する' })
+    vi.spyOn(dialog, 'focus').mockImplementation(() => undefined) // 窓がフォーカスを戻す前の、body に落ちた間を作る
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(document.activeElement).toBe(document.body)
+    await release()
+    expect(pageText()).toMatch(conflictText)
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('保存できたときに、押していない別の知らせや別の場所のフォーカスを動かさない：body にあるなら body のまま', async () => {
     serve()
     await open()

@@ -803,7 +803,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   useLayoutEffect(() => {
     const now = document.activeElement
     const lost = now === null || now === document.body || (now instanceof HTMLButtonElement && now.disabled)
-    if (block === null || blockNoticeRef.current === null || !lost) return
+    // 窓が開いている間は動かさない（窓の中のフォーカスが失われたときは、窓が自分で戻す）
+    if (block === null || blockNoticeRef.current === null || !lost || document.querySelector('[role="dialog"]') !== null) return
     revealBelowHeader(blockNoticeRef.current)
     blockNoticeRef.current.focus({ preventScroll: true })
   }, [block])
