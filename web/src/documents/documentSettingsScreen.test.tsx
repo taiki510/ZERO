@@ -279,4 +279,19 @@ describe('渡し方', () => {
     expect(callsTo(server, 'PATCH', methodPatch)).toHaveLength(1)
     expect(mainText()).toContain(squeeze('「郵送」を、使わないようにしました。'))
   })
+
+  it('使わない渡し方と同じ名前（全角・半角の違いを含む）は足させず、［また使う］で戻せると書く', async () => {
+    const server = await open()
+    await says(() => area('渡し方'), '架空の訪問で手渡し')
+    server.methods.push({ methodId: 'h-fax', code: 'm_0002', label: 'ＦＡＸ', active: false, displayOrder: 50 })
+    cleanup()
+    await open(server)
+    await says(() => area('渡し方'), 'ＦＡＸ')
+    for (const name of ['架空の訪問で手渡し', 'FAX']) {
+      type(area('渡し方'), '渡し方の名前', name)
+      press(area('渡し方'), '渡し方を足す')
+      await says(() => area('渡し方'), '使わないものは［また使う］で戻せます')
+    }
+    expect(server.calls.filter((c) => c.method === 'POST' && c.path.includes('handover-methods'))).toEqual([])
+  })
 })

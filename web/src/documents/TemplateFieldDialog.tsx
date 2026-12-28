@@ -200,6 +200,7 @@ function LabItems({ input, catalog, errors, find, onFind, onChange }: { input: F
       ) : (
         input.labItems.length > 0 && input.unit !== null && <p>{`この欄の単位：${unitText(input.unit)}`}</p>
       )}
+      {catalog !== null && catalog.sources.length === 0 && <p>検査会社がまだありません。左の「検査会社」で足し、検査結果を取り込むと、ここで選べます。</p>}
       {catalog !== null && (
         <SelectField label="検査会社" value={input.sourceId} onChange={(e) => onChange({ ...input, sourceId: e.target.value })}>
           <option value="">選んでください</option>

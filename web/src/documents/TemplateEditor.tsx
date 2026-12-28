@@ -58,6 +58,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
   /** 知らせや行が替わった時刻。替わった直後の、続けての押しを受けない（409 の後に見ていない版を上書きする・次の欄まで外す）。 */
   const replacedAt = useRef<number | null>(null)
   const messageRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const kindRef = useRef<HTMLSelectElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -95,6 +96,10 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
   // ---- 保存 ----
 
   /** 別の職員が先に変えていた：入力を残し、先に変わった所と今の版を出す。自動では送り直さない。 */
+  // 「先に変わった所」は面の先頭に出る。下まで送って保存したときも、知らせの案内どおりに見えるように先頭へ送る
+  useLayoutEffect(() => {
+    if (changes !== null && scrollRef.current !== null) scrollRef.current.scrollTop = 0
+  }, [changes])
   const conflict = (found: Template, lead: readonly string[] = []) => {
     // 今の名前が自分の入れた名前と同じなら（自分の変更が済んでいる）、先に変わった所には数えない
     const before = found.name === draft.name.trim() ? { ...opened, name: found.name } : opened
@@ -393,7 +398,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
         </h1>
         {current !== null && <span>{stale ? '今の版：読み込めていません' : `今の版：第${current.versionNumber}版${current.versionCreatedAt === null ? '' : `（${formatDateOf(current.versionCreatedAt)}）`}`}</span>}
         <span className={styles.spacer} />
-        <Button disabled={sending} onClick={() => (dirty ? setLeaving(true) : leave())}>
+        <Button className={styles.back} disabled={sending} onClick={() => (dirty ? setLeaving(true) : leave())}>
           設定に戻る
         </Button>
       </div>
@@ -402,7 +407,7 @@ export function TemplateEditor({ template, load, onLeave, onDirtyChange }: {
           <Messages ref={messageRef} message={message} failure={null} what="様式" reading={reading} onRead={() => undefined} />
         </div>
       )}
-      <div className={styles.scroll}>
+      <div ref={scrollRef} className={styles.scroll}>
         <div className={styles.panels}>
           {changes !== null && changes.length > 0 && (
             <Panel title="先に変わった所" variant="card">
