@@ -107,6 +107,9 @@ internal sealed class EncounterLedger
     /// <summary>取消の送信の状態（12.6）。なければ null。</summary>
     public string? CancellationStatus => Cancellation is { } c ? StatusOfFollowUp(c, "cancelling") : null;
 
+    /// <summary>レセコンの受付の取消の結果を待っているか、結果が分からない（中途データの送信・送り直しを止める。12.13 の8）。</summary>
+    public bool CancellationUnsettled => CancellationStatus is "cancelling" or Outcomes.Unknown;
+
     private string StatusOfFollowUp(SnapSubmission submission, string inFlight) => StateOf(submission) switch
     {
         "sending" or "none" => inFlight,
