@@ -198,9 +198,9 @@ public static class SecurityReview
 
     private static bool Is(JsonObject entry, TestStaff staff) => (string?)entry["staff"]?["userId"] == staff.User.UserId;
 
-    public static JsonObject Single(JsonObject diff, string category, string key) => One(Of(diff, category).Where(e => Is(e, key)), $"{key} の {category}", diff);
+    public static JsonObject Only(JsonObject diff, string category, string key) => One(Of(diff, category).Where(e => Is(e, key)), $"{key} の {category}", diff);
 
-    public static JsonObject Single(JsonObject diff, string category, TestStaff staff) => One(Of(diff, category).Where(e => Is(e, staff)), $"{staff.User.UserId} の {category}", diff);
+    public static JsonObject Only(JsonObject diff, string category, TestStaff staff) => One(Of(diff, category).Where(e => Is(e, staff)), $"{staff.User.UserId} の {category}", diff);
 
     public static bool Has(JsonObject diff, string key) => Entries(diff).Any(e => Is(e, key));
 

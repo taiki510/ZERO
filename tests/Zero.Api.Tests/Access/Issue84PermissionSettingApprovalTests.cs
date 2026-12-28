@@ -16,7 +16,7 @@ public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySetti
 {
     private const string Key = SecuritySettings.Registration;
 
-    private async Task<string> ValueAsync(Browser admin)
+    private static async Task<string> ValueAsync(Browser admin)
     {
         var item = await SecuritySettings.ItemAsync(admin, Key);
         return string.Join(",", StaffDirectoryApi.Names(item["value"])) + "/" + (long)item["revision"]!;

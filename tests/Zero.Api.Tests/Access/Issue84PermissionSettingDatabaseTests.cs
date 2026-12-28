@@ -169,6 +169,7 @@ public sealed class Issue84PermissionSettingMigrationTests
                 """
                 INSERT INTO access.user_account (id, tenant_id, login_id, display_name, password_hash, must_change_password, unfamiliar_failure_count, created_at)
                 VALUES (gen_random_uuid(), @t, 'test-admin-01', '架空 管理一', 'x', false, 0, now());
+                INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at) SELECT gen_random_uuid(), @t, id, ARRAY['admin'], now() FROM access.user_account;
                 INSERT INTO access.permission_setting_change (tenant_id, key, old_value, new_value, reason, revision, changed_by, changed_at)
                 SELECT @t, 'staff.patient_registration_roles', CASE n WHEN 1 THEN NULL ELSE '["nurse"]'::jsonb END, CASE n WHEN 1 THEN '["nurse"]'::jsonb ELSE '[]'::jsonb END, '試験' || n, n, u.id, now() - make_interval(days => 3 - n)
                 FROM generate_series(1, 2) n, access.user_account u ORDER BY n;
