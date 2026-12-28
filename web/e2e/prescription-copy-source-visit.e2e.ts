@@ -160,7 +160,8 @@ test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診
   await page.unroute(url)
   await check.click()
   await expect(d).toBeHidden()
-  await page.unroute(`**/api/encounters/${second.encounterId}/prescriptions`)
+  // 窓が閉じた後も、画面は一覧を読み直している。unroute は差し替えの途中を待たずに要求を素通しするので、後から届く fulfill が「Route is already handled!」で落ちる。終わるのを待ってから外す。
+  await page.unrouteAll({ behavior: 'wait' })
   const list = (await apiOk(page, 'GET', `/api/encounters/${second.encounterId}/prescriptions`)) as { finalized: { prescriptionId: string; copiedFrom: null | { versionId: string; serviceDate: string } }[] }
   expect(list.finalized).toHaveLength(2)
   const copy = list.finalized.find((f) => f.prescriptionId !== own2.prescriptionId)!
