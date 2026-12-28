@@ -669,6 +669,8 @@ const sending: Record<string, Op> = {
   '削除の後の、新しい内容の送信': { now: { md: absent['削除済み'] }, open: '新しい内容で送り直す', run: '新しい内容で送り直す', retry: SENT_CHECK, caution: NOT_ENTER, after: { md: { ...sentMd, submissionId: 's-md-2' } }, answered: '受理' },
 }
 const opNames = Object.keys(sending)
+/** 中途データの送信は、窓が消えていても、答えが届けば今の画面でも注意と確かめ直しが出る（消えるのは答えを待つ間だけ。PR #1331 の動作確認 P2）。 */
+const already = (name: string) => (sending[name].caution === NOT_ENTER ? '【回帰】' : '')
 /** 会計の結果の照会のほかに送った要求（この試験が見る操作）。 */
 const writes = (s: Server) => s.sent.filter((x) => !x.url.includes('/settlement-inquiries'))
 
@@ -683,6 +685,8 @@ async function sendAndFail(op: Op, how: Failure = '500') {
   await pressIn(op.run)
   await waitFor(() => expect(writes(s)).toHaveLength(1))
   await fail()
+  // 失敗の描画が落ち着いてから答えを返す（同じ瞬間に届くと、答えの後のフォーカスの行き先が前の描画で決まることがある）
+  await settle()
   return { s, answer: answer.release }
 }
 
@@ -707,9 +711,9 @@ describe('#1330 受入条件4：操作を送っている間に台帳の読み直
     },
   )
 
-  it.each(opNames.flatMap((name) => (['応答なし', '504'] as const).map((how) => [name, how] as const)))(
-    '%s の答えが届かない（%s）：台帳を読み直せないままでも、注意と確かめ直しが残り、フォーカスはそこに置く。続けて失敗しても残り、確かめ直しは同じ鍵・同じ本文で送る。読み直せたら台帳の状態に替わる',
-    async (name, how) => {
+  it.each(opNames.flatMap((name) => (['応答なし', '504'] as const).map((how) => [already(name), name, how] as const)))(
+    '%s%s の答えが届かない（%s）：台帳を読み直せないままでも、注意と確かめ直しが残り、フォーカスはそこに置く。続けて失敗しても残り、確かめ直しは同じ鍵・同じ本文で送る。読み直せたら台帳の状態に替わる',
+    async (_mark, name, how) => {
       const op = sending[name]
       const { s, answer } = await sendAndFail(op)
       answer(how === '504' ? html(504) : '応答なし')
@@ -723,7 +727,7 @@ describe('#1330 受入条件4：操作を送っている間に台帳の読み直
         expect(screen.queryByRole('table'), at).toBeNull()
         for (const n of OPERATIONS) expect(button(n), `${at}：［${n}］が出ている`).toBeNull()
       }
-      expectKept('答えが届かない')
+      await waitFor(() => expectKept('答えが届かない'))
       await waitFor(() => expect(document.activeElement).toBe(button(op.retry)))
       await reloadFailing(s, '通信の失敗')
       expectKept('続けて失敗')
@@ -744,16 +748,16 @@ describe('#1330 受入条件4：操作を送っている間に台帳の読み直
       expect(norm(section())).toContain(op.answered)
       expect(button(op.retry)).toBeNull()
       expect(dialog()).toBeNull()
-      expect(document.activeElement).not.toBe(document.body)
+      await focusUsable('確かめ直しの後')
     },
   )
 
-  it.each(opNames.filter((name) => sending[name].caution !== null))('%s に 200 が返っても、台帳を読み直せるまで注意が残る（200 は受け付けただけ）。読み直せたら消え、次に失敗しても残さない', async (name) => {
+  it.each(opNames.filter((name) => sending[name].caution !== null).map((name) => [already(name), name] as const))('%s%s に 200 が返っても、台帳を読み直せるまで注意が残る（200 は受け付けただけ）。読み直せたら消え、次に失敗しても残さない', async (_mark, name) => {
     const op = sending[name]
     const { s, answer } = await sendAndFail(op)
     answer(json({ status: 'unknown', submissionId: 's-md-1', serverNow }))
     await waitFor(() => expect(dialog()).toBeNull())
-    expect(norm(section())).toMatch(op.caution!)
+    await waitFor(() => expect(norm(section()), '注意がない').toMatch(op.caution!))
     expect(screen.queryByRole('table')).toBeNull()
     await waitFor(() => expect(norm(document.activeElement)).toMatch(op.caution!))
     await reloadOk(s, op.after)
@@ -804,15 +808,19 @@ describe('#1330 の申し送り：読み直しの失敗の順番', () => {
       await fail()
     } else {
       await fail()
+      await settle()
       answer.release('応答なし')
     }
     await waitFor(() => expect(dialog()).toBeNull())
     await waitFor(() => expect(button(SENT_CHECK)).not.toBeNull())
 
     // 台帳は送る前のまま（まだ答えが載っていない）
-    await reloadOk(s)
+    s.fail = null
+    await reload()
+    await waitFor(() => expect(page()).not.toMatch(READ_FAILED))
     await settle()
     expect(dialog(), '読み直しただけで窓が開いた').toBeNull()
+    await contentsRead()
     expect(within(section()!).getByRole('button', { name: SENT_CHECK })).toBeTruthy()
     expect(norm(section())).not.toContain('未送信')
     await focusUsable()
@@ -966,14 +974,17 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
     const kinds = ['読めて取消の結果待ち', '読めて患者番号の対応が変わった', '読めて中途データが不明', '読めて注意なし', '読み直しの失敗', '送っている間の失敗の後に200', '別の患者の受付が返る'] as const
     // どの操作も選ばれるまで続ける（選ばれない操作があるまま通らないように、最後にも数える）
     for (let i = 0; i < 60 && (i < 16 || done.size < kinds.length); i++) {
-      // 送信は「未送信」を読めた直後にしかできないので、できるときは半分の割合で選ぶ
-      const kind: (typeof kinds)[number] = sendable && random() < 0.5 ? '送っている間の失敗の後に200' : pick(kinds.filter((k) => k !== '送っている間の失敗の後に200'))
+      // まだ選ばれていない操作を、半分の割合で優先する。送信は「未送信」を読めた直後にしかできないので、できないときは先に「未送信」を読む
+      const rest = kinds.filter((k) => !done.has(k))
+      const wanted = rest.length > 0 && random() < 0.5 ? pick(rest) : pick(kinds)
+      const prepare: boolean = wanted === '送っている間の失敗の後に200' && !sendable
+      const kind: (typeof kinds)[number] = prepare ? '読めて注意なし' : wanted
       const how = pick(failures)
       s.visits['e-1'].patientId = 'p-1'
       sendable = false
       if (kind.startsWith('読めて')) {
         const state = pick(Object.keys(absent))
-        const name = pick(Object.keys(known))
+        const name: string = prepare ? '未送信' : pick(Object.keys(known))
         const [next, expected]: [Now, RegExp | null] =
           kind === '読めて取消の結果待ち'
             ? [scenes[pick(['取消の結果待ち（不明）', '取消の結果待ち（取消を送信中）'] as const)].now(absent[state]), NOT_ENTER_VISIT]
@@ -982,7 +993,7 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
               : kind === '読めて中途データが不明'
                 ? [{ md: { status: 'unknown', submissionId: 's-md-1', lastAttempt: attempt('unknown') } }, NOT_ENTER]
                 : [known[name], null]
-        steps.push(`${kind}（${kind === '読めて注意なし' ? name : state}）`)
+        steps.push(kind === '読めて中途データが不明' ? kind : `${kind}（${kind === '読めて注意なし' ? name : state}）`)
         await reloadOk(s, next)
         caution = expected
         sendable = kind === '読めて注意なし' && name === '未送信'
