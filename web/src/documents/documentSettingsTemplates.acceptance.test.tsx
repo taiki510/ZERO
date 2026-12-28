@@ -8,7 +8,7 @@ import { mulberry32 } from '../questionnaires/itemsKit.test'
 import { asClerk, asDietitian, asDoctor, asNurse, callsTo, holder, nav, once, problem, reply, type Json } from '../questionnaires/testkit.test'
 import {
   area, asAdmin, backToList, box, careFields, careName, chosen, choose, commit, createPost, editField, field, fieldDialog, fieldLine, fieldLines, focusKept, goTo, has, heading, identity, kindsOf, lab, labCheck, labItemsGet, ldlItem, letterName, listGet,
-  main, mainText, offline, oldName, open, openEditor, openNew, options, order, pickLab, press, pressAfterLooking, processedOnly, readOnlyAdmin, retryName, save, saved, saveName, says, seen, sentFields, serveSettings, settle, showSettings, squeeze, startField,
+  main, mainText, offline, oldName, open, openEditor, openNew, options, order, pickedLab, pickLab, press, pressAfterLooking, processedOnly, readOnlyAdmin, retryName, save, saved, saveName, says, seen, sentFields, serveSettings, settle, showSettings, squeeze, startField,
   templateLine, templatePatch, templatesBody, tryPress, type, unsaid, usual, versionPost, writes, type DocServer, type FieldRow,
 } from './documentSettingsKit.test'
 
@@ -31,6 +31,9 @@ const failing = (server: DocServer, path: RegExp) => {
   const before = server.first
   server.first = (c) => (c.method === 'GET' && path.test(c.path) ? problem(500, 'internal-error') : before(c))
 }
+/** LDL の欄に誤って付いた項目（単位が同じ別の検査）と、別の検査会社の LDL。 */
+const hdlItem = { sourceId: 'src-a', itemCode: 'HDL1' }
+const ldlOther = { sourceId: 'src-b', itemCode: 'LDLX' }
 const withLab = (...items: Parameters<typeof lab>[3][]) => usual().map((t) => (t.templateId === 't-care' ? { ...t, fields: [identity(), lab('f_lab', '調べた値', 'mg/dL', ...items)] } : t))
 
 describe('一覧（20.12）', () => {
@@ -495,6 +498,68 @@ describe('DOC-V22・HZ-586：検査の欄は、どの検査会社のどの項目
     save()
     await saved(3)
     expect(sent(server, '調べた値').labItems).toEqual([gone, ldlItem])
+  })
+
+  // 単位が同じ項目の取り違えはサーバーでも止まらない。前の項目が見えないまま残ると、欄が LDL と HDL の両方を受ける
+  it.each([
+    ['同じ検査会社の項目', '架空検査センター', '〔LDL1〕', ldlItem], ['別の検査会社の項目', '架空第二検査所', '〔LDLX〕', ldlOther],
+  ])('誤った項目（HDL）が付いた欄を［直す］：今の項目が検査会社とともに選ばれた状態で見える。%sに選び直して保存すると、その項目だけが残り、fieldKey は変わらない', async (_, source, code, item) => {
+    const server = await open(serveSettings(withLab(hdlItem)))
+    await openEditor()
+    await editField('調べた値')
+    await waitFor(async () => expect(pickedLab(await fieldDialog(), 'HDLコレステロール', '〔HDL1〕', '架空検査センター'), '今の項目（HDL）が選ばれて見える').not.toBeNull())
+    expect(pickedLab(await fieldDialog(), 'LDLコレステロール', '〔LDL1〕', '架空検査センター'), '付いていない LDL は選ばれていない').toBeNull()
+    if (chosen(await fieldDialog(), '検査会社') !== source) choose(await fieldDialog(), '検査会社', source)
+    await waitFor(async () => expect(labCheck(await fieldDialog(), 'LDLコレステロール', code)).not.toBeNull())
+    // 会社を選び替えても前の項目が残る作りなら、窓の中で見えて外せる。見えないなら、残っていない（送った中身で確かめる）
+    pickedLab(await fieldDialog(), 'HDLコレステロール', '〔HDL1〕', '架空検査センター')?.()
+    await waitFor(async () => expect(labCheck(await fieldDialog(), 'LDLコレステロール', code)?.disabled).toBe(false))
+    pickLab(await fieldDialog(), 'LDLコレステロール', code)
+    await commit()
+    const line = squeeze(fieldLine('調べた値').textContent)
+    for (const part of ['LDLコレステロール', code, 'mg/dL', source]) expect(line).toContain(squeeze(part))
+    expect(line).not.toContain('HDL')
+    save()
+    await saved(3)
+    expect(sent(server, '調べた値')).toEqual(lab('f_lab', '調べた値', 'mg/dL', item))
+  })
+
+  it.each([
+    ['同じ検査会社', '架空検査センター', '〔LDL1〕', ldlItem], ['別々の検査会社', '架空第二検査所', '〔LDLX〕', ldlOther],
+  ])('項目が2つある欄（%s）：表の同じ行に2つとも、名前・〔符号〕・検査会社が出る。［直す］でも2つとも選ばれた状態で見え、誤った方だけを外せる', async (_, source, code, item) => {
+    const server = await open(serveSettings(withLab(hdlItem, item)))
+    await openEditor()
+    await says(await waitFor(() => fieldLine('調べた値')), '〔HDL1〕')
+    for (const part of ['HDLコレステロール', '〔HDL1〕', '架空検査センター', 'LDLコレステロール', code, source]) expect(squeeze(fieldLine('調べた値').textContent)).toContain(squeeze(part))
+    await editField('調べた値')
+    await waitFor(async () => expect(pickedLab(await fieldDialog(), 'HDLコレステロール', '〔HDL1〕', '架空検査センター'), 'HDL が選ばれて見える').not.toBeNull())
+    expect(pickedLab(await fieldDialog(), 'LDLコレステロール', code, source), 'LDL が選ばれて見える').not.toBeNull()
+    pickedLab(await fieldDialog(), 'HDLコレステロール', '〔HDL1〕', '架空検査センター')!()
+    await commit()
+    expect(squeeze(fieldLine('調べた値').textContent)).not.toContain('HDL')
+    save()
+    await saved(3)
+    expect(sent(server, '調べた値')).toEqual(lab('f_lab', '調べた値', 'mg/dL', item))
+  })
+
+  it.each([
+    ['同じ検査会社の項目', '架空検査センター', '〔LDL1〕', ldlItem], ['別の検査会社の項目', '架空第二検査所', '〔LDLX〕', ldlOther],
+  ])('別の管理者が、欄の名前を変えずに検査の項目だけを直した（HDL から%sへ）後の 409：今の版のその欄の項目の名前・〔符号〕・検査会社が見え、自動では送り直さない', async (_, source, code, item) => {
+    const server = await open(serveSettings(withLab(hdlItem)))
+    await openEditor()
+    await says(await waitFor(() => fieldLine('調べた値')), '〔HDL1〕')
+    unsaid(code)
+    type(main(), '紙の題', '架空の直した題')
+    server.versionElsewhere('t-care', (fields) => fields.map((f) => (f.fieldKey === 'f_lab' ? { ...f, labItems: [item] } : f)))
+    save()
+    // 画面のどこかでなく、その欄の名前と同じ行（表・箇条書き・文のどれでもよい）に出る。どの欄の対応が違うかが分かるように
+    const sameLine = () => [...main().querySelectorAll('tr, li, p, dl, [role="row"], [role="listitem"]')].map((l) => squeeze(l.textContent)).filter((t) => ['調べた値', 'LDLコレステロール', code, source].every((part) => t.includes(squeeze(part))))
+    await waitFor(() => expect(sameLine(), '今の版の、その欄の検査の項目').not.toEqual([]))
+    await settle(150)
+    unsaid('を保存しました')
+    expect(box(main(), '紙の題').value).toBe('架空の直した題')
+    expect(versions(server)).toHaveLength(1)
+    expect(server.find('t-care').fields.find((f) => f.fieldKey === 'f_lab')!.labItems).toEqual([item])
   })
 })
 

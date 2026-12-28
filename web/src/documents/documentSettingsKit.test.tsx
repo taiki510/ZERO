@@ -444,6 +444,16 @@ export const pickLab = (dialog: HTMLElement, ...texts: string[]) => {
   expect(check.disabled, texts.join(' ')).toBe(false)
   fireEvent.click(check)
 }
+/** 窓の中で、選ばれていると分かる検査の項目（印の付いたチェックか、［外す］のある行）。名前・〔符号〕と検査会社が見えることも確かめ、外す操作を返す。選ばれていると分からなければ null。 */
+export function pickedLab(dialog: HTMLElement, name: string, code: string, source: string): (() => void) | null {
+  const check = labCheck(dialog, name, code)
+  const off = [...dialog.querySelectorAll<HTMLElement>('tr, li')].filter((l) => [name, code].every((t) => squeeze(l.textContent).includes(squeeze(t)))).flatMap((l) => within(l).queryAllByRole('button', { name: /外す$/ }))[0]
+  const control = check?.checked === true ? check : off
+  if (control === undefined) return null
+  // 検査会社は、その行か、選んでいる検査会社の欄に出ていればよい
+  if (!squeeze(control.closest('tr, li')?.textContent).includes(squeeze(source))) expect(chosen(dialog, '検査会社'), `選ばれている ${code} の検査会社`).toBe(squeeze(source))
+  return () => void fireEvent.click(control)
+}
 export const save = () => press(main(), saveName)
 export const saved = (number: number) => seen(`第${number}版を保存しました`)
 /** 一覧へ戻る（保存の後に自分で一覧へ戻る作りなら、何もしない）。 */
