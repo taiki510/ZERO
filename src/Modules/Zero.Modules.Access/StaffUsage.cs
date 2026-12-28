@@ -164,17 +164,17 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
     }
 
     /// <summary>
-    /// 利用状態を変え、履歴・セッションの終わり・監査を積む（保存とコミットは呼ぶ側）。1人で行う変更と、承認された申請（<see cref="StaffChangeService"/>）の
-    /// 両方がここを通る。<paramref name="now"/> はロックの後に読んだ時刻（履歴の順と時刻の順をそろえる。7.1）。
+    /// 利用状態を変え、履歴・セッションの終わり・監査を積む（保存とコミットは呼ぶ側）。1人で行う変更と、承認された申請（<see cref="StaffChangeService"/>）と、
+    /// 運用者のコマンド（<see cref="StaffAccountOperator"/>。<paramref name="changedBy"/> は null）のすべてがここを通る。<paramref name="now"/> はロックの後に読んだ時刻（履歴の順と時刻の順をそろえる。7.1）。
     /// </summary>
     internal static async Task ApplyAsync(
-        AccessDbContext db, IAuditRecorder audit, UserAccount user, string status, UserId changedBy, string reason, DateTimeOffset now, UserId? approver, string approvalKind, Guid? requestId,
+        AccessDbContext db, IAuditRecorder audit, UserAccount user, string status, UserId? changedBy, string reason, DateTimeOffset now, UserId? approver, string approvalKind, Guid? requestId,
         CancellationToken cancellationToken)
     {
         var change = new UserUsageChange
         {
             Id = Guid.CreateVersion7(), UserId = user.Id, Revision = user.UsageRevision + 1, StatusBefore = user.UsageStatus, StatusAfter = status,
-            ActorKind = UserUsageChange.ActorUser, ChangedBy = changedBy, ApprovalKind = approvalKind, ChangeRequestId = requestId, ApprovedBy = approver, Reason = reason, ChangedAt = now,
+            ActorKind = changedBy is null ? UserUsageChange.ActorOperator : UserUsageChange.ActorUser, ChangedBy = changedBy, ApprovalKind = approvalKind, ChangeRequestId = requestId, ApprovedBy = approver, Reason = reason, ChangedAt = now,
         };
         db.UserUsageChanges.Add(change);
         user.UsageStatus = status;

@@ -20,6 +20,8 @@ namespace Zero.Api;
 /// パスワードは標準入力から1行で読む）</item>
 /// <item><c>--allow-self-approval &lt;医療機関コード&gt; --reason &lt;理由&gt;</c>：管理者が1人だけの医療機関で、申請した人が自分で承認することを認める
 /// （docs/specs/staff-administration.md 12節、<see cref="SelfApprovalCommand"/>。医療機関コードを標準入力で打ち直す）</item>
+/// <item><c>--unlock-user</c>・<c>--recover-admin</c>・<c>--disable-user</c>・<c>--reactivate-user</c>：ロックの解除、管理者の復旧、職員の無効化と戻し
+/// （同 12節、<see cref="StaffAccountCommands"/>。使う順番は docs/operations/staff-accounts.md）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関・利用者・患者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164・#91）</item>
 /// <item><c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>：指定した医療機関に、同じ種から同じ架空の患者を入れる
 /// （開発・試験の構成で、開発用DBにだけ。docs/specs/synthetic-patients.md 5.3節、#91）</item>
@@ -51,6 +53,11 @@ internal static class OperatorCommands
             if (IsOperatorCommand(args))
             {
                 DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment);
+            }
+
+            if (StaffAccountCommands.Matches(args))
+            {
+                return await StaffAccountCommands.RunAsync(Required(configuration, "ZeroMigration"), args, input, output, cancellationToken);
             }
 
             if (args.Contains(DevelopmentSeed.Command, StringComparer.Ordinal))
@@ -158,7 +165,7 @@ internal static class OperatorCommands
     /// 秘密の値を1行読む。対話の端末（標準入力がリダイレクトされていない）なら、打った文字を表示しない（のぞき見・端末の履歴に残さない。
     /// セキュリティレビュー R-6）。パイプ・リダイレクト・試験の入力はそのまま1行読む。
     /// </summary>
-    private static async Task<string> ReadSecretLineAsync(TextReader input, CancellationToken cancellationToken)
+    internal static async Task<string> ReadSecretLineAsync(TextReader input, CancellationToken cancellationToken)
     {
         if (!ReferenceEquals(input, Console.In) || Console.IsInputRedirected)
         {
@@ -191,7 +198,7 @@ internal static class OperatorCommands
     }
 
     private static bool IsOperatorCommand(string[] args) =>
-        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
+        StaffAccountCommands.Matches(args) || args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
             or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or SelfApprovalCommand.Name or DevelopmentSeed.GenerateCommand);
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
