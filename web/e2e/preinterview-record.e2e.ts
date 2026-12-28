@@ -372,6 +372,7 @@ test('#1362 U1・UI-4-7・UI-6-2（1366×660 と 1366×768。氏名14字・病�
       await weight.click()
       await nurse.keyboard.type('58.4')
       await expect(notice(nurse, done)).toContainText(notYet)
+      await expect(main(nurse).getByText(notYet, { exact: true })).toHaveCSS('font-weight', '700') // 撮影の環境の字体では太く見えないので、値で確かめる
       const full = `${done}　${notYet}`
       for (const to of ['top', 'end'] as const) {
         await scrollSurface(nurse, to)
