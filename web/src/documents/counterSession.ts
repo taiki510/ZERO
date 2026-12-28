@@ -269,7 +269,8 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   }
 
   /** 帯のボタン。読み直して、渡せるときだけ窓を開く。待つ間に別の文書を選んだら開かない。 */
-  readonly openWindow = async (what: Exclude<Opening, 'discard'>): Promise<void> => {
+  /** mayOpen：読み直しを待った後に、窓を開いてよいか（離れる途中・ほかの窓が出ているなら開かない。UI-5-11。shell/leaving.ts）。 */
+  readonly openWindow = async (what: Exclude<Opening, 'discard'>, mayOpen: () => boolean = () => true): Promise<void> => {
     const { selected, opening, window } = this.s
     if (selected === null || opening !== null || window !== null) return
     const token = ++this.openToken
@@ -282,6 +283,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
       return this.notify('error', C.WINDOW_UNREAD)
     }
     this.showDocument(seen.doc)
+    if (!mayOpen()) return
     const { doc, version } = seen
     const cancelled = C.isCancelled(doc)
     if (what === 'print' || what === 'handover') {
@@ -524,7 +526,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   }
 
   /** ほかの医師の下書きを破棄する窓。中身は返らないので、一覧の行から作る。 */
-  readonly openDiscard = async (row: DocumentRow): Promise<void> => {
+  readonly openDiscard = async (row: DocumentRow, mayOpen: () => boolean = () => true): Promise<void> => {
     if (this.s.window !== null || this.s.opening !== null || row.draft === null) return
     const token = ++this.openToken
     this.set({ opening: 'discard', notice: null })
@@ -532,6 +534,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (!this.alive || token !== this.openToken) return
     this.set({ opening: null })
     if (patient.kind !== 'ok' || patient.value.patientId !== this.patientId) return this.notify('error', C.WINDOW_UNREAD)
+    if (!mayOpen()) return
     this.set({ window: { kind: 'discard', n: ++this.windowCount, requestId: crypto.randomUUID(), alert: null, phase: 'confirm', unsure: false, row, draft: row.draft, patient: patient.value } })
   }
   readonly discard = async (reason: string): Promise<void> => {

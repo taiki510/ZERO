@@ -12,6 +12,7 @@ import { CounterWindows, PaperView } from './CounterWindows'
 import { countsText, useCounts, type CountsBoard } from './documentCounts'
 import { ContentTable, SourceMarks } from './DocumentContentView'
 import styles from './documents.module.css'
+import { useWindowGate } from '../shell/leaving'
 import { noticeKey } from './draftSession'
 import { copiedMarks, LIST_UNREAD, mismatchText, roundText, sourceMarks, visitText } from './text'
 import { focusIsLost } from './writeView'
@@ -251,6 +252,7 @@ function VersionLine({ d, v, newer }: { d: DocumentRow; v: VersionRow; newer: Ve
 
 function DraftLine({ session, d, draft, busy, env }: { session: CounterSession; d: DocumentRow; draft: DraftHead; busy: boolean; env: CounterEnv }) {
   const name = draft.authorName ?? '（氏名を読めません）'
+  const gate = useWindowGate()
   return (
     <span className={styles.line}>
       <StateLabel kind="draft">{draft.kind === 'correction' ? `訂正の下書き　第${draft.versionNumber}版` : '下書き'}</StateLabel>
@@ -275,7 +277,7 @@ function DraftLine({ session, d, draft, busy, env }: { session: CounterSession; 
           <Button aria-disabled={busy || undefined} onClick={(e) => {
               if (busy) return
               e.currentTarget.focus()
-              void session.openDiscard(d)
+              void session.openDiscard(d, gate())
             }}>
             下書きを破棄する
           </Button>
@@ -411,6 +413,7 @@ function AckBox({ session, s, doc }: { session: CounterSession; s: CounterState;
 
 function Bar({ session, s, onOpenResult }: { session: CounterSession; s: CounterState; onOpenResult: (reportId: string | null) => void }) {
   const { shown, selected, opening } = s
+  const gate = useWindowGate()
   const doc = shown.kind === 'ok' ? shown.doc : null
   const reason = reasonOf(session, s)
   const canHand = doc !== null && reason === null && opening === null && s.window === null
@@ -421,7 +424,7 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
     <Button variant={variant} aria-disabled={!can || undefined} aria-describedby={describedBy} onClick={(e) => {
         if (!can) return
         e.currentTarget.focus() // 窓を閉じたら、押したボタンへ戻る（押してもフォーカスの移らないブラウザがある）
-        void session.openWindow(what)
+        void session.openWindow(what, gate())
       }}>
       {opening === what ? '読み直しています…' : label}
     </Button>

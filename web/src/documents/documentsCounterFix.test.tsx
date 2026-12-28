@@ -117,6 +117,22 @@ describe('HZ-590 刷った後に新しい版へ置き換わった', () => {
   })
 })
 
+describe('UI-5-11 応答を待ってから開く窓', () => {
+  it('読み直しを待つ間にログアウトを始めた：印刷の窓を開かない', async () => {
+    const c = open([], clerk, (x) => void x.put(withValues('doc-1'), { title: TITLE }))
+    await openSelected(c, TITLE)
+    const read = c.hold(documentRead)
+    fireEvent.click(button(PRINT)!)
+    await waitFor(() => expect(read.arrived()).toBe(true))
+    const out = c.hold((k) => k.path === '/api/auth/logout')
+    press('ログアウト')
+    await waitFor(() => expect(out.arrived()).toBe(true))
+    await read.release()
+    await pause()
+    expect(printWin()).toBeNull()
+  })
+})
+
 describe('HZ-599 件数の保管役：始めた順で当てる', () => {
   const counts = (undelivered: number): DocumentCounts => ({ undelivered, undeliveredPreviousEncounters: 0, inProgress: 0, needsAttention: undefined, draftsByEncounter: [], review: null })
   const shown = (b: CountsBoard) => {
