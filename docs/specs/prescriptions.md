@@ -152,6 +152,7 @@ Orders が公開するもの（ほかは `internal`）：
 | `IEncounterRecordPresence`（既存） | Reception | Records と **Orders** | 1つの実装だったものを複数にする。Reception は登録されたすべてに聞き、どれかが「ある」なら取消を拒む。各実装は `Source`（`records`・`orders`）を持ち、起動時に Reception が両方の登録を確かめる（今の `ReceptionModule` の確かめを広げる）。**#421 の実装では `Source` と両方の登録の確かめを作っていない**（Reception は登録されたすべてに聞く。13節の11は残る） | 起動を止める |
 | `IEncounterOpenOrderDrafts`（新） | Records | Orders | 記録の確定（visit-flow.md 6.2）の手順4の後に、医師の SOAP のとき呼ぶ。`Task<IReadOnlyList<OpenOrderDraft>> ListAsync(EncounterId, ct)`（`OpenOrderDraft`＝種類 `prescription`・作成者の `StaffId`） | 起動を止める（なければ「下書きなし」と読んで記録を確定させてしまうため） |
 | `IPatientTimelineSource`（record-history.md 3節） | Records | Orders | REQ-302 の5（前回の処方の一覧）を時系列に足す。型は #448 で決めた（record-history.md 3節。`PrescriptionTimelineSource`。今の確定版だけを返し、`order.confirm.view` を持たない職員には空を返す） | 処方の項目が時系列に出ないだけ（起動は止めない） |
+| `IVisitPrescriptions`（record-history.md 7.5） | Records | Orders | 診察画面の「本日と前回」「前回まで」に、受付ごとの今の確定版・取消の件数・下書きの有無を返す（#1364）。`order.confirm.view` を持たない職員には空 | 起動を止める |
 
 - `IEncounterOpenOrderDrafts` を Records が定めるのは、Records（左）が Orders（右）を参照できないため。Orders は Records を参照してこの口を実装する。
 - 写しの元の確かめに Records は関わらない（処方の中だけで閉じる）。

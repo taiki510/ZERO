@@ -51,7 +51,7 @@
 
 見本：`design/mocks/pv-exam.html`（本日と前回）、`pv-visits.html`（前回まで）、`pv-states.html`（状態ごとの表示）。1366×768・1366×660・1920×1080 で撮って確かめた。
 
-### 6.1 今の API では足りない（読みの口を1つ足す。形は `architect` が決める）
+### 6.1 今の API では足りない（読みの口を1つ足す。形は7節）
 
 `GET /api/record-history/{patientId}`（1〜2節）を使って画面で組み立てる案は採らない。次の4つが、受入条件か 5.2 の決まりを満たさないため。
 
@@ -62,16 +62,18 @@
 | どれが「前回」かを返さない | 画面で並べて決めることになる（5.2 の参照の面の決まりの4 が禁じている） |
 | 全種類を合わせて200件で切る。受診があったが記録のない日を返さない | 検査や予診が多い患者で、前の受診が黙って欠ける。いちばん新しい受診に記録がないことに気づけない |
 
-画面が要る値（名前は仮。受付をパスに取り、患者はサーバーが受付から決める。操作は今と同じ `record.history.read.view`、処方は `order.confirm.view` を持つ職員にだけ）：
+そこで、受付をパスに取る読みの口 `GET /api/encounters/{encounterId}/previous-visits` を足す。応答・監査・失敗の扱いは **7節**が正で、この節の下の文が使う項目は次のとおり。
 
-- 全体：`encounterId`・`patientId`（画面が照らす）、読んだ日時、この受付より後の受診があるか、続きがあるか（続きを読むための印）、権限のため除いた種類（`omittedItemTypes` と同じ）。
-- 受診（受付）の並び：**受付の診療日・受付の時刻の新しい順**。取消した受付は除き、それ以外は記録がなくても返す。1回に20件【推測：4週ごとの受診で約1年半分。続きは押したときに読む】。
-- 受診ごと：受付の ID・診療日・受付の時刻・診療科・担当・来院の種類、確定した記録と処方の**今の版だけ**（2節・3節の行と同じ項目。患者ID、書いた職員、確定した職員と日時、版の番号、追記、処方の `correctionInProgress` を含む）、取消した記録・処方の**件数だけ**、下書きの有無（自分か、ほかの職員の氏名か、訂正の下書きか）。取消した内容・下書きの内容・古い版の内容は返さない。
-- 前回の指定：前回の受診、記録のあるいちばん新しい前の受診、処方のあるいちばん新しい前の受診（どれも、この受付の診療日より前）。最初の20件の外にあっても、中身を返す。
-
-監査：読むたびに `IPatientAccessAudit.OpenAsync`（受付が今日か・`accessReason`）を通し、対象は今の `patient_record_history`（患者ID）とする。最初の読み、読み直し、続きの読みのそれぞれで1件残る。自動の周期の読み直しには使わない。中身をログと監査に入れない。
-
-`architect` への問い：(1) Orders から、受付の集まりで処方の今の版を読む口をどう足すか（今の `IPatientTimelineSource` は確定の日時で絞るので、訂正した処方が漏れる）。(2) `IEncounterDirectory.ListOfPatientAsync` は日付の範囲で読むので、件数と続きの印で読む口が要るか。(3) 過去の記録の画面（H）の処方の日付にも同じずれがある（6.9）。
+| 画面の場所 | 使う項目（7.2） |
+| --- | --- |
+| 照らし（6.7） | `encounterId`・`patientId`、受診・記録・追記・処方の行の `patientId` |
+| 時点 | `readAt` |
+| 「本日 先の受付」（6.2） | `visits` のうち `serviceDate` が先頭の `serviceDate` と同じもの |
+| 「前回」「前回より前」（6.2） | `previous`。記録（処方）の `serviceDate` が前回の受診の `serviceDate` と同じなら「前回」、違えば「前回より前」。画面で並べ直して探さない |
+| 「前回まで」の並び・続き（6.4） | `visits`・`nextBefore`（`null` なら最後まで出した） |
+| 後の受診の注意（6.6 の10） | `hasLaterVisits` |
+| 取消の件数・下書き・訂正中（6.5） | `voidedRecordCount`・`cancelledPrescriptionCount`・`voidedAddendumCount`、`recordDrafts`・`prescriptionDrafts`、行の `correctionInProgress` |
+| 処方を読めない職種（6.6 の12） | `omittedItemTypes` に `prescription`。処方の項目は `null` |
 
 ### 6.2 「前回」の決め方と、日付の出し方
 
@@ -105,7 +107,7 @@
 - 受診ごとの行。**はじめに開いているのは、いちばん新しい1件だけ**。ほかは畳み、日付（曜日）・診療科・処方と記録の状態を出す。1件で薬2つ・短い SOAP でも高さが約430pxあり、1366×660 の面（382px）に2件は入らない。3件開くと、4件目の行に着くまでに約1300px送る計算になる（430px は見本で実測。5.2 の目安3件【推測】を1件に直した）。
 - ［開く］は何件でも開いたままにできる（見比べるため）。開いた行はボタンが同じ場所で［閉じる］に替わる（`aria-expanded`）。フォーカスはボタンに残る。
 - 開いた受診の行（日付・診療科・受付の時刻・担当・来院の種類）は、その受診を送り終えるまで面の上に留める。
-- 中身は 6.3 と同じ形で、記録は S・O・A・P の全文。
+- 中身は 6.3 と同じ形で、記録は S・O・A・P の全文。引用した値は、O の文の後に、出所と状態の印つきで並べる（`record-quotations.md` 14.2・14.7 で決めた形。O の文が空でも出す）。引用は文に写っていないので、出さないと O が空に見える。6.3 で［S・O・A も見る］を押したときも同じ。
 - 記録・処方のない受診も1行で出す：「確定した医師の記録・処方はありません（取消した記録 1件）」。［開く］は出さない。「医師の」と書くのは、栄養指導だけの受診で「何もなかった」と読ませないため。
 - 続きがあるとき：［これより前の受診を出す］。最後まで出したら「これより前の受診は、ZERO にはありません。」
 - 最後に：「予診・検査結果・栄養指導は、ここには出していません。左の列の［過去の記録］で、まとめて見られます。」
@@ -117,8 +119,9 @@
 | 確定 | 「確定」 |
 | 訂正あり | 「訂正あり（第N版）」と［古い版を見る］。出す中身は今の版だけ。記録は `VersionsPanel`、処方は処方の面の版の一覧（`RxCards.tsx`）を使い、古い版は「訂正済み」の帯の下に、今の中身の後ろへ開く。面の幅が約420pxなので、版の一覧は横に送らせず、行を2段に折る。ここに［この版を印刷する］は出さない |
 | 訂正の下書きがある | 注意の印「訂正中」と「訂正する前の内容です。（（氏名）が第N版を下書き中）」。記録も処方も同じ文（ui-guidelines 4節の「訂正中」、HZ-141） |
-| 取消 | **中身を出さない。**「取消した記録 1件」「取消した処方 1件」と件数だけを、その受診の行と 6.6 の6 に出す。別の患者の内容でありうるため。読むときは［過去の記録］の［取消を表示］（HZ-121・139）。この面に「取消を表示」は置かない |
+| 取消 | **中身を出さない。**「取消した記録 1件」「取消した処方 1件」と件数だけを、その受診の行と 6.6 の6 に出す。取消した追記は、元の記録の「追記あり」の後に「取消した追記 1件」。別の患者の内容でありうるため。読むときは［過去の記録］の［取消を表示］（HZ-121・139）。この面に「取消を表示」は置かない |
 | 下書き | 中身を出さない。「あなたの下書き・未確定」か「（氏名）の下書き・未確定」 |
+| 取消した記録からの書き直し | 状態の後に、H と同じ文「書き直し（取消した記録から写した）」 |
 
 ### 6.6 状態ごとの表示（番号は見本 `pv-states.html`）
 
@@ -165,7 +168,7 @@
 
 今ある行に試験の名前を足すもの：HZ-006・007（切り替え・遅れた応答）、HZ-121・122（取消・古い版の記録）、HZ-139・141（取消・訂正中の処方）。
 
-**今の画面 H にある同じ問題（この節の範囲の外）**：過去の記録の画面は、処方の行を「診療の日時（今の版の確定の日時）」と出すので、訂正した処方の日付がずれる。
+**今の画面 H にある同じ問題（この節の範囲の外）**：過去の記録の画面は、処方の行を「診療の日時（今の版の確定の日時）」と出すので、訂正した処方の日付がずれる（#1397。形のそろえ方は 7.9）。
 
 ### 6.10 範囲の外
 
@@ -195,3 +198,205 @@
 | PV-11 | 複数行の計画・補足・追記の改行が残り、長い半角の字が折れる。版の一覧が面の幅に収まる | 1366×768。重い患者で、古い版を開いた状態 | 通し試験（横にあふれない）と画面の確認（目で見る） |
 
 見本で確かめていないこと：重い患者での高さ、問診のまとまりがあるときの「前回から」の位置、スクロールバーの幅、古い版を開いた形。V-04 は「本日」の組だけを約束するので、「前回から」が送らずに見えることは**約束しない**。
+
+## 7. 読みの口 `GET /api/encounters/{encounterId}/previous-visits`（#1364）
+
+6節の画面のための読みの口。Records に置き、受付は Reception、処方は Orders の公開の口から読む。DB の形・操作・監査の符号は足さない。
+
+### 7.1 比べた案
+
+| 案 | 判断 |
+| --- | --- |
+| a. `GET /api/record-history/{patientId}` に受付の日と「この受付より前」の絞り込みを足す | 採らない。過去の記録の画面（H）は全種類を1本に並べて200件で切る口で、記録のない受診・前回の指定・受診の数での切り方を足すと、1つの口に2つの並びができる |
+| b. 画面が、前の受付の一覧と、受付ごとの記録・処方の口（`/encounters/{id}/records`・`/prescriptions`）を呼んで組み立てる | 採らない。受診の数だけ要求と閲覧の記録が増え、応答が別々に届いて「前回」を画面で決めることになる |
+| **c. 受付をパスに取り、受診ごとに組んだ1つの応答を返す口を足す** | 採る。患者はサーバーが受付から決め、「前回」もサーバーが1か所で決める |
+
+ADR は書かない。受付ごとの口を Records に置き、処方は Orders が Records の決めた口を実装する形は、今の約束（ADR-0002・0023・0036、3節）の中の足し算で、後から変えられる。
+
+### 7.2 要求と応答
+
+- `GET /api/encounters/{encounterId}/previous-visits?accessReason=&before=`。操作は `record.history.read.view`（今ある行。足さない）。
+- `before`：続きの位置。前の応答の `nextBefore`（受付の ID）をそのまま渡す。最初の読み・読み直しでは付けない。
+- 件数を選ぶ引数は置かない。1回に**20件の受診**【推測：4週ごとの受診で約1年半分】で、サーバーの定数にする。
+
+```json
+{
+  "encounterId": "…", "patientId": "…", "serviceDate": "2026-12-12",
+  "readAt": "2026-12-12T01:14:00Z",
+  "hasLaterVisits": false,
+  "omittedItemTypes": [],
+  "previous": {
+    "visit":         { "serviceDate": "2026-11-14", "encounterIds": ["…"] },
+    "records":       { "serviceDate": "2026-11-14", "encounterIds": ["…"] },
+    "prescriptions": { "serviceDate": "2026-10-17", "encounterIds": ["…"] }
+  },
+  "visits": [ { "…": "下の表" } ],
+  "referencedVisits": [],
+  "nextBefore": null
+}
+```
+
+| 項目（先頭） | 意味 |
+| --- | --- |
+| `encounterId`・`patientId`・`serviceDate` | パスの受付と、その患者・診療日。取り違えの照らしに使う |
+| `readAt` | 読みのトランザクションの時刻（DB の `now()`）。画面の時点 |
+| `hasLaterVisits` | この受付より**後**（7.3 の順）に、取消していない受付があるか。中身は返さない |
+| `omittedItemTypes` | `order.confirm.view` を持たない職員には `["prescription"]`。ほかは空 |
+| `previous` | 前回の指定（7.4）。`before` を付けた読みでは `null` |
+| `visits` | この受付（`before` があればその受付）より前の受診。新しい順に最大20件 |
+| `referencedVisits` | `previous` が指す受診のうち、`visits` に入らないもの（同じ形。新しい順）。「本日と前回」のタブだけで使い、「前回まで」の並びには足さない。`before` を付けた読みでは空 |
+| `nextBefore` | まだ続きがあれば `visits` の最後の受付の ID、なければ `null` |
+
+受診（`visits`・`referencedVisits` の要素）：
+
+| 項目 | 意味 |
+| --- | --- |
+| `encounterId`・`patientId` | 受付と患者 |
+| `serviceDate`・`acceptedAt` | **受付の診療日**（`YYYY-MM-DD`）と受付の時刻。見出しと並びはこれだけで決める |
+| `department`（`id`・`code`・`name`）・`attendingPhysician`（`staffId`・`displayName`）・`visitKind`（`first`／`return`） | 受付1件の読み（`GET /api/encounters/{id}`）と同じ形 |
+| `records` | この受付の、確定して取消していない医師の SOAP の**今の版**。記録を作った順（受付ごとの記録の一覧と同じ） |
+| `voidedRecordCount` | 取消した医師の SOAP の件数 |
+| `recordDrafts` | まだ一度も確定していない医師の SOAP の下書き：`author`・`mine`（読んだ職員のものか）だけ |
+| `prescriptions` | この受付の処方の**今の確定版**（取消を除く）。版1を確定した順（受付の処方の一覧と同じ。HZ-136）。読めない職員には `null` |
+| `cancelledPrescriptionCount` | 取消した処方の件数。読めない職員には `null` |
+| `prescriptionDrafts` | まだ一度も確定していない処方の下書き：`author`・`mine` だけ。読めない職員には `null` |
+
+記録の行：`patientId`、`encounterId`、`recordId`、`versionId`、`versionNumber`、`clinicalAt`、`author`、`finalizedAt`、`finalizedBy`、`subjective`・`objective`・`assessment`・`plan`、`quotations`（`record-quotations.md` 7.3 の形。値と出所の今の状態）、`rewriteOf`（`recordId` か `null`）、`correctionInProgress`（訂正の下書きの `author`・`versionNumber`。なければ `null`）、`addenda`、`voidedAddendumCount`。
+
+追記の行（`addenda`）：確定して取消していない追記の今の版。`GET /api/record-history` の `addenda` の確定した行と同じ項目から `voiding`・引用の件数を除き、`patientId`・`quotations`・`correctionInProgress` を足す。追記の、まだ確定していない下書きは返さない（H と、その受付の画面で見られる）。
+
+処方の行：`patientId`、`encounterId`、`prescriptionId`、`versionId`、`versionNumber`、`author`、`finalizedAt`、`finalizedBy`、`dispensing`、`lines`、`correctionInProgress`。中身は H の処方の行と**同じ変換**で作る（`PrescriptionTimelineSource` の行の組み立てを1つの関数に出して両方が使う）。`clinicalAt` は**返さない**：H の行では確定の日時が入っていて、日付の取り違え（6.1）の元になる。
+
+- **返さないもの**：取消した記録・処方・追記の中身と理由・取消した職員、下書きの中身・`revision`・時刻、古い版の中身、訂正の理由、栄養指導の記録・予診・検査。破棄した下書きは数えない。取消した記録・処方に残る下書きも返さない。
+- 1つの受診の中の記録・処方は、件数で切らない（切るなら黙って欠けさせず、口の形から決め直す）。
+- **引用の値を返す理由**：引用は O の文に写っていない（ADR-0052）。S・O・A・P だけを返すと、値だけを引用した記録の O が空に見える。`record-quotations.md` 14.7 が「前回まで」では版の中身と同じく値と印を出すと決めている。
+- `correctionInProgress.versionNumber` は「今の版＋1」で、下書きの中身・時刻・`revision` は含まない（REQ-302 の4、NFR-012 の3）。
+
+### 7.3 受診の順と、件数の切り方
+
+- 順は（診療日、受付の時刻、受付の ID）の**すべて大きい順**。「より前」「より後」は、この3つの組で比べる。同じ日の先の受付は「前」、後の受付は「後」になる。比べるのは Records の中の1つの関数だけにし、SQL の並びと混ぜない。
+- 受付は `IEncounterDirectory.ListOfPatientAsync` で患者の**全期間**を1回読み（期間の端は `DateOnly.MinValue`・`MaxValue`。この口に渡す前例がないので、PV-12・14 を実物の DB で通して確かめる）、メモリの上で「前」「後」に分け、20件で切る。**Reception に口を足さない**（画面の設計の問い(2)の答え）。患者1人の受付は4週ごとに30年でも約400行で、行は受付の要約だけ。索引 `(tenant_id, patient_id, service_date)` がある。1回の読みから分けるので、前・後・前回・続きが互いに食い違わない。
+- 取消した受付は、この読みが除く（受診として数えない）。それ以外は、記録・処方が1件もなくても返す。
+- パスの受付が取消されていても読める（順は受付の行の値で決まり、取消で変わらない）。
+- **続きの位置**：`before` の受付を `GetAsync` で読み、(1) 見える（同じ医療機関）、(2) パスの受付と**同じ患者**、(3) パスの受付より前、の3つを確かめる。1つでも違えば 400（どれが違うかは返さない）。`before` の受付が読みの間に取消されていてもよい（位置だけに使う）。件数の番号（何件目から）で切らないので、間に取消があっても、行が抜けたり2回出たりしない。
+
+### 7.4 「前回」の決め方
+
+どれも、パスの受付の**診療日より前の日**（同じ日を含まない）の、取消していない受付から決める。
+
+| 項目 | 指すもの |
+| --- | --- |
+| `previous.visit` | いちばん新しい診療日と、その日の受付の**すべて** |
+| `previous.records` | 7.2 の `records` が1件以上ある受付のうち、いちばん新しい診療日と、その日の、記録がある受付のすべて |
+| `previous.prescriptions` | 7.2 の `prescriptions` が1件以上ある受付のうち、同じ。処方を読めない職員には `null` |
+
+- 当たる受付がなければ `{ "serviceDate": null, "encounterIds": [] }`。`null`（読めない）と分ける。
+- 日と受付の**一覧**で返す。同じ日に2つの科を受診して両方で処方があるとき、受付1つだけを指すと、片方の処方が「前回」から落ちるため。
+- 探す範囲は20件で切らず、前の受付の全部。20件の外なら `referencedVisits` で中身を返す。
+- `previous.visit.serviceDate` は `IEncounterDirectory.GetPreviousServiceDateAsync` と同じ定義。別に読むと、間の取消で受診の一覧と食い違うので、7.3 の1回の読みから決め、2つが同じになることを試験で照らす（PV-12）。
+
+### 7.5 処方を読む口（画面の設計の問い(1)の答え）
+
+`IPatientTimelineSource` は確定の日時で絞って上限で切るので使わない。Records に口を1つ決め、Orders が実装する（向きは今の時系列と同じ）。
+
+```csharp
+/// 処方の版への参照（LabResultLinkRef と同じく、Records が中身を知らずに受け渡す型）
+public readonly record struct PrescriptionVersionRef : IGuidIdentifier<PrescriptionVersionRef>;
+
+public sealed record VisitPrescriptionState(
+    EncounterId Encounter, IReadOnlyList<PrescriptionVersionRef> CurrentVersions, int CancelledCount, IReadOnlyList<StaffId> DraftAuthors);
+
+public sealed record VisitPrescriptionItem(
+    PatientId Patient, EncounterId Encounter, PrescriptionVersionRef Version, IReadOnlyDictionary<string, object?> Row);
+
+public interface IVisitPrescriptions
+{
+    Task<bool> CanReadAsync(CancellationToken cancellationToken);                       // order.confirm.view
+    Task<IReadOnlyList<VisitPrescriptionState>> StatesAsync(                            // 中身を読まない。処方のない受付は含めない
+        PatientId patient, IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+    Task<IReadOnlyList<VisitPrescriptionItem>> ContentsAsync(                           // 指した版だけ
+        PatientId patient, IReadOnlyCollection<PrescriptionVersionRef> versions, CancellationToken cancellationToken);
+}
+```
+
+- `StatesAsync` は、`patient_id` と `encounter_id` の**両方**で絞った処方から、今の確定版（`CurrentVersionCondition`。別に書かない）・取消・版1の開いた下書きを読む。`ContentsAsync` も `patient_id` で絞る。どちらも、読めない職員には空を返す（口の側でも守る）。
+- 前回を探すために前の受付の全部で `StatesAsync` を呼び、返す受診の版だけ `ContentsAsync` を呼ぶ。版は追記だけで変わらないので、間に取消・訂正が入っても「前回と指したのに中身が空」にならない。今の版の後に取消を読み、両方に出た処方は取消として扱う。
+- 照会の数は受診・処方の数で増やさない（今の時系列のように処方を1件ずつ読まない）。
+- 登録がなければ、`RecordsModule.EnsureDependenciesRegistered` で起動を止める（処方が黙って出ないと「処方なし」と読まれるため）。
+- Records の側も同じ順にする：前の受付の全部で、記録・版（番号だけ）・取消・下書きを本文なしで読み、返す受診の版だけ本文・追記・引用を読む。
+
+### 7.6 判定の順と、閲覧の記録
+
+1. 認証・利用者の照らし（ADR-0067）→ 操作の権限（403。拒否の記録は共通の仕組み）
+2. 受付の取得（`GetAsync`）。ない・別の医療機関なら 404（同じ本文）。**患者はここで決まり、要求からは受け取らない**
+3. `before` の確かめ（400）。患者の情報を返さないので、閲覧の記録は残らない
+4. `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason, 対象)`。
+   - 「受付が今日か」は、**パスの受付**の診療日が今日（`Asia/Tokyo`）で、取消していないこと。同じ画面が読む `/encounters/{id}/records`・`/prescriptions` と同じ決め方にし、1つの画面で理由の要る・要らないが割れないようにする（H は患者の今日の受付で決める。画面が違うのでそのまま）。
+   - 対象は `patient_record_history`、ID は患者ID。符号は `patient.viewed` か `patient.viewed_without_appointment`。どちらも今あるもので、Audit は変えない。
+   - 理由が要るのに無ければ 403 `access-reason-required`（拒否の記録が残る）、理由の符号の誤りは 400。
+5. 読む → 確定（`CommitAsync`）→ 返す。閲覧の記録を書けなければ中身を返さない（ADR-0012）
+
+- 最初の読み・読み直し・続きの読みのそれぞれで1件残る。続きの読みにも同じ `accessReason` を付ける。
+- セッションの無操作の時刻は、ふつうの読みと同じく進める（`DoesNotExtendSessionMetadata` を付けない）。自動の周期で呼ばない。
+- 記録・処方の中身、氏名、受付の ID の一覧を、ログと監査に入れない。
+
+### 7.7 患者と医療機関の分離
+
+- 患者の ID を要求で受け取らない。受付から決めた患者だけを、受付・記録・処方・引用のすべての照会の条件に入れる。
+- `before` は同じ患者の受付に限る（7.3）。別の患者の受付を渡して、その日付から受診の並びを探る道を作らない。
+- Orders が返した項目の `Patient`・`Encounter` が、頼んだ患者・受付の中になければ例外にし、応答全体を返さない（今の時系列と同じ）。
+- 医療機関の分離は、行単位のセキュリティと照会の共通フィルタ（ADR-0015）。新しい表はない。
+
+### 7.8 失敗したとき
+
+| 場面 | 応答 | 残るもの |
+| --- | --- | --- |
+| 操作の権限がない | 403 | 拒否の記録 |
+| 受付がない・別の医療機関 | 404（同じ本文） | なし |
+| `before` が空・形の誤り・見えない・別の患者・この受付より前でない | 400（欄は `before`。文はどれも「続きの位置の指定が正しくありません」） | なし |
+| 理由が要るのに無い | 403 `access-reason-required`。患者の情報を返さない | 拒否の記録 |
+| 理由の符号の誤り | 400（欄は `accessReason`） | なし |
+| 処方を読めない職員 | 200。処方の項目は `null`、`omittedItemTypes` に種類の名前。件数・有無も返さない | 閲覧の記録 |
+| 記録・受付・処方のどれかの読みの失敗 | 500。**一部だけを返さない**（処方だけ空にすると「処方なし」と読まれる） | なし（取り消す） |
+| 引用の出所の状態の読みの失敗 | 200。その引用は `sourceState = unknown`（`record-quotations.md` 6.6） | 閲覧の記録 |
+| 前の受診がない | 200。`visits` は空、`previous` の3つは `serviceDate = null` | 閲覧の記録 |
+
+読むだけで、受付・記録・処方の状態を変えない。二重に送られても、閲覧の記録が2件になるだけ。
+
+### 7.9 #1397 との形
+
+#1397（H の処方の日付）は、この口の `serviceDate`・`acceptedAt`・`department` を**同じ名前・同じ意味（受付の値）**で H の行に足し、`finalizedAt` は確定の日時のままにすれば形がそろう。H の並びと期間の絞り込みを受付の日に変えるかは #1397 で決める。医師の SOAP は、確定のときに `clinicalAt` の日付が受付の診療日と同じことを確かめている（`visit-flow.md` 6.2 の手順4）ので、同じずれは起きない。
+
+### 7.10 触るもの
+
+| モジュール | 変えること |
+| --- | --- |
+| Records | 口（`PreviousVisitsEndpoint.cs`）、`IVisitPrescriptions` と型、`EnsureDependenciesRegistered` に1行 |
+| Orders | `IVisitPrescriptions` の実装と登録、`PrescriptionStore` に受付の集まりで処方を読む照会を1つ、`PrescriptionTimelineSource` の行の組み立てを共通の関数に出す（H の応答は変えない） |
+| web | 6節の画面 |
+| 変えないもの | Reception・Audit・Access・DB の形・書き出し・`GET /api/record-history` の応答 |
+
+チケットの「影響するモジュール」には Orders が抜けている。
+
+### 7.11 API の確かめ
+
+6.11 の PV-1・2・4・7・8 に加えて、次を API の試験にする。患者の分離・閲覧の記録・取消の行は、実装の前に受入テストで書く。
+
+| ID | 主張 | 確かめる状態 |
+| --- | --- | --- |
+| PV-12 | 前回の日が、Reception の定義と同じ | 前の受付が、なし／1つ／同じ日に2つ／いちばん新しいものが取消。`GetPreviousServiceDateAsync` の答えと照らす |
+| PV-13 | 同じ日の2つの受付の両方の処方・記録が「前回」に入る | 前回の日に2つの科の受付。両方に処方／片方だけに処方・もう片方だけに記録 |
+| PV-14 | 20件で切っても、抜けず、重ならず、前回が落ちない | 前の受診が 0・20・21・45件。受付の時刻が同じ2件が境目にある。1回目と2回目の間に、`before` の受付を取消す。処方が30件前の受診にだけある（`referencedVisits` に出て、`visits` の並びには出ない） |
+| PV-15 | `before` で別の患者・別の医療機関・後の受付を指せない | それぞれと、パスの受付自身・空・形の誤り。どれも同じ 400 で、閲覧の記録が増えない |
+| PV-16 | 同じ読みの別の患者（P1'）の受付・記録・処方が混ざらない | P1 と P1' が同じ日に受診し、両方に記録と処方がある。`IVisitPrescriptions` に P1 の患者と P1' の受付・版を渡すと空 |
+| PV-17 | 処方の読みが失敗したら、全体が 500 で、記録だけの応答を返さない | 口の実装を、失敗するものに差し替える。閲覧の記録も残らない |
+| PV-18 | 引用の値と出所の今の状態が出る | 前回の記録と追記に、予診と検査結果の引用。引用の後に、予診の訂正・検査結果の結び付けの取消をする |
+| PV-19 | 件数が増えても照会の数が増えない | 前の受診が 2件と20件で、DB への照会の数が同じ |
+
+PV-1 は、訂正の確定が**今日**の処方で、`serviceDate` が元の受付の日のまま、`finalizedAt` が今日になることを見る。PV-7 は、前の日の受付を開き、同じ患者に今日の受付もある場合も見る（パスの受付で決まるので理由が要る）。PV-8 は、`null` と空の配列を区別して照らす。
+
+壊して確かめる（実装の PR。1つずつ外し、落ちる試験の名前を PR に書く）：`before` の患者の照らし → PV-15、`StatesAsync`・`ContentsAsync` の `patient_id` の条件 → PV-16、取消の除き → PV-4、受付の診療日を確定の日時に替える → PV-1、`OpenAsync` を外す → PV-7。
+
+### 7.12 未決事項
+
+- 1回の20件は【推測】。架空の重い患者（記録の4欄が長い受診20件）で、応答の大きさと時間を実装の PR で測り、重ければ件数だけを減らす（形は変えない）。
