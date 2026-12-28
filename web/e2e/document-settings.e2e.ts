@@ -210,6 +210,9 @@ test('DOC-V22・HZ-586（1366×660・1366×768・1920×1080。名前が60文字�
         const now = (await templates(admin)).find((t) => t.templateId === made.templateId)!
         const theirs = now.fields.map((x) => (x.fieldKey === 'hba1c' ? { ...x, labItems: [{ sourceId: companies[(n + 1) % 2]!.sourceId, itemCode: 'HBA1C' }] } : x))
         await apiOk(admin, 'POST', `/api/document-templates/${now.templateId}/versions`, { requestId: crypto.randomUUID(), expectedVersion: now.versionNumber, title: now.title, fields: theirs })
+        // 面を下まで送ってから保存する（先に変わった所は面の先頭に出るので、送り戻さないと見えない）
+        await button(main(admin).getByRole('region', { name: '紙に載せる欄' }), '欄を足す').scrollIntoViewIfNeeded()
+        expect(await hiddenBecause(main(admin).getByRole('heading', { name: '様式', exact: true })), `${at}面を下へ送れていない`).not.toBeNull()
         await main(admin).getByRole('button', { name: /として保存する$/ }).click()
         await expectText(admin, '先に変えられて')
         const changes = main(admin).getByRole('region', { name: '先に変わった所' })

@@ -46,7 +46,10 @@ public sealed class Issue550TemplateSettingsApiTests : Issue550Base
         var request = Guid.NewGuid();
         var id = (string)(await ReadAsync(await q.V.Admin.PostAsync(Templates, TemplateBody("care_plan", "架空の様式", CareFields(q), request))))["templateId"]!;
 
-        await FailAsync(await q.V.Admin.PostAsync(Templates, TemplateBody("care_plan", "架空の様式（直した名前）", CareFields(q), request)), HttpStatusCode.Conflict, "request-id-reused");
+        // TemplateBody は紙の題にも名前を入れる。題の違いで断られないよう、様式の名前だけを変える
+        var renamed = TemplateBody("care_plan", "架空の様式", CareFields(q), request);
+        renamed["name"] = "架空の様式（直した名前）";
+        await FailAsync(await q.V.Admin.PostAsync(Templates, renamed), HttpStatusCode.Conflict, "request-id-reused");
 
         var list = await ReadAsync(await q.V.Admin.GetAsync(Templates));
         Assert.Equal("架空の様式", (string)TemplateIn(list, id)["name"]!);
