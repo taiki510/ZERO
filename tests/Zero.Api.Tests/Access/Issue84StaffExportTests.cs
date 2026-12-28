@@ -58,9 +58,11 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
     [Trait("Req", "SA-50")]
     public async Task SA50_the_csv_makes_every_value_harmless_to_a_spreadsheet_and_keeps_the_text(string name, bool prefixed)
     {
-        // 氏名は職員が決める。登録の口が断る文字も、取り込みと運用者の道からは入る
+        // 氏名は職員が決める。登録の口が断る文字も、取り込みからは入る。運用者の道は前後の空白（タブ・改行を含む）を落とすので、
+        // 取り込んだ氏名と同じ形になるように DB へ直接書く（医療機関の名前は、どの道でも前後の空白が入らない）
         var tenant = await CreateTenantAsync("kakuu-84", name);
         var admin = await CreateStaffAsync(tenant, "test-admin-01", name, Role.Admin);
+        Assert.Equal(1, await StaffUsage.ExecAsync(Root, "UPDATE access.user_account SET display_name = @n WHERE id = @u", ("n", name), ("u", await UserIdOf(admin))));
         var a = await LoginAgainOkAsync(admin.User);
         var expected = prefixed ? "'" + name : name;
 

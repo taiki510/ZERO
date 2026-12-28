@@ -13,6 +13,13 @@ namespace Zero.Api.Tests.Access;
 [Trait("Issue", "84")]
 public sealed class Issue84StaffListTests : Issue84DirectoryTestBase
 {
+    protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        base.ConfigureHost(builder);
+        // 利用者IDごとのログインの回数の制限は、この試験の対象でない。実時間の1分で数え、試験の時計を進めても戻らないので、同じ人を2回ロックさせると先に 429 になる
+        builder.UseSetting("Zero:LoginProtection:PerLoginIdPermitLimit", "1000");
+    }
+
     // ---- 項目（SA-50） ----
 
     [Fact]
