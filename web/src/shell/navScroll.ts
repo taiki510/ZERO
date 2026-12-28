@@ -9,10 +9,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 /** 端数のため、1px までのはみ出しは見えていると数える。 */
 const TOLERANCE = 1
 
-/** 区画の見える範囲（枠線を除く）。 */
+/** 区画の見える範囲（上の枠線を除く）。帯2の高さには端数があり、clientHeight は丸めた値なので、端数のある箱で測る。 */
 function viewOf(region: HTMLElement): { top: number; bottom: number } {
-  const top = region.getBoundingClientRect().top + region.clientTop
-  return { top, bottom: top + region.clientHeight }
+  const box = region.getBoundingClientRect()
+  return { top: box.top + region.clientTop, bottom: box.bottom }
 }
 
 function isSeen(region: HTMLElement, item: HTMLElement): boolean {
@@ -21,12 +21,12 @@ function isSeen(region: HTMLElement, item: HTMLElement): boolean {
   return box.top >= view.top - TOLERANCE && box.bottom <= view.bottom + TOLERANCE
 }
 
-/** 項目が見えるところまで、区画を最小限送る。区画より高い項目は、上の端をそろえる。 */
+/** 項目が見えるところまで、区画を最小限送る。区画より高い項目は、上の端をそろえる。送る位置の端数はブラウザが丸めるので、項目が切れない側に丸めておく。 */
 function bringIntoView(region: HTMLElement, item: HTMLElement): void {
   const view = viewOf(region)
   const box = item.getBoundingClientRect()
-  if (box.top < view.top) region.scrollTop -= view.top - box.top
-  else if (box.bottom > view.bottom) region.scrollTop += Math.min(box.bottom - view.bottom, box.top - view.top)
+  if (box.top < view.top) region.scrollTop = Math.floor(region.scrollTop - (view.top - box.top))
+  else if (box.bottom > view.bottom) region.scrollTop = Math.ceil(region.scrollTop + Math.min(box.bottom - view.bottom, box.top - view.top))
 }
 
 const currentIn = (region: HTMLElement | null) => region?.querySelector<HTMLElement>('[aria-current="page"]') ?? null

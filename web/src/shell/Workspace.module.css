@@ -130,6 +130,8 @@
 .patientGroup {
   position: relative;
   flex: none;
+  /* 上限に境目の線も含める。含めないと、線の太さの分だけ列の下へはみ出し、一番下の項目が切れる */
+  box-sizing: border-box;
   max-height: calc(100% - var(--layout-nav-business-min-height));
   overflow-y: auto;
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
