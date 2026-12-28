@@ -1390,7 +1390,7 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 | `changes` の `requestedBy` は申請した人。申請を経ない変更では変えた人。承認がなければ `approvedBy` は `null` | 1人で変えたことが、行から分かる | `Issue84SecurityReviewTests.SA61_a_changed_setting_shows_…` |
 | 一度も確かめていないときは、`changed`・`removed`・`physician` を出さず、今の値の全部を `differences`（`added`）か `unchanged` のどちらかに出す | 比べる相手がないのに「変わった」と出すと、読む人が誤る | `….SA61_before_the_first_confirmation_…` |
 | 緩めてから元の値に戻した変更も、`changed` に出す（版の番号の差で分かる） | 値だけを比べると、緩んでいた間があったことに気づけない | `….SA61_a_setting_that_was_loosened_and_put_back_…` |
-| `current_mismatch`・`audit_mismatch`・`missing_row`・`invalid` は、確かめた後も出続ける | 確かめる操作で、記録のない変更を消せてはいけない | `Issue84SecurityReviewIntegrityTests.SA61_a_value_changed_directly_in_the_database_…`・`Issue84SecurityReviewTests.SA61_settings_that_appear_disappear_…` |
+| `current_mismatch`・`audit_mismatch`・`missing_row`・`invalid` は、確かめた後も出続ける | 確かめる操作で、記録のない変更を消せてはいけない | `Issue84SecurityReviewIntegrityTests.SA61_a_value_changed_directly_in_the_database_…`・`Issue84SecurityReviewIntegrityTests.SA61_requests_confirmations_and_operator_actions_…`・`Issue84SecurityReviewTests.SA61_settings_that_appear_disappear_…` |
 | 医師の無効化も `physician` に出す | 医師の職種の付け外しと同じく、確定できる人が変わる | `….SA61_changes_to_people_show_the_person_…` |
 | 予診の測定の範囲の項目は、`settingKey` に行の ID を含む | 同じ測定項目に行が2つ以上ありうる | `….SA61_the_ranges_of_the_preinterview_measurements_…` |
 | 差の一覧と確かめる口は、口の定義で `settings.read` と `staff.read` の両方を求める | 差に職員の氏名と職種が出る。今は片方だけを持つ職種がなく、職種を替えた試験では見えない | `….SA61_SA9_only_people_who_may_read_both_…` |
