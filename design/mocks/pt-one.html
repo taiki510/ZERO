@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：「本日」に今日の受付1件（#1302）</title>
+<link rel="stylesheet" href="pt.css">
+</head>
+<body>
+<!--
+  docs/specs/patient-today-encounters.md 9節の見本（#1302）。値・氏名はすべて架空。
+  場面：10:32、受付済みの患者を医事職員が F2 で開いた直後。通し点検 #1359 の A-1 の場面。
+-->
+<div class="app tall">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000201</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span>1958/03/14（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks"><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（10:32 時点）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000201</span>）</h2>
+        <ul><li><a href="#" aria-current="page">基本情報</a></li></ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：架空 春子（患者ID <span class="mono">0000201</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="patient-grid">
+          <section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2><p class="pt-note" role="status">本日の受付が1件あります。</p><span class="spacer"></span><button>受付をもう1つ作る</button></div><div class="pt-body"><table class="rows pt" aria-label="本日の受付（受付時刻の順）"><colgroup><col class="c-time"><col class="c-dept"><col class="c-doc"><col class="c-kind"><col class="c-state"><col></colgroup><thead><tr><th>受付時刻</th><th>診療科</th><th>担当医</th><th>来院の種類</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td class="time">10:05</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">予診済み</span></td><td><div class="acts"><button>会計連携を開く</button><button class="quiet">受付一覧で見る</button></div></td></tr>
+</tbody></table><p>本日の予約はありません。</p></div></section>
+          <section class="card">
+            <h2>患者の情報<span class="spacer"></span><button>住所・電話番号を変更する</button></h2>
+            <dl class="kv2">
+              <dt>氏名</dt><dd><b>架空 春子</b></dd>
+              <dt>カナ</dt><dd>カクウ ハルコ</dd>
+              <dt>生年月日</dt><dd><b>1958/03/14（満68歳）</b></dd>
+              <dt>性別</dt><dd>女</dd>
+              <dt>住所</dt><dd>架空県架空市見本町1-2-3</dd>
+            </dl>
+          </section>
+          <section class="card">
+            <h2>アレルギー</h2>
+            <table class="rows"><thead><tr><th>分類</th><th>状態</th><th>内容</th></tr></thead>
+            <tbody><tr><td>薬</td><td><span class="mark allergy">あり</span></td><td>架空薬エー錠　症状：発疹</td></tr></tbody></table>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
