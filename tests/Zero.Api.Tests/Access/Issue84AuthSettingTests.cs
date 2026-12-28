@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// これまでは運用者が DB で直接変えるしかなく、だれが・いつ・何から何へ変えたかが残らなかった。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-60")]
 [Trait("Req", "NFR-013-1")]
 public sealed class Issue84AuthSettingTests : Issue84SecuritySettingsTestBase

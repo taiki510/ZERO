@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Access;
 /// どれも、まず正しい行が通ることを対照にして1つずつ崩し、拒まれた理由（SQLSTATE）まで見る。書いた行はすべて取り消す。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-11")]
 [Trait("Req", "SA-62")]
 [Trait("Req", "NFR-009-2")]
@@ -137,7 +136,6 @@ public sealed class Issue84PermissionSettingDatabaseTests : Issue84SecuritySetti
 /// 行のない DB では、行単位のセキュリティの下で1行も直さない誤りや、止めたトリガーを戻し忘れる誤りに気づけない。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-62")]
 [Trait("Req", "SA-11")]
 public sealed class Issue84PermissionSettingMigrationTests

@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// 細工は、追記だけの守りを越える管理用の接続で行う。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-61")]
 [Trait("Req", "NFR-013-2")]
 public sealed class Issue84SecurityReviewIntegrityTests : Issue84SecuritySettingsTestBase
@@ -352,7 +351,6 @@ public sealed class Issue84SecurityReviewIntegrityTests : Issue84SecuritySetting
 /// (5) 看護師が患者を登録できるかは、最後に承認された設定と合う。失敗の文には、種と操作の列だけを出す。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-61")]
 [Trait("Req", "SA-62")]
 [Trait("Req", "SA-30")]

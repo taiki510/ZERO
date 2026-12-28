@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 取り込んだ先は「前回なし」から始まり、元の連鎖にしか監査のない履歴を「記録がない差」と言わない。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-70")]
 public sealed class Issue84SecuritySettingsExportTests : TenantExportTestBase
 {

@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Access;
 /// 「変更の記録がない差」は <see cref="Issue84SecurityReviewIntegrityTests"/> で見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-61")]
 [Trait("Req", "NFR-013-2")]
 public sealed class Issue84SecurityReviewTests : Issue84SecuritySettingsTestBase

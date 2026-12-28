@@ -223,8 +223,10 @@ internal sealed class SecurityHistory
             var approved = decision?.Outcome == StaffChangeOutcomes.Approved;
             var rows = applied[request.Id].ToList();
             var approvals = Records(AuditTargetType.StaffChangeRequest, request.Id, AuditAction.StaffChangeApproved);
+            // 権限の設定と、その変更の履歴は書き出さない（tenant-export.md）。取り込みより前に承認された申請だけが残り、履歴の行がないのが正しい。
+            var leftBehind = request.Kind == StaffChangeKinds.PermissionSetting && approved && rows.Count == 0 && approvals.Count == 0 && decision!.DecidedAt < _importedAt;
             // 決定だけ・履歴だけが残っている形も、監査の有無によらず「行がない」。
-            if ((approved || rows.Count > 0 || approvals.Count > 0) && (!approved || rows.Count == 0))
+            if (!leftBehind && (approved || rows.Count > 0 || approvals.Count > 0) && (!approved || rows.Count == 0))
             {
                 yield return Unrecorded(UnrecordedReasons.MissingRow, rows.Count > 0 ? rows[0].Subject : subject);
             }

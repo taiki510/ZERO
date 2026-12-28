@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 実装前の受入テスト。効いたかどうかは、設定の値だけでなく、看護師が患者を実際に登録できるかで見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Trait("Req", "SA-62")]
 [Trait("Req", "NFR-009-2")]
 public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySettingsTestBase
