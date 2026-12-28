@@ -6,7 +6,7 @@ import { hasContent, inputOrigin } from './draftInput'
 import { isLocked, type DraftSession, type FieldCandidateList, type SessionState } from './draftSession'
 import { ContentTable, FieldContent } from './DocumentContentView'
 import styles from './documents.module.css'
-import { amount, candidateOrigin, currentValueText, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate } from './text'
+import { amount, candidateOrigin, currentValueText, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate, unitLabel } from './text'
 import { focusField, insertable, refTabOf, type RefTab } from './writeView'
 
 type Props = { session: DraftSession; s: SessionState; tab: RefTab; onTab: (tab: RefTab) => void; onOpenResult: (reportId: string | null) => void }
@@ -63,6 +63,7 @@ function Stored({ session, s }: { session: DraftSession; s: SessionState }) {
         {mine === null ? '' : `　最後の保存 ${formatTime(mine.lastSavedAt)}`}
       </p>
       <p>右の欄は、この画面で打った入力です。残したい文は、替える前に控えてください。</p>
+      {mine !== null && mine.kind === 'correction' && <p className={styles.contentText}>訂正の理由：{mine.correctionReason ?? '（空）'}</p>}
       {mine !== null && <ContentTable content={mine} />}
       <div className={styles.bottom}>
         <Button onClick={session.takeTheirs}>保存されている内容に替える</Button>
@@ -232,7 +233,7 @@ function Values({ session, s, fields, onOpenResult }: { session: DraftSession; s
     )
   return (
     <div className={styles.pane}>
-      <p className={styles.sub}>この患者の値だけを、新しい順に並べています（{s.candidatesAt === null ? '' : formatTime(s.candidatesAt)} 時点）。</p>
+      <p className={styles.sub}>この患者の値だけを、新しい順に並べています（{s.candidatesAt === null ? '' : formatTime(s.candidatesAt)} 時点）。 <Reread session={session} load={session.loadCandidates} /></p>
       {fields.map((f) => (
         <FieldCandidateView key={f.fieldKey} f={f} list={c.value[f.fieldKey]} session={session} s={s} onOpenResult={onOpenResult} />
       ))}
@@ -253,7 +254,7 @@ function FieldCandidateView({ f, list, session, s, onOpenResult }: { f: Document
     <section className={styles.cand}>
       <h3 tabIndex={-1} data-focus={`candidates:${f.fieldKey}`}>
         {f.label}
-        {f.unitText === null ? '' : `（${f.unitText}）`}
+        {f.unitText === null ? '' : `（${unitLabel(f.unitText)}）`}
         {now !== null && origin !== 'empty' && <span className={styles.sub}>{currentValueText(now, origin)}</span>}
       </h3>
       {list === undefined || list.items.length === 0 ? <p>この患者の{f.label}の記録はありません。</p> : null}

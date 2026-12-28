@@ -41,12 +41,12 @@ export const handedOn = (versions: readonly VersionRow[]): string | null => {
   return all.length === 0 ? null : formatDateOf(all.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)))
 }
 
-/** 一覧の行の印（値は入らない。印の文字だけ）。欄の種類は一覧では分からないので、病名・処方の「新しい版」も訂正の印に含める。 */
+/** 一覧の行の印（値は入らない。印の文字だけ）。元の種類は一覧の応答に入らないので、病名・処方の「新しい版に変わった」も、ここでは訂正の印で出す（右の面では分けて出す）。 */
 export function rowMarks(v: VersionRow): SourceMark['mark'][] {
   const marks = new Set<SourceMark['mark']>()
   const of = (s: VersionSource) => {
     if (s.state === 'unlinked') marks.add('別の患者の値だった')
-    if (s.state === 'superseded') marks.add('出所が変わった')
+    if (s.state === 'superseded') marks.add('出所が訂正された')
     if (s.state === 'withdrawn') marks.add('出所が取消された')
     if (s.state === 'unknown') marks.add('確かめられない')
     if (s.blockedCorrection) marks.add('取り込めていない訂正あり')
@@ -81,7 +81,7 @@ export function blockReason(code: string, d: CounterDocument, physician: boolean
   }
   if (code === 'lab-result-unreviewed') {
     const waiting = d.content === null ? [] : sourcesOf(d.content).filter(({ s }) => s.linkReviewMissing)
-    if (!physician || waiting.length === 0) return { text: reason(`医師がまだ確認していない検査結果があります。${by}に、確認を頼んでください。`), ...none }
+    if (!physician || waiting.length === 0) return { text: reason('差し込んだ検査結果を、医師がまだ確認していません。医師に、検査結果の確認を頼んでください。確認が済んだら［読み直す］を押してください。'), ...none }
     const names = waiting.map(({ f, s }) => ({ name: resultName(f.kind === 'value' ? f.label : (s.itemName ?? f.label), s), reportId: s.reportId }))
     return { text: reason(`${names.map((n) => n.name).join('、')}の検査結果を、結び付け直した後、医師がまだ確認していません。`), marks: [], results: names }
   }

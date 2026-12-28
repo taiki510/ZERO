@@ -64,6 +64,9 @@ export class CountsBoard {
     for (const f of this.listeners) f()
   }
 
+  /** この開いた回で、まだ1度も読み始めていない。 */
+  readonly untouched = (): boolean => this.begun === 0
+
   readonly load = async (): Promise<void> => {
     if (this.s.kind === 'reason') return
     const n = this.begin()

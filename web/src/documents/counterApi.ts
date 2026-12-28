@@ -84,12 +84,15 @@ export function fetchCounterDocument(documentId: string, t: Target, accessReason
     const r = rec(v)
     const read = parseDocument(v)
     const version = r.version === null || r.version === undefined ? null : rec(r.version)
+    const content = version === null || version.fields === undefined ? null : parseVersion(version)
+    const row = version === null ? null : parseVersionRow(version)
     return {
       ...parseHead(v),
       patientId: read.patientId,
       read,
-      current: version === null ? null : parseVersionRow(version),
-      content: version === null || version.fields === undefined ? null : parseVersion(version),
+      // 中身のある応答（医師）には、一覧の行の sources がない。欄の出所から作る
+      current: row === null || content === null ? row : { ...row, sources: content.fields.flatMap((f) => (f.source === null ? f.sources : [f.source, ...f.sources]).map((s) => ({ fieldKey: f.fieldKey, ...s }))) },
+      content,
       paper: orNull(r.paper, parsePages),
       acknowledgements:
         version === null || version.acknowledgements === undefined

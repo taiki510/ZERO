@@ -439,9 +439,24 @@
   font-size: var(--zero-font-size-heading-2);
 }
 
-.visit h3 {
+.visitName {
   margin: var(--zero-space-2) 0 0;
-  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 会計連携・処方箋の画面に置く1行 */
+.countsLine {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.countsLine p {
+  margin: 0;
+}
+
+.countsLine:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
 }
 
 .docItem {

@@ -11,7 +11,7 @@ import { CLOSABLE, handedOn, visitName } from './counterText'
 import { ContentTable } from './DocumentContentView'
 import { PatientFrame } from './DocumentWindows'
 import styles from './documents.module.css'
-import { visitText } from './text'
+import { OTHER_PATIENT, visitText } from './text'
 
 /** 渡す紙の中身（サーバーが割った行のまま）。画面では、紙の余白と高さだけを外す。 */
 export const PaperView = ({ pages }: { pages: readonly DocumentPaperPage[] }) => (
@@ -169,6 +169,8 @@ function usePrintOnce(session: CounterSession, w: PrintWindow): void {
     window.addEventListener('afterprint', after)
     if (done.current !== printId) {
       done.current = printId
+      // 印刷用の要素は、同時に1種類だけが中身を持つ（20.8）
+      for (const id of ['slip-print', 'record-print']) document.getElementById(id)?.replaceChildren()
       window.print()
     }
     return () => window.removeEventListener('afterprint', after)
@@ -261,7 +263,7 @@ function HandoverDialog({ session, w }: { session: CounterSession; w: HandoverWi
 
 function VisitChoice({ session, w, editing }: { session: CounterSession; w: HandoverWindow; editing: boolean }) {
   if (w.visits.length === 0) return <p>本日の受付がないため、受付なしで記録します。</p>
-  if (!w.choosesVisit) return <p>本日 {visitName(w.visits[0]!).replace('　', ' ')} の受付で渡します。</p>
+  if (!w.choosesVisit) return <p>本日 {formatTime(w.visits[0]!.acceptedAt)} の受付で渡します{w.visits[0]!.departmentName === null ? '' : `（${w.visits[0]!.departmentName}）`}。</p>
   return (
     <fieldset className={styles.choices} disabled={!editing}>
       <legend>渡す受付（必須）</legend>
@@ -333,8 +335,6 @@ function CorrectDialog({ session, w }: { session: CounterSession; w: SimpleWindo
     </Dialog>
   )
 }
-
-export const OTHER_PATIENT = 'ほかの患者の氏名や患者IDは書かないでください。'
 
 /** 理由の欄（1〜200字）。足りない・長いときは、実行のボタンの隣に理由を出して押せなくする。 */
 function useReason(what: string) {

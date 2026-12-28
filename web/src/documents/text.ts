@@ -7,9 +7,11 @@ export const REVIEW_UNREAD = '療養計画書の直前の交付：読み込め�
 export const REVIEW_REASON = `${REVIEW_UNREAD}文書の面を開くと、理由を選んで読めます。`
 export const LIST_UNREAD = '文書を読み込めませんでした。ないとは限りません。'
 export const EXAM_UNSAVED = '診察の下書きを保存できませんでした。入力は残っています。'
+/** 理由の欄に添える文（理由は文書に残り、消せない。20.10）。 */
+export const OTHER_PATIENT = 'ほかの患者の氏名や患者IDは書かないでください。'
 export const DRAFT_UNREAD = '下書きを読み込めませんでした。'
 
-export const SAVE_UNKNOWN = '保存されたか分かりません。入力は残っています。'
+export const SAVE_UNKNOWN = '保存されたか分かりません。入力は残っています。通信を確かめて、もう一度［下書きを保存する］を押してください。'
 export const SAVE_FAILED = '保存できませんでした。入力は残っています。'
 export const CONFLICT = 'この下書きは、別の画面で先に保存されています。入力は残っています。'
 export const DISCARDED_ELSEWHERE = 'この下書きは、別の画面で破棄されています。入力は残っていますが、保存できません。'

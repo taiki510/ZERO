@@ -315,6 +315,13 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const w = this.s.window
     if (w === null) return
     this.set({ window: null })
+    const { shown } = this.s
+    if ((w.kind === 'print' || w.kind === 'handover') && w.phase === 'stopped' && shown.kind === 'ok' && shown.doc.current !== null && shown.doc.current.versionId !== w.version.versionId) {
+      // 手元の紙と違う版に置き換わった：新しい版をそのまま刷らせず、選び直してもらう
+      this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
+      this.notify('warning', `${w.doc.title}は、新しい版（第${shown.doc.current.versionNumber}版）に置き換わりました。一覧から選び直してください。`)
+      return void this.loadList()
+    }
     // 送った後・断られた後に閉じたら、一覧の今の状態を見せる
     if (w.phase !== 'confirm' && w.phase !== 'printing') void this.reloadNow()
     if (w.kind === 'print' && w.phase === 'other') this.focusOn('detail', true)
@@ -439,7 +446,8 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     if (!this.landed(w.n, '交付の記録', w.doc)) return
     if (out.kind === 'ok') {
       this.set({ window: null })
-      if (out.status === 201 && !w.unsure) {
+      // 201 は、今この要求で記録した（渡してよいかも、サーバーが今確かめた）。200 は前に記録したもので、今も渡してよいとは限らない
+      if (out.status === 201) {
         this.notify('done', `交付を記録しました（${formatTime(out.value.handedAt)}）。紙を患者に渡してください。`)
         return void this.reloadNow()
       }
@@ -483,7 +491,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const at = formatTime(r.handedAt)
     if ('kind' in seen) {
       if (this.s.selected?.documentId === r.documentId) void this.loadShown()
-      return this.notify('warning', `交付は記録されています（${at}）。渡してよいかを確かめられませんでした。確かめるまで紙を渡さないでください。`, 'verify')
+      return this.notify('warning', `交付は記録されています。渡してよいかを確かめられませんでした。確かめるまで紙を渡さないでください。`, 'verify')
     }
     this.recorded = null
     if (this.s.selected?.documentId === r.documentId) this.showDocument(seen.doc)
@@ -512,7 +520,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const out = await this.attempt(() => cancelDocument(w.doc.documentId, { requestId: w.requestId, ...this.targetOf(w.doc), versionId: w.version.versionId, reason }))
     if (!this.landed(w.n, '取消', w.doc)) return
     if (out.kind === 'ok') return this.finished(`${w.doc.title}を取消にしました（${formatTime(new Date())}）。`)
-    this.simpleRefused(w, out, '取消にできたか分かりません。', '取消は記録されていません。', changedElsewhere)
+    this.simpleRefused(w, out, '取消にできたか分かりません。', '取消は記録されていません。', { 'open-correction-exists': 'この文書は訂正中のため、取消にできません。', ...changedElsewhere })
   }
 
   /** ほかの医師の下書きを破棄する窓。中身は返らないので、一覧の行から作る。 */

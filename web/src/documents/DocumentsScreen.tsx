@@ -163,15 +163,15 @@ function groupsOf(session: CounterSession, list: DocumentList, items: (rows: rea
         {visits.map((v) => {
           const own = today.filter((d) => d.encounter.encounterId === v.encounterId)
           return (
-            <div key={v.encounterId} className={styles.visit}>
-              <h3>本日 {visitName(v)}</h3>
+            <div key={v.encounterId}>
+              <div className={styles.visitName}>本日 {visitName(v)}</div>
               {own.length > 0 ? items(own) : <p>{needs.some((d) => d.encounter.encounterId === v.encounterId) ? 'この受付の文書は、上の「対応が要る文書」にあります。' : 'この受付の文書はありません。'}</p>}
             </div>
           )
         })}
         {[...gone].map(([id, rows]) => (
-          <div key={id} className={styles.visit}>
-            <h3>本日 {visitName(rows[0]!.encounter)}（取消した受付）</h3>
+          <div key={id}>
+            <div className={styles.visitName}>本日 {visitName(rows[0]!.encounter)}（取消した受付）</div>
             {items(rows)}
           </div>
         ))}
@@ -272,7 +272,11 @@ function DraftLine({ session, d, draft, busy, env }: { session: CounterSession; 
             書き手：{name}（保存 {savedAt(draft.lastSavedAt)}）
           </span>
           <span className={styles.spacer} />
-          <Button aria-disabled={busy || undefined} onClick={() => !busy && void session.openDiscard(d)}>
+          <Button aria-disabled={busy || undefined} onClick={(e) => {
+              if (busy) return
+              e.currentTarget.focus()
+              void session.openDiscard(d)
+            }}>
             下書きを破棄する
           </Button>
         </>
@@ -318,6 +322,11 @@ function Detail({ session, s, doc }: { session: CounterSession; s: CounterState;
         <p>
           <StateLabel kind="voided" /> {doc.cancelledAt === null ? '' : formatDateTime(doc.cancelledAt)}　{doc.cancelledByName ?? '（氏名を読めません）'}
           {doc.cancellationReason !== null && <span className={styles.contentText}>　取消の理由：{doc.cancellationReason}</span>}
+        </p>
+      )}
+      {current !== null && doc.draft !== null && (
+        <p>
+          <StateLabel kind="draft">訂正中</StateLabel> 書き手：{doc.draft.authorName ?? '（氏名を読めません）'}　保存 {savedAt(doc.draft.lastSavedAt)}
         </p>
       )}
       {current === null ? (
@@ -409,7 +418,11 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
   const describedBy = reason === null ? undefined : 'documents-why'
   // 開くまでの読み直しの間も、押したボタンにフォーカスを残す（disabled にしない。UI-7-6）
   const bar = (what: 'print' | 'handover' | 'correct' | 'cancel', can: boolean, label: string, variant: 'normal' | 'heavy') => (
-    <Button variant={variant} aria-disabled={!can || undefined} aria-describedby={describedBy} onClick={() => can && void session.openWindow(what)}>
+    <Button variant={variant} aria-disabled={!can || undefined} aria-describedby={describedBy} onClick={(e) => {
+        if (!can) return
+        e.currentTarget.focus() // 窓を閉じたら、押したボタンへ戻る（押してもフォーカスの移らないブラウザがある）
+        void session.openWindow(what)
+      }}>
       {opening === what ? '読み直しています…' : label}
     </Button>
   )
