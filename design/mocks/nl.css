@@ -32,10 +32,13 @@ body { overflow: hidden; background: var(--zero-color-bg); color: var(--zero-col
 /* 列：今・案A・案B は1つの区画でまとめて送る */
 .nav { min-height: 0; overflow: hidden; border-right: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); }
 .nav.one { padding: var(--zero-space-2) 0; }
-/* 採る形（案C）：業務の組と患者の組を、別々に送る区画にする。縮むのは業務の組が先 */
+/*
+ * 採る形（案C）：業務の組と患者の組を、別々に送る区画にする。縮むのは業務の組だけで、患者の組は業務の組の最小の高さ（102px）を残すところで止める。
+ * 両方を flex-shrink の比で縮めると、余地があっても患者の組が 1px 足りなくなり、要らないスクロールバーが出うる。
+ */
 .nav.split { display: flex; flex-direction: column; }
-.split .biz { position: relative; flex: 0 1000 auto; min-height: 84px; overflow: hidden; }
-.split .pt { flex: 0 1 auto; min-height: 0; overflow: hidden; border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+.split .biz { position: relative; flex: 0 1 auto; min-height: 102px; overflow: hidden; }
+.split .pt { flex: none; max-height: calc(100% - 102px); overflow: hidden; border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
 /* 送る区画のスクロールバー（撮影には写らないので、幅 15px を描いて見込む） */
 .bar, .nav.one.bar { position: relative; padding-right: 15px; }
 .bar::after { content: ""; position: absolute; top: 0; right: 0; width: 15px; height: 100%; border-left: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-neutral-300); }
