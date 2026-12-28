@@ -4,20 +4,18 @@
 // 決まり（15節の「必ず入れること」）：単位は欄の横に文字で出して選ばせない／範囲の外は「入力の確かめ」で「異常」「高値」と書かず、保存した後に印を付けない／
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
 // 聞き取りの欄はテンプレートを呼び出せる（#993。record-templates.md 14.9節とチケットの画面の設計）。
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, type AccessReason, type PatientDetail } from '../patients/api'
+// 記録は、帯のボタンを押したときだけ。欄の Enter では記録しない（予診は下書きがなく、保存がそのまま記録になる。UI-7-5、#1362）。
+// 送信・断り・知らせは useRecordFlow（15.6・15.14）。帯と知らせの置き場は、この面を置く画面が frame で決める（画面P は、本体の下に留める）。
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import type { AccessReason, PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
-import { Button, formatDateTime, fromClinicInputValue, Notice, toClinicInputValue, ZeroLook } from '../ui'
-import { useStatusLabels } from '../reception/statusLabelsContext'
+import { Button, formatDateTime, fromClinicInputValue, Notice, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
   measurementInputs,
-  outOfRangeItems,
-  recordPreinterview,
   unitLabels,
   type MeasurementItem,
   type OutOfRangeAnswer,
@@ -27,6 +25,7 @@ import { isHeightOrWeight } from './preinterviewEdit'
 import styles from './PreinterviewPanel.module.css'
 import { At, PreinterviewView } from './PreinterviewView'
 import { useEntryListName, useHeightWeightOnly } from './preinterviewEntry'
+import { useRecordFlow, type FieldKey } from './preinterviewRecordFlow'
 import { TemplateDialog, interviewMaxLength } from './TemplateDialog'
 import { usePreinterviewEditing, type PreinterviewOperations } from './usePreinterviewEditing'
 
@@ -49,8 +48,14 @@ type Props = {
   readonly template?: { readonly patient: PatientDetail; readonly destination: string }
   /** 記録していない入力（測定値・聞き取り）があるか。離れるときの確かめに使う（UI-3-8）。 */
   readonly onDirtyChange?: (dirty: boolean) => void
+  /** 送った予診が記録されたか、分かっていないか。離れるときの確かめの文を替えるのに使う（離れると、同じ内容として送り直せない。HZ-104）。 */
+  readonly onUnclearChange?: (unclear: boolean) => void
   /** 札の［訂正する］［取消にする］［古い版を見る］に要る値（15.2）。渡さなければ、札は読むだけ。 */
   readonly operations?: PreinterviewOperations
+  /** 面（panel）と、記録の操作の帯（bar。知らせとボタン）の置き方。渡さなければ、面の後ろに帯を続ける。 */
+  readonly frame?: (parts: { readonly panel: ReactNode; readonly bar: ReactNode }) => ReactNode
+  /** 開いた直後のフォーカス（UI-7-4）。heading：画面の見出し。ready：見出しと欄の間に、後から届いて欄を押し下げるものがもうない。 */
+  readonly opening?: { readonly heading: RefObject<HTMLElement | null>; readonly ready: boolean }
 }
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; rows: readonly PreinterviewRow[] }
@@ -60,9 +65,22 @@ function localNow(): string {
   return toClinicInputValue(new Date()) ?? ''
 }
 
+/** 面を送らなくても、要素の上から下までが見えているか（スクロールする区画と画面の中に入っているか）。 */
+function shownWithoutScroll(el: HTMLElement): boolean {
+  const box = el.getBoundingClientRect()
+  let top = 0
+  let bottom = window.innerHeight
+  for (let p = el.parentElement; p !== null; p = p.parentElement) {
+    if (getComputedStyle(p).overflowY === 'visible') continue
+    const clip = p.getBoundingClientRect()
+    top = Math.max(top, clip.top)
+    bottom = Math.min(bottom, clip.bottom)
+  }
+  return box.top >= top - 1 && box.bottom <= bottom + 1
+}
+
 /** 受付の予診の面。 */
-export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange, operations }: Props) {
-  const statusLabels = useStatusLabels()
+export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange, onUnclearChange, operations, frame, opening }: Props) {
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
   /** 測定の項目。null は読んでいる間。読めなかったときは、「設定されていない」と言わないように分ける（UI-6-10）。 */
@@ -78,11 +96,14 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   const [values, setValues] = useState<Record<string, string>>({})
   const [interview, setInterview] = useState('')
   const [measuredAt, setMeasuredAt] = useState(localNow)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<{ kind: 'error' | 'success' | 'warning'; text: string } | null>(null)
   /** 範囲の外で確かめを求められた項目（422 の応答。どの入力についての答えかを、送った入力の文字と一緒に持つ。lessons「画面」）。 */
   const [outOfRange, setOutOfRange] = useState<OutOfRangeAnswer[]>([])
-  const requestId = useRef<string>(crypto.randomUUID())
+  /** 欄の要素（誤りのとき・開いた直後にフォーカスを移す）。 */
+  const inputs = useRef(new Map<FieldKey, HTMLElement>())
+  const inputRef = (key: FieldKey) => (el: HTMLElement | null) => {
+    if (el === null) inputs.current.delete(key)
+    else inputs.current.set(key, el)
+  }
 
   // ---- テンプレート（#993）。窓の答えは窓の中にだけ持つ。この面は受付と開いた回ごとに作り直すので、前の患者の答え・文は残らない ----
   const [templateOpen, setTemplateOpen] = useState(false)
@@ -103,29 +124,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       el.scrollIntoView?.({ block: 'nearest' })
     }, 0)
   }
-  const insertTemplate = (next: string, lines: number) => {
-    setTemplateOpen(false)
-    setUndo({ before: interview, lines })
-    setInterview(next)
-    setTemplateStatus('テンプレートの文を聞き取りに足しました。まだ記録していません。')
-    revealInterview()
-  }
-  const undoTemplate = () => {
-    if (undo === null || busy) return
-    setInterview(undo.before)
-    setUndo(null)
-    setTemplateStatus('入れる前に戻しました。')
-    revealInterview()
-  }
-
-  const dirty = canRecord && (interview.trim() !== '' || Object.values(values).some((v) => v.trim() !== ''))
-  // 「書きかけなし」は、記録できて欄が空になったときと、この面が消えるときにだけ知らせる。
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
-
-  /** 読み直しの求め（記録した後に進める）。応答は、頼んだときの受付・患者の回にだけ当てる（reads。lessons「画面」）。 */
-  const [round, setRound] = useState(0)
-  /** 読みの回。患者・受付が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる。 */
+  /** 読みの回。応答は、頼んだときの受付・患者の回にだけ当てる。患者・受付が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる（lessons「画面」）。 */
   const reads = useRef(0)
   const newest = useRef<Promise<readonly PreinterviewRow[] | null> | null>(null)
   /** 並びを読む。返すのは、読めた並び（読めなければ null）。追い越された読みは、後の読みの結果を返す（失敗と扱わない）。 */
@@ -162,7 +161,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   useEffect(() => {
     void load((read) => read(accessReason as AccessReason | null))
     return dropReads
-  }, [load, dropReads, accessReason, round, reloadToken])
+  }, [load, dropReads, accessReason, reloadToken])
 
   useEffect(() => {
     if (!canRecord) return
@@ -171,85 +170,132 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       .catch(() => setItems('failed'))
   }, [canRecord, itemsRound])
 
+  // ---- 記録（帯のボタン。#1362） ----
+  const flow = useRecordFlow({
+    encounterId,
+    reread: (asking) => load(asking ? editing.withReason : (read) => read(accessReason as AccessReason | null)),
+    onSaved: () => {
+      setValues({})
+      setInterview('')
+      setOutOfRange([])
+      setMeasuredAt(localNow())
+      onRecorded?.()
+    },
+    onOutOfRange: setOutOfRange,
+  })
+  const { phase, message, invalid } = flow
+  /** 送っている間と、結果が分からない間は、欄を読むだけにする（待つ間の字が後から消える・直して送って2件になるのを防ぐ。HZ-104・HZ-110）。 */
+  const locked = phase !== 'edit'
+  const sending = phase === 'sending' || phase === 'resending'
+  const unclear = phase === 'unknown' || phase === 'resending'
+
+  /** 測定値か聞き取りに、記録していない入力がある（測った日時だけを変えたときは含めない）。 */
+  const typed = interview.trim() !== '' || Object.values(values).some((v) => v.trim() !== '')
+  const dirty = canRecord && (unclear || typed)
+  // 「書きかけなし」は、記録できて欄が空になったときと、この面が消えるときにだけ知らせる。
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+  useEffect(() => onUnclearChange?.(unclear), [unclear, onUnclearChange])
+  useEffect(() => () => onUnclearChange?.(false), [onUnclearChange])
+
   const changeValue = (itemId: string, text: string) => {
     setValues((v) => ({ ...v, [itemId]: text }))
     // 測定値が変わったら、前の 422 の答えはすべて出さない（確かめのボタンも消える）。改めて［予診を記録する］で送り、範囲の外の値をサーバーに示させる
     // （#593 のコードのレビュー必須3。答えの残った項目があるままだと、示していない値まで「確かめた」で送りうる）。
     setOutOfRange([])
-    requestId.current = crypto.randomUUID()
+    flow.edited(`item:${itemId}`)
   }
 
-  /** 応答が届かない・分からない断り：記録されていることがあるので、「できませんでした」と言い切らず、並びを読み直して確かめてもらう（HZ-104。15.6）。 */
-  const unclear = () => {
-    setMessage({ kind: 'warning', text: '予診を記録できたか、確かめられませんでした。上の並びに、今の予診があるかを確かめてください。なければ、もう一度［予診を記録する］を押してください。' })
-    setRound((n) => n + 1)
+  const insertTemplate = (next: string, lines: number) => {
+    setTemplateOpen(false)
+    setUndo({ before: interview, lines })
+    flow.edited('interview')
+    setInterview(next)
+    setTemplateStatus('テンプレートの文を聞き取りに足しました。まだ記録していません。')
+    revealInterview()
   }
-  const save = async (confirm: boolean) => {
+  const undoTemplate = () => {
+    if (undo === null || locked) return
+    flow.edited('interview')
+    setInterview(undo.before)
+    setUndo(null)
+    setTemplateStatus('入れる前に戻しました。')
+    revealInterview()
+  }
+
+  const save = (confirm: boolean) => {
     const filled = items.filter((i) => (values[i.itemId] ?? '').trim() !== '')
     const bad = filled.find((i) => !/^\d{1,6}(\.\d{1,2})?$/.test((values[i.itemId] ?? '').trim()))
     if (bad !== undefined) {
-      setMessage({ kind: 'error', text: `${bad.name}の値が正しくありません（0以上の数字。小数は${bad.decimalPlaces}桁まで）。` })
+      flow.reject(`${bad.name}の値が正しくありません（0以上の数字。小数は${bad.decimalPlaces}桁まで）。`, `item:${bad.itemId}`)
       return
     }
     // 欄の値は日本時間として読む（欄に出した時刻と同じ時間帯。端末の時間帯で読まない）。
     const tokyoAt = fromClinicInputValue(measuredAt)
     const at = new Date(tokyoAt ?? '')
     if (tokyoAt === null || Number.isNaN(at.getTime())) {
-      setMessage({ kind: 'error', text: '測った日時が正しくありません。' })
+      flow.reject('測った日時が正しくありません。', 'measuredAt')
       return
     }
-    setBusy(true)
-    setMessage(null)
     // 送った後は戻せないようにする。応答が届かなくても記録されていることがあり、画面の文だけを消すと「消した」と思い込む（HZ-104 の型）。
     setUndo(null)
     setTemplateStatus('')
-    try {
-      const r = await recordPreinterview(encounterId, {
-        requestId: requestId.current,
+    flow.submit({
+      // requestId は押すたびに新しく作る。前の番号で送るのは［もう一度送って確かめる］だけ（15.6）
+      body: {
+        requestId: crypto.randomUUID(),
         patientId,
         measuredAt: at.toISOString(),
         interview: interview.trim() === '' ? null : interview,
         measurements: measurementInputs(filled, values, confirm ? outOfRange : [], confirm),
-      })
-      if (r.ok) {
-        setValues({})
-        setInterview('')
-        setOutOfRange([])
-        setMeasuredAt(localNow())
-        requestId.current = crypto.randomUUID()
-        setMessage({ kind: 'success', text: `予診を記録しました。受付の状態：${statusLabels[r.value.encounterStatus]}` })
-        setRound((n) => n + 1)
-        onRecorded?.()
-        return
-      }
-      if (r.problem.status === 422 && r.problem.type === 'out-of-range-unconfirmed') {
-        setOutOfRange(outOfRangeItems(r.problem.body).map((o) => ({ ...o, input: (values[o.itemId] ?? '').trim() })))
-        setMessage({ kind: 'warning', text: '入力の確かめ：範囲の外の値があります。値を確かめてから保存してください。' })
-        return
-      }
-      const known: Record<string, string> = {
-        'preinterview-empty': limited ? '身長か体重を入れてください。' : '測定値か聞き取りを入れてください。',
-        'measurement-value-invalid': '測定値が正しくありません（0以上、決まった小数の桁まで）。',
-        'measurement-unit-mismatch': '測定の項目の単位が変わっています。画面を開き直してください。',
-        'measurement-item-unknown': '使っていない測定の項目があります。画面を開き直してください。',
-        'measured-at-in-future': '測った日時が今より先です。',
-        'measured-at-outside-service-date': '測った日時が受付の日と違います。',
-        'preinterview-context-mismatch': `開いている患者・受付と違います。${listName}から開き直してください。`,
-        'encounter-cancelled': '取り消された受付です。',
-      }
-      // 欄の誤りの 400 は、記録していない（6.2 の判定の順）。欄を直せるように、その文を出す
-      const text = known[r.problem.type] ?? r.problem.errors.interview ?? r.problem.errors.measuredAt ?? r.problem.errors.measurements
-      if (text === undefined) unclear()
-      else setMessage({ kind: 'error', text })
-    } catch (error) {
-      if (error instanceof ForbiddenError || error instanceof UnauthorizedError) setMessage({ kind: 'error', text: failure(error, '予診を記録できませんでした') })
-      else unclear()
-    } finally {
-      setBusy(false)
-    }
+      },
+      values,
+    })
   }
 
-  return (
+  // ---- フォーカス（UI-7-4・UI-7-6・UI-7-9） ----
+  const slot = useRef<HTMLDivElement>(null)
+  /** 押したボタン。答えが届いたとき、フォーカスがここ（か、ボタンが消えて body）に残っているときだけ移す。 */
+  const pressed = useRef<Element | null>(null)
+  const press = (act: () => void) => (e: MouseEvent<HTMLButtonElement>) => {
+    if (!flow.takes(e.detail)) return
+    pressed.current = e.currentTarget
+    act()
+  }
+  const firstField: FieldKey = items.length > 0 ? `item:${items[0]!.itemId}` : 'interview'
+  const messageRound = message?.n
+  useLayoutEffect(() => {
+    if (message === null) return
+    const key = message.field === 'first' ? firstField : message.field
+    const now = document.activeElement
+    if (now !== null && now !== document.body && now !== pressed.current) return // 待つ間にほかへ移っていたら、奪わない
+    const target = key === null ? null : (inputs.current.get(key) ?? null)
+    if (target === null) slot.current?.focus({ preventScroll: true })
+    else {
+      target.focus()
+      target.closest('label')?.scrollIntoView?.({ block: 'nearest' }) // 欄の下に出る範囲の数字まで見せる（帯に隠れると、何と比べて確かめるのかが分からない）
+    }
+    // 知らせの回が進んだときだけ（同じ知らせの書き足しや、欄の描き直しでは動かさない）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messageRound])
+
+  const heading = opening?.heading
+  useEffect(() => {
+    heading?.current?.focus({ preventScroll: true })
+  }, [heading])
+  /** 読み終えたら1回だけ、最初の測定の欄へ移す。面を送らないと見えないなら、見出しに残す（送ると「本日の検査」や既にある予診が隠れる。REQ-410 の5）。 */
+  const opened = useRef(false)
+  const read = opening?.ready === true && loaded.kind !== 'loading' && allItems !== null
+  useLayoutEffect(() => {
+    if (!read || opened.current) return
+    opened.current = true
+    const now = document.activeElement
+    if (now !== null && now !== document.body && now !== heading?.current) return
+    const first = inputs.current.get(firstField)
+    if (firstField !== 'interview' && first !== undefined && shownWithoutScroll(first)) first.focus({ preventScroll: true })
+  }, [read, heading, firstField])
+
+  const panel = (
     <section aria-label="予診" className="preinterview-panel">
       <h2>予診</h2>
       {loaded.kind === 'loading' && <p role="status">予診を読み込んでいます…</p>}
@@ -278,15 +324,31 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         <form
           aria-label="予診を記録する"
           className={styles.form}
-          onSubmit={(e) => {
-            e.preventDefault()
-            void save(false)
-          }}
+          onSubmit={(e) => e.preventDefault()} // 欄の Enter で起きる送信からは記録しない（送信のボタンを置かなくても、欄が1つなら起きる。UI-7-5）
         >
-          {/* 札のすぐ下に続く空の欄を、訂正の欄と思わせない（15.3） */}
-          <h3 className={styles.title} ref={titleRef} tabIndex={-1}>
-            予診を記録する
-          </h3>
+          <div className={styles.titleRow}>
+            {/* 札のすぐ下に続く空の欄を、訂正の欄と思わせない（15.3） */}
+            <h3 className={styles.title} ref={titleRef} tabIndex={-1}>
+              予診を記録する
+            </h3>
+            {/* 既定の値がそのまま記録されるので、測定値と一緒に見える所に置く（#1362） */}
+            {canSubmit && (
+              <label className={styles.measuredAt}>
+                測った日時
+                <input
+                  ref={inputRef('measuredAt')}
+                  type="datetime-local"
+                  value={measuredAt}
+                  readOnly={locked}
+                  aria-invalid={invalid === 'measuredAt' || undefined}
+                  onChange={(e) => {
+                    setMeasuredAt(e.target.value)
+                    flow.edited('measuredAt')
+                  }}
+                />
+              </label>
+            )}
+          </div>
           {allItems === 'failed' ? (
             <Notice kind="error">
               測定の項目を読み込めませんでした。{' '}
@@ -315,8 +377,11 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
                 <label key={i.itemId} className="preinterview-field">
                   <span>{i.name}</span>
                   <input
+                    ref={inputRef(`item:${i.itemId}`)}
                     inputMode="decimal"
                     value={values[i.itemId] ?? ''}
+                    readOnly={locked}
+                    aria-invalid={invalid === `item:${i.itemId}` || undefined}
                     onChange={(e) => changeValue(i.itemId, e.target.value)}
                     aria-describedby={answer !== undefined ? `oor-${i.itemId}` : undefined}
                   />
@@ -341,11 +406,11 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
                   <ZeroLook>
                     <span className={styles.actions}>
                       {undo !== null && (
-                        <Button variant="quiet" disabled={busy} onClick={undoTemplate}>
+                        <Button variant="quiet" disabled={locked} onClick={undoTemplate}>
                           入れる前に戻す
                         </Button>
                       )}
-                      <Button variant="quiet" disabled={busy} onClick={() => setTemplateOpen(true)}>
+                      <Button variant="quiet" disabled={locked} onClick={() => setTemplateOpen(true)}>
                         テンプレート
                       </Button>
                     </span>
@@ -357,34 +422,21 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
               </p>
               <textarea
                 id={interviewId}
-                ref={interviewRef}
+                ref={(el) => {
+                  interviewRef.current = el
+                  inputRef('interview')(el)
+                }}
                 value={interview}
+                readOnly={locked}
+                aria-invalid={invalid === 'interview' || undefined}
                 maxLength={interviewMaxLength}
                 rows={3}
                 onChange={(e) => {
                   setInterview(e.target.value)
                   setUndo(null)
+                  flow.edited('interview')
                 }}
               />
-            </div>
-          )}
-          {canSubmit && (
-            <label>
-              測った日時
-              <input type="datetime-local" value={measuredAt} onChange={(e) => setMeasuredAt(e.target.value)} />
-            </label>
-          )}
-          {message !== null && <Notice kind={message.kind === 'success' ? 'info' : message.kind === 'warning' ? 'warning' : 'error'}>{message.text}</Notice>}
-          {canSubmit && (
-            <div className="form-actions">
-              <button type="submit" disabled={busy}>
-                予診を記録する
-              </button>
-              {outOfRange.length > 0 && (
-                <button type="button" disabled={busy} onClick={() => void save(true)}>
-                  値を確かめたので保存する
-                </button>
-              )}
             </div>
           )}
         </form>
@@ -402,5 +454,69 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         />
       )}
     </section>
+  )
+
+  const bar = canRecord && allItems !== null && canSubmit && (
+    <ZeroLook>
+      <div role="group" aria-label="予診の記録の操作" className={styles.bar}>
+        <div ref={slot} tabIndex={-1} className={styles.slot}>
+          {message !== null && (
+            <Notice kind={message.kind}>
+              {message.text}
+              {message.unread && (
+                <>
+                  {!message.text.endsWith('。') && '。'}
+                  今の並びを読み込めませんでした。
+                  <Button
+                    variant="quiet"
+                    className={styles.retry}
+                    onClick={() => {
+                      slot.current?.focus({ preventScroll: true }) // 読めるとこのボタンは消える（UI-7-6）
+                      flow.readAgain()
+                    }}
+                  >
+                    もう一度読み込む
+                  </Button>
+                </>
+              )}
+              {/* 記録できた知らせは次に送るまで残るので、続けて入れた値まで記録できたと読ませない（下書きがなく、離れると失われる。UI-4-7・HZ-110） */}
+              {message.aboutSaved && typed && (
+                <>
+                  {'　'}
+                  <strong>今入れている内容は、まだ記録していません。</strong>
+                </>
+              )}
+            </Notice>
+          )}
+        </div>
+        <div className={styles.barRow}>
+          {/* 見出しは面と一緒に送られて隠れるので、押すボタンのそばにも対象を出す（UI-3-7） */}
+          {operations !== undefined && (
+            <p className={styles.target}>
+              対象：患者ID <PatientNumber value={operations.patient.patientNumber} />　{operations.patient.name}
+            </p>
+          )}
+          <span className={styles.barActions}>
+            {outOfRange.length > 0 && !unclear && (
+              <Button aria-disabled={sending || undefined} onClick={press(() => save(true))}>
+                値を確かめたので保存する
+              </Button>
+            )}
+            {/* 右の端に固定する。確かめのボタンが出ても動かさない（2度押しの2回目を、確かめの保存に当てない。HZ-132） */}
+            <Button variant="primary" aria-disabled={sending || undefined} onClick={press(() => (phase === 'unknown' ? flow.resend() : save(false)))}>
+              {sending ? '予診を記録しています…' : unclear ? 'もう一度送って確かめる' : '予診を記録する'}
+            </Button>
+          </span>
+        </div>
+      </div>
+    </ZeroLook>
+  )
+  return frame === undefined ? (
+    <>
+      {panel}
+      {bar}
+    </>
+  ) : (
+    frame({ panel, bar })
   )
 }

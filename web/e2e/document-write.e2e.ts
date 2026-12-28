@@ -4,14 +4,14 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e document-write（CI は ci.yml の e2e）。
 import type { Locator, Page, Request as SentRequest } from '@playwright/test'
 import { snap } from './support/album.ts'
+import { addTemplate, finalizedPlan, FOCUS, isoToday, sourceIds, type Template } from './support/documents.ts'
 import { K_TARGETS } from './support/kTargets.ts'
-import { apiOk, button, field, importLab, main, openExam, orders, own, physicianDraft, prepareLongPatient, prepareVisit, recordBody, sameDay, soap, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { apiOk, button, field, importLab, main, openExam, orders, own, physicianDraft, prepareLongPatient, prepareVisit, recordBody, sameDay, soap, staffPage, startExamination, suffix, uniqueKana, type Json } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { hiddenBecause } from './support/visibleInWindow.ts'
 
 const SIZES = [{ width: 1366, height: 768 }, { width: 1366, height: 660 }] as const
 const squeeze = (t: string | null) => (t ?? '').replace(/\s/g, '')
-const isoToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date())
 const slash = (iso: string) => iso.replaceAll('-', '/')
 
 async function expectSeen(at: string, items: [string, Locator][]): Promise<void> {
@@ -21,53 +21,14 @@ async function expectSeen(at: string, items: [string, Locator][]): Promise<void>
   }
 }
 
-// ---- 準備（API） ----
-
-type Template = { templateId: string; name: string }
-const sourceIds = async (admin: Page): Promise<string[]> => ((await apiOk(admin, 'GET', '/api/admin/lab-result-sources')).items as { sourceId: string }[]).map((s) => s.sourceId)
-/** 様式に足す「重点を置く領域」（前回から写せる選択の欄）。 */
-const FOCUS: Json = { fieldKey: 'focus', kind: 'multi_choice', label: '重点を置く領域', role: 'focus_area', required: false, choices: [{ choiceKey: 'diet', label: '食事' }, { choiceKey: 'exercise', label: '運動' }] }
-/** 体重（予診）と HbA1c（渡した検査会社の検査結果）を差し込める療養計画書の様式。 */
-async function addTemplate(admin: Page, labSourceId: string, extra: Json[] = []): Promise<Template> {
-  const items = (await apiOk(admin, 'GET', '/api/measurement-items')).items as { itemId: string; standardKind: string | null }[]
-  const name = `療養計画書（架空の差し込み ${suffix()}）`
-  const f = (fieldKey: string, kind: string, label: string, over: Json = {}): Json => ({ fieldKey, kind, label, role: null, required: false, ...over })
-  const made = await apiOk(admin, 'POST', '/api/document-templates', {
-    requestId: crypto.randomUUID(), kind: 'care_plan', name, title: '療養計画書',
-    fields: [
-      f('patient', 'patient_identity', '患者'),
-      f('entry_date', 'entry_date', '記入日'),
-      f('round', 'plan_round', '回'),
-      f('main_disease', 'single_choice', '主病', { role: 'primary_disease', choices: [{ choiceKey: 'diabetes', label: '糖尿病' }, { choiceKey: 'hypertension', label: '高血圧症' }] }),
-      f('weight', 'value', '体重', { unitText: 'kg', valueOrigin: 'preinterview', measurementItemId: items.find((i) => i.standardKind === 'body_weight')!.itemId }),
-      f('hba1c', 'value', 'HbA1c', { unitText: '%', valueOrigin: 'lab', labItems: [{ sourceId: labSourceId, itemCode: 'HBA1C' }] }),
-      f('goal', 'text', '達成の目標', { role: 'goal', required: true }),
-      f('behavior_goal', 'text', '行動の目標', { role: 'behavior_goal' }),
-      f('achievement', 'text', '達成の状況', { role: 'achievement' }),
-      ...extra,
-      f('physician', 'physician', '医師'),
-    ],
-  })
-  return { templateId: String(made.templateId), name }
-}
-/** 前回の計画（確定した第1版）。版の ID も返す。 */
-async function finalizedPlan(doctor: Page, v: Visit, t: Template, goal: string, behavior: string, extra: Json[] = []): Promise<{ documentId: string; versionId: string }> {
-  const { documentId, revision } = (await apiOk(doctor, 'POST', `/api/encounters/${v.encounterId}/documents`, { requestId: crypto.randomUUID(), patientId: v.patientId, templateId: t.templateId })) as { documentId: string; revision: number }
-  const numbers = { ...own(v), versionNumber: 1, attemptNumber: 1 }
-  const text = (fieldKey: string, words: string) => ({ fieldKey, text: words })
-  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
-  const saved = await apiOk(doctor, 'PUT', `/api/documents/${documentId}/draft`, {
-    ...numbers, expectedRevision: revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: null,
-    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), text('goal', goal), text('behavior_goal', behavior), text('achievement', ''), ...extra],
-  })
-  const done = await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })
-  return { documentId, versionId: String(done.versionId) }
-}
 // ---- 画面 ----
 
 const documentsTab = (page: Page) => orders(page).getByRole('tab', { name: /^文書/ })
 const sheet = (page: Page) => page.getByRole('region', { name: '文書の欄' })
 const reference = (page: Page) => page.getByRole('region', { name: '参照', exact: true })
+/** 文書の一覧（DO）と、確定・破棄の後に出る知らせ（20.6・28節）。 */
+const documentList = (page: Page) => page.getByRole('region', { name: 'この患者の文書' })
+const doneNotice = (page: Page) => main(page).locator('[data-focus="notice"]')
 const heading = (page: Page) => page.getByRole('heading', { level: 1, name: /^療養計画書を書く/ })
 const finalizeWindow = (page: Page) => page.getByRole('dialog', { name: '療養計画書を確定する' })
 const check = (page: Page) => button(page, '内容を確かめて確定する')
@@ -93,7 +54,7 @@ async function fillHead(page: Page): Promise<void> {
   await sheet(page).getByLabel('何回目').fill('2')
 }
 
-test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のうち、この流れだけ）：診察画面から療養計画書を作り、前回の計画を写し、この患者の体重だけを差し込んで確定すると、窓に出た内容がそのまま確定し、文書の面に戻る。診察画面を開いただけでは、文書の一覧を読まない', async ({ browser, page }) => {
+test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のうち、この流れだけ）：診察画面から療養計画書を作り、前回の計画を写し、この患者の体重だけを差し込んで確定すると、窓に出た内容がそのまま確定し、文書の一覧に移る。診察画面を開いただけでは、文書の一覧を読まない', async ({ browser, page }) => {
   await sameDay(page, 240_000)
   const [admin, clerk, nurse, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-nurse'), await staffPage(browser, 'dev-doctor')]
   const m = doctor.page
@@ -200,11 +161,10 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   await expect(dialog).not.toContainText('架空の前回の目標')
   await snap(m, 'document-finalize')
   await act(button(dialog, '確定する'))
-  const done = orders(m).getByText(/療養計画書 第1版を確定しました（\d{2}:\d{2}）。$/)
-  await expect(done).toBeVisible()
-  await expect(documentsTab(m)).toHaveAttribute('aria-selected', 'true')
-  await expect(documentsTab(m)).toHaveText('文書')
-  await expect.poll(() => m.evaluate(() => document.activeElement?.textContent ?? ''), { message: '戻った後のフォーカスが、知らせにない' }).toContain('確定しました')
+  await expect(doneNotice(m)).toContainText(/療養計画書 第1版を確定しました（\d{2}:\d{2}）。窓口で印刷して渡せます。/)
+  await expect(doneNotice(m)).toBeFocused()
+  await expect(m.getByRole('region', { name: '選んだ文書' })).toContainText('架空の今回の目標')
+  await snap(m, 'documents-after-finalize')
   const target = K_TARGETS.find((k) => k.id === 'K-32')!
   // 目標は、様式が1つで、写す欄が4つ・差し込む値が4つ・主病が2つの場面。この試験は、様式を選ぶ2手が増え、写す欄が2つ・値が1つ・主病が1つ
   expect(operations, '操作の数').toBeLessThanOrEqual(target.operations + 2 - 2 - 3 - 1)
@@ -214,6 +174,11 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   const read = JSON.stringify((await apiOk(m, 'GET', `/api/documents/${documentId}?patientId=${v.patientId}&encounterId=${v.encounterId}`)).version)
   for (const words of ['架空の今回の目標', '架空の前回の行動', '写す直前に打った文', '64.2']) expect(read).toContain(words)
   expect(documentId).not.toBe(previous.documentId)
+
+  // 確定した文書を見たまま［診察に戻る］と、文書の面に戻る
+  await button(m, '診察に戻る').click()
+  await expect(documentsTab(m)).toHaveAttribute('aria-selected', 'true')
+  await expect(documentsTab(m)).toHaveText('文書')
 
   // UI-7-6：候補の［結果を開いて確かめる］で検査結果の画面へ移ると、フォーカスは見出しにある
   await writeNew(m, template)
@@ -487,7 +452,7 @@ test('DOC-V4・HZ-593・UI-6-6：本物のサーバーで、写した選択の�
   await doctor.close()
 })
 
-test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確認 Q1）：様式を選ぶ欄とボタンの間でフォーカスが移る。確定の窓を閉じた後に確定できたと分かると「文書」の面に戻って知らせる。破棄した文書は行に残らない', async ({ browser, page }) => {
+test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確認 Q1）：様式を選ぶ欄とボタンの間でフォーカスが移る。確定の窓を閉じた後に確定できたと分かると文書の一覧に移って知らせる。破棄した文書は行に残らない', async ({ browser, page }) => {
   await sameDay(page, 180_000)
   const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
   const m = doctor.page
@@ -508,7 +473,7 @@ test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確�
   await button(orders(m), 'やめる').click()
   await expect(make).toBeFocused()
 
-  // 確定の応答が遅れている間に窓を閉じる。確定できたと分かったら、面に戻って知らせる
+  // 確定の応答が遅れている間に窓を閉じる。確定できたと分かったら、文書の一覧に移って知らせる
   await writeNew(m, template)
   await sheet(m).getByLabel('達成の目標').fill('架空の目標')
   await fillHead(m)
@@ -526,9 +491,10 @@ test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確�
   await expect(notices(m)).toBeFocused()
   await expect(notices(m)).toContainText('確定の結果を待っています')
   release()
-  await expect(orders(m).getByText(/療養計画書 第1版を確定しました/)).toBeVisible()
-  await expect(orders(m).getByText('確定　第1版')).toBeVisible()
+  await expect(doneNotice(m)).toContainText('療養計画書 第1版を確定しました')
   await m.unroute(/\/finalize$/)
+  await button(m, '診察に戻る').click()
+  await expect(orders(m).getByText('確定　第1版')).toBeVisible()
 
   // 破棄した文書は、行に残らない（確定した文書の行だけが残る）
   await writeNew(m, template)
@@ -536,7 +502,9 @@ test('UI-7-6・UI-4-1・20.3（PR #1318 の画面の確認 U3・U4 と動作確�
   const discard = m.getByRole('dialog')
   await discard.getByLabel(/^破棄の理由/).fill('架空の破棄の理由')
   await button(discard, '下書きを破棄する').click()
-  await expect(orders(m).getByText(/療養計画書の下書きを破棄しました/)).toBeVisible()
+  await expect(doneNotice(m)).toContainText('療養計画書の下書きを破棄しました')
+  await expect(documentList(m).getByText('療養計画書', { exact: true })).toHaveCount(1)
+  await button(m, '診察に戻る').click()
   await expect(orders(m).getByText('療養計画書', { exact: true })).toHaveCount(1)
   await expect(orders(m).getByText('確定　第1版')).toBeVisible()
   await doctor.close()
