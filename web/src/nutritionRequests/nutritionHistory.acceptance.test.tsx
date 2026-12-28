@@ -20,6 +20,7 @@ const soap = {
 }
 const request = (over: Record<string, unknown> = {}) => ({
   patientId: 'p-1', nutritionRequestId: 'r-1', versionId: 'v-1', versionNumber: 1, encounterId: 'enc-1', recordType: 'nutrition-request', profession: 'physician', status: 'finalized', author: doctor,
+  serviceDate: '2026-12-12', acceptedAt: '2026-12-12T01:21:00Z', department: { id: 'dep-1', code: '01', name: '内科' },
   clinicalAt: '2026-12-12T01:21:00Z', finalizedAt: '2026-12-12T01:21:00Z', finalizedBy: doctor, orderedOn: '2026-12-12', purpose: '架空の目的', requestedGuidance: '', cautions: '架空の注意', cancellation: null, ...over,
 })
 function open(item: unknown) {

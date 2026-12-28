@@ -2,8 +2,7 @@
 // 実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。架空の患者だけを使う。正はチケット #1397 の受入条件。
 // 画面の設計（文言・置き場）はまだないので、文の全体は決めず、「見出しに受診の日がある・訂正した日がない」「訂正した日時は、確定か訂正の語と同じ段落にある」だけを見る。
 // 推測した点：
-// U1 応答の行は、受付の値の serviceDate・acceptedAt・department を今の項目に足した形（record-history.md 7.9、PR #1396）。clinicalAt・finalizedAt は今のサーバーが返すとおり、どちらも今の版の確定の日時とした。
-//    実装が clinicalAt の中身を変えたら、ここの偽の応答も本物に合わせる（下の at の1か所）。
+// U1 応答の行は、受付の値の serviceDate・acceptedAt・department を今の項目に足した形（record-history.md 7.9、PR #1396）。finalizedAt は今の版の確定の日時、clinicalAt は受付の時刻（実装のPRで本物の応答に合わせた。下の at の1か所）。
 // U2 検査の指示・栄養指導の依頼の行にも、同じ3つの項目を足すと置いた。受診の日は今ある orderedOn にも同じ値で入れてある。
 import { cleanup, configure, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,7 +26,7 @@ const visitDay = '2026/11/14'
 const correctedAt = '2026-12-09T15:30:00Z'
 const correctedDay = '2026/12/10'
 const correctedTime = '2026/12/10 00:30'
-const at = (finalizedAt: string) => ({ clinicalAt: finalizedAt, finalizedAt }) // U1
+const at = (finalizedAt: string) => ({ clinicalAt: visit.acceptedAt, finalizedAt }) // U1
 
 const base = { patientId: 'p-1', versionId: 'v-2', versionNumber: 2, profession: 'physician', status: 'finalized', author: doctor, finalizedBy: doctor }
 const rx = (over: Record<string, unknown> = {}) => ({

@@ -19,7 +19,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const patient = { patientId: 'p-1', patientNumber: '12340', name: '架空　太郎', nameKana: 'カクウ　タロウ', birthDate: '1980-01-01', sex: 'male', age: 46 } as unknown as PatientDetail
 
 const source = (id: string, drugName: string, serviceDate: string, finalizedAt: string, versionNumber: number) => ({
-  prescriptionId: `rx-${id}`, versionId: `v-${id}`, versionNumber, correctionReason: versionNumber > 1 ? '架空の理由' : null, correctionInProgress: null, encounterId: `enc-${id}`, serviceDate,
+  prescriptionId: `rx-${id}`, versionId: `v-${id}`, versionNumber, correctionReason: versionNumber > 1 ? '架空の理由' : null, correctionInProgress: null, encounterId: `enc-${id}`, serviceDate, acceptedAt: `${serviceDate}T00:40:00Z`, department: { id: 'dep-1', code: '01', name: '内科' },
   author: doctor, finalizedBy: doctor, finalizedAt, copiedFrom: null, dispensing: 'outside', acknowledgedNoteLines: [],
   lines: [{
     lineNo: 1, drugReleaseId: 'r-1', drugCode: 'ZX0001', drugName, drugSource: 'ZERO架空マスタ', drugVersion: '2026.12.1', dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' }, unitLabel: '錠',
