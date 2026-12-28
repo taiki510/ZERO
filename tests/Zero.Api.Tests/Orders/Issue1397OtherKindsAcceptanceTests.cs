@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Orders;
 public sealed class Issue1397LabOrderVisitDateAcceptanceTests : Issue532LabTestBase
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-1")]
     [Trait("Req", "REQ-302-2")]
     public async Task OK1_a_lab_order_finalized_today_for_an_older_visit_is_listed_and_filtered_by_its_visit_day()
@@ -50,7 +49,7 @@ public sealed class Issue1397LabOrderVisitDateAcceptanceTests : Issue532LabTestB
 
 /// <summary>
 /// 過去の記録の一覧のほかの種類（#1397 の受入条件4、リスクA）。栄養指導の依頼（訂正の版はない。検査の指示と同じずれ）と、訂正できる3つの種類（医師の SOAP・栄養指導の記録・予診）。
-/// 訂正できる3つは、診療の日時（測った日時）が受付の診療日の中に決まっているので、今もずれない。直した後もずれないことを見る（Pending を付けない）。
+/// 訂正できる3つは、診療の日時（測った日時）が受付の診療日の中に決まっているので、今もずれない。直した後もずれないことを見る（直す前も通った）。
 /// 検査結果の行は採取日で出す決まりで（lab-results-review.md 6.8）、受付のものではないので対象にしない。
 /// </summary>
 [Trait("Issue", "1397")]
@@ -59,7 +58,6 @@ public sealed class Issue1397NutritionAndRecordsVisitDateAcceptanceTests : Issue
     private Task AgeAsync(TestTenant tenant, int days) => Issue1397Support.AgeAsync(Root.Database.AdminConnectionString, tenant, days, Ct);
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-1")]
     [Trait("Req", "REQ-302-2")]
     public async Task OK2_a_nutrition_request_finalized_today_for_an_older_visit_is_listed_and_filtered_by_its_visit_day()

@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 過去の記録の処方の行が、訂正した後も「どの受診の処方か」を示すこと（#1397、リスクA）。前提と名前は <see cref="Issue1397Support"/>。
-/// Status=Pending は、実装がないと落ちる試験。付いていない試験は今の実装でも通り、直した後も崩れないこと（誰がいつ確定したか・訂正の前の版・権限・分離）を見る。
+/// VD3・VD9 は直す前の実装でも通り、直した後も崩れないこと（誰がいつ確定したか・訂正の前の版・権限・分離）を見る。ほかは直す前に落ちた。
 /// </summary>
 [Trait("Issue", "1397")]
 public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
@@ -25,7 +25,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     private async Task<string> TodayAsync() => (string)(await ScalarAdminAsync("SELECT to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD')"))!;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     public async Task VD1_a_prescription_corrected_28_days_later_still_shows_its_own_visit_and_the_correction_time_only_as_the_finalized_time()
     {
@@ -51,7 +50,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     [Trait("Req", "REQ-302-2")]
     public async Task VD2_correcting_an_older_visits_prescription_today_does_not_move_it_above_the_previous_visit_nor_into_todays_period()
@@ -98,7 +96,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     public async Task VD4_a_prescription_first_finalized_on_a_later_day_is_also_shown_under_its_own_visit()
     {
@@ -118,7 +115,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     [Trait("Hazard", "HZ-139")]
     public async Task VD5_a_corrected_then_cancelled_prescription_appears_only_with_include_voided_and_under_its_own_visit()
@@ -145,7 +141,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     [Trait("Req", "REQ-405-1")]
     public async Task VD6_an_unfinished_or_discarded_correction_changes_neither_visit_nor_finalized_time_and_sending_the_finalization_twice_adds_one_version()
@@ -190,7 +185,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-1")]
     [Trait("Hazard", "HZ-113")]
     public async Task VD7_two_patients_with_the_same_kana_each_get_only_their_own_prescriptions_and_their_own_visit()
@@ -221,7 +215,6 @@ public sealed class Issue1397HistoryVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-5")]
     public async Task VD8_two_visits_on_the_same_day_are_told_apart_by_their_own_accepted_time_and_department()
     {

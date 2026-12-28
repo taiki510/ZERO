@@ -39,7 +39,6 @@ public sealed class Issue1397CopySourceVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-403-1")]
     public async Task CS1_the_previous_visits_prescription_stays_first_after_an_older_one_is_corrected_today_and_each_row_shows_its_visit_day()
     {
@@ -57,7 +56,6 @@ public sealed class Issue1397CopySourceVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-403-1")]
     public async Task CS2_when_the_list_is_cut_by_limit_the_previous_visits_prescription_is_kept_not_the_one_corrected_last()
     {
@@ -68,7 +66,6 @@ public sealed class Issue1397CopySourceVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-403-1")]
     [Trait("Hazard", "HZ-141")]
     public async Task CS3_a_correction_in_progress_does_not_move_the_row_and_cancelling_removes_only_that_row()
@@ -87,7 +84,6 @@ public sealed class Issue1397CopySourceVisitDateAcceptanceTests : Issue540Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-403-4")]
     [Trait("Hazard", "HZ-113")]
     public async Task CS4_two_patients_with_the_same_kana_each_get_only_their_own_sources_with_their_own_visit_day()

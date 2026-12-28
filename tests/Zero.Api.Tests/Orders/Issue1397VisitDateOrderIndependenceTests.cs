@@ -27,7 +27,6 @@ public sealed class Issue1397VisitDateOrderIndependenceTests : Issue540Base
     private const int Steps = 24;
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302-1")]
     [Trait("Req", "REQ-403-1")]
     [Trait("Hazard", "HZ-113")]
