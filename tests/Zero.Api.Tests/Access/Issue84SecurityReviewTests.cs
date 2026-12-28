@@ -371,6 +371,34 @@ public sealed class Issue84SecurityReviewTests : Issue84SecuritySettingsTestBase
         Assert.Equal(confirmFirst ? 2 : 1, await SecurityReview.CountAsync(Root, w.Tenant));
     }
 
+    [Theory]
+    [InlineData("remove-factor")]
+    [InlineData("reset-password")]
+    [Trait("Req", "SA-15")]
+    public async Task SA61_an_admin_whose_session_was_ended_while_waiting_confirms_nothing_and_the_change_stays_in_the_difference(string how)
+    {
+        // 乗っ取りに気づいた A が B のログインを切る間に、B の「確かめた」が待っている。通ると、B の変更が差の一覧から消える（7.1・6.4）。
+        // 先の操作は、写しを変えないもの（資格情報）にする。停止や職種の変更だと snapshot-changed で先に止まり、読み直しがなくても通ってしまう
+        var w = await ClinicAsync();
+        await SecurityReview.ConfirmOkAsync(w.C);
+        await SecuritySettings.PutOkAsync(w.B, SecuritySettings.LockoutCount, 10);
+        var hash = SecurityReview.HashOf(await SecurityReview.DiffAsync(w.B));
+        var before = await SettingsSnapshotAsync(w.Tenant);
+        var denied = await DeniedCountAsync(w.Tenant, "security_review.confirm", w.BStaff);
+
+        var responses = await InOrderAsync(w.Tenant, () => how == "remove-factor" ? RemoveFactorAsync(w.A, w.BStaff) : ResetAsync(w.A, w.BStaff), () => SecurityReview.ConfirmAsync(w.B, hash));
+
+        Assert.True(responses[0].IsSuccessStatusCode, $"先の操作が {(int)responses[0].StatusCode}");
+        await AssertForbiddenAsync(responses[1], "待つ間にセッションを終えられた人の確かめ");
+        foreach (var response in responses) response.Dispose();
+        Assert.Equal(before, await SettingsSnapshotAsync(w.Tenant)); // 確かめた記録も、その監査も増えない
+        Assert.Equal(denied + 1, await DeniedCountAsync(w.Tenant, "security_review.confirm", w.BStaff));
+        SecurityReview.Only(await SecurityReview.DiffAsync(w.A), Difference.Changed, SecuritySettings.LockoutCount);
+
+        using var control = await SecurityReview.ConfirmAsync(w.C, hash); // 対照：写しは変わっていない。同じハッシュを、資格のある人なら確かめられる
+        Assert.Equal(HttpStatusCode.OK, control.StatusCode);
+    }
+
     // ---- だれが見てよいか ----
 
     [Fact]

@@ -73,26 +73,25 @@ public static class SecuritySettings
     }
 
     /// <summary>`auth.*` の変更の履歴（残した順）。</summary>
-    public static Task<IReadOnlyList<SettingChangeRow>> AuthChangesAsync(ZeroApiFactory root, TestTenant tenant) => ReadAsync(root, tenant,
+    public static Task<IReadOnlyList<SettingChangeRow>> AuthChangesAsync(ZeroApiFactory root, TestTenant tenant) => ReadAsync(root, tenant, new NpgsqlCommand(
         """
         SELECT c.id::text, c.key, c.old_value::text, c.new_value::text, c.reason, c.revision::bigint, a.login_id, NULL, NULL, NULL::uuid, c.changed_at
         FROM access.auth_setting_change c JOIN access.user_account a ON a.tenant_id = c.tenant_id AND a.id = c.changed_by WHERE c.tenant_id = @t ORDER BY c.changed_at, c.key, c.revision
-        """);
+        """));
 
     /// <summary>権限の設定の変更の履歴（残した順）。</summary>
-    public static Task<IReadOnlyList<SettingChangeRow>> PermissionChangesAsync(ZeroApiFactory root, TestTenant tenant) => ReadAsync(root, tenant,
+    public static Task<IReadOnlyList<SettingChangeRow>> PermissionChangesAsync(ZeroApiFactory root, TestTenant tenant) => ReadAsync(root, tenant, new NpgsqlCommand(
         """
         SELECT c.id::text, c.key, c.old_value::text, c.new_value::text, c.reason, c.revision::bigint, a.login_id, b.login_id, c.approval_kind, c.change_request_id, c.changed_at
         FROM access.permission_setting_change c JOIN access.user_account a ON a.tenant_id = c.tenant_id AND a.id = c.changed_by
         LEFT JOIN access.user_account b ON b.tenant_id = c.tenant_id AND b.id = c.approved_by WHERE c.tenant_id = @t ORDER BY c.id
-        """);
+        """));
 
-    private static async Task<IReadOnlyList<SettingChangeRow>> ReadAsync(ZeroApiFactory root, TestTenant tenant, string sql)
+    private static async Task<IReadOnlyList<SettingChangeRow>> ReadAsync(ZeroApiFactory root, TestTenant tenant, NpgsqlCommand query)
     {
+        await using var command = query;
         await using var connection = await StaffUsage.OpenAdminAsync(root);
-#pragma warning disable CA2100 // 呼び出し元は、このファイルの定数の SQL だけ
-        await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
+        command.Connection = connection;
         command.Parameters.AddWithValue("t", tenant.Id);
         await using var r = await command.ExecuteReaderAsync(Ct);
         var rows = new List<SettingChangeRow>();

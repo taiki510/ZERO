@@ -160,6 +160,9 @@ public sealed class Issue84SecurityReviewIntegrityTests : Issue84SecuritySetting
     [InlineData("usage-by-two")]
     [InlineData("usage-by-one")]
     [InlineData("self-approval-allowed")]
+    [InlineData("self-approval-stopped")]
+    [InlineData("usage-by-operator")]
+    [InlineData("self-approval-by-operator")]
     [Trait("Req", "SA-18")]
     public async Task SA61_a_change_whose_audit_entry_is_missing_failed_or_names_someone_else_is_an_unrecorded_difference(string kind)
     {
@@ -170,15 +173,16 @@ public sealed class Issue84SecurityReviewIntegrityTests : Issue84SecuritySetting
             SecurityReview.AssertNothingUnrecorded(await SecurityReview.DiffAsync(w.A), $"{kind} の細工の前："); // 対照：別の人が承認した正しい変更では、申請者と行為者が違っても出ない
             (string, object)[] entry = [("t", w.Tenant.Id), ("a", action), ("g", target)];
             const string Where = "WHERE tenant_id = @t AND action = @a AND target_id::text = @g";
-            // someone-else：2人の変更なら申請した A が承認も行ったように、1人の変更なら関わっていない C が行ったように書き換える
+            // someone-else：2人の変更なら申請した A が承認も行ったように、1人の変更と運用者の変更（監査の行為者は system）なら、関わっていない職員 C が行ったように書き換える
             await (damage switch
             {
                 "missing" => TamperAsync(1, $"DELETE FROM audit.audit_entry {Where}", entry),
                 "denied" => TamperAsync(1, $"UPDATE audit.audit_entry SET outcome = 'denied' {Where}", entry),
-                _ => TamperAsync(1, $"UPDATE audit.audit_entry SET actor_user_id = @u {Where}", [.. entry, ("u", await UserIdOf(action == "staff.change_approved" ? w.AStaff : w.CStaff))]),
+                _ => TamperAsync(1, $"UPDATE audit.audit_entry SET actor_kind = 'staff', actor_user_id = @u {Where}", [.. entry, ("u", await UserIdOf(action == "staff.change_approved" ? w.AStaff : w.CStaff))]),
             });
 
-            AssertUnrecorded(await SecurityReview.DiffAsync(w.A), Difference.AuditMismatch, key, staff);
+            AssertUnrecorded(await SecurityReview.ConfirmOkAsync(w.A), Difference.AuditMismatch, key, staff);
+            AssertUnrecorded(await SecurityReview.DiffAsync(w.A), Difference.AuditMismatch, key, staff); // 確かめた後も消えない
         }
     }
 
@@ -205,12 +209,26 @@ public sealed class Issue84SecurityReviewIntegrityTests : Issue84SecuritySetting
             case "usage-by-one":
                 await SuspendOkAsync(w.A, w.Nurse);
                 return ("staff.suspended", Assert.Single(await ChangesAsync(w.Nurse)).Id.ToString(), null, w.Nurse);
+            case "usage-by-operator":
+                await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Disable, w.Nurse);
+                await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Reactivate, w.Nurse);
+                return ("staff.reactivated", (await ChangesAsync(w.Nurse))[^1].Id.ToString(), null, w.Nurse);
+            case "self-approval-by-operator":
+                foreach (var other in new[] { w.BStaff, w.CStaff }) await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Disable, other); // 管理者が1人でないと、コマンドは断る（12節）
+                var (exit, output) = await StaffOperator.RunAsync(Root, w.Tenant.Code + "\n", StaffOperator.AllowSelfApproval, w.Tenant.Code, "--reason", StaffOperator.Reason);
+                Assert.True(exit == 0, output);
+                return ("approval_policy.changed", await LastPolicyChangeAsync(w.Tenant), null, null);
             default:
                 var policy = await RequestSelfApprovalAsync(w.Tenant, w.A);
                 await ApproveOkAsync(w.B, policy);
-                return (Approved, policy.ToString(), null, null);
+                if (kind == "self-approval-allowed") return (Approved, policy.ToString(), null, null);
+                using (var stop = await StaffApproval.PutPolicyAsync(w.A, false, 1)) Assert.Equal(HttpStatusCode.OK, stop.StatusCode);
+                return ("approval_policy.changed", await LastPolicyChangeAsync(w.Tenant), null, null);
         }
     }
+
+    private async Task<string> LastPolicyChangeAsync(TestTenant tenant) =>
+        (string)(await StaffUsage.ScalarAsync(Root, "SELECT id::text FROM access.approval_policy_change WHERE tenant_id = @t ORDER BY revision DESC LIMIT 1", ("t", tenant.Id)))!;
 
     [Theory]
     [InlineData("auth-setting", "access.auth_setting_change", "key = 'auth.lockout_failure_count' AND revision = 1")]

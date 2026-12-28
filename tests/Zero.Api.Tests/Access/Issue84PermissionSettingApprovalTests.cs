@@ -209,6 +209,33 @@ public sealed class Issue84PermissionSettingApprovalTests : Issue84SecuritySetti
     }
 
     [Theory]
+    [InlineData("suspend", true)]
+    [InlineData("remove-factor", true)]
+    [InlineData("suspend", false)]
+    [Trait("Req", "SA-15")]
+    public async Task SA62_an_admin_who_lost_their_standing_while_waiting_changes_nothing_and_leaves_no_request(string lost, bool dual)
+    {
+        // ロックを取った後に、操作した人を読み直す（7.1・6.4）。兼務の医療機関では、1回の要求で適用まで進むので、読み直しがなければ、止められた人が権限を広げられる
+        var w = await ClinicAsync();
+        if (dual) await ApproveOkAsync(w.B, await RequestSelfApprovalAsync(w.Tenant, w.A));
+        var before = await SettingsSnapshotAsync(w.Tenant);
+        var denied = await DeniedCountAsync(w.Tenant, SettingsOperation, w.BStaff);
+
+        var responses = await InOrderAsync(w.Tenant,
+            () => lost == "suspend" ? StaffUsage.SendAsync(w.A, w.BStaff.StaffId, StaffUsage.Suspended, 0) : RemoveFactorAsync(w.A, w.BStaff),
+            () => SecuritySettings.PutAsync(w.B, Key, NurseNames, 0));
+
+        Assert.True(responses[0].IsSuccessStatusCode, $"先の操作が {(int)responses[0].StatusCode}");
+        await AssertForbiddenAsync(responses[1], "待つ間に資格を失った人の、権限の設定の変更");
+        foreach (var response in responses) response.Dispose();
+        Assert.Equal(before, await SettingsSnapshotAsync(w.Tenant)); // 設定・申請・決定・履歴・監査のどれも変わらない
+        Assert.Equal(denied + 1, await DeniedCountAsync(w.Tenant, SettingsOperation, w.BStaff));
+
+        using var control = await SecuritySettings.PutAsync(w.A, Key, NurseNames, 0); // 対照：同じ要求が、資格のある人なら通る
+        Assert.Equal(dual ? HttpStatusCode.OK : HttpStatusCode.Accepted, control.StatusCode);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SA62_a_change_that_cannot_be_audited_leaves_nothing_and_works_afterwards(bool dual)
