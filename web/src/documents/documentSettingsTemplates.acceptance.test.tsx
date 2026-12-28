@@ -215,21 +215,22 @@ describe('新しく作る（DOC-V22 の「様式を新しく作れ」。様式0�
   })
 
   // 今のサーバーは、同じ requestId の送り直しで様式の名前の違いを見ない（200 で、前の名前のまま）。画面が中身を変えて同じ requestId を使うと、直した名前が黙って捨てられる
-  it('応答が届かない後に名前を直せる作りなら、直した中身を同じ requestId で送らない（直せない作りなら、同じ中身のまま送る）', async () => {
+  it('応答が届かない後に名前を直せる作りなら、直した名前を新しい requestId で送る（黙って前の名前で完了にしない）。直せない作りなら、同じ中身のまま送る', async () => {
     const server = await open(serveSettings([]))
     await openNew()
     once(server, 'POST', createPost, processedOnly(server))
     save()
     await within(main()).findByRole('button', { name: retryName })
     const name = within(main()).queryByRole<HTMLInputElement>('textbox', { name: /^様式の名前/ })
-    if (name !== null && !name.disabled && !name.readOnly) type(main(), '様式の名前', '架空の直した名前')
+    const writable = name !== null && !name.disabled && !name.readOnly
+    if (writable) type(main(), '様式の名前', '架空の直した名前')
     await settle(1200)
     await tryPress(main(), retryName)
     if (creates(server).length < 2) await tryPress(main(), saveName)
     expect(creates(server)).toHaveLength(2)
     const [a, b] = creates(server).map((c) => c.body)
-    if (a!.requestId === b!.requestId) expect(b).toEqual(a)
-    else expect(b!.name).toBe('架空の直した名前')
+    expect(b!.name).toBe(writable ? '架空の直した名前' : a!.name)
+    expect(b!.requestId === a!.requestId).toBe(!writable)
   })
 })
 
@@ -239,6 +240,7 @@ describe('DOC-V22・HZ-590：氏名・生年月日の欄を外せない（画面
     if (making) {
       await openNew()
       await startField('text', '記入日')
+      choose(await fieldDialog(), '役割', 'その他')
       await commit()
     } else await openEditor()
     const line = fieldLine(identityLabel)
