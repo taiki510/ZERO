@@ -1,7 +1,8 @@
 // 診察画面の指示の面の「文書」（docs/specs/documents.md 20.3・26節）：文書を作る、直前の交付、この受付の文書の行。
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
+import { LeavingContext } from '../shell/leaving'
 import { Button, formatDateTime, Notice, SelectField, StateLabel } from '../ui'
 import { createDocument, fetchActiveTemplates, type DocumentRow, type TemplateChoice } from './api'
 import styles from './documents.module.css'
@@ -79,6 +80,7 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
   const [arrived] = useState(use.back)
   const alive = useRef(false)
   const working = useRef(false)
+  const leaving = useContext(LeavingContext)
   /** 送り直しに使う番号（結果が分からない間は、同じ様式に同じ番号で送る。2つ作らない）。 */
   const sent = useRef<{ templateId: string; requestId: string } | null>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
@@ -121,6 +123,8 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
   const run = async (work: () => Promise<void>) => {
     if (working.current) return
     working.current = true
+    // 文書を書く画面へ移りうる：待つ間に終わった保存で、記録の確定の窓を開かせない（UI-5-11。#1296）
+    const settled = leaving.begin()
     setBusy(true)
     setNote(null)
     try {
@@ -135,6 +139,7 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
       setNote({ text: e instanceof ForbiddenError ? '文書を作る権限がありません。必要なら管理者に頼んでください。' : '様式を読み込めませんでした。', openDraft: null })
     } finally {
       working.current = false
+      settled()
       if (alive.current) setBusy(false)
     }
   }
