@@ -42,7 +42,8 @@ internal static class AuditSettingKeys
 }
 
 /// <summary>監査の設定の読み書き（いまの医療機関の値だけ。作業の単位のトランザクションの中で呼ぶ）。</summary>
-internal sealed class AuditSettingStore(AuditDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, IAuditRecorder recorder) : ITenantSettingWriter
+internal sealed class AuditSettingStore(AuditDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, IAuditRecorder recorder)
+    : ITenantSettingWriter, ITenantSettingListing
 {
     private const int ReasonMaxLength = 500;
 
@@ -76,6 +77,30 @@ internal sealed class AuditSettingStore(AuditDbContext db, IUnitOfWork unitOfWor
     {
         var (value, _) = await ReadAsync(AuditSettingKeys.BulkView, cancellationToken);
         return value is not null && TryParse(AuditSettingKeys.BulkView, value, out var parsed, out _) ? parsed as BulkViewRule : null;
+    }
+
+    /// <summary>
+    /// 設定の一覧と、安全設定の差の一覧（staff-administration.md 11章）に並べる値。読めない保存値は、実際に使う値
+    /// （理由を選ばせるか＝選ばせる、抽出の条件＝条件なし）に倒し、出どころを <c>failSafe</c> にする。
+    /// </summary>
+    public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var items = new List<TenantSettingListItem>();
+        foreach (var key in AuditSettingKeys.All.Order(StringComparer.Ordinal))
+        {
+            var (stored, revision) = await ReadAsync(key, cancellationToken);
+            var readable = stored is not null && TryParse(key, stored, out _, out _);
+            var reasonRequired = key == AuditSettingKeys.AccessReasonRequired;
+            JsonElement? value = readable ? JsonSerializer.Deserialize<JsonElement>(stored!)
+                : reasonRequired ? JsonSerializer.SerializeToElement(stored is not null)
+                : null;
+            items.Add(new TenantSettingListItem(key, "security", reasonRequired ? "boolean" : "object", null, null, null,
+                reasonRequired ? JsonSerializer.SerializeToElement(false) : null, value,
+                stored is null ? "default" : readable ? "stored" : "failSafe", revision));
+        }
+
+        return items;
     }
 
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
