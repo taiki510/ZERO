@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 受診の日で並べ・切る決まり（#1397、リスクA。docs/specs/record-history.md 3節）のうち、受入テスト（Issue1397*AcceptanceTests）が照らしていないところ：
-/// 200件の切り方、同じ日の2つの受付と同じ受付の2件の順、写した元の受診の日。実装者が書いた。
+/// 200件の切り方、同じ日の2つの受付と同じ受付の2件の順、写した元の受診の日、受付が別の患者のもの・見えないとき。実装者が書いた。
 /// </summary>
 [Trait("Issue", "1397")]
 public sealed class Issue1397VisitDateTests : Issue540Base
@@ -155,6 +155,73 @@ public sealed class Issue1397VisitDateTests : Issue540Base
 
         Assert.Equal("cancelled", (string)row["status"]!);
         AssertVisit(await GetEncounterAsync(s.Clerk, e), row);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302-1")]
+    [Trait("Req", "REQ-403-4")]
+    [Trait("Hazard", "HZ-113")]
+    public async Task VR7_a_prescription_whose_visit_belongs_to_another_patient_or_cannot_be_seen_fails_the_whole_read_instead_of_showing_a_wrong_or_missing_visit()
+    {
+        // 処方の受付の列は、モジュールをまたぐので外部キーがない。壊れた行を直に作り、読む側の照らしだけで止まることを見る
+        var (s, _, p1, e1, rx, _) = await OneFinalizedAsync("1.5");
+        var p2 = (await RegisterOkAsync(s.Clerk, Person(2))).Id;
+        var otherVisit = await CreateOkAsync(s.Clerk, CreateBody(p2, s, s.Diabetes));
+        Assert.Equal([rx], SourceIds(await SourcesOkAsync(s.Physician, e1))); // 準備の確かめ：壊す前は出る
+
+        foreach (var wrong in new[] { otherVisit, Guid.NewGuid().ToString() })
+        {
+            await PointToVisitAsync(rx, wrong);
+            foreach (var response in new[] { await HistoryRxAsync(s.Physician, p1), await SourcesAsync(s.Physician, e1) })
+            {
+                Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+                var raw = await response.Content.ReadAsStringAsync(Ct);
+                Assert.DoesNotContain(rx, raw, StringComparison.Ordinal);
+                Assert.DoesNotContain(wrong, raw, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302-1")]
+    [Trait("Req", "REQ-403-1")]
+    public async Task VR8_visits_accepted_at_the_same_moment_are_ordered_by_visit_id_so_that_every_list_agrees()
+    {
+        var (s, m, p, a) = await OneEncounterAsync();
+        var b = await CreateOkAsync(s.Clerk, CreateBody(p, s, s.Diabetes));
+        await SetSameAcceptedAtAsync(a, b);
+        // ID の小さい受付に先に出す：受付の ID で並べないと、最初に確定した順（小さい方が上）になる
+        var (small, large) = string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
+        var (rxSmall, _) = await FinalizedRxAsync(s, m, p, small, "1");
+        var (rxLarge, _) = await FinalizedRxAsync(s, m, p, large, "2");
+
+        Assert.Equal([rxLarge, rxSmall], Ids(Rows(await HistoryAsync(s.Physician, p, Ct), "prescription"), "prescriptionId"));
+        Assert.Equal([rxLarge, rxSmall], SourceIds(await SourcesOkAsync(s.Physician, small)));
+    }
+
+    /// <summary>試験の準備だけ：処方の受付を、直に書き換える。</summary>
+    private Task PointToVisitAsync(string rx, string encounterId) =>
+        ReplicaAsync("UPDATE orders.prescription SET encounter_id = @a WHERE id = @b", encounterId, rx);
+
+    /// <summary>試験の準備だけ：受付 b の受付の時刻を、受付 a と同じにする。</summary>
+    private Task SetSameAcceptedAtAsync(string a, string b) =>
+        ReplicaAsync("UPDATE reception.encounter SET accepted_at = (SELECT x.accepted_at FROM reception.encounter x WHERE x.id = @a) WHERE id = @b", a, b);
+
+    private async Task ReplicaAsync(string sql, string a, string b)
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var replica = new NpgsqlCommand("SET LOCAL session_replication_role = replica", connection, tx))
+        {
+            await replica.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var command = new NpgsqlCommand(sql, connection, tx);
+        command.Parameters.AddWithValue("a", Guid.Parse(a));
+        command.Parameters.AddWithValue("b", Guid.Parse(b));
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(Ct));
+        await tx.CommitAsync(Ct);
     }
 
     private async Task<(Setup S, MasterIds M, string P)> SetUpPatientAsync()
