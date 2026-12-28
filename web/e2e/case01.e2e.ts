@@ -480,9 +480,9 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await expect(page.getByRole('heading', { name: new RegExp(`予診\\s対象：患者ID ${p1.number}`) })).toContainText('架空　春子')
   await expect(page.getByRole('banner')).toContainText(p1.number)
   await expect(page.getByText('この受付の予診はまだありません。')).toBeVisible()
-  // 予診の画面を開いたとき、フォーカスは入力の欄にない（body）ので、最初の欄は押して移る。離れた欄（体重・聞き取り）と［予診を記録する］へは、Tab を重ねるより押すほうが少ない。
+  // 予診の画面を開いた直後のフォーカスは最初の欄にある（#1362）ので、押さずに打ち始める。離れた欄（体重・聞き取り）と［予診を記録する］へは、Tab を重ねるより押すほうが少ない。
   const systolic = preinterviewForm.getByLabel('血圧（上）')
-  await meter.click(systolic)
+  await expect(systolic).toBeFocused()
   await meter.type(systolic, '138')
   await meter.key('Tab')
   await meter.type(preinterviewForm.getByLabel('血圧（下）'), '82')

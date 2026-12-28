@@ -6,8 +6,24 @@
   background: var(--zero-color-surface);
 }
 
+/* 見出しと、右に測った日時。日時は既定の値がそのまま記録されるので、測定値と一緒に見える所に置く（#1362） */
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  margin-bottom: var(--zero-space-1);
+}
+
+.measuredAt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
 .title {
-  margin: 0 0 var(--zero-space-1);
+  margin: 0;
   font-size: var(--zero-font-size-heading-3);
   line-height: var(--zero-line-height-dense);
 }
@@ -34,5 +50,57 @@
 .actions {
   display: inline-flex;
   gap: var(--zero-space-2);
+  margin-inline-start: auto;
+}
+
+/* 誤りを示した欄（VD-5-4：2px の枠）と、送っている間・結果が分からない間の読むだけの欄（TextField と同じ淡い地） */
+.form input[aria-invalid='true'],
+.form textarea[aria-invalid='true'] {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+}
+
+.form input:read-only,
+.form textarea:read-only {
+  background: var(--zero-color-surface-muted);
+}
+
+/* 記録の操作の帯：知らせを上に、対象と操作を下に1行で置く。画面P では本体の下に留まる（PreinterviewScreen）。 */
+.bar {
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.slot:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.slot > * {
+  margin: var(--zero-space-1) 0;
+}
+
+.retry {
+  margin-inline-start: var(--zero-space-2);
+}
+
+.barRow {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-5);
+}
+
+/* 氏名は省かない。長ければ折り返す（UI-3-7） */
+.target {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ボタンは右の端。［予診を記録する］をいちばん右に固定する（HZ-132） */
+.barActions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--zero-space-5);
   margin-inline-start: auto;
 }
