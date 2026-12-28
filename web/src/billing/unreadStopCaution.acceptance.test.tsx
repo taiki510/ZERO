@@ -788,6 +788,9 @@ const refusals = {
   'submission-in-progress': { caution: NOT_BY_HAND, others: true },
   'already-accepted': { caution: NOT_BY_HAND, others: true },
   'inquiry-required': { caution: NOT_BY_HAND, others: true },
+  'not-latest-generation': { caution: NOT_BY_HAND, others: true },
+  'partial-needs-manual-fix': { caution: NOT_BY_HAND, others: true },
+  'replace-not-allowed': { caution: NOT_BY_HAND, others: true },
   'receipt-medical-data-exists': { caution: NOT_BY_HAND, others: false },
 } satisfies Record<string, Refusal>
 type RefusalType = keyof typeof refusals
@@ -796,7 +799,9 @@ const RETRY = '拒否の後の送り直し'
 const REPLACE = '削除の後の、新しい内容の送信'
 /**
  * 送る操作と、その口が実際に返す 409 の組（MedicalDataOperations の SubmitCoreAsync・RetryAsync、BillingOperations の ResendRefusal）。
- * 「別の職員が先に送っていた」は、最初の送信では already-submitted、送り直しでは相手の結果によって submission-in-progress・already-accepted・inquiry-required になる。
+ * 「別の職員が先に送っていた」は、最初の送信では already-submitted、送り直しでは相手の結果によって submission-in-progress・already-accepted・inquiry-required・
+ * partial-needs-manual-fix になる。別の職員が新しい内容（新しい世代）で送っていたら、送り直しでも削除の後の送信でも not-latest-generation になる。
+ * replace-not-allowed は、レセコンに今の中途データが残っているか、結果が分からないときに、新しい内容の送信で返る。
  */
 const refusedSends: readonly (readonly [string, RefusalType])[] = [
   [FIRST, 'visit-cancellation-unsettled'],
@@ -807,7 +812,11 @@ const refusedSends: readonly (readonly [string, RefusalType])[] = [
   [RETRY, 'submission-in-progress'],
   [RETRY, 'already-accepted'],
   [RETRY, 'inquiry-required'],
+  [RETRY, 'partial-needs-manual-fix'],
   [RETRY, 'receipt-medical-data-exists'],
+  [REPLACE, 'not-latest-generation'],
+  [RETRY, 'not-latest-generation'],
+  [REPLACE, 'replace-not-allowed'],
   [REPLACE, 'visit-cancellation-unsettled'],
   [REPLACE, 'patient-link-changed'],
   [REPLACE, 'receipt-medical-data-exists'],
@@ -908,7 +917,8 @@ describe('#1330 PM の決定（2026-12-28）：送信が 409 で断られ、続�
     expect(writes(s)).toHaveLength(1)
   })
 
-  // ZERO から送ったものではない中途データのことは、台帳を読めても分からない。読めた後にまた失敗したときの扱いは設計に書かれていないので、求めない。
+  // ZERO から送ったものではない中途データのことは、台帳を読めても分からない。
+  // 読めた後にまた失敗したときも注意を残すこと（画面の設計 #1330 のコメント 3節）は、ここでは確かめていない。実装の PR で足す。
   it('最初の送信が 409 receipt-medical-data-exists で断られ、読み直しも失敗 → 読み直せた：台帳の状態に替わり、レセコンに既にあることの知らせは消えない', async () => {
     const s = await sendRefused(FIRST, 'receipt-medical-data-exists')
     expectRefusedHeld('receipt-medical-data-exists')
@@ -1241,7 +1251,7 @@ describe('#1330 順番を入れ替えても：台帳を読めない間、注意�
         await reloadFailing(s, how)
         shown = false
       } else if (kind === '409で断られて読み直しも失敗') {
-        // receipt-medical-data-exists は、読み直せた後の扱いが設計に書かれていないので入れない
+        // receipt-medical-data-exists は、読み直せた後もまた失敗したら残す（画面の設計 #1330 のコメント 3節）ので、「読めた台帳で決まる」この並びには入れない
         const type = pick(['visit-cancellation-unsettled', 'patient-link-changed', 'already-submitted'] as const)
         steps.push(`${kind}（${type}・${how}）`)
         await refuse(s, sending[FIRST], type, how)
