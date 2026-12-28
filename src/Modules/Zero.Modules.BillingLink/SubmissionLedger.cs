@@ -127,7 +127,24 @@ internal sealed class SubmissionLedger(
 
     // ---- 状態（6.4） ----
 
-    public async Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken) =>
+        GetStatusesAsync(encounters, null, cancellationToken);
+
+    /// <summary>
+    /// 受付1つの状態と、「レセコンで直した」の前に職員が見る内容の印（billing-link-m3.md 12.5。#1327）。印は「送った後に変わった」を決めたのと同じ読みの値から作る
+    /// （もう一度読んで作ると、画面の表と「変わった」が古いまま、印だけが新しくなりうる。HZ-111）。記録の基準の送信がなければ null。
+    /// </summary>
+    public async Task<(BillingLinkStatusView View, CorrectionContentsVersion? CorrectionContents)> GetStatusWithCorrectionContentsAsync(EncounterSummary encounter, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(encounter);
+        var versions = new Dictionary<EncounterId, CorrectionContentsVersion>();
+        var view = (await GetStatusesAsync([encounter], versions, ct))[encounter.EncounterId];
+        return (view, versions.TryGetValue(encounter.EncounterId, out var version) ? version : null);
+    }
+
+    /// <param name="correctionContents">受付ごとの「見た内容の印」を入れる先（画面B だけ）。null なら作らない（受付一覧では、来院だけを送った受付の病名を読まずに済ませる）。</param>
+    private async Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(
+        IReadOnlyCollection<EncounterSummary> encounters, Dictionary<EncounterId, CorrectionContentsVersion>? correctionContents, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(encounters);
         var states = await ReadStatesAsync(encounters, cancellationToken);
@@ -147,7 +164,7 @@ internal sealed class SubmissionLedger(
         var ledgers = await snapshots.ReadAsync(ids, cancellationToken);
         var records = await recordFacts.GetManyAsync(ids, cancellationToken);
         var prescriptions = await prescriptionFacts.GetManyAsync(ids, cancellationToken);
-        var diseaseVersions = await DiseaseVersionsAsync(diseases, ledgers.Values, cancellationToken);
+        var diseaseVersions = await DiseaseVersionsAsync(diseases, ledgers.Values, cancellationToken, visitOnly: correctionContents is not null);
         var diseaseCancelledAt = await DiseaseCancelledAtAsync(diseases, ledgers.Values, cancellationToken);
 
         // 検査・栄養指導の部分（billing-medical-data.md 12.7）。受付ごとに呼ばず、まとめて読む（12.7 の8）。
@@ -164,6 +181,20 @@ internal sealed class SubmissionLedger(
                 resendRequired[ledger.Encounter] = !EncounterLedger.NothingToResend(
                     deleted, prescriptions[ledger.Encounter], (await diseases.ListAsync(ledger.Encounter, cancellationToken)).Count,
                     await diseases.CancellationsAsync(ledger.Encounter, cancellationToken), labFacts.GetValueOrDefault(ledger.Encounter), nutritionOf.GetValueOrDefault(ledger.Encounter));
+            }
+        }
+
+        if (correctionContents is not null)
+        {
+            foreach (var e in encounters.DistinctBy(e => e.EncounterId))
+            {
+                if (ledgers[e.EncounterId].RecordBasis is { } basis)
+                {
+                    correctionContents[e.EncounterId] = CorrectionContentsVersion.Of(e.EncounterId, e.PatientId, basis, CorrectionContents.Of(
+                        records[e.EncounterId], prescriptions[e.EncounterId], diseaseVersions[e.EncounterId],
+                        labFacts.GetValueOrDefault(e.EncounterId) ?? Zero.Modules.Orders.EncounterLabOrderFacts.None,
+                        nutritionOf.GetValueOrDefault(e.EncounterId) ?? Zero.Modules.Records.EncounterNutritionRecordFacts.None));
+                }
             }
         }
 
@@ -224,11 +255,12 @@ internal sealed class SubmissionLedger(
     /// 病名の印（12.3）に使う、受付で確定した病名の版の集まり（ListAsync。IsCurrent は比べない。12.8）。処方・病名の基準 M がある受付（中途データがレセコンにある・ありうる）
     /// だけを読む（一覧の受付ごとに読まない。M がなければ病名の部分は比べない）。
     /// </summary>
+    /// <param name="visitOnly">M のない受付でも、記録の基準の送信 R があれば読む（「レセコンで直した」の行は、来院だけを送った受付でも病名を写すため。#1327）。</param>
     internal static async Task<IReadOnlyDictionary<EncounterId, IReadOnlyCollection<Guid>>> DiseaseVersionsAsync(
-        Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, IEnumerable<EncounterLedger> ledgers, CancellationToken ct)
+        Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, IEnumerable<EncounterLedger> ledgers, CancellationToken ct, bool visitOnly = false)
     {
         var result = new Dictionary<EncounterId, IReadOnlyCollection<Guid>>();
-        foreach (var ledger in ledgers.Where(l => l.PrescriptionBasis is not null))
+        foreach (var ledger in ledgers.Where(l => (visitOnly ? l.RecordBasis : l.PrescriptionBasis) is not null))
         {
             result[ledger.Encounter] = (await diseases.ListAsync(ledger.Encounter, ct)).Select(d => d.VersionId.Value).ToList();
         }
