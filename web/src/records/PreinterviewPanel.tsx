@@ -269,7 +269,10 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     if (now !== null && now !== document.body && now !== pressed.current) return // 待つ間にほかへ移っていたら、奪わない
     const target = key === null ? null : (inputs.current.get(key) ?? null)
     if (target === null) slot.current?.focus({ preventScroll: true })
-    else target.focus()
+    else {
+      target.focus()
+      target.closest('label')?.scrollIntoView?.({ block: 'nearest' }) // 欄の下に出る範囲の数字まで見せる（帯に隠れると、何と比べて確かめるのかが分からない）
+    }
     // 知らせの回が進んだときだけ（同じ知らせの書き足しや、欄の描き直しでは動かさない）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messageRound])

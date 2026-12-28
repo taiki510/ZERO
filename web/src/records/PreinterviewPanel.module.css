@@ -61,6 +61,8 @@
 
 .form input:read-only,
 .form textarea:read-only {
+  border-style: solid; /* 地の色を変えると、ブラウザの既定の凹んだ枠が出る。幅は変えない（行が動かない） */
+  border-color: var(--zero-color-border);
   background: var(--zero-color-surface-muted);
 }
 
