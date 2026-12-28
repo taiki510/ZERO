@@ -193,6 +193,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     act(() => focus())
     await pressSave()
     expect(screen.getByRole('button', { name: 'この画面の入力で保存する' })).toBeTruthy()
+    expect(document.activeElement).not.toBe(document.body) // body の文にも衝突の文が入っているので、先に照らす
     expect(document.activeElement?.textContent).toMatch(conflictText)
   })
 
