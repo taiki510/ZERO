@@ -843,52 +843,55 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           </div>
         )}
         {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
-        <div
-          ref={listAreaRef}
-          className={styles.list}
-          tabIndex={-1}
-          onKeyDown={(e) => {
-            // 区画にフォーカスがあるとき：↓ で表に入る（選んでいる行、なければ先頭の行。Tab で入る行と同じ）。Enter は何もしない
-            if (e.target !== e.currentTarget || e.key !== 'ArrowDown') return
-            const entry = e.currentTarget.querySelector<HTMLElement>('tbody tr[tabindex="0"]')
-            if (entry === null) return
-            e.preventDefault()
-            entry.focus()
-          }}
-        >
-          {list === null && busy && (
-            <p role="status" className={styles.message}>
-              本日の受付を読み込んでいます…
-            </p>
-          )}
-          {list !== null && allItems.length === 0 && load.kind === 'ok' && <p className={styles.message}>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
-          {list !== null && allItems.length > 0 && items.length === 0 && (
-            <p className={styles.message}>
-              {filterNames}の受付はありません（絞り込み中。全 {allItems.length}件）。
-            </p>
-          )}
-          {items.length > 0 && (
-            <Table
-              caption="本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます"
-              captionHidden
-              columns={columns}
-              onStickyEndChange={(pinned, covering) => {
-                setStatusPinned(pinned)
-                setBillingCovered(covering)
-              }}
-              rows={items}
-              rowKey={(row) => row.encounterId}
-              rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${labels[row.status]}`}
-              emptyText=""
-              selectedKey={selectedId}
-              isVoided={(row) => row.status === 'cancelled'}
-              onSelect={choose}
-              onRowFocus={choose}
-              onOpen={defaultAction}
-              focusRequest={focusTarget}
-              onFocusRequestHandled={() => setFocusTarget(null)}
-            />
-          )}
+        <div className={styles.listArea}>
+          <div
+            ref={listAreaRef}
+            className={styles.list}
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              // 区画にフォーカスがあるとき：↓ で表に入る（選んでいる行、なければ先頭の行。Tab で入る行と同じ）。Enter は何もしない
+              if (e.target !== e.currentTarget || e.key !== 'ArrowDown') return
+              const entry = e.currentTarget.querySelector<HTMLElement>('tbody tr[tabindex="0"]')
+              if (entry === null) return
+              e.preventDefault()
+              entry.focus()
+            }}
+          >
+            {list === null && busy && (
+              <p role="status" className={styles.message}>
+                本日の受付を読み込んでいます…
+              </p>
+            )}
+            {list !== null && allItems.length === 0 && load.kind === 'ok' && <p className={styles.message}>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
+            {list !== null && allItems.length > 0 && items.length === 0 && (
+              <p className={styles.message}>
+                {filterNames}の受付はありません（絞り込み中。全 {allItems.length}件）。
+              </p>
+            )}
+            {items.length > 0 && (
+              <Table
+                caption="本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます"
+                captionHidden
+                columns={columns}
+                onStickyEndChange={(pinned, covering) => {
+                  setStatusPinned(pinned)
+                  setBillingCovered(covering)
+                }}
+                rows={items}
+                rowKey={(row) => row.encounterId}
+                rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${labels[row.status]}`}
+                emptyText=""
+                selectedKey={selectedId}
+                isVoided={(row) => row.status === 'cancelled'}
+                onSelect={choose}
+                onRowFocus={choose}
+                onOpen={defaultAction}
+                focusRequest={focusTarget}
+                onFocusRequestHandled={() => setFocusTarget(null)}
+              />
+            )}
+          </div>
+          <span aria-hidden="true" className={styles.listRing} />
         </div>
         {/* ⑤ 選んだ行の帯（下に留める）。初めの読み込みの間は出さない（前の内容がない） */}
         {list !== null && (
