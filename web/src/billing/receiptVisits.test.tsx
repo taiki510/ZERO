@@ -442,6 +442,25 @@ describe('#822 読み直しの前後で、選んだ行を取り違えない（HZ
     expect(selected()).toEqual([])
   })
 
+  it('別の日を読んでいる間は、前の日の行・件数・選んだ行の帯を1つも残さない（前の日の受付から患者を開かせない）', async () => {
+    await openList(() => json({ date: today, items: [rs1, rs2] }))
+    fireEvent.click(await screen.findByRole('row', { name: /RS0001/ }))
+    expect(screen.getByRole('region', { name: '選んだ行の操作' })).toBeTruthy()
+    let release: () => void = () => undefined
+    const wait = new Promise<void>((r) => (release = r))
+    vi.stubGlobal('fetch', async () => {
+      await wait
+      return json({ date: '2026-12-01', items: [{ ...rs3, serviceDate: '2026-12-01' }] })
+    })
+    fireEvent.change(screen.getByLabelText('日付'), { target: { value: '2026/12/01' } })
+    fireEvent.click(screen.getByRole('button', { name: '日付を変える' }))
+    expect(rows()).toHaveLength(0)
+    expect(screen.queryByText(/受付 \d+件/)).toBeNull()
+    expect(screen.queryByRole('region', { name: '選んだ行の操作' })).toBeNull()
+    release()
+    await screen.findByRole('row', { name: /RS0003/ })
+  })
+
   it('読み直しを待つ間に別の行を選んだら、届いた後も選び直した行のままにする', async () => {
     let release: (() => void) | null = null
     let hold = false
