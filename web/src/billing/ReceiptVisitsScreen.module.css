@@ -170,11 +170,17 @@
   overflow-wrap: anywhere;
 }
 
-/* 要対応の印：列の中で折り返してよい（全部の文字を出す） */
+/* 要対応の印：列の中で折り返してよい（全部の文字を出す）。1366 の幅で、長い氏名・診療科・担当医と並んでも横に送らせない幅にする */
 .list [data-mark='caution'] {
   width: max-content;
-  max-width: calc(var(--zero-font-size-sub) * 15);
+  max-width: calc(var(--zero-font-size-sub) * 12);
   white-space: normal;
+}
+
+@media (min-width: 1600px) {
+  .list [data-mark='caution'] {
+    max-width: calc(var(--zero-font-size-sub) * 15);
+  }
 }
 
 /* ⑤ 選んだ行の帯：本体の下に留める */

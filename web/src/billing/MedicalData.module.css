@@ -33,8 +33,13 @@
   align-items: center;
 }
 
-.spacer {
-  flex: 1;
+/* 読んだ時刻と読み直しのボタンは、折り返しても離さない。 */
+.reread {
+  display: flex;
+  flex: none;
+  gap: var(--zero-space-3);
+  align-items: center;
+  margin-left: auto;
 }
 
 /* 重い方の操作（相違の送り直しなど）を、照会から間を空けて置く（UI-2-6）。 */

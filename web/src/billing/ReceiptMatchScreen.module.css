@@ -59,6 +59,14 @@
   overflow-wrap: anywhere;
 }
 
+/* 確かめの欄：長い氏名でも、欄と文を1行目で離さない（文だけを折り返す） */
+.confirm {
+  display: flex;
+  align-items: baseline;
+  gap: var(--zero-space-2);
+  margin: var(--zero-space-3) 0 var(--zero-space-1);
+}
+
 .group {
   margin: var(--zero-space-2) 0 0;
   padding: var(--zero-space-2) var(--zero-space-3);

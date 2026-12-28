@@ -372,7 +372,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
         </Notice>
       ) : (
         <>
-          <div className="form-row">
+          <div className={styles.confirm}>
             <input
               id="receipt-match-confirm"
               type="checkbox"

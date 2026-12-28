@@ -914,11 +914,12 @@ export function MedicalDataSection(props: Props) {
             {inquireButton}
             {!apart && (conflict && sendButton !== false ? <span className={styles.gap}>{sendButton}</span> : sendButton)}
             {!apart && beside}
-            <span className={styles.spacer} />
-            {view.kind === 'ok' && <span className={styles.sub}>{view.at} 時点の内容</span>}
-            <Button aria-disabled={busy || reading || opening || inquiring || undefined} onClick={() => !(busy || reading || opening || inquiring) && onReload()}>
-              状態を読み直す
-            </Button>
+            <span className={styles.reread}>
+              {view.kind === 'ok' && <span className={styles.sub}>{view.at} 時点の内容</span>}
+              <Button aria-disabled={busy || reading || opening || inquiring || undefined} onClick={() => !(busy || reading || opening || inquiring) && onReload()}>
+                状態を読み直す
+              </Button>
+            </span>
           </div>
         )}
         {!unread && apart && (

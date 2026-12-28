@@ -1311,3 +1311,53 @@ describe('#822 画面を消した後・内容を読めないとき・待つ理�
     await readFailed()
   }
 })
+
+describe('#822 VD-2-1 塗りの操作は画面に1つ（伝票があるとき・結果が分からない後）', () => {
+  const filled = () => [...document.querySelectorAll('[data-variant="primary"]')].filter((b) => b.closest('[role="dialog"]') === null).map((b) => b.textContent)
+  const found = {
+    ...noSettlement,
+    state: 'found',
+    inquiryId: 'i-1',
+    inquiredAt: '2026-12-18T05:40:00Z',
+    inquiredBy: clerkStaff,
+    invoices: [{ invoiceNumber: '0012345', groupInvoiceNumber: null, billed: { obtained: true, yen: 1250 }, paid: { obtained: true, yen: 0 }, unpaid: { obtained: false, yen: null } }],
+    allowedActions: ['inquire', 'confirm'],
+  }
+
+  it('伝票があり中途データが未送信：塗りは中途データの送る操作だけで、［会計済みにする…］は重い操作の形', async () => {
+    serve({ md: {}, settlement: found })
+    await openBilling()
+    const settle = await screen.findByRole('button', { name: '会計済みにする…' })
+    expect(settle.getAttribute('data-variant')).toBe('heavy')
+    await waitFor(() => expect(filled()).toEqual(['中途データを確かめて送る']))
+  })
+
+  it('中途データの結果が分からない後：塗りは［送られたか確かめる］だけ', async () => {
+    serve({ md: {}, settlement: found, replies: [() => 'network'] })
+    await openBilling()
+    await press('中途データを確かめて送る')
+    await confirmIn('中途データを送る')
+    await waitFor(() => expect(norm(screen.getByRole('dialog'))).toContain('確かめられませんでした'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    await dialogClosed()
+    await waitFor(() => expect(filled()).toEqual(['送られたか確かめる']))
+  })
+
+  it('会計済みの結果が分からない後：中途データに塗りの操作があれば［会計済みになったか確かめる］は塗らず、なければ塗る', async () => {
+    for (const [md, expected] of [
+      [{}, ['中途データを確かめて送る']],
+      [{ status: 'accepted', submissionId: 's-md-1' }, ['会計済みになったか確かめる']],
+    ] as const) {
+      serve({ md, settlement: found, replies: [() => 'network'] })
+      await openBilling()
+      await press('会計済みにする…')
+      await confirmIn('会計済みにする')
+      await waitFor(() => expect(norm(screen.getByRole('dialog'))).toContain('確かめられませんでした'))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+      await dialogClosed()
+      await screen.findByRole('button', { name: '会計済みになったか確かめる' })
+      await waitFor(() => expect(filled()).toEqual(expected))
+      cleanup()
+    }
+  })
+})
