@@ -33,6 +33,7 @@ import {
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
 import { CheckingScreen } from './shell/CheckingScreen'
 import { LockScreen, type LockReason } from './shell/LockScreen'
+import { coverOnLeave } from './shell/leaveCover'
 import { LoginScreen } from './shell/LoginScreen'
 import type { PatientRef } from './shell/PatientBanner'
 import { ScreenVeil } from './shell/ScreenVeil'
@@ -302,12 +303,14 @@ function App({ reloadPage = reloadThisPage }: Props) {
   }, [active, checkSession])
 
   // ページがブラウザの記憶に入る・記憶から復元されるとき（web-shell.md 2.3節）。離れている間に、別のタブで利用者が替わりうる。
-  // 離れるときに見えなくするのは、復元の最初の1コマから出さないため。描画を次の番に回すと、その前にページが止まるので flushSync を使う。
+  // 離れ始めたら無地で覆い（ブラウザが復元の瞬間に出す「最後に描いた絵」に患者を残さない。leaveCover.ts）、記憶に入るときに見えなくする。
+  // 描画を次の番に回すと、その前にページが止まるので flushSync を使う。
   // 復元されたら尋ね直し、見せるのは「同じ利用者で、業務画面に進める」と答えが届いたときだけ（confirmSession）。
   // ログイン画面には患者も利用者も出ていないので、そのままにする。
   const { kind } = state
   useEffect(() => {
     if (kind === 'loggedOut') return undefined
+    const cover = coverOnLeave()
     const hide = () => {
       asking.current?.abort()
       flushSync(() =>
@@ -316,6 +319,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
           return current.kind === 'passwordChange' ? { kind: 'checking' } : current
         }),
       )
+      cover.remove() // ここからは ScreenVeil が隠す
     }
     const onHide = (event: PageTransitionEvent) => {
       if (event.persisted) hide()
@@ -329,6 +333,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
     window.addEventListener('pagehide', onHide)
     window.addEventListener('pageshow', onShow)
     return () => {
+      cover.stop()
       window.removeEventListener('pagehide', onHide)
       window.removeEventListener('pageshow', onShow)
     }
