@@ -371,15 +371,16 @@ function CancelDialog({ session, w }: { session: CounterSession; w: SimpleWindow
       <PatientFrame patient={w.patient} />
       <Target doc={w.doc} version={w.version} />
       <Alert text={w.alert} />
-      {handed !== null && (
-        <Notice kind="warning">
-          この文書は {handed} に渡しています。取消にしても、渡した紙は戻りません。
-          {others && <b>別の患者の値が載っていました。渡した相手への連絡が要るかを決めてください。</b>}
-        </Notice>
-      )}
-      {!w.older && <Notice kind="warning">前の版を渡したかを確かめられません（文書の一覧を読み込めませんでした）。渡していれば、取消にしても、渡した紙は戻りません。</Notice>}
+      {/* 渡した事実の知らせは、内容の区画の先頭に置く。外に並べると、応答の知らせと重なったときに低い画面でボタンが切れる（20.10・28節の11） */}
       <DialogBody label="取消にする内容">
         <div className={styles.dialogBody}>
+          {handed !== null && (
+            <Notice kind="warning">
+              この文書は {handed} に渡しています。取消にしても、渡した紙は戻りません。
+              {others && <b>別の患者の値が載っていました。渡した相手への連絡が要るかを決めてください。</b>}
+            </Notice>
+          )}
+          {!w.older && <Notice kind="warning">前の版を渡したかを確かめられません（文書の一覧を読み込めませんでした）。渡していれば、取消にしても、渡した紙は戻りません。</Notice>}
           <p>次の文書を取消にします。取消にした後は、印刷も交付もできません。</p>
           {w.doc.content !== null && <ContentTable content={w.doc.content} />}
         </div>

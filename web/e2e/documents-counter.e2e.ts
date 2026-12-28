@@ -6,7 +6,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
 import { addTemplate, finalizedPlan, isoToday, sourceIds, type Template } from './support/documents.ts'
 import { K_TARGETS } from './support/kTargets.ts'
-import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, recordBody, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { hiddenBecause } from './support/visibleInWindow.ts'
 
@@ -63,6 +63,22 @@ async function runPrint(page: Page): Promise<{ pageCount: number; pages: (Json &
   const [response] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/prints') && r.request().method() === 'POST'), button(printWindow(page), '印刷する').click()])
   expect(response.status()).toBe(201)
   return ((await response.json()) as { paper: { pageCount: number; pages: (Json & { lines: { label: string; text: string }[] })[] } }).paper
+}
+/** 医師が訂正の第2版を確定したところまで（API）。weight なら、予診の体重を候補から差し込む。 */
+async function secondVersion(doctor: Page, v: Visit, documentId: string, baseVersionId: string, goal = '架空の直した目標', weight = false): Promise<string> {
+  const started = await apiOk(doctor, 'POST', `/api/documents/${documentId}/corrections`, { ...own(v), requestId: crypto.randomUUID(), baseVersionId })
+  const numbers = { ...own(v), versionNumber: started.versionNumber, attemptNumber: started.attemptNumber }
+  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
+  const source = async () => {
+    const { fields } = (await apiOk(doctor, 'GET', `/api/documents/${documentId}/source-candidates?patientId=${v.patientId}&encounterId=${v.encounterId}`)) as { fields: { fieldKey: string; candidates: Json[] }[] }
+    const { sourceKind, sourceId, source2Id } = fields.find((f) => f.fieldKey === 'weight')!.candidates[0]!
+    return { sourceKind, sourceId, source2Id }
+  }
+  const saved = await apiOk(doctor, 'PUT', `/api/documents/${documentId}/draft`, {
+    ...numbers, expectedRevision: started.revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: '架空の書き誤り',
+    fields: [{ fieldKey: 'main_disease', selected: [] }, { ...empty('weight'), source: weight ? await source() : null }, empty('hba1c'), { fieldKey: 'goal', text: goal }, { fieldKey: 'behavior_goal', text: '' }, { fieldKey: 'achievement', text: '架空の最後の欄' }],
+  })
+  return String((await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })).versionId)
 }
 const buttonsOf = (dialog: Locator, cancel: RegExp, action: string): [string, Locator][] => [['やめる側のボタン', dialog.getByRole('button', { name: cancel })], [`［${action}］`, button(dialog, action)]]
 
@@ -325,14 +341,7 @@ test('DOC-V12・V13（HZ-589・HZ-590・HZ-592 のうち、この流れだけ）
   await m.unroute(/\/handovers$/)
 
   // その間に、医師が訂正の第2版を確定した
-  const started = await apiOk(doctor.page, 'POST', `/api/documents/${documentId}/corrections`, { ...own(v), requestId: crypto.randomUUID(), baseVersionId: versionId })
-  const numbers = { ...own(v), versionNumber: started.versionNumber, attemptNumber: started.attemptNumber }
-  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
-  const saved = await apiOk(doctor.page, 'PUT', `/api/documents/${documentId}/draft`, {
-    ...numbers, expectedRevision: started.revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: '架空の書き誤り',
-    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), { fieldKey: 'goal', text: '架空の直した目標' }, { fieldKey: 'behavior_goal', text: '' }, { fieldKey: 'achievement', text: '' }],
-  })
-  await apiOk(doctor.page, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })
+  await secondVersion(doctor.page, v, documentId, versionId)
   await doctor.close()
 
   // 確かめ直す。文書の読み直しを待つ間も「渡さないで」を出したまま
@@ -365,4 +374,79 @@ test('DOC-V12・V13（HZ-589・HZ-590・HZ-592 のうち、この流れだけ）
   await expect(list(m)).toContainText('交付後に訂正')
   await snap(m, 'documents-verify-replaced')
   await clerk.close()
+})
+
+test('DOC-V6・V-47（HZ-589 のうち、この窓だけ）：渡した第2版の取消の窓で、知らせがどの組で重なっても、開いた直後・取消にしている間・結果が分からない間に、患者・渡した日・理由の欄・2つのボタンが送らずに見え、取り消す内容を最後まで読める', async ({ browser, page }) => {
+  await sameDay(page, 240_000)
+  const { v, doctor, documentId, versionId } = await finalized(browser, prepareLongPatient, '架空の目標の文')
+  const nurse = await staffPage(browser, 'dev-nurse')
+  await recordBody(nurse.page, v, { body_height: '158.0', body_weight: '64.2' })
+  await nurse.close()
+  const m = doctor.page
+  const second = await secondVersion(m, v, documentId, versionId, '架空の長い目標の文。'.repeat(40), true)
+  const { methods } = (await apiOk(m, 'GET', '/api/document-handover-methods')) as { methods: { methodId: string; active: boolean }[] }
+  await apiOk(m, 'POST', `/api/documents/${documentId}/handovers`, { ...own(v), requestId: crypto.randomUUID(), versionId: second, methodId: methods.find((x) => x.active)!.methodId, handoverEncounterId: v.encounterId, notPrintedAcknowledged: true })
+  await openCounter(m, v)
+  await button(list(m), '療養計画書').click()
+  await expect(detail(m)).toContainText('64.2')
+
+  // 「別の患者の値だった」は、本物の応答の出所の状態だけを替えて作る。一覧の失敗と、取消の応答が届かないことも、ここで作る
+  const [listUrl, detailUrl, cancelUrl] = [new RegExp(`/patients/${v.patientId}/documents(\\?|$)`), new RegExp(`/api/documents/${documentId}\\?`), /\/cancellation$/]
+  const HANDED = /に渡しています。取消にしても、渡した紙は戻りません。/
+  const OTHERS = '別の患者の値が載っていました。渡した相手への連絡が要るかを決めてください。'
+  const UNREAD = '前の版を渡したかを確かめられません（文書の一覧を読み込めませんでした）。渡していれば、取消にしても、渡した紙は戻りません。'
+  const UNKNOWN = '取消にできたか分かりません。もう一度押すと、同じ操作として確かめます。'
+  const window = m.getByRole('dialog', { name: /を取消にする$/ })
+  const content = window.getByRole('region', { name: '取消にする内容' })
+  for (const [name, others, unread] of [['渡した＋一覧を読めない', false, true], ['渡した＋別の患者の値', true, false], ['渡した＋別の患者の値＋一覧を読めない', true, true]] as const) {
+    if (others)
+      await m.route(detailUrl, async (route) => {
+        const response = await route.fetch()
+        const json = (await response.json()) as { version: { fields: { fieldKey: string; source: Json | null }[] } }
+        json.version.fields.find((f) => f.fieldKey === 'weight')!.source!.sourceState = 'unlinked'
+        await route.fulfill({ response, json })
+      })
+    if (unread) await m.route(listUrl, (route) => route.fulfill({ status: 500, body: '' }))
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    await m.route(cancelUrl, async (route) => {
+      await gate
+      await route.abort()
+    })
+    await button(m, '取消にする').click()
+    const reason = window.getByRole('textbox', { name: /^取消の理由/ })
+    const facts: [string, Locator][] = [['渡した日', window.getByText(HANDED)], ...(others ? [['別の患者の値の知らせ', window.getByText(OTHERS)] as [string, Locator]] : [])]
+    const unreadFact: [string, Locator][] = unread ? [['一覧を読めない知らせ', window.getByText(UNREAD)]] : []
+    // more：送らずに見えること
+    const measure = async (time: string, action: string | RegExp, cancel: RegExp, more: [string, Locator][]) => {
+      for (const size of SIZES) {
+        await m.setViewportSize(size)
+        const at = `取消の窓（${name}）${time} ${size.height}：`
+        const height = await content.evaluate((e) => e.clientHeight)
+        expect.soft(height, `${at}取り消す内容の高さ`).toBeGreaterThanOrEqual(48)
+        await expectSeen(at, [['患者の氏名', window.getByText(v.name).first()], ['患者番号', window.getByText(v.number).first()], ['理由の欄', reason], ['やめる側のボタン', window.getByRole('button', { name: cancel })], ['実行のボタン', button(window, action)], ...more])
+        // 内容の区画を送ると、渡した事実の知らせも、最後の欄も読める
+        for (const [, target] of [...facts, ...unreadFact, ['最後の欄', content.getByText('架空の最後の欄')] as [string, Locator]]) {
+          await target.scrollIntoViewIfNeeded()
+          await expectSeen(`${at}送った後 `, [[(await target.textContent())!.slice(0, 20), target]])
+        }
+        await content.evaluate((e) => e.scrollTo({ top: 0 }))
+      }
+    }
+    await measure('開いた直後', '取消にする', /^やめる$/, [['取消にできない理由', window.getByText(/^取消にできない理由：/)], ...facts, ...unreadFact])
+    await reason.fill('架空の理由')
+    await button(window, '取消にする').click()
+    await measure('取消にしている間', /取消にしています/, /^閉じる$/, [...facts, ...unreadFact])
+    release()
+    await expect(window).toContainText(UNKNOWN)
+    await measure('結果が分からない間', 'もう一度、取消にする', /^閉じる$/, [['知らせ', window.getByText(UNKNOWN)], ...facts])
+    if (others && unread) await snap(m, 'document-cancel-unknown')
+    for (const url of [listUrl, detailUrl, cancelUrl]) await m.unroute(url)
+    if (!(others && unread)) await button(window, '閉じる').click()
+  }
+  // 見えているボタンで、そのまま確かめ直せる
+  await button(window, 'もう一度、取消にする').click()
+  await expect(m.locator('[data-focus="notice"]')).toContainText('取消にしました')
+  await expect(list(m)).toContainText('交付後に取消')
+  await doctor.close()
 })
