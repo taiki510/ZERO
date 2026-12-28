@@ -6,6 +6,7 @@ import {
   box, candidate, candidatesRead, checkButton, copyCheck, copyPost, CORRECTING, createPost, dateBox, discardPost, docTab, documentRead, earlier, ELSEWHERE, focusKept, haruko2, insert, json, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
   squeeze, start, stop, TODAY, type, typeDate, waitPage, writing, type Call, type Desk, type Doc,
 } from './documentKit.test'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 
 vi.setConfig({ testTimeout: 30000 })
 
@@ -629,4 +630,43 @@ describe('HZ-006・HZ-110 操作の順番を変えても、書いた文書と入
     }
     expect([...passed].sort()).toEqual([...names].sort())
   }, 90000)
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：文書の下書きに保存できていない入力があるあいだだけ、ブラウザの確かめが出る', () => {
+  it('開いただけでは出ない。書いた直後と保存に失敗した後は出て、保存し終えたら出ない。確かめのために保存を送り始めない', async () => {
+    const desk = start([plan('doc-1')])
+    await openWriting()
+    await expectNoAsk('文書を開いただけ')
+    type(box('行動の目標'), '架空の書きかけ')
+    await expectAsks('文書を書いた直後（自動の保存の前）')
+    expect(desk.of(savePut), '確かめのために保存を送り始めた').toHaveLength(0)
+    desk.answer(savePut, server500)
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(desk.of(savePut)).toHaveLength(1))
+    await pause()
+    await expectAsks('文書の保存に失敗した後')
+    expect(box('行動の目標').value).toBe('架空の書きかけ')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(desk.find('doc-1').cells.behavior_goal?.text).toBe('架空の書きかけ'))
+    await expectNoAsk('文書を保存した後')
+  })
+
+  it('保存の応答を待っている間は出たまま。別の画面で確定されて保存できなくなった入力が残っている間も出る', async () => {
+    const desk = start([plan('doc-1')])
+    await openWriting()
+    type(box('行動の目標'), '架空の書きかけ')
+    const slow = desk.hold(savePut)
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(slow.arrived()).toBe(true))
+    await expectAsks('文書の保存を待っている間')
+    await slow.release()
+    await expectNoAsk('文書を保存した後')
+
+    type(box('行動の目標'), '保存できなかった入力')
+    desk.finalizedElsewhere('doc-1')
+    fireEvent.click(saveButton())
+    await waitPage('この文書は、別の画面で先に確定されています')
+    await expectAsks('もう保存できない入力が残っている間')
+  })
 })

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import { attentionSummary, billingCell, waitingText } from './format'
 import type { BillingView, EncounterRow } from './api'
 
@@ -794,3 +795,21 @@ describe('#819 7節・HZ-010：表の描き直しで、前のフォーカスの�
   })
 })
 
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：受付を作る段の入力があるあいだだけ、ブラウザの確かめが出る', () => {
+  it('段を開いただけでは出ない。診療科を選ぶと出る。受け付け終えたら出ない', async () => {
+    fakeServer()
+    renderWorkspace()
+    await openPatient(taro)
+    await expectNoAsk('患者を開いただけ')
+    fireEvent.click(screen.getByRole('button', { name: '受付する' }))
+    const panel = await screen.findByRole('region', { name: /受付を作る/ })
+    fireEvent.click(await within(panel).findByRole('radio', { name: '内科' }))
+    await expectAsks('受付を作る段の入力')
+    fireEvent.change(within(panel).getByLabelText('担当医*'), { target: { value: 'd-1' } })
+    fireEvent.click(within(panel).getByRole('radio', { name: '再診' }))
+    fireEvent.click(within(panel).getByRole('button', { name: '受付する' }))
+    await screen.findByText(/受付しました/)
+    await expectNoAsk('受け付け終えた後')
+  })
+})
