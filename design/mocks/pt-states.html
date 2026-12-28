@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：「本日」の読みの状態（#1302）</title>
+<link rel="stylesheet" href="pt.css">
+</head>
+<body>
+<!--
+  docs/specs/patient-today-encounters.md 9節の見本（#1302）。値・氏名はすべて架空。
+  状態ごとの表示を並べたもの（太字の小さい行は見本の説明で、画面には出ない）。
+-->
+<div class="pt-demo">
+<div><p class="label">読み込み中（予約が先に届いても、受付が決まるまで予約の表を出さない）</p><section class="card today wide"><div class="pt-head"><h2>本日</h2><p class="pt-note" role="status">本日の受付を読み込んでいます…</p><span class="spacer"></span><button>受付する</button></div><div class="pt-body"></div></section></div>
+<div><p class="label">受付を読めなかった・予約は読めた</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2><span class="spacer"></span><button>受付する</button></div><div class="pt-body"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者の本日の受付を読み込めませんでした。受付が既にあるかどうかは分かっていません。受付一覧で確かめてから受け付けてください。</p><button>読み直す</button></div></div><table class="rows pt" aria-label="本日の予約（時刻の順）"><colgroup><col class="c-time"><col class="c-dept"><col class="c-doc"><col class="c-kind"><col class="c-state"><col></colgroup><thead><tr><th>予約時刻</th><th>診療科</th><th>担当医</th><th>種類</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td class="time">11:00〜11:15</td><td>内科</td><td>架空 二郎</td><td>診察</td><td><span class="state plain">予約済み</span></td><td><button>この予約で受け付ける</button></td></tr>
+</tbody></table></div></section></div>
+<div><p class="label">受付も予約も読めなかった</p><section class="card today wide"><div class="pt-head"><h2>本日</h2><span class="spacer"></span><button>受付する</button></div><div class="pt-body"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者の本日の受付と予約を読み込めませんでした。受付が既にあるかどうかは分かっていません。受付一覧と予約一覧で確かめてから受け付けてください。</p><button>読み直す</button></div></div></div></section></div>
+<div><p class="label">受付は読めた・予約を読めなかった</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2><p class="pt-note" role="status">本日の受付が1件あります。</p><span class="spacer"></span><button>受付をもう1つ作る</button></div><div class="pt-body"><table class="rows pt" aria-label="本日の受付（受付時刻の順）"><colgroup><col class="c-time"><col class="c-dept"><col class="c-doc"><col class="c-kind"><col class="c-state"><col></colgroup><thead><tr><th>受付時刻</th><th>診療科</th><th>担当医</th><th>来院の種類</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td class="time">10:05</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">予診済み</span></td><td><div class="acts"><button>会計連携を開く</button><button class="quiet">受付一覧で見る</button></div></td></tr>
+</tbody></table><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者の本日の予約を読み込めませんでした。予約のある患者は、予約一覧から受け付けてください。</p><button>読み直す</button></div></div></div></section></div>
+</div>
+</body>
+</html>
