@@ -72,6 +72,9 @@ import { useAddendaDirty } from './addendaDirty'
 import { examLeftHeads, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
+import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
+import { documentsAfterFinalize, documentsBarText, documentsTabText, useExamDocuments, type DocumentsUse } from '../documents/examDocuments'
+import { EXAM_UNSAVED } from '../documents/text'
 import { blankReason, correctionReasonCaution } from './correctionFormat'
 import { ObjectiveBox } from './ObjectiveBox'
 import { QuoteContext, useQuotationCandidates, type QuoteContextValue } from './quotationContext'
@@ -150,6 +153,8 @@ type Props = {
   questionnaire?: { onOpen: () => void; onStatus: (text: string | null) => void }
   /** 引用した検査結果の報告を、検査結果の画面（LR）で開く（record-quotations.md 14.7）。 */
   onOpenLabReport?: (reportId: string) => void
+  /** 文書（療養計画書など。docs/specs/documents.md 20.3・26節）を出すか（書く権限 document.write.view。医師だけ）。 */
+  documents?: DocumentsUse
   /** 開き直した画面に出す完了の知らせ（onReopen で渡したもの）。 */
   reopenNotice?: string | null
 }
@@ -257,9 +262,9 @@ function sameSoap(a: Soap, b: Soap): boolean {
 export type ExamFlushResult = readonly ExamLeft[]
 
 /** 指示の面のタブ（5.2 の X.指示）。#666 で［記録］のタブをなくし、記録の面（SOAP）を常に出す。 */
-type OrderTab = 'prescription' | 'lab' | 'disease' | 'nutrition' | 'guide'
-const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease', 'nutrition', 'guide']
-const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名', nutrition: '依頼', guide: '次回の目安' }
+type OrderTab = 'prescription' | 'lab' | 'disease' | 'nutrition' | 'guide' | 'documents'
+const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease', 'nutrition', 'guide', 'documents']
+const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名', nutrition: '依頼', guide: '次回の目安', documents: '文書' }
 
 /** 記録の確定を止めた下書きの種類（409 の kinds。lab-orders-and-nutrition-requests.md 6.5・14.6）の言葉。知らない種類は「ほかの指示」と書く。 */
 const draftKindNames: Record<string, string> = { prescription: '処方', lab_order: '検査の指示', nutrition_request: '栄養指導の依頼' }
@@ -346,7 +351,7 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -391,6 +396,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [finalizedNotice, setFinalizedNotice] = useState<string | VoidedAfter | null>(null)
+  /** 記録を確定した知らせの文。この知らせが出ている間だけ、書いている途中の文書を知らせる（取消・破棄の知らせには足さない）。 */
+  const [recordFinalized, setRecordFinalized] = useState<string | null>(null)
   // ---- テンプレート（#547。record-templates.md 14節）。答えは窓の中にだけ持ち、ここには持たない ----
   /** 下書きが別のものに替わるたびに進める番号。窓を開いた回の番号と違えば、その窓からは入れない（14.8）。 */
   const [draftRound, setDraftRound] = useState(0)
@@ -437,7 +444,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const finalizeButtonRef = useRef<HTMLButtonElement>(null)
   const recheckButtonRef = useRef<HTMLButtonElement>(null)
   /** 指示の面のタブ（処方・検査・病名。prescriptions-ui.md 2.1節、diseases-ui.md 2.1節）。3つの面は同時に作り、切り替えでは隠すだけにする。 */
-  const [tab, setTab] = useState<OrderTab>('prescription')
+  // 文書を書く画面から戻ったときは、「文書」のタブを開いて始める（documents.md 26.0）
+  const [cameFromDocument] = useState(documents !== undefined && documents.back !== null)
+  const [tab, setTab] = useState<OrderTab>(cameFromDocument ? 'documents' : 'prescription')
+  const examDocuments = useExamDocuments(patient.patientId, accessReason, askReason, documents)
   /** 参照の面のタブ。既定は「本日と前回」（5.2 の参照の面の決まりの5）。この画面は患者・受付を開くたびに作り直すので、前のタブを引き継がない。 */
   const [refTab, setRefTab] = useState<RefTab>('today')
   /** ［検査結果］のタブを開いた回数（開くたびに開く報告を選び直す。lab-results-review.md 13.3）と、タブの名前の未確認の件数（7.1 の pendingCount）。 */
@@ -532,6 +542,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     // 引き受けは管理栄養士の操作で変わるので、依頼の面に移ったときに読み直す（14.6。入力中の欄は残す）
     if (next === 'nutrition' && tab !== 'nutrition') setNrReload((n) => n + 1)
     if (next === 'guide' && tab !== 'guide') setGuideReload((n) => n + 1)
+    // 文書の一覧は、タブを選んだときに1回だけ読む（documents.md 26.1。閲覧の記録が残る）
+    if (next === 'documents') examDocuments.openList()
     setTab(next)
   }
   /** ［処方の面を開く］：処方のタブに移り、最初の確定した処方（なければ下書き）のカードにフォーカスを置く。 */
@@ -1171,14 +1183,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const showReopenNotice = reopenNotice !== null && reopenNotice !== ''
   const reopenNoticeRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!ready) return
+    // 文書を書く画面から戻ったときは、「文書」の面がフォーカスを受け持つ
+    if (!ready || cameFromDocument) return
     if (showReopenNotice) {
       revealBelowHeader(reopenNoticeRef.current)
       reopenNoticeRef.current?.focus({ preventScroll: true })
       return
     }
     if (beforeExamination) startRef.current?.focus()
-  }, [ready, beforeExamination, showReopenNotice])
+  }, [ready, beforeExamination, showReopenNotice, cameFromDocument])
 
   /**
    * ［内容を確かめて確定する］［下書きを破棄する］の押下を受けてよいか。替わった下書きの確定・破棄の窓を、替わったことの知らせを読む前に開かない（HZ-104・HZ-187）。
@@ -1250,11 +1263,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setConfirm(null)
         setBlock(null)
         setComposingNew(false)
-        setFinalizedNotice(
+        const finalizedLine =
           r.value.versionNumber > 1
             ? `訂正を確定しました（${formatTime(r.value.finalizedAt)}）。第${r.value.versionNumber - 1}版は［古い版を見る］で読めます`
-            : `確定しました（${formatTime(r.value.finalizedAt)}）。受付の状態：${statusLabels[r.value.encounterStatus]}`,
-        )
+            : `確定しました（${formatTime(r.value.finalizedAt)}）。受付の状態：${statusLabels[r.value.encounterStatus]}`
+        setFinalizedNotice(finalizedLine)
+        setRecordFinalized(finalizedLine)
+        examDocuments.reloadCounts()
         const all = await loadAll()
         if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
         window.setTimeout(() => backRef.current?.focus(), 0)
@@ -1828,7 +1843,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </section>
             {ordersPane(
               canPrescribe
-                ? orderTabs.filter((t) => t !== 'nutrition' || canRequestNutrition).map((t) => ({ id: t, label: orderTabNames[t], panel: loadingNote }))
+                ? orderTabs.filter((t) => (t !== 'nutrition' || canRequestNutrition) && (t !== 'documents' || documents !== undefined)).map((t) => ({ id: t, label: t === 'documents' ? '文書（読み込み中）' : orderTabNames[t], panel: loadingNote }))
                 : null,
             )}
           </div>
@@ -2101,6 +2116,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       )}
       <h3 className={styles.group}>前回から（{isToday ? '本日でない' : '受付日より前'}）</h3>
       {canReadPreinterview && <PreviousPreinterview serviceDate={encounter.serviceDate} />}
+      {documents !== undefined && <CarePlanReviewLine counts={examDocuments.counts} onReread={examDocuments.reloadCounts} />}
       {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
       <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
     </>
@@ -2160,6 +2176,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       </QuotationBox>
     )
 
+  /** 文書を書く画面へ移る前の保存。残ったものがあれば、移らずにその文を出す（documents.md 20.3）。 */
+  const saveBeforeDocument = async (): Promise<string | null> => {
+    const left = await saveBoth()
+    if (left.length === 0) return null
+    return left.includes('unsaved') ? EXAM_UNSAVED : `${left.map((x) => examLeftHeads[x]).join('')}文書を書く画面へは移っていません。`
+  }
+  const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)
+  const documentsLeft = documents === undefined || finalizedNotice === null || finalizedNotice !== recordFinalized ? null : documentsAfterFinalize(examDocuments.counts, encounterId)
   const orderItems: TabItem[] | null = canPrescribe
     ? [
         {
@@ -2282,6 +2306,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             />
           ),
         },
+        ...(documents !== undefined
+          ? [
+              {
+                id: 'documents',
+                label: documentsTabText(examDocuments.counts, encounterId),
+                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} />,
+              },
+            ]
+          : []),
       ]
     : null
 
@@ -2384,6 +2417,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               <div ref={voidedRef} tabIndex={-1}>
                 <Notice kind="done">{finalizedText(finalizedNotice, rxSummary, canPrescribe)}</Notice>
               </div>
+            )}
+            {/* 書いている途中の文書は、記録の確定に入らない（documents.md 26.3、HZ-599）。フォーカスは動かさない */}
+            {documentsLeft !== null && (
+              <Notice kind="info">
+                {documentsLeft}{' '}
+                <Button
+                  onClick={() => {
+                    selectTab('documents')
+                    document.getElementById('exam-tab-documents')?.focus()
+                  }}
+                >
+                  文書の面を開く
+                </Button>
+              </Notice>
             )}
             {/* 記録を取消した後に残る処方（prescriptions-ui.md 14.13、HZ-140）：することと、処方の面へ進むボタン。件数は今の一覧から出すので、処方を取消・破棄すると消える */}
             {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
@@ -2681,6 +2728,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         )}
         <div className={styles.barTexts}>
           {nrDrafts > 0 && <span>依頼 {nrDrafts}件（下書き）</span>}
+          {documentsBar !== null && <span>{documentsBar}</span>}
           {/* 処方の訂正の下書きは記録の確定を止めず、記録の確定では確定しない（prescriptions-ui.md 14.4） */}
           {canPrescribe && rxSummary !== null && rxSummary.correcting > 0 && <span>処方の訂正中：{rxSummary.correcting}件（この確定には入りません）</span>}
           {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}

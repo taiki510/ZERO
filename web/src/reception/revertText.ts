@@ -10,6 +10,7 @@ const kindNames: Record<string, string> = {
   lab_order: '検査の指示',
   disease: '病名',
   nutrition_request: '栄養指導の依頼',
+  document: '文書',
 }
 
 const kindPanes: Record<string, string> = {
@@ -19,6 +20,7 @@ const kindPanes: Record<string, string> = {
   lab_order: '診察画面の検査の面',
   disease: '診察画面の病名の面',
   nutrition_request: '診察画面の栄養指導の依頼',
+  document: '診察画面の文書の面',
 }
 
 export const openWorkStateNames = { draft: '下書き', finalized: '確定' } as const

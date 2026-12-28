@@ -230,6 +230,40 @@ export function resultPending(md: MedicalDataView | null): boolean {
   return md === null || md.status === 'sending' || md.status === 'unknown' || md.deletion === 'deleting' || md.deletion === 'unknown'
 }
 
+/** 台帳を読み直せない間に、手で入れるのを止める文（14.5。送信の知らせと同じ文を使う）。 */
+export const notEnterText = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（二重になります）。'
+const notFixText = '［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。'
+
+/** 結果が分かった削除の状態（deletion の値）。ここにない値は「分からない」とする（知らない値を黙って通さない）。 */
+const settledDeletions: readonly string[] = ['deleted', 'rejected', 'still_present', 'not_delivered', 'auth_failure', 'other_terminal_in_use']
+
+/**
+ * 台帳を読み直せない間に節 3 に残す注意（14.5。#1326。HZ-107）。md は、最後に読めた台帳の中途データの状態（台帳を1度も読めていなければ呼ばない）。
+ * 残すのは、送った中途データがどうなったかが片付いていない状態だけ：送信・削除の不明と送信中、相違（送ったものと違う中途データがレセコンにある）、
+ * 状態の値を読めないとき。ほかの状態（受理・拒否など）では null（読み込みの失敗だけを出す）。
+ */
+export function unreadCaution(md: MedicalDataView | null): { readonly about: 'send' | 'deletion'; readonly text: string } | null {
+  const lead = '中途データの状態を読み直せていません。'
+  const send = (last: string) => ({ about: 'send', text: `${lead}${last}${notEnterText}` }) as const
+  const deletion = (last: string) => ({ about: 'deletion', text: `${lead}${last}レセコンに残っているかどうかは分かりません。${notFixText}` }) as const
+  if (md === null) return send('前に読んだときも状態が分からず、レセコンに入っているかもしれません。')
+  if (md.deletion !== null) {
+    if (md.deletion === 'unknown') return deletion('最後に読めたときは、削除の結果が「不明」でした。')
+    if (md.deletion === 'deleting') return deletion('最後に読めたときは、削除を送信中でした。')
+    return settledDeletions.includes(md.deletion) ? null : deletion('最後に読めたときも、削除の状態が分かりませんでした。')
+  }
+  switch (md.status) {
+    case 'unknown':
+      return send('最後に読めたときは「不明」で、レセコンに入ったかどうかは分かりません。')
+    case 'sending':
+      return send('最後に読めたときは「送信中」で、レセコンに入ったかどうかは分かりません。')
+    case 'conflict':
+      return send('最後に読めたときは「相違」で、レセコンに内容の違う中途データがありました。')
+    default:
+      return null
+  }
+}
+
 // ---- 止まる理由（14.4） ----
 
 /** 止：レセコンにも入れない。待：片付くのを待つ。手：レセコンで手で入れるしかない。空：送るものがない。 */
