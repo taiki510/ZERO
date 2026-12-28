@@ -327,7 +327,10 @@ test('#1327・V-07（［レセコンで直した］の窓の開いた直後・�
     const point = [box.x + box.width / 2, box.y + box.height / 2] as const
     await page.mouse.click(...point)
     await expect.poll(() => sent, `${at}：1回目の押しで送られる`).toBe(1)
-    await wholeInView(items.filter(([name]) => name !== '記録の操作'), `${at} 記録中`)
+    // 記録中は実行のボタンの文が［送っています…］に変わる。押せない形で、全体が見えていること（V-07）
+    const sending = d.getByRole('button', { name: '送っています…', exact: true })
+    await wholeInView([...items.filter(([name]) => name !== '記録の操作'), ['記録の操作（送っています…）', sending]], `${at} 記録中`)
+    await expect(sending, `${at} 記録中：押せない形`).toBeDisabled()
     // 記録中に、同じ場所をもう一度押す。答えが返って窓が閉じた 150ms 後にも、もう一度押す
     await page.mouse.click(...point)
     release()
