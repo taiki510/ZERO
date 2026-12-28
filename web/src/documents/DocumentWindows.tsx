@@ -3,15 +3,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Mark, Notice, PatientNumber, TextArea } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDateOf, Mark, Notice, PatientNumber, TextArea } from '../ui'
 import { ContentTable } from './DocumentContentView'
+import { lastHandover } from './counterText'
 import styles from './documents.module.css'
 import { noticeKey, type DraftSession, type FinalizeWindow, type SessionState } from './draftSession'
 import { copiedAs, FINALIZE_UNKNOWN, isValueKind, noticeText, originOf, resultName, sourceAmount, sourceDate, visitText } from './text'
 
-const CLOSABLE = '閉じても、記録は進んでいることがあります。閉じた後は、「文書」の面で確かめてください。'
+const CLOSABLE = '閉じても、記録は進んでいることがあります。閉じた後は、文書の一覧で確かめてください。'
 
-const PatientFrame = ({ patient }: { patient: PatientDetail }) => (
+export const PatientFrame = ({ patient }: { patient: PatientDetail }) => (
   <DialogPatient
     name={patient.name}
     nameKana={patient.nameKana}
@@ -57,8 +58,10 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
   const copiedUnknown = draft.fields.filter((f) => copiedAs(f.copied) === 'unknown')
   const undated = draft.fields.filter((f) => isValueKind(f.kind) && ['edited', 'manual'].includes(originOf(f)) && f.valueDate === null)
   const sending = phase === 'sending'
+  const correction = draft.kind === 'correction'
+  const handed = doc.version === null ? null : lastHandover(doc.version)
   return (
-    <Dialog title={`${doc.title}を確定する`} onCancel={session.closeWindow} focusTitle>
+    <Dialog title={correction ? `${doc.title}の訂正を確定する` : `${doc.title}を確定する`} onCancel={session.closeWindow} focusTitle>
       <PatientFrame patient={patient} />
       <DialogContext>
         <span>
@@ -80,6 +83,12 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
       <DialogBody label="確定する内容">
         <div className={styles.dialogBody}>
           <p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p>
+          {correction && <p className={styles.contentText}>訂正の理由：{draft.correctionReason ?? '（空）'}</p>}
+          {correction && doc.version !== null && handed !== null && (
+            <Notice kind="warning">
+              第{doc.version.versionNumber}版は {formatDateOf(handed.handedAt)} に渡しています。渡した紙は戻りません。第{draft.versionNumber}版は未交付になります。
+            </Notice>
+          )}
           {draft.notices.length > 0 && (
             <Notice kind="warning">
               {/* legend にすると、注意の見出しが1つ目のチェックの行とそろうので、文は外に置いて名前で結ぶ */}

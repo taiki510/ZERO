@@ -11,6 +11,7 @@ import {
   elsewhere, expectChangedNotice, expectExpiredNotice, expectNothingLeft, expectStillTyping, hanako, hanakoTyping, held, holdOnce, jiro, logInAs, loginForm, logOut, passwordForm, press, reauthenticateAs, settle, stateReply, workspace, workspaceOf,
   type Kind,
 } from '../auth/userSwitchKit.test'
+import { lostOnLockText } from '../questionnaires/text'
 
 afterEach(cleanup)
 
@@ -96,6 +97,19 @@ describe('#1402 受入条件1〜3（NFR-012・HZ-112）：離れるときに見�
     } finally {
       late.remove()
     }
+  })
+
+  it('離れている間に同じ利用者がサーバーの側でロックされていたら、ロック画面になり、再認証の後に、入力が消えたことを知らせる', async () => {
+    const { auth } = await hanakoTyping()
+    send('pagehide')
+    auth.held = held(hanako, 'locked')
+    send('pageshow')
+    await settle()
+    expect(visibilityOf(lockDialog())).toBe('visible')
+    expectNothingLeft()
+    await reauthenticateAs(auth, held(hanako))
+    await workspaceOf(hanako)
+    expect(screen.getByText(lostOnLockText)).toBeDefined()
   })
 
   it('別の利用者がログインしていたら、その人の業務画面に切り替えず、ログイン画面で知らせる', async () => {

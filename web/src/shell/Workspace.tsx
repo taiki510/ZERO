@@ -87,6 +87,9 @@ import { fetchConditions, type CarePatient, type PatientKey } from '../care/api'
 import { visitConditionsState, type VisitConditions } from '../care/nextVisitGuide'
 import { fetchUnreadCount } from '../nutritionRecords/api'
 import { NutritionReadScreen } from '../nutritionRecords/NutritionReadScreen'
+import { DOCUMENT_LOST, type LockGuard } from '../documents/lockGuard'
+import { CountsBoard, documentsNavText, useCounts } from '../documents/documentCounts'
+import { DocumentsScreen } from '../documents/DocumentsScreen'
 import { DocumentWriteScreen } from '../documents/DocumentWriteScreen'
 import type { LateWrite } from '../documents/draftSession'
 import { LATE_SAVE_FAILED } from '../documents/text'
@@ -109,6 +112,9 @@ type Props = {
   onPatientChange?: (patient: PatientRef | null) => void
   /** 問診の画面の保存していない入力が、同じ利用者のロックで消えた後か（questionnaire-intake.md 17.16 の Q3）。 */
   questionnaireLost?: boolean
+  /** 文書を書く画面の入力が、ロックで消えた（あったかどうかだけ。documents.md 28節）。 */
+  documentLost?: boolean
+  documentLock?: LockGuard
   /** 問診の画面に、保存していない入力があるか（ロックで消えたことを、解いた後に知らせるため）。 */
   onQuestionnaireDirtyChange?: (dirty: boolean) => void
   /** 帯1の「ロック」（UI-2-3）。自動ロックと同じ経路で、サーバーにロックを知らせてロック画面に移す（App が行う）。 */
@@ -159,6 +165,7 @@ type View =
   | 'nutritionUnread'
   | 'nutritionReading'
   | 'documentWrite'
+  | 'documents'
   | 'recordTemplates'
   | 'facilityTemplates'
   | 'labImport'
@@ -271,6 +278,7 @@ const PERM = {
   nutritionRead: 'record.nutrition.write.view',
   /** 文書（療養計画書・紹介状）を書く（診察画面の「文書」のタブと、書く画面 DW。docs/specs/documents.md 8節。医師だけ）。 */
   documentWrite: 'document.write.view',
+  documentPrint: 'document.print.view',
 } as const
 
 /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
@@ -307,7 +315,11 @@ function landingView(roles: readonly string[], can: (permission: string) => bool
 /** 画面 TP（記録のテンプレート）を出す権限：使う場所（医師の記録・予診の聞き取り・栄養指導の記録）のどれかを書けること。 */
 const templatePermissionOf = (permissions: readonly string[]): string => [PERM.recordWrite, PERM.preinterviewInterview].find((p) => permissions.includes(p)) ?? PERM.nutrition
 
-export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, onQuestionnaireDirtyChange, onLock, onLogout }: Props) {
+const noLockGuard: LockGuard = { register: () => () => {}, setDirty: () => {} }
+/** 文書の件数を読み直す画面（docs/specs/documents.md 20.6・20.13）。 */
+const countingViews: readonly View[] = ['patient', 'exam', 'billing', 'slips']
+
+export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, documentLost = false, documentLock = noLockGuard, onQuestionnaireDirtyChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
   const [view, setViewOnly] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
@@ -317,6 +329,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [labLinked, setLabLinked] = useState<LinkedNotice | null>(null)
   /** ロックで問診の書きかけが消えた知らせ。問診を開いた・別の患者を開いた・患者を閉じたら消す（時間では消さない。UI-4-7）。 */
   const [lostNotice, setLostNotice] = useState(questionnaireLost)
+  const [documentLostSeen, setDocumentLostSeen] = useState(false)
   const setView = useCallback((next: View) => {
     if (next === 'questionnaire') setLostNotice(false)
     if (!labMatchingViews.includes(next)) {
@@ -369,7 +382,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     nutritionFlush.current = flush
   }, [])
   /** 書いている文書（DW。documents.md 20.4）。token は患者を開いた回の印で、別の回には当てない。n は開いた回（開くたびに作り直す）。 */
-  const [documentWrite, setDocumentWrite] = useState<{ token: number; encounterId: string; documentId: string; n: number } | null>(null)
+  const [documentWrite, setDocumentWrite] = useState<{ token: number; encounterId: string; documentId: string; from: 'exam' | 'documents'; n: number } | null>(null)
+  /** 文書の一覧（DO）。start は、書く画面から戻った文書（選んだ状態で始める）。 */
+  const [documentsAt, setDocumentsAt] = useState<{ token: number; start: { encounterId: string; documentId: string; title: string } | null; notice: string | null; n: number } | null>(null)
   /** 書く画面から診察画面へ戻る（「文書」のタブを開いて始める）。診察画面が受け取ったら消す。 */
   const [documentsBack, setDocumentsBack] = useState<{ token: number; encounterId: string; notice: string | null } | null>(null)
   /** 画面を離れた後に届いた、文書の書き込みの結果（null は作成）。どの患者のものかは、描くときに見る（HZ-006）。 */
@@ -896,6 +911,30 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   useEffect(() => {
     loadSlipCount()
   }, [view, loadSlipCount])
+
+  // 開いている患者の文書の件数（documents.md 20.6）。読めない職種（管理栄養士・管理者）では、口も呼ばない（拒否の記録を積もらせない）。
+  // 患者を開いた回ごとに保管役を作り直し、前の患者の数を1度も見せない。
+  const canDocuments = can(PERM.documentPrint) || can(PERM.documentWrite)
+  const [countsFor, setCountsFor] = useState<{ token: number; board: CountsBoard } | null>(null)
+  if (opened !== null && canDocuments && countsFor?.token !== opened.token) setCountsFor({ token: opened.token, board: new CountsBoard(opened.ref.patientId, opened.ref.accessReason, can(PERM.documentWrite)) })
+  const documentCounts = opened !== null && canDocuments && countsFor?.token === opened.token ? countsFor.board : null
+  const countsState = useCounts(documentCounts)
+  useEffect(() => {
+    documentCounts?.connect({ onUnauthorized, onForbidden: env.onForbidden })
+    return () => documentCounts?.connect(null)
+  }, [documentCounts, onUnauthorized, env.onForbidden])
+  // 一覧を読む画面（DO と、書く画面から戻った診察画面）は、一覧の応答の件数を当てるので、件数の口を重ねて呼ばない
+  const listsDocuments = useRef(false)
+  useEffect(() => {
+    listsDocuments.current = view === 'documents' || (view === 'exam' && documentsBack !== null)
+  })
+  useEffect(() => {
+    if (documentCounts === null || listsDocuments.current) return
+    // 患者を開いたとき（どの画面でも1回）と、数を見て動く画面を開いたときに読む。患者を開いた直後に診察画面へ進むときは、1回にまとめる
+    if (!documentCounts.untouched() && !countingViews.includes(view)) return
+    const timer = window.setTimeout(() => void documentCounts.load(), 0)
+    return () => window.clearTimeout(timer)
+  }, [view, documentCounts])
 
   const showsNutritionUnread = can(PERM.nutritionRead) && session.roles.includes('physician')
   const nutritionUnreadRound = useRef(0)
@@ -1424,11 +1463,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     )
   }
   /** 診察画面の「文書」から、文書を書く画面（DW）を開く。作成の応答を待つ間に患者が替わっていたら開かない。 */
-  const openDocument = (token: number, encounterId: string, documentId: string) => {
+  const openDocument = (token: number, encounterId: string, documentId: string, from: 'exam' | 'documents' = 'exam') => {
     guard(
       () => {
         if (openedToken.current !== token) return
-        setDocumentWrite((cur) => ({ token, encounterId, documentId, n: (cur?.n ?? 0) + 1 }))
+        setDocumentWrite((cur) => ({ token, encounterId, documentId, from, n: (cur?.n ?? 0) + 1 }))
         setView('documentWrite')
       },
       undefined,
@@ -1436,6 +1475,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       true,
     )
   }
+  /** 開いている患者の文書の一覧（DO）を開く。start は、選んだ状態で始める文書。 */
+  const showDocuments = (token: number, start: { encounterId: string; documentId: string; title: string } | null, notice: string | null) => {
+    if (openedToken.current !== token) return
+    setDocumentsAt((cur) => ({ token, start, notice, n: (cur?.n ?? 0) + 1 }))
+    setView('documents')
+  }
+  /** 左の列・会計連携・処方箋の「文書」。 */
+  const openDocuments = () => {
+    if (opened === null || view === 'documents') return
+    const { token } = opened
+    guard(() => showDocuments(token, null, null), undefined, 'move', true)
+  }
+  const documentsUse = documentCounts === null ? undefined : { counts: documentCounts, onOpen: openDocuments }
   /** 文書を書く画面から、同じ受付の診察画面の「文書」の面へ戻る（26.0）。 */
   const backToExamDocuments = (token: number, encounterId: string, notice: string | null) => {
     if (openedToken.current !== token) return
@@ -1443,12 +1495,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setView('exam')
   }
   /** 患者の取り違えの 409 の後：患者を開き直して、その受付の診察画面の「文書」へ進む（20.13。画面が患者・受付を推し量って送り直さない）。 */
-  const reopenDocumentPatient = (encounterId: string) => {
+  const reopenDocumentPatient = (encounterId: string, to: 'exam' | 'documents' = 'exam') => {
     if (opened === null) return
     const { ref, detail } = opened
     guard(() => {
       void openPatient(ref.patientId, `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`, { encounterId }).then((ok) => {
         if (!ok) return
+        if (to === 'documents') return showDocuments(openedToken.current, null, null)
         setExam({ encounterId, patientId: ref.patientId })
         setExamDirty(false)
         backToExamDocuments(openedToken.current, encounterId, null)
@@ -1937,7 +1990,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const item = current.getBoundingClientRect()
     if (item.top < area.top) navEl.scrollTop -= area.top - item.top
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, slipCount, openCorrectionCount, examHere, preinterviewHere, questionnaireHere, questionnaireStatus, billingHere, slipsHere, encounterHeading, nutritionReadingHere, nutritionUnread, nutritionEncounterHere])
+  }, [view, countsState, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, slipCount, openCorrectionCount, examHere, preinterviewHere, questionnaireHere, questionnaireStatus, billingHere, slipsHere, encounterHeading, nutritionReadingHere, nutritionUnread, nutritionEncounterHere])
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
@@ -1969,6 +2022,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         ].join('')
 
   /** 前の患者の氏名は出さない（今の患者の画面に、別の患者の名前を置かない。documents.md 20.13 の5）。 */
+  const keepPaper = documentLate?.late?.write === '交付の記録' ? '確かめるまで、紙を渡さないでください。' : ''
   const documentLateText =
     documentLate === null
       ? null
@@ -1977,8 +2031,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         : opened?.token === documentLate.token
           ? documentLate.late === null
             ? '文書の作成の結果を、画面に出しませんでした。診察画面の「文書」を開いて確かめてください。'
-            : `${documentLate.late.documentName}の${documentLate.late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。`
-          : `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${documentLate.late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。`
+            : `${documentLate.late.documentName}の${documentLate.late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。${keepPaper}`
+          : `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${documentLate.late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。${keepPaper}`
+  const documentsHere = opened !== null && documentsAt !== null && documentsAt.token === opened.token ? documentsAt : null
   const documentHere = opened !== null && documentWrite !== null && documentWrite.token === opened.token ? documentWrite : null
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
@@ -2233,6 +2288,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   )}
                   {nutritionReadingHere !== null && navItem('nutritionReading', '栄養指導の記録', PERM.nutritionRead)}
                   {navItem('history', '過去の記録', PERM.history)}
+                  {/* 文書（documents.md 20.6）：前の受付の未交付もあるので、受付の組の外に置く。件数は患者の単位 */}
+                  {documentCounts !== null && (
+                    <li>
+                      <button type="button" className={styles.navItem} aria-current={view === 'documents' || view === 'documentWrite' ? 'page' : undefined} onClick={openDocuments}>
+                        {documentsNavText(countsState)}
+                      </button>
+                    </li>
+                  )}
                   {/* この患者の処方箋（17.9a）：前の日の受付の処方箋を開く入口。今日の受付の有無によらず出す */}
                   {navItem('patientSlips', 'この患者の処方箋', PERM.slipsView)}
                   {/* 検査結果の画面（LR。13.1・13.6）：医師・看護師・管理栄養士（record.history.read）。医事職員には出さない */}
@@ -2256,7 +2319,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2279,6 +2342,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </Notice>
             )}
             {lostNotice && <Notice kind="warning">{lostOnLockText}</Notice>}
+            {documentLost && !documentLostSeen && (
+              <Notice kind="warning">
+                {DOCUMENT_LOST} <Button onClick={() => closeLate(() => setDocumentLostSeen(true))}>この知らせを閉じる</Button>
+              </Notice>
+            )}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
             {view === 'reception' &&
               (can(PERM.reception) ? (
@@ -2334,6 +2402,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   askReason={askSlipReason}
                   onLateIssue={(result) => noteLateIssue(opened.token, result)}
                   onChanged={loadSlipCount}
+                  documents={documentsUse}
                 />
               ) : (
                 denied
@@ -2391,13 +2460,47 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     onUnauthorized,
                     onForbidden: env.onForbidden,
                     onLate: (late) => setDocumentLate({ token: documentHere.token, late }),
-                    onDone: (notice) => backToExamDocuments(documentHere.token, documentHere.encounterId, notice),
+                    onDone: (notice, title) => showDocuments(documentHere.token, { encounterId: documentHere.encounterId, documentId: documentHere.documentId, title }, notice),
                   }}
-                  onBack={() => guard(() => backToExamDocuments(documentHere.token, documentHere.encounterId, null), undefined, 'move', true)}
+                  back={
+                    documentHere.from === 'exam'
+                      ? { label: '診察に戻る', run: () => guard(() => backToExamDocuments(documentHere.token, documentHere.encounterId, null), undefined, 'move', true) }
+                      : { label: '文書の一覧に戻る', run: () => guard(() => showDocuments(documentHere.token, null, null), undefined, 'move', true) }
+                  }
                   onOpenResult={openLabResults}
-                  onReopenPatient={() => reopenDocumentPatient(documentHere.encounterId)}
+                  onReopenPatient={() => reopenDocumentPatient(documentHere.encounterId, documentHere.from)}
                   registerFlush={registerDocumentFlush}
+                  lockGuard={documentLock}
                   onDirtyChange={setDocumentDirty}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'documents' &&
+              opened !== null &&
+              documentsHere !== null &&
+              (documentCounts !== null ? (
+                <DocumentsScreen
+                  key={`${opened.token}:${documentsHere.n}`}
+                  patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
+                  counts={documentCounts}
+                  env={{
+                    askReason: askSlipReason,
+                    onUnauthorized,
+                    onForbidden: env.onForbidden,
+                    onLate: (late) => setDocumentLate({ token: documentsHere.token, late }),
+                    onWrite: (documentId, encounterId) => openDocument(documentsHere.token, encounterId, documentId, 'documents'),
+                  }}
+                  start={documentsHere.start === null ? null : { documentId: documentsHere.start.documentId, title: documentsHere.start.title, target: { patientId: opened.ref.patientId, encounterId: documentsHere.start.encounterId } }}
+                  startNotice={documentsHere.notice}
+                  onBackToExam={
+                    documentsHere.start !== null && exam !== null && exam.patientId === opened.ref.patientId && exam.encounterId === documentsHere.start.encounterId
+                      ? () => backToExamDocuments(documentsHere.token, documentsHere.start!.encounterId, null)
+                      : null
+                  }
+                  onOpenResult={openLabResults}
+                  onReopenPatient={() => reopenDocumentPatient('', 'documents')}
                 />
               ) : (
                 denied
@@ -2666,8 +2769,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onRereadAllergy={() => rereadAllergy('R2')}
                 accessReason={opened.ref.accessReason}
                 documents={
-                  can(PERM.documentWrite)
+                  can(PERM.documentWrite) && documentCounts !== null
                     ? {
+                        counts: documentCounts,
                         back: documentsBack !== null && documentsBack.token === opened.token && documentsBack.encounterId === exam.encounterId ? { notice: documentsBack.notice } : null,
                         onArrived: clearDocumentsBack,
                         onOpen: (documentId) => openDocument(opened.token, exam.encounterId, documentId),
@@ -2776,6 +2880,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   encounterId={billing.encounterId}
                   patient={opened.detail}
                   accessReason={opened.ref.accessReason}
+                  documents={documentsUse}
                   onBack={() => go('reception')}
                   onOpenEncounter={(encounterId) => {
                     // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない
