@@ -26,7 +26,7 @@ async function logout(page: Page): Promise<void> {
 
 // ---------- 準備（API） ----------
 
-type Vital = 'systolic_bp' | 'diastolic_bp' | 'pulse_rate' | 'body_weight'
+type Vital = 'systolic_bp' | 'diastolic_bp' | 'pulse_rate' | 'body_temperature' | 'body_height' | 'body_weight' | 'spo2'
 /** 看護師として、本日の予診を記録する。 */
 async function recordVitals(nurse: Page, v: Visit, values: Record<Vital, string>): Promise<void> {
   const items = (await apiOk(nurse, 'GET', '/api/measurement-items')).items as { itemId: string; standardKind: string | null; unit: string }[]
@@ -41,7 +41,8 @@ async function recordVitals(nurse: Page, v: Visit, values: Record<Vital, string>
     }),
   })
 }
-const vitals = { systolic_bp: '138', diastolic_bp: '82', pulse_rate: '72', body_weight: '64.2' }
+/** 標準の項目の全部（行が少ないと、注意の分だけ動いた後のボタンが、押す場所を丸ごと飛び越し、R1 の試験が空振りになる）。 */
+const vitals = { systolic_bp: '138', diastolic_bp: '82', pulse_rate: '72', body_temperature: '36.5', body_height: '158.1', body_weight: '64.2', spo2: '98' }
 
 /** 重い患者（氏名が長い・同じ読みの患者あり・薬のアレルギーあり・本日の予診あり）の、診察中の受付。医師でログインして終える。 */
 async function heavyPatient(page: Page): Promise<Visit> {
@@ -341,15 +342,26 @@ test('PV-20（通し試験の分）・PR #1396 の臨床安全 R1・#1364 受入
   const v = await heavyPatient(page)
   await physicianDraft(page, v, soap('架空の本日'))
   const today = await todayOf(page, v)
-  const pre = ((await apiOk(page, 'GET', `/api/encounters/${v.encounterId}/preinterviews?patientId=${v.patientId}`)).preinterviews as { measurements: { measurementId: string; standardKind: string | null }[] }[])[0]!
-  const idsOf = (...kinds: Vital[]) => pre.measurements.filter((m) => (kinds as (string | null)[]).includes(m.standardKind)).map((m) => m.measurementId)
+  const pre = ((await apiOk(page, 'GET', `/api/encounters/${v.encounterId}/preinterviews?patientId=${v.patientId}`)).preinterviews as { measurements: { measurementId: string; standardKind: string | null; itemName: string }[] }[])[0]!
+  /** 画面の1行ごとの、項目の名前と値の ID（血圧の上と下は1行）。 */
+  const rows = new Map<string, string[]>()
+  for (const m of pre.measurements) {
+    const name = m.standardKind?.endsWith('_bp') ? '血圧' : m.itemName
+    rows.set(name, [...(rows.get(name) ?? []), m.measurementId])
+  }
+  expect(rows.size, '予診の行の数').toBe(6)
   let read = openGate()
   await fake(page, v, async () => { await read.wait; return firstRead(v, today, heavyVisits(v), { later: true }) })
   await resizeAndSettle(page, small)
 
   // 下の項目から順に試す（注意の分だけ下へ動くと、元の場所には上の項目のボタンが来る。その上の項目をまだ引用していない状態で押すため）
-  for (const [item, own] of [['体重', idsOf('body_weight')], ['脈拍', idsOf('pulse_rate')], ['血圧', idsOf('systolic_bp', 'diastolic_bp')]] as const) {
-    expect(own.length, `${item} の値がない`).toBeGreaterThan(0)
+  await openExam(page, v)
+  await expectInPanel(page, LATER_TODAY)
+  await expect(quoteButton(page, '血圧')).toBeEnabled()
+  const places: { item: string; own: string[]; y: number }[] = []
+  for (const [item, own] of rows) places.push({ item, own, y: (await quoteButton(page, item).boundingBox())!.y })
+  expect(new Set(places.map((p) => p.y)).size, '項目ごとに別の行のボタンを見つけられない').toBe(6)
+  for (const { item, own } of places.sort((a, b) => b.y - a.y)) {
     read = gate()
     await openExam(page, v)
     const target = quoteButton(page, item)
