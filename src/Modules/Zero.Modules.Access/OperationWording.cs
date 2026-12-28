@@ -97,6 +97,7 @@ internal static class OperationWording
         [Operation.StaffApprove] = "申請の承認と却下",
         [Operation.SettingsUpdate] = "設定を変える",
         [Operation.SettingsRead] = "設定を見る",
+        [Operation.SecurityReviewConfirm] = "安全設定の差を確かめた記録を残す",
         [Operation.UserCredentialsUpdate] = "パスワード・認証アプリ・ロックの操作",
         [Operation.AuditVerify] = "監査の記録を検証する",
         [Operation.AuditRead] = "監査の記録を見る",

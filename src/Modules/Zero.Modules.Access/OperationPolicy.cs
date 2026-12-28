@@ -23,6 +23,16 @@ internal static class PermissionSettings
 {
     public const int ReasonMaxLength = 500;
 
+    /// <summary>
+    /// 申請の「求めた値」で、既定値に戻すことを表す JSON（staff-administration.md 5.9）。設定の表と変更の履歴では、既定値は列の NULL で表すが、
+    /// 申請の列の NULL は「値のない申請」と見分けられず CHECK が拒む。直すのは <see cref="ToRequested"/>・<see cref="FromRequested"/> だけ。
+    /// </summary>
+    public const string DefaultValueJson = "null";
+
+    public static string ToRequested(string? value) => value ?? DefaultValueJson;
+
+    public static string? FromRequested(string requested) => requested == DefaultValueJson ? null : requested;
+
     public static readonly IReadOnlyList<PermissionSettingDefinition> All =
     [
         new("staff.patient_registration_roles", Operation.PatientRegister, StaffRole.Nurse),

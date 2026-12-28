@@ -67,6 +67,11 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
     public DbSet<PermissionSettingChange> PermissionSettingChanges => Set<PermissionSettingChange>();
 
+    /// <summary>認証の設定の変更の履歴と、安全設定を確かめた記録（#84 の実装F、staff-administration.md 11章）。どちらも追記だけ。</summary>
+    public DbSet<AuthSettingChange> AuthSettingChanges => Set<AuthSettingChange>();
+
+    public DbSet<SecurityReview> SecurityReviews => Set<SecurityReview>();
+
     /// <summary>医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.7）。追記だけ。</summary>
     public DbSet<FacilityProfileVersionRecord> FacilityProfileVersions => Set<FacilityProfileVersionRecord>();
 
@@ -264,6 +269,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
         BuildAuthorizationModel(modelBuilder, userId);
         StaffChangeModel.Build(modelBuilder, userId);
+        SecuritySettingModel.Build(modelBuilder, userId);
         BuildFacilityProfileModel(modelBuilder);
     }
 
@@ -445,6 +451,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_permission_setting_change_key", KeyFormat);
                 t.HasCheckConstraint("ck_permission_setting_change_reason", reason);
                 t.HasCheckConstraint("ck_permission_setting_change_revision", "revision >= 1");
+                t.HasCheckConstraint("ck_permission_setting_change_approval", StaffChangeModel.ApprovalCheck("approval_kind = 'before_approval'"));
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).UseIdentityAlwaysColumn();
@@ -453,8 +460,15 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.NewValue).HasColumnType("jsonb");
             entity.Property(x => x.Reason).IsRequired();
             entity.Property(x => x.ChangedBy).HasConversion(userId).IsRequired();
+            entity.Property(x => x.ApprovedBy).HasConversion(userId);
+            entity.Property(x => x.ApprovalKind).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.Key });
+            entity.HasIndex(x => new { x.TenantId, x.ChangeRequestId }).IsUnique().HasFilter("change_request_id IS NOT NULL"); // 1つの申請は1回だけ適用する
+            entity.HasOne<StaffChangeRequest>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangeRequestId, x.ChangedBy })
+                .HasPrincipalKey(q => new { q.TenantId, q.Id, q.RequestedBy }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApprovedBy })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
     }
@@ -913,7 +927,11 @@ internal sealed class PermissionSettingRecord : ITenantScoped
     public UserId UpdatedBy { get; set; }
 }
 
-/// <summary>設定の変更の記録（access.permission_setting_change。追記だけ。tenant-settings.md 4.1 の setting_changes の一部）。</summary>
+/// <summary>
+/// 設定の変更の記録（access.permission_setting_change。追記だけ。tenant-settings.md 4.1 の setting_changes の一部）。
+/// 変えるには申請と承認が要る（#84 の実装F、staff-administration.md 5.9）。承認の仕組みより前の行は <see cref="ApprovalKinds.BeforeApproval"/> で、
+/// 新しくは入れられない（移行 SecuritySettings のトリガー）。決定への外部キーは <see cref="StaffChangeDecision"/> の説明のとおり移行の SQL。
+/// </summary>
 internal sealed class PermissionSettingChange : ITenantScoped
 {
     public long Id { get; set; }
@@ -930,9 +948,17 @@ internal sealed class PermissionSettingChange : ITenantScoped
 
     public long Revision { get; set; }
 
+    /// <summary>申請した人。</summary>
     public UserId ChangedBy { get; set; }
 
+    /// <summary>適用した時刻。</summary>
     public DateTimeOffset ChangedAt { get; set; }
+
+    public Guid? ChangeRequestId { get; set; }
+
+    public UserId? ApprovedBy { get; set; }
+
+    public required string ApprovalKind { get; set; }
 }
 
 /// <summary>利用者IDと DB の text の変換。読み込みでも形式を確かめる。</summary>

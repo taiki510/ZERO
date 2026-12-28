@@ -19,7 +19,10 @@ internal static class StaffChangeKinds
     /// <summary>兼務（申請と承認を同じ人が行うこと）を認める。</summary>
     public const string SelfApproval = "self_approval";
 
-    /// <summary>権限の設定を変える（申請を作る口は実装F。行の形と書き出し・取り込みは先に決めておく）。</summary>
+    /// <summary>
+    /// 権限の設定を変える（<c>PUT /api/settings/{key}</c>。5.9）。既定値に戻す申請は、求めた値を JSON の <c>null</c> で持つ
+    /// （<see cref="PermissionSettings.DefaultValueJson"/>。列の NULL は「値がない申請」なので CHECK が拒む）。
+    /// </summary>
     public const string PermissionSetting = "permission_setting";
 
     public const string SqlList = $"'{Roles}', '{Disable}', '{Reactivate}', '{SelfApproval}', '{PermissionSetting}'";

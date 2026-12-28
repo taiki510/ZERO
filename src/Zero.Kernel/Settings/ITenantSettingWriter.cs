@@ -36,4 +36,7 @@ public abstract record TenantSettingWriteResult
     public sealed record Invalid(string Error) : TenantSettingWriteResult;
 
     public sealed record Conflict(long CurrentRevision) : TenantSettingWriteResult;
+
+    /// <summary>ロックの後に読み直すと、操作した人がもう変えられる人でなかった（拒否の記録は、実装が残している）。</summary>
+    public sealed record NotAllowed : TenantSettingWriteResult;
 }
