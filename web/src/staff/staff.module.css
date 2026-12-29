@@ -1,0 +1,427 @@
+/*
+ * 職員の管理の画面（docs/specs/staff-administration.md 20節。見本 design/mocks/sm-*.html・sm.css）。
+ * 器は、一覧（SM1・SM4）が一覧の型、職員の画面（SM2）が詳細の型、登録（SM3）が入力の型、管理者権限の一覧（SM5）が読み物の型（experience-design.md 4節）。
+ * どれも本体の高さいっぱいに置き（Workspace の mainWork）、見出しの行・知らせ・下の帯を留めて、間だけをスクロールさせる。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+}
+
+.breakAll {
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.strongLine {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 絞り込み（ほかの一覧の範囲の切り替えと同じ形） */
+.seg {
+  display: inline-flex;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  overflow: hidden;
+}
+
+.seg button {
+  min-height: var(--zero-control-height-small);
+  padding: 0 var(--zero-space-2);
+  border: 0;
+  border-radius: 0;
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seg button + button {
+  border-left: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.seg button[aria-pressed='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent);
+}
+
+.seg button:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 結果の知らせの置き場。一覧・札の上に留める（低い画面でも、送らずに見える） */
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.noNotices {
+  flex: none;
+}
+
+.notices.notices > *,
+.gap.gap > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.notices:focus-visible,
+.title:focus-visible,
+.windowMessage:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 文と操作の1行。入らなければ操作を次の行へ送る */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+/* 上に留めた見出しに、↑で戻った行が隠れない */
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding-block-start: var(--zero-control-height);
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+  line-height: var(--zero-line-height-dense);
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-1);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 下の帯：選んだ行と、その操作。止める・戻す操作（.bandHeavy）は、ほかの操作から離して右の端に置く */
+.band {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  max-height: 45%;
+  overflow: auto;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandText {
+  display: grid;
+  gap: var(--zero-space-half);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.bandWho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-3);
+  min-width: 0;
+}
+
+.bandActions,
+.bandHeavy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.bandHeavy {
+  margin-left: var(--zero-space-5);
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.panels {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  align-content: start;
+}
+
+.columns {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: 0 var(--zero-panel-gap) var(--zero-panel-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: start;
+}
+
+.columns:first-child {
+  padding-top: var(--zero-panel-gap);
+}
+
+.gap {
+  display: grid;
+  gap: var(--zero-space-2);
+  align-content: start;
+  min-width: 0;
+}
+
+.form {
+  display: grid;
+  gap: var(--zero-space-4);
+  align-content: start;
+  justify-items: start;
+}
+
+/* 理由の欄だけ、枠の幅いっぱいにする */
+.form > :last-child {
+  justify-self: stretch;
+}
+
+.items {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding-left: var(--zero-space-5);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.kv dt {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.steps tbody th {
+  white-space: nowrap;
+}
+
+.lines {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.privileges tbody th {
+  vertical-align: top;
+}
+
+/* 職種を選ぶ欄 */
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.roles legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.fieldError {
+  flex-basis: 100%;
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.check {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--zero-space-2);
+  min-height: var(--zero-control-height-small);
+}
+
+.diffs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+/* 変わるところ：色だけでなく、2px の枠と「付く」「外れる」の文字で示す */
+.diff {
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 窓の対象の職員の枠（患者の枠と同じ形。氏名は 20px の太字） */
+.target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-3);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface-muted);
+  line-height: var(--zero-line-height-dense);
+}
+
+.targetName {
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.same {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.happens {
+  line-height: var(--zero-line-height-dense);
+}
+
+.windowMessage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 1度だけ見せる値。4文字ずつの間は余白だけで空ける（並びの部品にすると、写したときに改行が入る） */
+.secret {
+  font-family: var(--zero-font-mono);
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.secretGroup {
+  margin-right: var(--zero-space-3);
+  white-space: nowrap;
+}
+
+.authenticator {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-4);
+  align-items: start;
+}
+
+/* QR コード：どの案の色でも、白い地に黒（読み取りのため変えない）。中間色の段の値を直に使う */
+.qr {
+  width: calc(var(--zero-control-height) * 7);
+  height: calc(var(--zero-control-height) * 7);
+}
+
+.qrLight {
+  fill: white;
+}
+
+.qrDark {
+  fill: black;
+}
+
+/* 窓を閉じた直後の2度押しを受ける、透明の覆い（窓の後ろの幕より上） */
+.shield {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+}
