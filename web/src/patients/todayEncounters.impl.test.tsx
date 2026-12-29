@@ -119,6 +119,113 @@ describe('#1302 9.5：0件と読んだ段に、後から受付の知らせが出
   })
 })
 
+describe('#1302 9.5：知らせの全体が見えていない間の押しは、知らせが出てから1秒を過ぎていても送らない（HZ-193）', () => {
+  /** jsdom は配置を計算しないので、知らせの箱の位置だけを決める（画面の高さは 768）。送った先（scrollIntoView）も控える。 */
+  function placeNotice(at: { top: number; bottom: number }) {
+    const isNotice = (e: Element) => e.tagName === 'DIV' && e.getAttribute('tabindex') === '-1' && (flat(e).includes(NOTICE) || flat(e).includes(FAILED))
+    const original = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return isNotice(this) ? new DOMRect(0, at.top, 100, at.bottom - at.top) : original.call(this)
+    })
+    const brought: Element[] = []
+    const proto = Element.prototype as { scrollIntoView?: unknown }
+    const before = proto.scrollIntoView
+    proto.scrollIntoView = function (this: Element) {
+      if (isNotice(this)) brought.push(this)
+    }
+    return { brought, restore: () => (before === undefined ? Reflect.deleteProperty(Element.prototype, 'scrollIntoView') : (proto.scrollIntoView = before)) }
+  }
+
+  const presses = [
+    ['欄の上の Enter', (panel: HTMLElement) => {
+      const field = within(panel).getByLabelText(/^担当医/)
+      field.focus()
+      enterOn(field)
+    }],
+    ['マウスの押し', (panel: HTMLElement) => press(submit(panel))],
+    ['ボタンの上のキーボードの押し', (panel: HTMLElement) => press(submit(panel), 0)],
+  ] as const
+  const answers = [
+    ['受付がある', NOTICE, () => todayOf(jiro, [enc('e-1', '10:05')])],
+    ['読めなかった', FAILED, () => json({}, 500)],
+  ] as const
+
+  for (const [what, text, answer] of answers)
+    it.each(presses)(`予約一覧から開いた段で、「${what}」の知らせが画面の下に切れている間の%sは送らず、知らせを見える所へ出してフォーカスを移し、そこから1秒を数える。一度出した後は、知らせが面より長くて全部は入らなくても送れる`, async (_, push) => {
+      const clock = stopClock()
+      const calls = fakeServer({ list: [appt(jiro)], today: answer, post: () => created() })
+      renderWorkspace()
+      await openFromList(jiro)
+      const panel = queryPanel() as HTMLElement
+      await waitFor(() => expect(flat(panel)).toContain(text))
+      const { brought, restore } = placeNotice({ top: 740, bottom: 820 })
+      try {
+        fill(panel)
+        clock.now += 60_000 // 知らせが出てからは、十分にたっている
+        push(panel)
+        await settle()
+        expect(sends(calls), '見えていない知らせのまま送られた').toHaveLength(0)
+        expect(brought, '知らせを見える所へ送っていない').toHaveLength(1)
+        expect(flat(document.activeElement)).toContain(text)
+        expect(document.activeElement?.contains(submit(panel))).toBe(false)
+        clock.now += 999
+        push(panel)
+        await settle()
+        expect(sends(calls), '見せてから1秒たっていない押しで送られた').toHaveLength(0)
+        clock.now += 1_000
+        push(panel)
+        await waitFor(() => expect(sends(calls)).toHaveLength(1))
+      } finally {
+        restore()
+      }
+    })
+
+  it('一度見える所へ出した後に、読み直して知らせが替わったら、替わった知らせの全体が見えているかをもう一度確かめる', async () => {
+    const clock = stopClock()
+    const calls = fakeServer({ list: [appt(jiro)], today: (p, n) => (n === 0 ? json({}, 500) : todayOf(p, [enc('e-1', '10:05')])), post: () => created() })
+    renderWorkspace()
+    await openFromList(jiro)
+    const panel = queryPanel() as HTMLElement
+    await waitFor(() => expect(flat(panel)).toContain(FAILED))
+    const { brought, restore } = placeNotice({ top: 740, bottom: 820 })
+    try {
+      fill(panel)
+      clock.now += 60_000
+      press(submit(panel))
+      expect(brought).toHaveLength(1)
+      press(within(panel).getByRole('button', { name: reread }))
+      await waitFor(() => expect(flat(panel)).toContain(NOTICE))
+      clock.now += 60_000
+      press(submit(panel))
+      await settle()
+      expect(sends(calls)).toHaveLength(0)
+      expect(brought).toHaveLength(2)
+      expect(flat(document.activeElement)).toContain(NOTICE)
+    } finally {
+      restore()
+    }
+  })
+
+  it('知らせの全体が見えていれば、1秒を過ぎた最初の押しで送る（余計に止めない）', async () => {
+    const clock = stopClock()
+    const calls = fakeServer({ list: [appt(jiro)], today: (p) => todayOf(p, [enc('e-1', '10:05')]), post: () => created() })
+    renderWorkspace()
+    await openFromList(jiro)
+    const panel = queryPanel() as HTMLElement
+    await waitFor(() => expect(flat(panel)).toContain(NOTICE))
+    const { brought, restore } = placeNotice({ top: 600, bottom: 700 })
+    try {
+      fill(panel)
+      clock.now += 1_000
+      press(submit(panel))
+      await waitFor(() => expect(sends(calls)).toHaveLength(1))
+      expect(brought).toHaveLength(0)
+    } finally {
+      restore()
+    }
+  })
+})
+
 describe('#1302 9.8・9.3：［読み直す］の後', () => {
   it('段の［読み直す］：フォーカスは段の見出しへ移り、知らせが縮んで上がってきた［やめる］に続けての押しが当たっても、段と入力は残る。1秒を過ぎれば閉じる', async () => {
     const clock = stopClock()

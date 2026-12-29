@@ -17,6 +17,7 @@ import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } fro
 import type { PatientId } from '../patients/patientId'
 import type { TodayEncountersState } from '../patients/usePatientToday'
 import { guardMs, usePressGuard } from '../records/pressGuard'
+import { shownWithoutScroll } from '../records/shownWithoutScroll'
 import { Choice, Choices } from '../patients/Choices'
 import { Button, Notice, PatientNumber, SelectField, TextField } from '../ui'
 import styles from './AcceptPanel.module.css'
@@ -163,20 +164,31 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   const noticeRef = useRef<HTMLDivElement>(null)
   /** 知らせが出た・替わった時（その後に受けなかった押しがあれば、最後のその押し）。知らせがなければ null。 */
   const noticeSince = useRef<number | null>(null)
+  /**
+   * 今の知らせを、受けなかった押しの後に一度見える所へ出したか。出した後は、見えているかをもう問わない
+   * （知らせが面より長いときや、出した後に欄へ戻ったときに、送れなくならないようにする）。
+   */
+  const noticeBrought = useRef(false)
   const drawn = options !== null
   useLayoutEffect(() => {
     noticeSince.current = drawn && hasNotice ? performance.now() : null
+    noticeBrought.current = false
   }, [shown, hasNotice, drawn])
   /**
-   * 知らせを読む前の押しを受けない（9.5）。受けなければ、その時から数え直し、フォーカスを知らせへ移す。clicks は click の detail。
+   * 知らせを読む前の押しを受けない（9.5）。知らせが出てから1秒たっていても、知らせの全体が見えていなければ受けない
+   * （段が長いと、欄の Enter は知らせが画面の外にあるまま押せる）。受けなければ、知らせを見える所へ出してフォーカスを移し、
+   * その時から数え直す。clicks は click の detail。
    * records/pressGuard.ts と違い、キーボードの押し（0）も数える：フォーカスが欄に残ったまま Enter を続けて押す使い方があるため。
    */
   const refuses = (clicks: number) => {
-    if (noticeSince.current === null) return false
+    const notice = noticeRef.current
+    if (noticeSince.current === null || notice === null) return false
     const now = performance.now()
-    if (clicks < 2 && now - noticeSince.current >= guardMs) return false
+    if (clicks < 2 && now - noticeSince.current >= guardMs && (noticeBrought.current || shownWithoutScroll(notice))) return false
     noticeSince.current = now
-    noticeRef.current?.focus()
+    noticeBrought.current = true
+    notice.focus({ preventScroll: true })
+    notice.scrollIntoView?.({ block: 'nearest' })
     return true
   }
   /** ［読み直す］で知らせが縮むと、［やめる］がその場所へ上がってくる。続けての2回目の押しで、段を閉じて入力を捨てない。 */
