@@ -179,7 +179,7 @@ const columns = (list: StaffList): readonly Column<StaffRow>[] => [
     cell: (r) => (
       <span className={styles.cell}>
         <span>{sessionText(r)}</span>
-        <span className={styles.sub}>最後のログイン：{r.lastLoginAt === null ? 'まだない' : formatDateTime(r.lastLoginAt)}</span>
+        <span className={`${styles.sub} ${styles.oneLine}`}>最後のログイン：{r.lastLoginAt === null ? 'まだない' : formatDateTime(r.lastLoginAt)}</span>
       </span>
     ),
   },

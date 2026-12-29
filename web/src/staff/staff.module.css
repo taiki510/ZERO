@@ -49,6 +49,11 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 折れると行が高くなり、見える人が減る */
+.oneLine {
+  white-space: nowrap;
+}
+
 .strongLine {
   font-weight: var(--zero-font-weight-bold);
 }

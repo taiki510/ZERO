@@ -45,7 +45,7 @@ import { StatusLabelsProvider } from '../reception/StatusLabelsProvider'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, ZeroLook } from '../ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
@@ -460,6 +460,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [staffFilter, setStaffFilter] = useState<StaffFilter>('usable')
   const [staffSelected, setStaffSelected] = useState<string | null>(null)
   const [staffOpen, setStaffOpen] = useState<{ id: string; n: number; arrival: string | null } | null>(null)
+  const [staffRound, setStaffRound] = useState(0)
   const [staffChange, setStaffChange] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   const [staffHolds, setStaffHolds] = useState<ReadonlySet<string>>(new Set())
   const [approvalCount, setApprovalCount] = useState<number | 'failed' | null>(null)
@@ -1304,7 +1305,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 予診の画面で左の列の［予診］を押しても、何も離れないので確かめない。
       if (next === 'preinterview' && view === 'preinterview') return
       // テンプレートの画面と問診の項目の設定で、同じ行き先をもう一度押しても何も離れない。
-      if (view === next && (next === 'recordTemplates' || next === 'facilityTemplates' || next === 'questionnaireItems' || next === 'measurementItems' || next === 'staffList' || next === 'staffRegister' || next === 'staffChanges' || next === 'privileges')) return
+      if (view === next && (next === 'recordTemplates' || next === 'facilityTemplates' || next === 'questionnaireItems' || next === 'measurementItems' || next === 'staffRegister')) return
       guard(() => {
         setOpenError(null)
         if (next === 'register') {
@@ -1317,6 +1318,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           setSearchPrefill(null)
         }
         if (next !== 'search') setSearchNotice(null)
+        // 行き先の列から職員の管理・申請・権限の一覧をもう一度押したら、読み直す。
+        if (next === 'staffList' || next === 'privileges') setStaffRound((n) => n + 1)
         if (next === 'staffChanges') setStaffChange((c) => ({ id: null, n: c.n + 1 }))
         if (next === 'reception' && view !== 'reception') setReceptionSelect((r) => ({ id: null, n: r.n }))
         // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
@@ -3090,13 +3093,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {(staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges') &&
               (canSeeStaff ? (
                 <StaffEnvContext value={staffEnv}>
-                  {view === 'staffList' && <StaffListScreen filter={staffFilter} onFilter={setStaffFilter} selectedId={staffSelected} onSelect={setStaffSelected} onOpen={staffEnv.openStaff} onRegister={() => go('staffRegister')} />}
-                  {view === 'staffDetail' && staffOpen !== null && (
-                    <StaffDetailScreen key={`${staffOpen.id}:${staffOpen.n}`} staffId={staffOpen.id} arrival={staffOpen.arrival} onArrivalShown={() => setStaffOpen((o) => (o === null || o.arrival === null ? o : { ...o, arrival: null }))} onBack={() => go('staffList')} />
-                  )}
-                  {view === 'staffRegister' && <StaffRegisterScreen onRegistered={showStaff} onCancel={() => go('staffList')} />}
-                  {view === 'staffChanges' && <StaffChangesScreen key={staffChange.n} initialId={staffChange.id} onInitialUsed={() => setStaffChange((c) => (c.id === null ? c : { ...c, id: null }))} onBack={() => go('staffList')} />}
-                  {view === 'privileges' && <PrivilegesScreen />}
+                  <ZeroLook>
+                    {view === 'staffList' && <StaffListScreen key={staffRound} filter={staffFilter} onFilter={setStaffFilter} selectedId={staffSelected} onSelect={setStaffSelected} onOpen={staffEnv.openStaff} onRegister={() => go('staffRegister')} />}
+                    {view === 'staffDetail' && staffOpen !== null && (
+                      <StaffDetailScreen key={`${staffOpen.id}:${staffOpen.n}`} staffId={staffOpen.id} arrival={staffOpen.arrival} onArrivalShown={() => setStaffOpen((o) => (o === null || o.arrival === null ? o : { ...o, arrival: null }))} onBack={() => go('staffList')} />
+                    )}
+                    {view === 'staffRegister' && <StaffRegisterScreen onRegistered={showStaff} onCancel={() => go('staffList')} />}
+                    {view === 'staffChanges' && <StaffChangesScreen key={staffChange.n} initialId={staffChange.id} onInitialUsed={() => setStaffChange((c) => (c.id === null ? c : { ...c, id: null }))} onBack={() => go('staffList')} />}
+                    {view === 'privileges' && <PrivilegesScreen key={staffRound} />}
+                  </ZeroLook>
                 </StaffEnvContext>
               ) : (
                 denied
