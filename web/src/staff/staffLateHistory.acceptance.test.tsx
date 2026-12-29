@@ -50,7 +50,9 @@ function late(server: Server, w: Who) {
 const orders: [string, boolean][] = [['後の人の履歴が出た後', false], ['後の人の履歴がまだ届かないうち', true]]
 
 describe('#84 遅れて届いた、前の人の履歴が、別の人の窓と画面に出ない（20.6・20.13。対象の職員の取り違え）', () => {
-  it.each(orders)('解除の窓：同じ氏名の別の人の窓を開いた後、%sに前の人の履歴が届いても、「最後の停止」は後の人の日時と理由だけ。送り先も後の人', async (_, waiting) => {
+  it.each<[string, boolean, boolean]>([
+    ['後の人の履歴が出た後に、前の人の履歴が届いても', false, false], ['後の人の履歴がまだ届かないうちに、前の人の履歴が届いても', true, false], ['前の人の窓に履歴が出ていて、後の人の履歴がまだ届かなくても', true, true],
+  ])('解除の窓：窓をやめて、同じ氏名の別の人の窓を開く。%s、「最後の停止」は後の人の日時と理由だけ。送り先も後の人', async (_, waiting, shown) => {
     const server = serve([...staffOfClinic(), stopped(first, ['nurse']), stopped(later, ['nurse'])])
     await openList()
     const old = late(server, first)
@@ -59,6 +61,10 @@ describe('#84 遅れて届いた、前の人の履歴が、別の人の窓と画
     await waitFor(() => expect(textOf(band())).toContain(first.userId))
     press(band(), '停止を解除する')
     await waitFor(() => expect(old.kinds()).toContain('usage'))
+    if (shown) {
+      await old.arrive()
+      await waitFor(async () => has(await dialog(), first.shown, first.reason))
+    }
     await settle()
     const early = screen.queryByRole('dialog')
     if (early !== null) {
@@ -71,7 +77,7 @@ describe('#84 遅れて届いた、前の人の履歴が、別の人の窓と画
     if (now === null) await waitFor(async () => has(await dialog(), later.shown, later.reason))
     else await waitFor(() => expect(now.kinds()).toContain('usage'))
     nothingOfFirst()
-    await old.arrive()
+    if (!shown) await old.arrive()
     nothingOfFirst()
     await now?.arrive()
     await waitFor(async () => has(await dialog(), later.shown, later.reason))
