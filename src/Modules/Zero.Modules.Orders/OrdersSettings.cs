@@ -56,7 +56,9 @@ internal static class OrdersSettingKeys
 
     public const string SignatureMode = "orders.prescription_slip.signature_mode";
 
-    public static bool IsKnown(string key) => key is HighlightAfterDays or OverdueAfterDays or SignatureMode;
+    public static readonly IReadOnlyList<string> All = [HighlightAfterDays, OverdueAfterDays, SignatureMode];
+
+    public static bool IsKnown(string key) => All.Contains(key, StringComparer.Ordinal);
 
     /// <summary>
     /// キーごとに値を確かめる（書き出しの取り込みでも使う）。読めれば、保存する JSON の文字列（<paramref name="stored"/>）。
@@ -175,7 +177,7 @@ internal static class OrdersSettingKeys
 /// </summary>
 internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitOfWork, IAuditRecorder recorder) : ITenantSettingWriter, ITenantSettingListing
 {
-    public bool Owns(string key) => OrdersSettingKeys.IsKnown(key);
+    public IReadOnlyCollection<string> Keys => OrdersSettingKeys.All;
 
     private async Task<(string? Value, long Revision)?> RowAsync(string key, CancellationToken ct) =>
         (await db.QueryAsync("SELECT value::text, revision FROM orders.setting WHERE key = @k", r => ((string?, long)?)(r.IsDBNull(0) ? null : r.GetString(0), r.GetInt64(1)),
@@ -186,9 +188,11 @@ internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitO
         OrdersSettingKeys.ReadHighlightAfterDays((await RowAsync(OrdersSettingKeys.HighlightAfterDays, ct))?.Value);
 
     /// <summary>「過ぎた」の日数（next-visit-guide.md 6.8 の4）。値・使わない・読めないを分けて返す（読めない設定を「使っていない」と同じに見せない）。</summary>
-    public async Task<(int? Days, OrdersSettingState State)> ReadOverdueAfterDaysAsync(CancellationToken ct)
+    public async Task<(int? Days, OrdersSettingState State)> ReadOverdueAfterDaysAsync(CancellationToken ct) =>
+        ReadOverdueAfterDays((await RowAsync(OrdersSettingKeys.OverdueAfterDays, ct))?.Value);
+
+    private static (int? Days, OrdersSettingState State) ReadOverdueAfterDays(string? stored)
     {
-        var stored = (await RowAsync(OrdersSettingKeys.OverdueAfterDays, ct))?.Value;
         if (stored is null)
         {
             return (null, OrdersSettingState.Unset);
@@ -212,12 +216,23 @@ internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitO
     {
         var row = await RowAsync(OrdersSettingKeys.HighlightAfterDays, cancellationToken);
         var (days, source) = OrdersSettingKeys.ReadHighlightAfterDays(row?.Value);
+        var overdueRow = await RowAsync(OrdersSettingKeys.OverdueAfterDays, cancellationToken);
+        var (overdue, overdueState) = ReadOverdueAfterDays(overdueRow?.Value);
+        var overdueSource = overdueState switch
+        {
+            OrdersSettingState.Unset => OrdersSettingSource.Default,
+            OrdersSettingState.Set => OrdersSettingSource.Stored,
+            _ => OrdersSettingSource.FailSafe,
+        };
         var signatureRow = await RowAsync(OrdersSettingKeys.SignatureMode, cancellationToken);
         var (mode, modeSource) = OrdersSettingKeys.ReadSignatureMode(signatureRow?.Value);
         return
         [
             new TenantSettingListItem(OrdersSettingKeys.HighlightAfterDays, "clinicalRule", "integer", OrdersSettingKeys.HighlightMin, OrdersSettingKeys.HighlightMax, "day",
                 null, days is { } d ? JsonSerializer.SerializeToElement(d) : null, OrdersSettingKeys.SourceName(source), row?.Revision ?? 0),
+            // 設定の画面にはまだ並べない（説明の文がない）。安全設定の差の一覧には出す。
+            new TenantSettingListItem(OrdersSettingKeys.OverdueAfterDays, "clinicalRule", "integer", OrdersSettingKeys.OverdueMin, OrdersSettingKeys.OverdueMax, "day",
+                null, overdue is { } o ? JsonSerializer.SerializeToElement(o) : null, OrdersSettingKeys.SourceName(overdueSource), overdueRow?.Revision ?? 0, ShownInSettings: false),
             new TenantSettingListItem(OrdersSettingKeys.SignatureMode, "operation", "enum", null, null, null, JsonSerializer.SerializeToElement(SignatureModes.Seal),
                 JsonSerializer.SerializeToElement(mode), OrdersSettingKeys.SourceName(modeSource), signatureRow?.Revision ?? 0),
         ];
@@ -226,7 +241,7 @@ internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitO
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("Orders の設定のキーではありません。", nameof(request));
         }

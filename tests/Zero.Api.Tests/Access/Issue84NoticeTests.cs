@@ -279,10 +279,13 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
         await ResumeOkAsync(w.A, w.Doctor);
         await ResetOkAsync(w.A, w.Doctor, w.Doctor.User);
 
+        await ChangePermissionSettingAsync(w.A, w.B, SettingKey, NurseNames); // 権限の設定も、2人で変えたものは知らせない（実装F）
+
         foreach (var admin in new[] { w.A, w.B, w.C }) Assert.Empty(await NoticesAsync(admin));
 
-        using (var set = await PutSettingAsync(w.A, SettingKey, NurseNames)) Assert.Equal(HttpStatusCode.OK, set.StatusCode);
-        Assert.Single(await NoticesAsync(w.C)); // 対照：1人で行った変更は出る
+        await AllowSelfApprovalSeenAsync(w);
+        using (var set = await PutSettingAsync(w.A, SettingKey, NurseAndClerk, expectedRevision: 1)) Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        Assert.Equal(Notice.Permission, Assert.Single(await NoticesAsync(w.C), n => !n.Acknowledged).Kind); // 対照：同じ設定でも、1人で行った変更は出る
     }
 
     [Fact]
@@ -562,8 +565,10 @@ public sealed class Issue84NoticeTests : Issue84DirectoryTestBase
     public async Task SA52_a_person_who_is_no_longer_an_admin_is_not_told_what_admins_are_told_and_cannot_confirm_it()
     {
         var w = await ClinicAsync();
+        await AllowSelfApprovalSeenAsync(w); // 権限の設定を1人で変えられるのは、兼務の医療機関だけ（実装F）
         using (var set = await PutSettingAsync(w.A, SettingKey, NurseNames)) Assert.Equal(HttpStatusCode.OK, set.StatusCode);
-        var key = Assert.Single(await NoticesAsync(w.C)).Key;
+        var key = Assert.Single(await NoticesAsync(w.C), n => !n.Acknowledged).Key;
+        using (var stopped = await StaffApproval.PutPolicyAsync(w.A, false, (await StaffApproval.PolicyAsync(Root, w.Tenant.Id)).Revision)) Assert.Equal(HttpStatusCode.OK, stopped.StatusCode); // この後の申請が、承認を待つように戻す
         await RequestRolesAsync(w.A, w.Nurse, Role.Clerk);
         await ApproveOkAsync(w.B, await RequestRolesAsync(w.A, w.CStaff, Role.Nurse));
         var c = await LoginAgainOkAsync(w.CStaff.User);

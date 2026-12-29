@@ -162,11 +162,48 @@ internal sealed record AutomationSettings(
 /// Access の仮の置き場所 <c>PUT /api/settings/{key}</c> がこの口に渡す（変更できるのは <c>settings.update</c> を持つ職員。呼び出し側が確かめる）。
 /// 変更は追記だけの <c>billing_link.setting_change</c> に置き、監査には変更の記録の行を対象として残す（キー・値・理由は監査に入れない）。
 /// </summary>
-internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWork unitOfWork, IAuditRecorder recorder, ITenantContext tenant) : ITenantSettingWriter
+internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWork unitOfWork, IAuditRecorder recorder, ITenantContext tenant) : ITenantSettingWriter, ITenantSettingListing
 {
     private const int ReasonMaxLength = 500;
 
-    public bool Owns(string key) => BillingLinkSettingKeys.IsKnown(key);
+    public IReadOnlyCollection<string> Keys => BillingLinkSettingKeys.All;
+
+    /// <summary>
+    /// 設定の一覧と、安全設定の差の一覧（staff-administration.md 11章）に並べる値。ここで出す値は、実際に使う読み方
+    /// （<see cref="ReadOwnerAsync"/>・<see cref="ReadAutomationAsync"/>・<see cref="ReadSettleOnInvoiceFoundAsync"/>）が返すものにそろえる。
+    /// </summary>
+    public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var changes = await db.SettingChanges.AsNoTracking()
+            .Select(s => new { s.Key, s.Value, s.Revision })
+            .ToListAsync(cancellationToken);
+        var owner = await ReadOwnerAsync(cancellationToken);
+        var automation = await ReadAutomationAsync(cancellationToken);
+        var settle = await ReadSettleOnInvoiceFoundAsync(cancellationToken);
+
+        TenantSettingListItem Item<T>(string key, string category, string valueType, int? min, int? max, string? unit, T defaultValue, T value)
+        {
+            var latest = changes.Where(c => c.Key == key).MaxBy(c => c.Revision);
+            var source = latest?.Value is not { } stored ? "default" : BillingLinkSettingRules.TryParseStored(key, stored, out _) ? "stored" : "failSafe";
+            return new TenantSettingListItem(key, category, valueType, min, max, unit, JsonSerializer.SerializeToElement(defaultValue),
+                JsonSerializer.SerializeToElement(value), source, latest?.Revision ?? 0);
+        }
+
+        return
+        [
+            Item(BillingLinkSettingKeys.ReceiptVisitOwner, "security", "enum", null, null, null, Owners.Zero, owner),
+            Item(BillingLinkSettingKeys.ReconciliationSchedule, "operation", "boolean", null, null, null, false, automation.ReconciliationSchedule),
+            Item(BillingLinkSettingKeys.ReconciliationTime, "operation", "integer", 0, 1439, "minuteOfDay",
+                AutomationSettings.DefaultReconciliationMinutes, automation.ReconciliationMinutes),
+            Item(BillingLinkSettingKeys.SendTrigger, "security", "enum", null, null, null, SendTriggers.StaffOperation, automation.SendTrigger),
+            Item(BillingLinkSettingKeys.SettleOnInvoiceFound, "security", "boolean", null, null, null, false, settle),
+            Item(BillingLinkSettingKeys.TerminalBusyResendInterval, "security", "integer", 30, 3600, "second",
+                AutomationSettings.DefaultResendInterval, automation.ResendIntervalSeconds),
+            Item(BillingLinkSettingKeys.TerminalBusyResendMax, "security", "integer", 0, 10, "count",
+                AutomationSettings.DefaultResendMax, automation.ResendMax),
+        ];
+    }
 
     /// <summary>
     /// 今の持ち主（<see cref="Owners.Zero"/>・<see cref="Owners.ReceiptSystem"/>）。新しい revision から順に見て、最初に読める値（既定値に戻した記録なら既定）。
@@ -304,7 +341,7 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("会計連携の設定のキーではありません。", nameof(request));
         }

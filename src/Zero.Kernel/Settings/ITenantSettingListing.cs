@@ -11,7 +11,11 @@ namespace Zero.Kernel.Settings;
 /// </summary>
 public interface ITenantSettingListing
 {
-    /// <summary>このモジュールの設定の定義ごとに、定義と今の値を返す（キーの順）。</summary>
+    /// <summary>
+    /// このモジュールの設定の定義ごとに、定義と今の値を返す（キーの順）。<see cref="ITenantSettingWriter.Keys"/> の全部を返す：安全設定の差の一覧
+    /// （staff-administration.md 11.2）もこの口から集めるので、返さない設定は、変えても差に出ない。設定の画面にまだ並べないものは
+    /// <see cref="TenantSettingListItem.ShownInSettings"/> を false にする。
+    /// </summary>
     Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken);
 }
 
@@ -26,5 +30,6 @@ public interface ITenantSettingListing
 /// <param name="Value">有効な値（値なしなら null）。読めない保存値は、読めないときの値に倒したもの。</param>
 /// <param name="Source">出どころ（<c>stored</c>・<c>default</c>・<c>failSafe</c>。tenant-settings.md 4.4）。</param>
 /// <param name="Revision">今の revision（保存したことがなければ 0）。</param>
+/// <param name="ShownInSettings">設定の一覧（<c>GET /api/settings</c>）に並べるか。false でも、安全設定の差の一覧には出る。</param>
 public sealed record TenantSettingListItem(
-    string Key, string Category, string ValueType, int? Min, int? Max, string? Unit, JsonElement? DefaultValue, JsonElement? Value, string Source, long Revision);
+    string Key, string Category, string ValueType, int? Min, int? Max, string? Unit, JsonElement? DefaultValue, JsonElement? Value, string Source, long Revision, bool ShownInSettings = true);

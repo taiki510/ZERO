@@ -89,11 +89,7 @@ public sealed class Issue84StaffExportTests : Issue84DirectoryTestBase
             "staff.patient_registration_roles", "staff.prescription_print_roles", "staff.delegated_entry.record", "staff.delegated_entry.prescription", "staff.delegated_entry.lab_order",
             "staff.delegated_entry.procedure",
         ];
-        foreach (var key in settings)
-        {
-            using var set = await PutSettingAsync(w.A, key, NurseNames);
-            Assert.Equal(HttpStatusCode.OK, set.StatusCode);
-        }
+        foreach (var key in settings) await ChangePermissionSettingAsync(w.A, w.B, key, NurseNames);
 
         var list = await ListAsync(w.A);
         var csv = await StrictCsv.ReadAsync(w.A, StaffDirectoryApi.Export);

@@ -71,6 +71,7 @@ public static class BillingLinkModule
         services.AddScoped<ReconciliationOperations>();
         services.AddScoped<BillingLinkSettingStore>();
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<BillingLinkSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<BillingLinkSettingStore>());
 
         // 背景の処理（#434、ADR-0038、billing-automation.md 3節）。構成 BillingLink:Automation:Enabled が false でも DI に実体は置く（起動時に警告のログを出す）。
         services.AddSingleton(BillingAutomationOptions.Read(configuration));
