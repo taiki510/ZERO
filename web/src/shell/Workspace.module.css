@@ -191,6 +191,12 @@
   background: var(--zero-neutral-50);
 }
 
+/* フォーカスの印は項目の内側に出す。外側に出すと、上下の余白のない送る区画の端で切れ、線1本になる（UI-7-3） */
+.navItem:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
 /* 今の項目：左の線・太字・地（色だけにしない。visual-design.md 5.5） */
 .navItem[aria-current='page'] {
   border-left-color: var(--zero-color-accent);
