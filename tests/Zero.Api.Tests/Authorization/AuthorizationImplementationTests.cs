@@ -307,7 +307,9 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
     [Trait("Req", "REQ-701-3")]
     public async Task REQ701_3_sending_the_same_setting_change_twice_is_refused_with_409_and_saved_once()
     {
+        // 1人で変えられる（兼務を許した）医療機関で見る。許していない医療機関での送り直し（同じ申請が返る）は、Issue84PermissionSettingApprovalTests の SA62_sending_the_same_change_twice_… にある
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        await StaffApproval.AllowSelfApprovalInDbAsync(Root, tenant.Id);
         var (admin, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
 
         using var first = await PutSettingAsync(admin, "staff.prescription_print_roles", NurseOnly);
@@ -316,24 +318,38 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         Assert.Equal(1, (await JsonOf(second))?["revision"]?.GetValue<long>());
+        Assert.Single(await SecuritySettings.PermissionChangesAsync(Root, tenant)); // 保存は1回だけ
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(true)] // 兼務を許した医療機関：それぞれ1人で変える
+    [InlineData(false)] // 許していない医療機関：申請が1つだけできて、もう1人の承認で変わる（#84 の実装F）
     [Trait("Req", "REQ-701-3")]
-    public async Task REQ701_3_two_admins_changing_the_same_setting_at_once_from_the_same_revision_leave_exactly_one_change()
+    public async Task REQ701_3_two_admins_changing_the_same_setting_at_once_from_the_same_revision_leave_exactly_one_change(bool alone)
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (adminA, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
         var (adminB, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
-        using var first = await PutSettingAsync(adminA, "staff.delegated_entry.record", NurseOnly);
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        await ChangePermissionSettingAsync(adminA, adminB, "staff.delegated_entry.record", NurseOnly);
+        if (alone) await StaffApproval.AllowSelfApprovalInDbAsync(Root, tenant.Id);
 
         var responses = await Task.WhenAll(
             PutSettingAsync(adminA, "staff.delegated_entry.record", ClerkOnly, expectedRevision: 1),
             PutSettingAsync(adminB, "staff.delegated_entry.record", NurseAndClerk, expectedRevision: 1));
 
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
+        Assert.Equal([alone ? HttpStatusCode.OK : HttpStatusCode.Accepted, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
+        var byA = responses[0].IsSuccessStatusCode;
+        if (!alone)
+        {
+            Assert.Single(await SecuritySettings.PermissionChangesAsync(Root, tenant)); // まだ変わっていない
+            await ApproveSettingAsync(responses[byA ? 0 : 1], byA ? adminB : adminA);
+        }
+
         foreach (var response in responses) response.Dispose();
+        var changes = await SecuritySettings.PermissionChangesAsync(Root, tenant);
+        Assert.Equal([1L, 2L], changes.Select(c => c.Revision));
+        Assert.Equal((byA ? "test-admin-01" : "test-admin-02", byA ? "clerk" : "clerk,nurse"),
+            (changes[1].ChangedBy, string.Join(",", StaffDirectoryApi.Names(System.Text.Json.Nodes.JsonNode.Parse(changes[1].New!))))); // 残ったのは、通った人の値
     }
 
     private static readonly string[] ClerkOnly = ["clerk"];
@@ -344,15 +360,16 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (admin, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (approver, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         var (nurse, _) = await LoggedInAsync(tenant, "test-nurse-01", Role.Nurse);
-        using var widen = await PutSettingAsync(admin, "staff.prescription_print_roles", NurseOnly);
+        await ChangePermissionSettingAsync(admin, approver, "staff.prescription_print_roles", NurseOnly);
         using var allowed = await CallAsync(nurse, "prescription.print");
 
         using var reset = await admin.SendAsync(HttpMethod.Put, AuthzApi.Setting("staff.prescription_print_roles"), new { useDefault = true, expectedRevision = 1, reason = "試験のため" });
+        await ApproveSettingAsync(reset, approver);
         using var refused = await CallAsync(nurse, "prescription.print");
 
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         await AssertForbiddenAsync(refused, "既定値に戻した後");
     }
 

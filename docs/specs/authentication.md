@@ -79,7 +79,7 @@
 
 `auth.lockout_failure_count`（3〜10回、既定5）、`auth.lockout_duration`（5〜1440分、既定30）、`auth.idle_lock_after`（1〜60分、既定10）。範囲は tenant-settings.md 7.2 のとおり。
 
-設定のモジュール（tenant-settings.md、ADR-0014）がまだないので、`access.auth_setting`（医療機関ごとに1行、NULL は既定値、範囲は CHECK 制約）に置く。実行用の利用者は読むだけで、変えるのは運用者（所有者の接続）。設定のモジュールができたら、定義を移し、変更の記録（NFR-013）をそちらで取る。範囲外の値が入っていた場合は既定値を使う（tenant-settings.md 4.3 の4の Security で最後の有効値がないときと同じ）。
+設定のモジュール（tenant-settings.md、ADR-0014）がまだないので、`access.auth_setting`（医療機関ごとに1行、NULL は既定値、範囲は CHECK 制約）に置く。変えるのは管理者（`PUT /api/settings/{key}`。前後・理由・変えた人を `access.auth_setting_change` に残す。#84 の実装F、`staff-administration.md` 11.1）。設定のモジュールができたら、定義と変更の記録を移す。範囲外の値が入っていた場合は既定値を使う（tenant-settings.md 4.3 の4の Security で最後の有効値がないときと同じ）。
 
 ## 6. 認証の出来事の記録（仮の置き場所）
 

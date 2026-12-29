@@ -42,6 +42,8 @@ public static class AuditModule
         services.AddScoped<AuditChainVerifier>();
         services.AddScoped<AuditSettingStore>();
         services.AddScoped<ITenantSettingWriter>(sp => sp.GetRequiredService<AuditSettingStore>());
+        services.AddScoped<ITenantSettingListing>(sp => sp.GetRequiredService<AuditSettingStore>());
+        services.AddScoped<IAuditTrailLookup, AuditTrailLookup>();
         services.AddScoped<IPatientAccessAudit, PatientAccessAudit>();
         return services;
     }

@@ -51,7 +51,9 @@ internal static class CareSettingKeys
 
     public static readonly IReadOnlySet<string> DefaultVisitClasses = new HashSet<string>(StringComparer.Ordinal) { "AMB" };
 
-    public static bool IsKnown(string key) => DayRanges.ContainsKey(key) || string.Equals(key, VisitClasses, StringComparison.Ordinal);
+    public static readonly IReadOnlyList<string> All = [.. DayRanges.Keys, VisitClasses];
+
+    public static bool IsKnown(string key) => All.Contains(key, StringComparer.Ordinal);
 
     /// <summary>日数の値を読む。使わないなら null。読めなければ false と、利用者に見せる説明（値の中身は入れない）。</summary>
     public static bool TryParseDays(string key, JsonElement value, out int? days, out string? error)
@@ -113,24 +115,34 @@ internal static class CareSettingKeys
 /// </summary>
 internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, IAuditRecorder recorder) : ITenantSettingWriter, ITenantSettingListing
 {
-    public bool Owns(string key) => CareSettingKeys.IsKnown(key);
+    public IReadOnlyCollection<string> Keys => CareSettingKeys.All;
 
-    /// <summary>設定の一覧に並べる定義（画面で変えられる3つ。#1057・#561）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
-    private static readonly string[] ListedDayKeys = [CareSettingKeys.NextVisitOverdueDays, CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
+    /// <summary>設定の画面に並べる定義（画面で変えられる3つ。#1057・#561）。説明の文と危険の検討がまだないほかの設定は、安全設定の差の一覧にだけ出す。</summary>
+    private static readonly string[] ShownKeys = [CareSettingKeys.NextVisitOverdueDays, CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
 
     public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var rows = await db.Settings.AsNoTracking().Where(r => ListedDayKeys.Contains(r.Key)).ToDictionaryAsync(r => r.Key, StringComparer.Ordinal, cancellationToken);
-        return ListedDayKeys.Order(StringComparer.Ordinal).Select(key =>
+        var rows = await db.Settings.AsNoTracking().ToDictionaryAsync(r => r.Key, StringComparer.Ordinal, cancellationToken);
+        return CareSettingKeys.All.Order(StringComparer.Ordinal).Select(key =>
         {
             var row = rows.GetValueOrDefault(key);
+            var (revision, shown) = (row?.Revision ?? 0, ShownKeys.Contains(key, StringComparer.Ordinal));
+            if (key == CareSettingKeys.VisitClasses)
+            {
+                var classes = ReadVisitClasses(row?.Value);
+                return new TenantSettingListItem(key, "operation", "visit_classes", null, null, null, ClassList(CareSettingKeys.DefaultVisitClasses), ClassList(classes.Value),
+                    SourceName(classes.Source), revision, shown);
+            }
+
             var read = ReadDays(key, row?.Value);
             var (min, max) = CareSettingKeys.DayRanges[key];
             return new TenantSettingListItem(key, "clinicalRule", "integer", min, max, "day", null,
-                read.Value is { } days ? JsonSerializer.SerializeToElement(days) : null, SourceName(read.Source), row?.Revision ?? 0);
+                read.Value is { } days ? JsonSerializer.SerializeToElement(days) : null, SourceName(read.Source), revision, shown);
         }).ToList();
     }
+
+    private static JsonElement ClassList(IReadOnlySet<string> classes) => JsonSerializer.SerializeToElement(classes.Order(StringComparer.Ordinal));
 
     private static string SourceName(CareSettingSource source) => source switch
     {
@@ -207,7 +219,7 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("継続管理の設定のキーではありません。", nameof(request));
         }
