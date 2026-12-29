@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import type { PatientId } from './patientId'
 
 type Row = {
@@ -684,5 +685,38 @@ describe('行き先の列と権限（REQ-701、patients-ui.md 2.3節）', () => 
     fakeServer([])
     renderWorkspace()
     expect(await screen.findByRole('button', { name: '訂正の確かめ待ち（0件）' })).toBeTruthy()
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：患者の登録の途中（候補の見比べ・送っている間・結果不明）で、ブラウザの確かめが出る。登録し終えたら出ない', () => {
+  const start = (responses: (() => Response | Promise<Response>)[], rows: Row[] = []) => {
+    fakeServer(rows, { registerResponses: responses })
+    renderWorkspace()
+    nav('新しい患者を登録する')
+    fillRegistration()
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+  }
+
+  it('候補を開いて同じ人かを見比べている間（患者の画面を開いていても、登録の入力が残っている）', async () => {
+    const candidates = [{ ...other, age: 46, hasActiveIdentityLink: false, lastVisitDate: null }]
+    start([() => problem(409, 'duplicate-candidates', { candidates, truncated: false, visitInfoAvailable: false })], [other])
+    const compare = await screen.findByRole('button', { name: '患者ID 0012357 を開いて確かめる（まだ登録しません）' })
+    await expectAsks('候補の一覧が出ている間')
+    fireEvent.click(compare)
+    await screen.findByRole('region', { name: /登録の途中です/ })
+    await expectAsks('候補を開いて見比べている間')
+  })
+
+  it('送っている間と、登録できたか分からない間は出る。確かめ直して登録し終えたら出ない', async () => {
+    const sent = deferred<Response>()
+    start([() => sent.promise])
+    await expectAsks('登録を送っている間')
+    await act(async () => sent.resolve(problem(503, 'commit-outcome-unknown')))
+    const again = await screen.findByRole('button', { name: '登録されたか確かめる' })
+    await expectAsks('登録の結果不明')
+    fireEvent.click(again)
+    await screen.findByText(/登録しました。患者ID/)
+    await expectNoAsk('登録し終えた後')
   })
 })

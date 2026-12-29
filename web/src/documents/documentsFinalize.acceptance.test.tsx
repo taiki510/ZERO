@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidate, checkButton, confirmButton, CORRECTING, docTab, documentRead, earlier, ELSEWHERE, finalizeDialog, finalizePost, focusKept, focusText, locked, noticeChecks, openFinalize, openRef, openWriting, page, pause, plan, press, pressable, problem, row, savePut, server500, sheet, squeeze, start, tabText, TODAY, type,
+  box, candidate, checkButton, confirmButton, CORRECTING, documentRead, earlier, ELSEWHERE, finalizeDialog, finalizePost, focusKept, focusText, locked, noticeChecks, openFinalize, openRef, openWriting, page, pause, plan, press, pressable, problem, row, savePut, server500, sheet, squeeze, start, tabText, TODAY, type,
   waitPage, writing, type Desk, type Doc, type Json,
 } from './documentKit.test'
 
@@ -144,7 +144,7 @@ describe('DOC-V5・HZ-104 窓に出た内容と、確定される版が同じ', 
     expect(desk.of(finalizePost)).toEqual([])
   })
 
-  it('［確定する］の2度押しでも、送るのは1回。完了したら診察画面の文書の面に戻り、知らせにフォーカスを移す', async () => {
+  it('［確定する］の2度押しでも、送るのは1回。完了したら「文書」の画面（DO）のその文書へ移り、知らせにフォーカスを移す（20.7。E2a の間だけの「診察画面に戻る」を、E2b で置き換えた。26.0）', async () => {
     const desk = start([rich(), earlier()])
     await openWriting()
     await openFinalize()
@@ -157,10 +157,12 @@ describe('DOC-V5・HZ-104 窓に出た内容と、確定される版が同じ', 
     await held.release()
     await waitPage(DONE)
     expect(desk.of(finalizePost)).toHaveLength(1)
-    expect(docTab()?.getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'この患者の文書' })).not.toBeNull())
+    expect(squeeze(screen.getByRole('region', { name: '選んだ文書' }).textContent)).toContain('療養計画書')
     await waitFor(() => expect(focusText()).toContain(DONE))
+    expect(page()).toContain('窓口で印刷して渡せます。')
+    press('診察に戻る')
     await waitFor(() => expect(tabText()).toBe('文書')) // 書いている途中の数が減る
-    expect(page()).not.toContain('印刷して渡せます') // 渡す画面は E2b（26.0）
   })
 })
 

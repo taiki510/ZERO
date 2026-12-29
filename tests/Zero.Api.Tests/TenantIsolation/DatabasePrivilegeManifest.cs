@@ -32,7 +32,7 @@ internal static class DatabasePrivilegeManifest
         ["access.session"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.auth_event"] = new("SELECT", "INSERT"),
         ["access.password_reset"] = new("SELECT", "INSERT"),
-        ["access.auth_setting"] = new("SELECT"),
+        ["access.auth_setting"] = new("SELECT", "INSERT", "UPDATE"), // #84 の実装F：設定の口（PUT /api/settings/{key}）から変える
         // #85（docs/specs/authorization.md 2.1〜2.4節）。職員は差し替えを UPDATE で行い、DELETE は与えない。記録の表は追記だけ。
         ["access.staff"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.staff_role_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
@@ -48,9 +48,14 @@ internal static class DatabasePrivilegeManifest
         ["access.second_factor_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #84 の実装D（docs/specs/staff-administration.md 5.10）。運用者がロックを解いた・管理者を戻した理由。書くのは所有者の接続の運用者のコマンドだけで、アプリは読むだけ。
         ["access.operator_account_action"] = new(["SELECT"], [Finalized, Retention]),
+        // #84 の実装E（docs/specs/staff-administration.md 5.8・9節）。本人が知らせを確かめた記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。
+        ["access.user_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
-        ["access.permission_setting_change"] = new("SELECT", "INSERT"),
+        // #84 の実装F（docs/specs/staff-administration.md 5.8・5.9・11章）。設定の変更の履歴と、安全設定を確かめた記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。AccessModule.AppendOnlyTables で起動時にも確かめる。
+        ["access.permission_setting_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.auth_setting_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.security_review"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #146（docs/specs/authentication.md 12.9節）。接続元ごとの失敗の回数・ロック・最後の成功。性格は「その他」。
         // #188（docs/specs/login-source-cleanup.md 2・4.1節、ADR-0021）：古い行の片付けのために DELETE を足した。消せる行は
         // DELETE だけに効く RESTRICTIVE のポリシー（login_source_state_delete_only_stale）で、ロックが効いていない・なじみでない・最近の失敗がない行に絞る。

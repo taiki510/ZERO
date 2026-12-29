@@ -81,7 +81,8 @@ async function openFromNav(id: PersonId): Promise<HTMLElement> {
 }
 const labels = (form: HTMLElement) => [...form.querySelectorAll('.preinterview-field > span:first-child')].map((e) => e.textContent)
 const type = (form: HTMLElement, name: string, value: string) => fireEvent.change(within(form).getByLabelText(new RegExp(`^${name}`)), { target: { value } })
-const record = (form: HTMLElement) => fireEvent.click(within(form).getByRole('button', { name: '予診を記録する' }))
+/** ［予診を記録する］は form の外の、下に留めた帯にある（#1362）。 */
+const record = () => fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
 
 beforeEach(() => clockAt('2026-12-17T10:20:00'))
 
@@ -100,7 +101,7 @@ describe('V-PI-15（HZ-006・HZ-131）：管理栄養士の［予診］は、栄
     let form = await openFromNav('p-1')
     expect(nav().getByRole('button', { name: '予診' }).getAttribute('aria-current')).toBe('page')
     type(form, '体重', '58.4')
-    record(form)
+    record()
     await expectSays('予診を記録しました。受付の状態：受付済み')
     expect(posts(kit).map((c) => [c.path, c.body.patientId])).toEqual([['/api/encounters/e-1/preinterviews', 'p-1']])
 
@@ -116,7 +117,7 @@ describe('V-PI-15（HZ-006・HZ-131）：管理栄養士の［予診］は、栄
     form = await openFromNav('p-3')
     expect(screenSays('58.4')).toBe(false)
     type(form, '体重', '71.2')
-    record(form)
+    record()
     await waitFor(() => expect(posts(kit)).toHaveLength(2))
     expect([posts(kit)[1]!.path, posts(kit)[1]!.body.patientId]).toEqual(['/api/encounters/e-4/preinterviews', 'p-3'])
     expect(callsTo(kit.server, 'GET', /^\/api\/encounters(\/[^/]+)?$/), '受付の読みは 403 になる').toEqual([])
@@ -147,7 +148,7 @@ describe('V-PI-15（HZ-006・HZ-131）：管理栄養士の［予診］は、栄
     await settle()
     const form = await openFromNav('p-3')
     type(form, '体重', '71.2')
-    record(form)
+    record()
     await waitFor(() => expect(posts(kit)).toHaveLength(1))
     expect([posts(kit)[0]!.path, posts(kit)[0]!.body.patientId]).toEqual(['/api/encounters/e-4/preinterviews', 'p-3'])
     expect(kit.server.calls.filter((c) => c.path.includes('/e-1/'))).toEqual([])
@@ -190,7 +191,7 @@ describe('V-PI-16：身長・体重だけの職員には、その欄と測った
 
     type(form, '身長', '158.2')
     type(form, '体重', '58.4')
-    record(form)
+    record()
     await waitFor(() => expect(posts(kit)).toHaveLength(1))
     const body = posts(kit)[0]!.body
     expect(body.measurements).toEqual([
@@ -221,7 +222,7 @@ describe('V-PI-16：身長・体重だけの職員には、その欄と測った
     await openRow('p-1')
     const form = await openFromNav('p-1')
     expect(says(form, '身長・体重の項目が設定されていません。管理者に設定を頼んでください。')).toBe(true)
-    expect(within(form).queryByRole('button', { name: '予診を記録する' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '予診を記録する' })).toBeNull()
     expect(form.querySelectorAll('input, textarea')).toHaveLength(0)
   })
 
@@ -251,11 +252,11 @@ describe('V-PI-16：身長・体重だけの職員には、その欄と測った
     show(dietitianA)
     await openRow('p-1')
     const form = await openFromNav('p-1')
-    record(form)
-    await expectSays('身長か体重を入れてください。', form)
+    record()
+    await expectSays('身長か体重を入れてください。')
     type(form, '体重', '58.4')
-    record(form)
-    await expectSays('開いている患者・受付と違います。栄養指導の一覧から開き直してください。', form)
+    record()
+    await expectSays('開いている患者・受付と違います。栄養指導の一覧から開き直してください。')
   })
 
   it('自分の記録を画面P で取消した後：この患者の分は、看護師に頼まず「下の欄で」と案内する（15.6）', async () => {

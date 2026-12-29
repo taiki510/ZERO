@@ -46,6 +46,16 @@ internal static class DatabasePrivilegeRules
             // 運用者がロックを解いた・管理者を戻した理由（#84 の実装D、docs/specs/staff-administration.md 5.10）。追記だけで、確定版・保存期間あり。書くのは所有者の接続の運用者のコマンドだけ
             // （移行 20261227152225_OperatorAccountActions が zero_app に SELECT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
             ["access.operator_account_action"] = ["finalized", "retention"],
+            // 本人が知らせを確かめた記録（#84 の実装E、docs/specs/staff-administration.md 5.8・9節）。追記だけで、確定版・保存期間あり（いつ知らせを確かめたかを書き換えさせない。
+            // 移行 20261228094358_UserNoticeAcks が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.user_notice_ack"] = ["finalized", "retention"],
+            // 権限の設定と認証の設定の変更の履歴、安全設定を確かめた記録（#84 の実装F、docs/specs/staff-administration.md 5.8・5.9・11章）。追記だけで、確定版・保存期間あり
+            // （だれが何を緩め、だれが承認し、いつ確かめたかを書き換えさせない。兼務の変更の履歴と同じ）。zero_app に SELECT・INSERT だけを与えるのは、移行 20261228170524_SecuritySettings と、
+            // 権限の設定の履歴は 20261202014643_StaffRolesAndOperationAuthorization。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            // 設定の今の値（access.permission_setting・access.auth_setting）は UPDATE のある「その他」なので載せない。
+            ["access.permission_setting_change"] = ["finalized", "retention"],
+            ["access.auth_setting_change"] = ["finalized", "retention"],
+            ["access.security_review"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
@@ -435,6 +445,12 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE (decided_by) ON access.staff_change_decision TO zero_app", "access.staff_change_decision：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON access.approval_policy_change TO zero_app_login", "access.approval_policy_change：zero_app_login に DELETE がある")]
     [InlineData("GRANT UPDATE (approved_by) ON access.staff_role_change TO zero_app", "access.staff_role_change：zero_app に UPDATE がある")]
+    // 確定版の表（#84 の実装F の設定の変更の履歴と、安全設定を確かめた記録）も同じ調べ方に載っていること。承認した人・変えた後の値・確かめた写しを後から書き換えられる変更を止める。
+    [InlineData("GRANT UPDATE (approved_by) ON access.permission_setting_change TO zero_app", "access.permission_setting_change：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE ON access.auth_setting_change TO zero_app", "access.auth_setting_change：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON access.auth_setting_change TO zero_app_login", "access.auth_setting_change：zero_app_login に DELETE がある")]
+    [InlineData("GRANT UPDATE (snapshot) ON access.security_review TO zero_app", "access.security_review：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON access.security_review TO zero_app", "access.security_review：zero_app に DELETE がある")]
     // 確定版の表（#244 の受付と遷移）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]

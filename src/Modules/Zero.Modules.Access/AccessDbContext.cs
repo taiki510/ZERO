@@ -53,6 +53,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     /// <summary>運用者がロックの解除・管理者の復旧を行った記録と理由（#84 の実装D、5.10）。追記だけ。</summary>
     public DbSet<OperatorAccountAction> OperatorAccountActions => Set<OperatorAccountAction>();
 
+    /// <summary>本人が知らせを確かめた記録（#84 の実装E、5.8）。追記だけ。</summary>
+    public DbSet<UserNoticeAck> UserNoticeAcks => Set<UserNoticeAck>();
+
     /// <summary>兼務の今の値と、変更の履歴（5.6。履歴は追記だけ）。</summary>
     public DbSet<ApprovalPolicyRecord> ApprovalPolicies => Set<ApprovalPolicyRecord>();
 
@@ -63,6 +66,11 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     public DbSet<PermissionSettingRecord> PermissionSettingValues => Set<PermissionSettingRecord>();
 
     public DbSet<PermissionSettingChange> PermissionSettingChanges => Set<PermissionSettingChange>();
+
+    /// <summary>認証の設定の変更の履歴と、安全設定を確かめた記録（#84 の実装F、staff-administration.md 11章）。どちらも追記だけ。</summary>
+    public DbSet<AuthSettingChange> AuthSettingChanges => Set<AuthSettingChange>();
+
+    public DbSet<SecurityReview> SecurityReviews => Set<SecurityReview>();
 
     /// <summary>医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.7）。追記だけ。</summary>
     public DbSet<FacilityProfileVersionRecord> FacilityProfileVersions => Set<FacilityProfileVersionRecord>();
@@ -234,6 +242,20 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<UserNoticeAck>(entity =>
+        {
+            entity.ToTable("user_notice_ack", t =>
+            {
+                t.HasCheckConstraint("ck_user_notice_ack_item_kind", $"item_kind IN ({string.Join(", ", NoticeKinds.All.Select(k => $"'{k}'"))})");
+                // 元の表の行の番号（UUID か、1から始まる連番）。元の表が8つに分かれるので、外部キーは張れない。自分あての行だけを残すことは、書く口が確かめる。
+                t.HasCheckConstraint("ck_user_notice_ack_item_id", "item_id ~ '^([1-9][0-9]{0,18}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'");
+            });
+            entity.HasKey(x => new { x.TenantId, x.UserId, x.ItemKind, x.ItemId }); // 同じ項目を2回確かめても1行
+            entity.Property(x => x.UserId).HasConversion(userId);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<AuthSettingRecord>(entity =>
         {
             entity.ToTable("auth_setting", t =>
@@ -247,6 +269,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
         BuildAuthorizationModel(modelBuilder, userId);
         StaffChangeModel.Build(modelBuilder, userId);
+        SecuritySettingModel.Build(modelBuilder, userId);
         BuildFacilityProfileModel(modelBuilder);
     }
 
@@ -428,6 +451,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_permission_setting_change_key", KeyFormat);
                 t.HasCheckConstraint("ck_permission_setting_change_reason", reason);
                 t.HasCheckConstraint("ck_permission_setting_change_revision", "revision >= 1");
+                t.HasCheckConstraint("ck_permission_setting_change_approval", StaffChangeModel.ApprovalCheck("approval_kind = 'before_approval'"));
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).UseIdentityAlwaysColumn();
@@ -436,8 +460,15 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.NewValue).HasColumnType("jsonb");
             entity.Property(x => x.Reason).IsRequired();
             entity.Property(x => x.ChangedBy).HasConversion(userId).IsRequired();
+            entity.Property(x => x.ApprovedBy).HasConversion(userId);
+            entity.Property(x => x.ApprovalKind).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.Key });
+            entity.HasIndex(x => new { x.TenantId, x.ChangeRequestId }).IsUnique().HasFilter("change_request_id IS NOT NULL"); // 1つの申請は1回だけ適用する
+            entity.HasOne<StaffChangeRequest>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangeRequestId, x.ChangedBy })
+                .HasPrincipalKey(q => new { q.TenantId, q.Id, q.RequestedBy }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApprovedBy })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
     }
@@ -608,8 +639,11 @@ internal sealed class AuthEvent : ITenantScoped
         "second_factor.enrol", "second_factor.replace", "second_factor.remove",
         "password.changed", "password.change_failed", "password.reset",
         "initial_admin.created",
-        "imported_admin.reissued",
+        ImportedAdminReissued,
     ];
+
+    /// <summary>運用者が、取り込んだ管理者を戻した（tenant-export.md 6.3.2節）。本人とほかの管理者への知らせにも出る（staff-administration.md 9節）。</summary>
+    public const string ImportedAdminReissued = "imported_admin.reissued";
 
     public Guid Id { get; set; }
 
@@ -738,7 +772,7 @@ internal sealed class OperatorAccountAction : ITenantScoped
 
 /// <summary>
 /// 医療機関ごとの認証の設定（access.auth_setting。NULL は既定値）。設定のモジュール（tenant-settings.md、ADR-0014）ができるまでの
-/// 仮の置き場所で、値の範囲は tenant-settings.md 7.2 のとおり CHECK 制約で守る。zero_app は読むだけ（変えるのは運用者）。
+/// 仮の置き場所で、値の範囲は tenant-settings.md 7.2 のとおり CHECK 制約で守る。zero_app は追加と更新だけで、変更は <see cref="AuthSettingChange"/> に残る。
 /// </summary>
 internal sealed class AuthSettingRecord : ITenantScoped
 {
@@ -893,7 +927,11 @@ internal sealed class PermissionSettingRecord : ITenantScoped
     public UserId UpdatedBy { get; set; }
 }
 
-/// <summary>設定の変更の記録（access.permission_setting_change。追記だけ。tenant-settings.md 4.1 の setting_changes の一部）。</summary>
+/// <summary>
+/// 設定の変更の記録（access.permission_setting_change。追記だけ。tenant-settings.md 4.1 の setting_changes の一部）。
+/// 変えるには申請と承認が要る（#84 の実装F、staff-administration.md 5.9）。承認の仕組みより前の行は <see cref="ApprovalKinds.BeforeApproval"/> で、
+/// 新しくは入れられない（移行 SecuritySettings のトリガー）。決定への外部キーは <see cref="StaffChangeDecision"/> の説明のとおり移行の SQL。
+/// </summary>
 internal sealed class PermissionSettingChange : ITenantScoped
 {
     public long Id { get; set; }
@@ -910,9 +948,17 @@ internal sealed class PermissionSettingChange : ITenantScoped
 
     public long Revision { get; set; }
 
+    /// <summary>申請した人。</summary>
     public UserId ChangedBy { get; set; }
 
+    /// <summary>適用した時刻。</summary>
     public DateTimeOffset ChangedAt { get; set; }
+
+    public Guid? ChangeRequestId { get; set; }
+
+    public UserId? ApprovedBy { get; set; }
+
+    public required string ApprovalKind { get; set; }
 }
 
 /// <summary>利用者IDと DB の text の変換。読み込みでも形式を確かめる。</summary>

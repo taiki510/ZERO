@@ -35,11 +35,11 @@ public sealed class LeastPrivilegeAndIsolationTests : AuthzTestBase
         var a = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var b = await CreateTenantAsync("kakuu-02", "架空第二クリニック");
         var (adminA, _) = await LoggedInAsync(a, "test-admin-01", Role.Admin);
+        var (approverA, _) = await LoggedInAsync(a, "test-admin-02", Role.Admin);
         var (nurseA, _) = await LoggedInAsync(a, "test-nurse-01", Role.Nurse);
         var (nurseB, _) = await LoggedInAsync(b, "test-nurse-01", Role.Nurse);
 
-        using var save = await PutSettingAsync(adminA, "staff.patient_registration_roles", NurseNames);
-        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        await ChangePermissionSettingAsync(adminA, approverA, "staff.patient_registration_roles", NurseNames);
 
         using var inA = await CallAsync(nurseA, "patient.register");
         using var inB = await CallAsync(nurseB, "patient.register");

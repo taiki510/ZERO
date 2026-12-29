@@ -2,7 +2,7 @@
 // 共通：最初に作業の患者（氏名・カナ・生年月日と年齢・性別・患者ID）を出す（UI-5-1）。最初のフォーカスは選ぶ欄か理由の欄で、実行のボタンにしない（UI-5-4）。
 // Enter だけで実行しない（form を使わず、実行はボタンの押下だけ）。Esc で閉じて、開く前のボタンにフォーカスを戻す（UI-7-6。Dialog が行う）。
 // 送信中は押せなくし、二度押しで二重に送らない（UI-5-6）。送り直しは同じ clientRequestId（誤記の印）・同じ版（閉じる・取り消す）で行う。
-// K6・K7 は、検査の結果なしの作業を足したとき（#562）に、見た目の決まりの形（visual-design.md 5.9節）にした。中身だけがスクロールし、患者・種類・
+// どの窓も見た目の決まりの形（visual-design.md 5.9節。K6・K7 は #562、K3・K5 は #825）。中身だけがスクロールし、患者・種類・
 // 「閉じた後」・押せない理由・操作の列は見えたままにする（docs/specs/missed-lab-follow-up.md 12.6、V-17）。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -30,26 +30,6 @@ import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, method
 import type { FailureHandling } from './writeFailure'
 
 type Done = (failure: FailureHandling | null) => void
-
-/** ダイアログの最初に出す作業の患者（UI-5-1）。 */
-function DialogPatient({ detail }: { detail: TaskDetail }) {
-  const p = detail.patient
-  return (
-    <p className="dialog-identity">
-      作業の患者：
-      {p.readable ? (
-        <>
-          <strong>{p.name ?? '氏名なし'}</strong>　{p.kana ?? 'カナなし'}　{birthText(p)}　{genderLabel(p.gender)}　患者ID{' '}
-          <span className="patient-number">{patientIdText(p.patientKey)}</span>
-        </>
-      ) : (
-        <>
-          患者ID <span className="patient-number">{patientIdText(p.patientKey)}</span>（連携元から読めないため、氏名は出せません）
-        </>
-      )}
-    </p>
-  )
-}
 
 /** 送信の共通の流れ。成功・入力を残さない失敗なら onDone、入力を残す失敗ならダイアログに理由を出す。 */
 function useSubmit(send: Send, onDone: Done) {
@@ -111,56 +91,60 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
     `${c.isCurrentUser ? `自分（${c.displayName}）` : c.displayName}（${c.roles.length === 0 ? '職種なし' : c.roles.map(roleLabel).join('・')}）${(nameCount.get(c.displayName) ?? 0) > 1 ? `・職員番号の末尾 ${c.staffId.slice(-4)}` : ''}`
   const chosen = choices.find((c) => c.staffId === to)
 
+  const assign = () => {
+    if (chosen === undefined) return
+    void run(
+      () =>
+        assignTask(detail.taskId, {
+          patientKey: detail.patient.patientKey,
+          expectedVersion: detail.version,
+          toStaffId: chosen.staffId,
+          ...(memo.trim() === '' ? {} : { memo: memo.trim() }),
+        }),
+      action,
+      detail.patient,
+      handoff ? `${chosen.displayName}さんに引き継ぎました。` : `${chosen.displayName}さんに割り当てました。`,
+      detail.kind,
+    )
+  }
+
   return (
-    <Dialog title={handoff ? `引き継ぐ（今の担当：${staffText(current)}）` : '担当を決める（担当なし）'} onCancel={sending ? undefined : onCancel} initialFocus={choices.length > 0 ? firstRef : memoRef}>
-      <DialogPatient detail={detail} />
-      <fieldset className="care-candidates">
-        <legend>次の担当（作業を扱える職員だけ）</legend>
-        {choices.map((c, i) => (
-          <label key={c.staffId} className="care-candidate">
-            <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
-            {optionText(c)}
-          </label>
-        ))}
-      </fieldset>
-      {choices.length === 0 && <p className="field-hint">担当にできる職員がいません。</p>}
-      <label className="field">
-        引継ぎのメモ（任意。2000字まで）
-        <textarea ref={memoRef} value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
-      </label>
-      {chosen === undefined && <p className="field-hint">次の担当を選ぶと{action}ことができます。</p>}
-      {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
-      {sending && <p role="status">送っています…</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="primary"
-          disabled={chosen === undefined || sending}
-          onClick={() => {
-            if (chosen === undefined) return
-            void run(
-              () =>
-                assignTask(detail.taskId, {
-                  patientKey: detail.patient.patientKey,
-                  expectedVersion: detail.version,
-                  toStaffId: chosen.staffId,
-                  ...(memo.trim() === '' ? {} : { memo: memo.trim() }),
-                }),
-              action,
-              detail.patient,
-              handoff ? `${chosen.displayName}さんに引き継ぎました。` : `${chosen.displayName}さんに割り当てました。`,
-              detail.kind,
-            )
-          }}
-        >
-          {action}
-        </button>
-      </div>
-    </Dialog>
+    <Window>
+      <Dialog title={handoff ? `引き継ぐ（今の担当：${staffText(current)}）` : '担当を決める（担当なし）'} onCancel={sending ? undefined : onCancel} initialFocus={choices.length > 0 ? firstRef : memoRef}>
+        <TaskIdentity detail={detail} />
+        <DialogBody label="次の担当とメモ">
+          <fieldset className={styles.choices}>
+            <legend>次の担当（作業を扱える職員だけ）</legend>
+            {choices.map((c, i) => (
+              <label key={c.staffId} className={styles.choice} data-candidate>
+                <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
+                {optionText(c)}
+              </label>
+            ))}
+            {choices.length === 0 && <p>担当にできる職員がいません。</p>}
+          </fieldset>
+          <TextArea ref={memoRef} label="引継ぎのメモ（任意。2000字まで）" value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
+        </DialogBody>
+        {chosen === undefined && !sending && (
+          <DialogCannot>
+            {handoff ? '引き継げない理由' : '割り当てられない理由'}：{choices.length === 0 ? '担当にできる職員がいません。' : '次の担当を選んでください。'}
+          </DialogCannot>
+        )}
+        {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
+        <DialogActions
+          cancel={
+            <Button onClick={onCancel} disabled={sending}>
+              やめる
+            </Button>
+          }
+          action={
+            <Button variant="primary" disabled={chosen === undefined} busy={sending} busyText="送っています…" onClick={assign}>
+              {action}
+            </Button>
+          }
+        />
+      </Dialog>
+    </Window>
   )
 }
 
@@ -171,60 +155,66 @@ export function RetractDialog({ detail, attempt, visitConditions, send, onCancel
   const [requestId] = useState(() => crypto.randomUUID())
   const reasonRef = useRef<HTMLTextAreaElement>(null)
   const { sending, error, run } = useSubmit(send, onDone)
-  const ready = reason.trim() !== '' && !sending
+  const missing = reason.trim() === ''
+  const after = detail.kind === LAB_KIND ? afterRetractText(detail) : visitRetractText(detail, visitConditions)
   return (
-    <Dialog title="誤記の印を付ける（取り消せません）" onCancel={sending ? undefined : onCancel} initialFocus={reasonRef}>
-      <DialogPatient detail={detail} />
-      <dl className="dialog-identity">
-        <dt>試みた日時</dt>
-        <dd>{tokyoDateTime(attempt.attemptedAt)}</dd>
-        <dt>方法・結果</dt>
-        <dd>
-          {methodLabel(attempt.method)}・{resultLabel(attempt.result)}
-        </dd>
-        <dt>メモ</dt>
-        <dd>{attempt.note ?? 'なし'}</dd>
-        <dt>記録</dt>
-        <dd>
-          {staffText(attempt.recordedBy)} {tokyoDateTime(attempt.recordedAt)}
-        </dd>
-      </dl>
-      <p>印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{detail.kind !== LAB_KIND && visitRetractText(detail, visitConditions)}</p>
-      {detail.kind === LAB_KIND && afterRetractText(detail) !== null && <p>{afterRetractText(detail)}</p>}
-      <label className="field">
-        誤記の理由（必須）
-        <textarea ref={reasonRef} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} />
-      </label>
-      {!ready && !sending && <p className="field-hint">理由を入れると印を付けられます。</p>}
-      {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
-      {sending && <p role="status">送っています…</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="danger"
-          disabled={!ready}
-          onClick={() =>
-            void run(
-              () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
-              '誤記の印を付ける',
-              detail.patient,
-              '誤記の印を付けました。',
-              detail.kind,
-            )
+    <Window>
+      <Dialog title="誤記の印を付ける（取り消せません）" onCancel={sending ? undefined : onCancel} initialFocus={reasonRef}>
+        <TaskIdentity detail={detail} />
+        <DialogBody label="印を付ける記録と理由">
+          <dl className={styles.attempt}>
+            <dt>試みた日時</dt>
+            <dd>{tokyoDateTime(attempt.attemptedAt)}</dd>
+            <dt>方法・結果</dt>
+            <dd>
+              {methodLabel(attempt.method)}・{resultLabel(attempt.result)}
+            </dd>
+            <dt>メモ</dt>
+            <dd className={styles.memo}>{attempt.note ?? 'なし'}</dd>
+            <dt>記録</dt>
+            <dd>
+              {staffText(attempt.recordedBy)} {tokyoDateTime(attempt.recordedAt)}
+            </dd>
+          </dl>
+          <p>
+            印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{after}
+          </p>
+          <TextArea ref={reasonRef} label="誤記の理由（必須）" value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} />
+        </DialogBody>
+        {missing && !sending && <DialogCannot>誤記の印を付けられない理由：理由を入れてください。</DialogCannot>}
+        {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
+        <DialogActions
+          cancel={
+            <Button onClick={onCancel} disabled={sending}>
+              やめる
+            </Button>
           }
-        >
-          誤記の印を付ける
-        </button>
-      </div>
-    </Dialog>
+          action={
+            <Button
+              variant="heavy"
+              disabled={missing}
+              busy={sending}
+              busyText="送っています…"
+              onClick={() =>
+                void run(
+                  () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
+                  '誤記の印を付ける',
+                  detail.patient,
+                  '誤記の印を付けました。',
+                  detail.kind,
+                )
+              }
+            >
+              誤記の印を付ける
+            </Button>
+          }
+        />
+      </Dialog>
+    </Window>
   )
 }
 
-// ---- K6・K7 の共通（missed-lab-follow-up.md 12.6） ----
+// ---- 窓の共通（missed-lab-follow-up.md 12.6） ----
 
 /** 閉じ方・理由の並びの見える高さの下限（3行ぶん）。下回るときは、種類のほかの行を中身の先頭に移す（12.6 の「窓が低いとき」）。 */
 const MIN_BODY = 96
@@ -232,7 +222,7 @@ const MIN_BODY = 96
 const ROW_GAP = 16
 
 /**
- * K6・K7 の窓。作業の詳細はスクロールする区画の中にあるので、窓は区画の外（body の直下）に出す
+ * 窓。作業の詳細はスクロールする区画の中にあるので、窓は区画の外（body の直下）に出す
  * （留めた患者の枠やスクロールの切り取りの影響を受けずに、窓の全部が見えるように）。
  */
 function Window({ children }: { children: ReactNode }) {
@@ -242,7 +232,7 @@ function Window({ children }: { children: ReactNode }) {
 /** 患者の枠（UI-5-1）と、その下の種類の行。読めない患者は、患者IDと読めないことだけを出す。 */
 function TaskIdentity({ detail, children }: { detail: TaskDetail; children?: ReactNode }) {
   const p = detail.patient
-  const number = <span className="patient-number">{patientIdText(p.patientKey)}</span>
+  const number = <span className={styles.patientId}>{patientIdText(p.patientKey)}</span>
   return (
     <>
       {p.readable ? (

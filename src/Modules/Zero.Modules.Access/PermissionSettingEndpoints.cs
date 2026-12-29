@@ -3,11 +3,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Microsoft.AspNetCore.Mvc;
 using Zero.Kernel.Data;
 using Zero.Kernel.Settings;
-using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
@@ -36,7 +34,7 @@ internal static class PermissionSettingEndpoints
         var others = new List<TenantSettingListItem>();
         foreach (var listing in listings)
         {
-            others.AddRange(await listing.ListAsync(cancellationToken));
+            others.AddRange((await listing.ListAsync(cancellationToken)).Where(item => item.ShownInSettings));
         }
 
         await unitOfWork.RollbackAsync(cancellationToken);
@@ -72,13 +70,17 @@ internal static class PermissionSettingEndpoints
         return Results.Ok(permissions.Concat(moduleSettings).ToList());
     }
 
+    /// <summary>
+    /// 権限の設定は、1人で変えられない：申請を足し、別の管理者の承認で適用する（staff-administration.md 5.9・11.3）。承認待ちなら 202、
+    /// 兼務を認めている医療機関で自分が承認したことになれば 200。ほかの設定（auth.* を含む）は、設定を持つ側が1人の変更として保存する。
+    /// </summary>
     private static async Task<IResult> PutAsync(
-        string key, JsonElement body, HttpContext context, AccessDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, IAuditRecorder audit,
+        string key, JsonElement body, HttpContext context, AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, StaffChangeService changes,
         [FromServices] IEnumerable<ITenantSettingWriter> writers, CancellationToken cancellationToken)
     {
         if (PermissionSettings.Find(key) is not { } definition)
         {
-            // ほかのモジュールが持つ設定（監査の設定など。#86）。設定のモジュールができるまでの仮の受け渡し。
+            // 設定を持つモジュールに渡す（監査の設定など。#86）。設定のモジュールができるまでの仮の受け渡し。
             return writers.FirstOrDefault(w => w.Owns(key)) is { } writer
                 ? await PutModuleSettingAsync(key, body, context, writer, cancellationToken)
                 : Results.Problem(type: "setting-not-found", title: "その設定はありません", statusCode: StatusCodes.Status404NotFound);
@@ -90,58 +92,32 @@ internal static class PermissionSettingEndpoints
         }
 
         var user = SessionClaims.Read(context.User)!.Value.User;
-        var now = clock.GetUtcNow();
-        await unitOfWork.BeginAsync(cancellationToken);
-
-        // 同じキーを同時に変える要求を1つずつにする（行がなければ、最初の保存どうしは主キーの重なりで 409 になる）。
-        // 後から来た要求は、先の要求のコミットを待ってから読み直すので、revision の食い違いで 409 になる（後勝ちで上書きしない）。
-        await using (var command = new NpgsqlCommand("SELECT 1 FROM access.permission_setting WHERE key = @key FOR UPDATE", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        await guard.BeginAsync(cancellationToken);
+        if (!await guard.LockUsersAsync(user, user, cancellationToken))
         {
-            command.Parameters.AddWithValue("key", key);
-            await command.ExecuteScalarAsync(cancellationToken);
+            await guard.DenyAsync(Operation.SettingsUpdate, user);
+            return StaffProblems.NotAllowed();
         }
 
-        var row = await db.PermissionSettingValues.SingleOrDefaultAsync(s => s.Key == key, cancellationToken);
-        var currentRevision = row?.Revision ?? 0;
-        if (currentRevision != request.ExpectedRevision)
+        // 設定を変える道は、どれも医療機関ごとの勧告ロックの後なので、ここで読んだ版は適用まで変わらない。
+        var row = await db.PermissionSettingValues.AsNoTracking().SingleOrDefaultAsync(s => s.Key == key, cancellationToken);
+        var revision = row?.Revision ?? 0;
+        if (revision != request.ExpectedRevision)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
-            return Conflict(definition, row?.Value, currentRevision);
+            return Conflict(definition, row?.Value, revision);
         }
 
-        var oldValue = row?.Value;
-        if (row is null)
+        var change = new StaffChangeRequest
         {
-            row = new PermissionSettingRecord { Key = key };
-            db.PermissionSettingValues.Add(row);
-        }
-
-        row.Value = request.Value;
-        row.Revision = currentRevision + 1;
-        row.UpdatedAt = now;
-        row.UpdatedBy = user;
-        db.PermissionSettingChanges.Add(new PermissionSettingChange
-        {
-            Key = key, OldValue = oldValue, NewValue = request.Value, Reason = request.Reason, Revision = row.Revision, ChangedBy = user, ChangedAt = now,
-        });
-        // 監査ログには「設定が変わった」ことだけを残す。キー・値・理由は access.permission_setting_change に置く（tenant-settings.md 5.1、#86）。
-        audit.Record(new AuditEvent(AuditAction.SettingsChanged, AuditOutcome.Succeeded) { Actor = user });
-
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            await unitOfWork.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            // 行のないキーに、2人の管理者が同時に最初の値を保存した（tenant-settings.md 4.1）。
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return Conflict(definition, null, 0);
-        }
-
-        var granted = PermissionSettings.ReadStored(definition, request.Value) ?? new HashSet<StaffRole>();
-        return Results.Ok(new { key, value = granted.Select(StaffRoles.Name).Order(StringComparer.Ordinal).ToArray(), revision = row.Revision });
+            Kind = StaffChangeKinds.PermissionSetting, SettingKey = key, BaseSettingRevision = checked((int)revision), BaseSettingValue = row?.Value,
+            RequestedSettingValue = PermissionSettings.ToRequested(request.Value), Reason = request.Reason,
+        };
+        return await changes.SubmitAsync(user, change, _ => Results.Ok(new { key, value = Granted(definition, request.Value), revision = revision + 1 }), cancellationToken);
     }
+
+    private static string[] Granted(PermissionSettingDefinition definition, string? value) =>
+        [.. (PermissionSettings.ReadStored(definition, value) ?? new HashSet<StaffRole>()).Select(StaffRoles.Name).Order(StringComparer.Ordinal)];
 
     /// <summary>
     /// ほかのモジュールの設定を保存する。本文の形は同じ <c>{ value, useDefault, expectedRevision, reason }</c>（tenant-settings.md 8節）。
@@ -201,14 +177,14 @@ internal static class PermissionSettingEndpoints
             TenantSettingWriteResult.Conflict conflict => Results.Json(
                 new { title = "ほかの変更が先に保存されています。いまの値を読み直してください。", status = 409, revision = conflict.CurrentRevision },
                 statusCode: StatusCodes.Status409Conflict),
+            TenantSettingWriteResult.NotAllowed => StaffProblems.NotAllowed(),
             _ => throw new InvalidOperationException(),
         };
     }
 
     private static IResult Conflict(PermissionSettingDefinition definition, string? value, long revision)
     {
-        var current = (PermissionSettings.ReadStored(definition, value) ?? new HashSet<StaffRole>()).Select(StaffRoles.Name).Order(StringComparer.Ordinal).ToArray();
-        return Results.Json(new { title = "ほかの変更が先に保存されています。いまの値を読み直してください。", status = 409, value = current, revision }, statusCode: StatusCodes.Status409Conflict);
+        return Results.Json(new { title = "ほかの変更が先に保存されています。いまの値を読み直してください。", status = 409, value = Granted(definition, value), revision }, statusCode: StatusCodes.Status409Conflict);
     }
 
     private sealed record PutRequest(string? Value, long ExpectedRevision, string Reason);

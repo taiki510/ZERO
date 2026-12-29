@@ -1,15 +1,16 @@
 // 画面K2の、受診中断の作業だけに出す「次回の目安」の節と、管理栄養士への案内（docs/specs/next-visit-follow-up.md 12.2。#561）。
 // 場合分けと文は nextVisitGuide.ts。ここでは並べるだけにする。目安のメモは出さない（本体の「次回の目安・予約なし」の一覧で見る）。
 import type { Ref } from 'react'
-import { Button, Mark, Notice } from '../ui'
+import { Button, Mark, Notice, Panel } from '../ui'
 import type { TaskDetail } from './api'
+import styles from './CareTask.module.css'
 import { VISIT_KIND } from './labFollowUp'
 import { guideView, type GuideRow } from './nextVisitGuide'
 
 function Rows({ rows }: { rows: readonly GuideRow[] }) {
   if (rows.length === 0) return null
   return (
-    <dl className="care-facts">
+    <dl className={styles.facts}>
       {rows.flatMap((r) => [
         <dt key={`${r.term}-t`}>{r.term}</dt>,
         <dd key={r.term}>
@@ -42,10 +43,7 @@ export function NextVisitSection({
   const v = guideView(detail)
   if (v.kind === 'hidden') return null
   return (
-    <section aria-labelledby="care-guide" className="care-section">
-      <h2 id="care-guide" ref={headingRef} tabIndex={-1}>
-        次回の目安（この画面を開いたときの内容）
-      </h2>
+    <Panel title="次回の目安（この画面を開いたときの内容）" headingRef={headingRef}>
       {v.kind === 'text' && <p>{v.text}</p>}
       {v.kind === 'error' && <Notice kind="error">{v.text}</Notice>}
       {(v.kind === 'text' || v.kind === 'error') && v.retry && <Button onClick={(e) => onReload(e.currentTarget)}>読み直す</Button>}
@@ -58,7 +56,7 @@ export function NextVisitSection({
       {v.kind === 'rows' && v.unbooked && canOpenMainList && (
         <p>予約は、本体の「次回の目安・予約なし」の一覧でこの患者の行を選び、［次の予約を取る］から取れます。目安のメモもそこで見られます。</p>
       )}
-    </section>
+    </Panel>
   )
 }
 

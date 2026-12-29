@@ -6,6 +6,7 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import { parsePatientId, type PatientId } from '../patients/patientId'
 import type { EncounterStatus } from '../reception/api'
+import { parseVisit, type VisitValues } from '../reception/visit'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -99,7 +100,8 @@ export type ReviewLine = {
   readonly totalQuantityCause: string | null
 }
 
-export type CopiedFrom = {
+/** 写した元の版。受診の日（serviceDate など）は、写した先でなく元の処方の受付の値（#1397）。 */
+export type CopiedFrom = VisitValues & {
   readonly versionId: string
   readonly versionNumber: number
   readonly finalizedAt: string
@@ -187,7 +189,10 @@ export type EncounterPrescriptions = {
   readonly otherDrafts: readonly { readonly prescriptionId: string; readonly author: StaffRef }[]
 }
 
-export type PrescriptionSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly FinalizedRx[] }
+/** 写す元の1件：今の確定版と、その処方の受付（どの受診のものか。encounterId が開いている受付と同じなら「この受付」）。 */
+export type RxSource = FinalizedRx & VisitValues & { readonly encounterId: string }
+
+export type PrescriptionSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly RxSource[] }
 
 function timing(value: unknown): Timing {
   if (value === 'morning' || value === 'noon' || value === 'evening' || value === 'bedtime') return value
@@ -341,6 +346,7 @@ function copiedFrom(value: unknown): CopiedFrom | null {
     finalizedAt: str(r.finalizedAt, '確定日時'),
     finalizedBy: staffRef(r.finalizedBy),
     dispensing: str(r.dispensing, '院外・院内'),
+    ...parseVisit(r),
     lines: Array.isArray(r.lines) ? r.lines.map(parseRxLine) : null,
     correctionInProgress: correctionInProgress(r.correctionInProgress),
   }
@@ -395,7 +401,7 @@ export function parseEncounterPrescriptions(value: unknown): EncounterPrescripti
 
 export function parseSources(value: unknown): PrescriptionSources {
   const r = rec(value)
-  return { encounterId: str(r.encounterId, '受付ID'), patientId: str(r.patientId, '患者ID'), items: list(r.items).map(finalized) }
+  return { encounterId: str(r.encounterId, '受付ID'), patientId: str(r.patientId, '患者ID'), items: list(r.items).map((v) => ({ ...finalized(v), ...parseVisit(rec(v)), encounterId: str(rec(v).encounterId, '受付ID') })) }
 }
 
 export type DrugUnit = { readonly code: string; readonly label: string; readonly substance: 'product' | 'ingredient'; readonly decimals: number }

@@ -43,7 +43,6 @@
             <div class="marks"><span><b>ほかに開いている作業：受診中断</b>（担当：架空 美咲）</span><button class="quiet">受診中断の作業を開く</button><span class="sub">連携元：本体</span><button class="quiet">本体で患者を開く</button></div>
           </section>
           <div class="mf-line"><h1 style="margin: 0; font-size: var(--zero-font-size-heading-1)">検査の結果がない指示の対応　状態：開いている（担当：担当なし）</h1><span class="spacer"></span><button>一覧に戻る</button></div>
-          <div class="mf-line"><button class="primary">自分に割り当てる</button><button>担当を決める</button><button>連絡を記録する</button><span class="spacer"></span><button class="heavy">作業を閉じる</button><button>作業を取り消す</button></div>
 
           <section class="mf-card before" aria-labelledby="b"><h2 id="b">患者に連絡する前に確かめること</h2>
             <p>検査は済んでいて、結果がまだ届いていないか、指示に結び付いていないだけのことがあります。</p>
@@ -79,7 +78,8 @@
           <section class="mf-card" aria-labelledby="s4"><h2 id="s4">連絡の記録（新しい順）</h2><p>この作業の連絡の記録はまだありません。「受診中断」の作業の連絡は、その作業に記録されています。</p></section>
         </div>
       </div>
-      <div></div>
+      <!-- 操作は、本体の下に留める帯に置く（experience-design.md 3.1・4節。#825） -->
+      <div class="screen-foot" role="group" aria-label="この作業の操作"><button class="primary">自分に割り当てる</button><button>担当を決める</button><button>連絡を記録する</button><span class="spacer"></span><button class="heavy">作業を閉じる</button><button>作業を取り消す</button></div>
     </main>
   </div>
 </div>

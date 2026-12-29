@@ -132,11 +132,36 @@ internal sealed partial class AccessPortableSection
         try
         {
             using var document = JsonDocument.Parse(text);
-            return RequestBody.IsStorable(text) ? text : throw row.Violation(field, "value.invalid");
+            return IsStorableJson(document.RootElement) ? text : throw row.Violation(field, "value.invalid");
         }
         catch (JsonException)
         {
             throw row.Violation(field, "value.invalid");
+        }
+    }
+
+    /// <summary>
+    /// jsonb に入る値か。JSON としては正しくても、文字の中の <c>\u0000</c>・対でないサロゲートと、桁の多すぎる数は DB が受け付けず、符号でなく SQL の誤りで止まる。
+    /// 数は、jsonb の文字列表現（指数を使わない）だけを受ける。
+    /// </summary>
+    private static bool IsStorableJson(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => RequestBody.TextOf(value) is not null,
+        JsonValueKind.Number => value.GetRawText() is { Length: <= 100 } raw && !raw.Contains('e', StringComparison.OrdinalIgnoreCase),
+        JsonValueKind.Array => value.EnumerateArray().All(IsStorableJson),
+        JsonValueKind.Object => value.EnumerateObject().All(p => IsStorableName(p) && IsStorableJson(p.Value)),
+        _ => true,
+    };
+
+    private static bool IsStorableName(JsonProperty property)
+    {
+        try
+        {
+            return RequestBody.IsStorable(property.Name);
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // 対にならないサロゲートの \u の書き方
         }
     }
 

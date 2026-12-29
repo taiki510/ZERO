@@ -445,6 +445,17 @@ describe('#1173 破棄の窓を開いた後に、開いている下書きが別�
     expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
     expect(subjective().value).toBe('分からない間に書いた文')
   })
+
+  it('#1361：その後に保存し直せたら、「画面の文は、まだ保存できていません」を「保存しました」と並べて残さない', async () => {
+    const server = new FakeServer([draft()])
+    server.create = () => problem(500, 'internal-error')
+    await discardAgainWhileSaving(server)
+    server.create = () => json({ recordId: 'r-2', revision: 1 }, 201)
+    await pressSave()
+    expect(server.sent('PUT', '/api/records/r-2/draft').map((c) => c.body.subjective)).toEqual(['分からない間に書いた文'])
+    expect(screen.getByText(/保存しました（/)).toBeTruthy()
+    expect(screen.queryByText(/まだ保存できていません/)).toBeNull()
+  })
 })
 
 describe('#1201 前の破棄が終わっていて、別の画面に新しい下書きがあり、画面の文を保存し直せなかったとき', () => {

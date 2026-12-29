@@ -17,6 +17,7 @@ import { changedPartsText } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook, formatDateOf, formatTime } from '../ui'
 import { deleteMedicalData, recordFixedAtReceipt, resendDeletion } from './api'
+import { mayFocus } from './focus'
 import { deletionCaution, mayBeAtReceipt, type Blocker } from './medicalData'
 import styles from './MedicalDataCorrection.module.css'
 
@@ -81,10 +82,10 @@ type Props = {
 }
 
 /**
- * 結果が分からないままか：unknown は確かめ直しを出している間、reread は確かめ直しが断られた後と、操作が受け付けられて台帳をまだ読み直せていない間
+ * 結果が分からないままか：sending は答えを待つ間（台帳を読み直せなくなっても、窓ごと消さない。#1330）、unknown は確かめ直しを出している間、reread は確かめ直しが断られた後と、操作が受け付けられて台帳をまだ読み直せていない間
  * （200 は受け付けただけで、レセコンでの結果は台帳が答える）。なければ null。
  */
-export type CorrectionUnsure = 'unknown' | 'reread' | null
+export type CorrectionUnsure = 'sending' | 'unknown' | 'reread' | null
 
 /**
  * unreadText は、台帳を読み直せないときに代わりに出す文。結果を台帳が答える知らせ（受け付けられた・確かめ直しが断られた・見た後に変わった）だけが持つ。
@@ -309,7 +310,7 @@ export function MedicalDataCorrection({
     if (id === null) return
     const el = document.getElementById(id)
     if (el === null) return
-    el.focus()
+    if (mayFocus(el)) el.focus()
     focusTarget.current = null
   })
   const focusOn = (id: string) => {
@@ -321,7 +322,8 @@ export function MedicalDataCorrection({
   useEffect(() => onDeletionPending(deletionPending), [deletionPending, onDeletionPending])
   /** 断られた知らせのうち、次にすることを読み直した台帳が答えるもの。 */
   const errorAwaitsLedger = error?.unreadText !== undefined
-  const unsure: CorrectionUnsure = pending !== null && (pending.phase === 'unknown' || pending.phase === 'retrying') ? 'unknown' : errorAwaitsLedger || done?.unreadText !== undefined ? 'reread' : null
+  const awaitsLedger: CorrectionUnsure = errorAwaitsLedger || done?.unreadText !== undefined ? 'reread' : null
+  const unsure: CorrectionUnsure = pending === null || pending.phase === 'confirm' ? awaitsLedger : pending.phase === 'sending' ? 'sending' : 'unknown'
   // 描く前に知らせる（読み直す前の「受理」などを一瞬でも出さない）
   useLayoutEffect(() => onUnsure(unsure), [unsure, onUnsure])
   if (md === null) return null
@@ -407,8 +409,8 @@ export function MedicalDataCorrection({
         onForbidden()
         setError(retry ? recheckFailure(p.op, 403, '') : { text: 'この操作の権限がありません。必要なら管理者に頼んでください。' })
         focusOn(ids.error)
-        // 最初の操作が済んだかは、読み直した台帳の状態が答える
-        if (retry) onReload()
+        // 確かめ直しなら、最初の操作が済んだかは読み直した台帳の状態が答える。最初の操作でも、待つ間に台帳を読めなくなっていれば節ごと消えるので、読み直す
+        onReload()
       } else unknown() // 応答が届かない・形が読めない：結果が分からない
     } finally {
       sending.current = false

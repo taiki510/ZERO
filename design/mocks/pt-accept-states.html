@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付の段の、今日の受付の読みの状態（#1302）</title>
+<link rel="stylesheet" href="pt.css">
+</head>
+<body>
+<!--
+  docs/specs/patient-today-encounters.md 9節の見本（#1302）。値・氏名はすべて架空。
+  状態ごとの表示を並べたもの（太字の小さい行は見本の説明で、画面には出ない）。
+-->
+<div class="pt-demo two">
+<div><p class="label">読み込み中（欄は入れられる。送れない）</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2></div><div class="pt-body"><div class="pt-panel"><h3>受付を作る　対象：患者ID 0000201　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3>
+<div class="pt-fields">
+<div class="f"><b>診療科*</b><div class="opts"><label><input type="radio" name="d2"> 内科</label><label><input type="radio" name="d2"> 糖尿病内科</label></div></div>
+<div class="f"><b>担当医*</b><select><option>選んでください</option></select></div>
+<div class="f"><b>来院の種類*</b><div class="opts"><label><input type="radio" name="k2"> 初診</label><label><input type="radio" name="k2"> 再診</label></div></div>
+</div>
+<div class="pt-slot"><p class="sub" role="status">本日の受付を確かめています…</p></div>
+<div class="pt-acts"><button>やめる</button><span class="spacer"></span><span class="sub">本日の受付を確かめ終わると押せます</span><button disabled>受付する</button></div></div></div></section></div>
+<div><p class="label">10秒で読めなかった（送れる）</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2></div><div class="pt-body"><div class="pt-panel"><h3>受付を作る　対象：患者ID 0000201　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3>
+<div class="pt-fields">
+<div class="f"><b>診療科*</b><div class="opts"><label><input type="radio" name="d3"> 内科</label><label><input type="radio" name="d3"> 糖尿病内科</label></div></div>
+<div class="f"><b>担当医*</b><select><option>選んでください</option></select></div>
+<div class="f"><b>来院の種類*</b><div class="opts"><label><input type="radio" name="k3"> 初診</label><label><input type="radio" name="k3"> 再診</label></div></div>
+</div>
+<div class="pt-slot"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者の本日の受付を読み込めませんでした。受付が既にあるかどうかは分かっていません。受付一覧で確かめてから受け付けてください。</p><button>読み直す</button></div></div></div>
+<div class="pt-acts"><button>やめる</button><span class="spacer"></span><span class="sub"></span><button>受付する</button></div></div></div></section></div>
+<div><p class="label">今日の受付が2件</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2></div><div class="pt-body"><div class="pt-panel"><h3>受付を作る　対象：患者ID 0000201　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3>
+<div class="pt-fields">
+<div class="f"><b>診療科*</b><div class="opts"><label><input type="radio" name="d4"> 内科</label><label><input type="radio" name="d4"> 糖尿病内科</label></div></div>
+<div class="f"><b>担当医*</b><select><option>選んでください</option></select></div>
+<div class="f"><b>来院の種類*</b><div class="opts"><label><input type="radio" name="k4"> 初診</label><label><input type="radio" name="k4"> 再診</label></div></div>
+</div>
+<div class="pt-slot"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者には、本日の受付が2件あります。</p><ul><li>10:05 受付　糖尿病内科　担当 架空 一郎　予診済み</li><li>10:20 受付　内科　担当 架空 二郎　受付済み</li></ul><p>受け付けると別の受付がもう1つでき、予診・記録・会計が分かれます。続きの診療なら［やめる］を押し、上の受付を開いてください。</p></div></div></div>
+<div class="pt-acts"><button>やめる</button><span class="spacer"></span><span class="sub"></span><button>受付する</button></div></div></div></section></div>
+<div><p class="label">送った結果が分からない（読んだ知らせは残し、押せない［やめる］を頼む文を出さない）</p><section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2></div><div class="pt-body"><div class="pt-panel"><h3>受付を作る　対象：患者ID 0000201　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3>
+<div class="pt-fields">
+<div class="f"><b>診療科*</b><div class="opts"><label><input type="radio" name="d5"> 内科</label><label><input type="radio" name="d5"> 糖尿病内科</label></div></div>
+<div class="f"><b>担当医*</b><select><option>選んでください</option></select></div>
+<div class="f"><b>来院の種類*</b><div class="opts"><label><input type="radio" name="k5"> 初診</label><label><input type="radio" name="k5"> 再診</label></div></div>
+</div>
+<div class="pt-slot"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者には、本日の受付が1件あります。</p><ul><li>10:05 受付　糖尿病内科　担当 架空 一郎　予診済み</li></ul></div></div></div><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>受付できたかどうか確かめられませんでした。［受付されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には受け付けません）。</p></div></div>
+<div class="pt-acts"><button disabled>やめる</button><span class="spacer"></span><span class="sub"></span><button class="primary">受付されたか確かめる</button></div></div></div></section></div>
+</div>
+</body>
+</html>

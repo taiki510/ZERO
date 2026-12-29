@@ -294,7 +294,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 | 表 | 中身 | 権限 |
 | --- | --- | --- |
 | `second_factor_change` | 2つ目の要素の登録・再登録・解除：対象、種類、行った人（運用者は NULL）、本人確認の方法（管理者による登録・再登録で必須、1〜200文字）、時刻。鍵は入れない。運用者のコマンドの行は、方法の代わりに 5.10 の行を指す | 追記だけ |
-| `user_notice_ack` | 本人が知らせを確かめた記録。主キー `(tenant_id, user_id, item_kind, item_id)` | 追記だけ |
+| `user_notice_ack` | 本人が知らせを確かめた記録：確かめた人、元の表の名前（`item_kind`。9節の8つだけを CHECK で許す）、その行の番号（`item_id`）、時刻（`acknowledged_at`）。知らせの中身は写さない。主キー `(tenant_id, user_id, item_kind, item_id)`。元の行への外部キーは置かない（指す表が種類で変わる。自分あてかは 9節の口が確かめる） | 追記だけ |
 | `auth_setting_change` | 11.1 | 追記だけ |
 | `security_review` | 11.2 | 追記だけ |
 
@@ -429,15 +429,16 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 | --- | --- | --- | --- |
 | `GET …/usage/history` | 新しい順の項目：版番号・前後の利用状態・時刻・理由・行為者の種類・操作した人（氏名・利用者ID。運用者は NULL）・承認者（同じ形。なければ NULL）・承認の種類 | 停止した人と理由、「別の職員が先に変更しました」の氏名 | A |
 | `GET …/roles/history` | 項目ごとに、変えた人と承認者の利用者ID、理由 | 同じ氏名の管理者を見分ける | B |
-| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`decided`・`expired`・`stale`・`requester_changed`・`own_request`・`last_admin`（適用すると使える管理者が0人になる）・`staff_disabled`（職種の申請の対象が、申請の後に無効になった）・`not_supported`（権限の設定。実装Fまで適用できない）、承認できるなら NULL。4.3 の順、次に 4.4、最後に適用できるか） | 一覧・帯・承認の窓。承認できない理由 | B |
+| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`decided`・`expired`・`stale`・`requester_changed`・`own_request`・`last_admin`（適用すると使える管理者が0人になる）・`staff_disabled`（職種の申請の対象が、申請の後に無効になった）、承認できるなら NULL。実装Fまであった `not_supported`（権限の設定）は、実装Fで外した。4.3 の順、次に 4.4、最後に適用できるか） | 一覧・帯・承認の窓。承認できない理由 | B |
 | `GET /api/admin/approval-policy` | `selfApproval`・`revision`・最後の変更（時刻・人） | ［この決まりを変える］の窓 | B |
 | `GET /api/admin/staff` の全体 | `asOf`、`approversAvailable`、`approval: { guarded, normal }`（この人が今申請したとき、守る変更と、そのほかの申請が、`self` 自分で承認できるか `other_admin` か。4.4 の表） | 押す前に、すぐ変わるか申請になるかを言う。どちらを読むかの分類は下の注 | E |
 | 同じ口の職員ごと | `isMe`、`usableAdmin`・`countedAdmin`（4.2）、`credentials`（状態、仮のパスワードの期限、2つ目の要素の有無、ロックの終わりの時刻、仮のパスワードを出した人と時刻、2つ目の要素を登録した人と時刻）、`credentialActions: { resetPassword, enrolSecondFactor }`（`ok`・`needs_another_admin`・`self_target`・`user_disabled`）、承認待ちの申請の ID・種類・前後・申請した人と時刻・期限、`registeredBy`（登録した人の氏名・利用者ID。運用者が作った人と、記録のない人は NULL）、`lastRolesRequest`（この人を対象にした最後の `roles` の申請：ID・導いた状態（4.3）・前後・申請した人と時刻・期限・決めた人と時刻・却下の理由。なければ NULL）、`ownPendingRequests`（この人が出した承認待ちの申請の数） | 「最初のログインまで」の誰の番か、職種の申請の却下の理由と期限切れ、履歴の「登録した」の行、承認できる人がいないときの頼み先、押せない理由、資格情報を替える前の注意（20.8） | E |
-| `GET /api/auth/notices` | 項目ごとに、`audience`（`self` 本人あて・`admins` ほかの管理者あて）、行為者の種類、行った人・申請者・承認者・対象の氏名と利用者ID、前後（職種・利用状態・設定の値）、理由 | 知らせの文。誰の何が変わったか | E |
+| `GET /api/admin/privileges` | 操作ごとに `operationName`（画面の言葉。表は Access に1つだけ置き、CSV と画面が同じものを使う。20.10） | 権限の一覧と CSV の言葉が食い違わない | E |
+| `GET /api/auth/notices` | 項目ごとに、`audience`（`self` 本人あて・`admins` ほかの管理者あて）、行為者の種類、行った人（申請を経た変更では、適用した承認者。13節の行為者と同じ）・申請者・承認者・対象の氏名と利用者ID、前後（職種・利用状態・兼務・設定の値）、理由 | 知らせの文。誰の何が変わったか | E |
 | `GET /api/auth/notices/count` | `{ unacknowledged, pendingApprovals }`。`pendingApprovals` は `staff.approve` を持つ人にだけ返し、`status = pending` の申請の数（自分が出したものを含む。一覧の「承認待ち」と同じ数） | 帯1と左の列の件数を、セッションを延ばさず1つの口で読む | E |
-| `GET /api/settings/security-review/diff` | 前回（時刻・確かめた人。なければ NULL）、`snapshotHash`、`asOf`、差の並び：種類（`invalid`・`unrecorded`・`self_approval`・`physician`・`changed`・`added`・`removed`）、項目のキーか職員（氏名・利用者ID）、前後の値、`unrecorded` の理由（11.2 の1〜3）、その間の変更（申請した人・承認者・時刻・理由）、変わっていない項目と今の値 | SM6 の全部 | F |
+| `GET /api/settings/security-review/diff` | 前回（時刻・確かめた人。なければ NULL）、`snapshotHash`、`asOf`、差の並び：種類（`invalid`・`unrecorded`・`self_approval`・`physician`・`changed`・`added`・`removed`）、項目のキーか職員（氏名・利用者ID）、前後の値、`unrecorded` の理由（11.2 の1〜4）、その間の変更（申請した人・承認者・時刻・理由）、変わっていない項目と今の値 | SM6 の全部 | F |
 
-- **画面が決めるのは、その変更が守る変更かどうかの分類だけ**（4.4 の1〜5）。`guarded`・`normal` のどちらを読むかに使う。分類は画面の1つの関数に置き、5つの条件を1つずつ試験する（SM-V4）。分類を誤っても、許すかどうかはサーバーが決め、画面は応答に従う（20.6）。
+- **画面が決めるのは、その変更が守る変更かどうかの分類だけ**（4.4 の1〜5）。`guarded`・`normal` のどちらを読むかに使う。分類は画面の1つの関数に置き、5つの条件を1つずつ試験する（SM-V4）。4.4 の条件を変えるときは、この画面の関数と SM-V4 も同じ PR で直す（条件の写しが画面に残るのは、ここだけ。#1246 のレビューの R4・R2）。分類を誤っても、許すかどうかはサーバーが決め、画面は応答に従う（20.6）。
 - 実装Aに当たる項目は `…/usage/history` だけである。ほかはどれもB以後の段で足す。
 - 氏名と利用者ID は、読むときに引いて返すだけで、写し（`security_review`）・監査ログ・知らせの表には入れない（11.2・13節のまま）。
 - 本人あての知らせは、全職種に管理者の氏名と利用者ID を返す。だれが自分のアカウントに触れたかを、同じ氏名の人と取り違えずに伝えるため。ほかの管理者あての項目は、`staff.read` を持つ人にだけ返す。
@@ -505,13 +506,16 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 | 相手 | 知らせること | 元の表 |
 | --- | --- | --- |
-| 本人 | ほかの人が自分に行ったこと：パスワードの再設定、2つ目の要素の登録・再登録・解除、職種の変更、停止・解除・無効化・戻し、運用者によるロックの解除・接続元の承認・管理者の復旧 | `password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change`・`operator_account_action` |
-| ほかの使える管理者（行った人以外） | 自分で承認された職種の変更と権限の設定の変更、管理者の停止と解除、運用者のコマンドによる変更。実装Fからは、`auth.*` の設定の変更と、安全設定を確かめたという記録も | 上に加えて `permission_setting_change`・`approval_policy_change`・（実装F）`auth_setting_change`・`security_review` |
+| 本人 | ほかの人が自分に行ったこと：パスワードの再設定、2つ目の要素の登録・再登録・解除、職種の変更、停止・解除・無効化・戻し、運用者によるロックの解除・接続元の承認・管理者の復旧・取り込んだ管理者の再発行。申請を経た変更は、申請か承認のどちらかをほかの人が行っていれば知らせる（両方とも自分なら知らせない） | `password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change`・`operator_account_action`・`auth_event`（`imported_admin.reissued` だけ） |
+| ほかの使える管理者（申請・承認・操作のどれかをした人を除く） | 1人の管理者だけで決まった変更（自分で承認された職種の変更・無効化・無効からの戻し、権限の設定の変更、兼務をやめる変更、管理者の停止と解除）、兼務を許した変更、運用者のコマンドによる変更。実装Fからは、`auth.*` の設定の変更と、安全設定を確かめたという記録も | 上に加えて `permission_setting_change`・`approval_policy_change`・（実装F）`auth_setting_change`・`security_review` |
 
+- **ほかの管理者に知らせる決まり**：職種・権限の設定・兼務・管理者の利用状態の変更のうち、1人の管理者だけで決まったものは、行った人以外の管理者に知らせる。2人が関わったものは知らせない。ただし、兼務を許す変更だけは、2人が関わっても知らせる（その後は1人で通る変更が増えるため）。無効からの戻しを1人で承認したものは、対象が管理者でなくても知らせる（21.6節）。
+- 申請と承認の片方だけが自分の変更を本人に知らせるのは、記録の上の「自分」が本人とは限らないため（本人の名前で申請された、ログインしたまま離れた端末で承認を押された。17節の9）。
 - `GET /api/auth/notices` は、元の表を読んで組み立てる。知らせの表は作らない（書き漏れが起きないように）。項目は `kind`・`id`・`occurredAt`・行った人の氏名・申請者と承認者・`acknowledged`（あて先・対象・前後など、文を組み立てる項目は 6.5）。直近90日の分を返す。
 - 運用者による復旧の知らせは、`operator_account_action` の1行から1つの項目として作る（「運用者が、仮のパスワードと新しい2つ目の要素の鍵を出し直した」）。同じ復旧の `second_factor_change` の行（`operator_action_id` がある行）は出さない。`trusted_source` がある行は、認めた接続元も出す。
+- `--reissue-imported-admin` の知らせは、このコマンドが残す `auth_event` の `imported_admin.reissued` の行から作る。`auth_event` のほかの種類（ログインの成功・失敗など）は知らせに出さず、確かめる口でも 404。`--create-initial-admin` は、利用者が1人もいないときにしか動かないので、知らせない。
 - `auth.*` の変更と確かめた記録を知らせるのは、差の一覧（11.2）の基準が最後の確かめだけだから。変えた人が自分で「確かめた」にすると、次の一覧にはその変更が出ず、ほかの管理者が気づく場所がない。
-- 確かめたことは項目ごとに残す。「ここまで読んだ」という時刻では残さない（遅れて確定した行を読んだことにしてしまう）。同じ項目の送り直しは 200。自分あてでない項目は 404。
+- 確かめたことは項目ごとに残す。「ここまで読んだ」という時刻では残さない（遅れて確定した行を読んだことにしてしまう）。同じ項目の送り直しは 200。自分あてでない項目は 404。1回に送れるのは 1,000 件まで（超えると 400。画面が分けて送る）。確かめたことは監査に積まない（この表の行が、そのまま追記だけの記録になる）。
 - 確かめた後も90日は「自分のアカウントの記録」として見られる。
 - 自動の呼び出しで無操作の時刻を進めないよう、件数だけの口 `GET /api/auth/notices/count` を分け、`DoesNotExtendSessionMetadata` はそちらにだけ付ける。
 - 限界：なりすました人が先に「確かめた」を押せる。ただし、90日の記録には残り、パスワードを変えられた本人は入れなくなって気づく。
@@ -528,7 +532,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 ### 10.2 CSV
 
-UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲む。`=`・`+`・`-`・`@`・タブ・改行で始まる値の前に `'` を付ける（表計算ソフトが式として動かすのを防ぐ）。先頭に、医療機関・出力した日時・出力した人を入れる。患者の情報は含まない。サーバーにファイルを残さない。
+UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲む。`=`・`+`・`-`・`@`・タブ・改行（CR・LF）で始まる値の前に `'` を付ける（表計算ソフトが式として動かすのを防ぐ）。全角の `＝`・`＋`・`－`・`＠` も同じに扱う（日本語の表計算ソフトが半角と同じに読むことがある【推測】）。「できる操作」「できること」の値は「言葉（符号）」（例：`職員を見る・CSVで保存する（staff.read）`）で、複数は `／` でつなぐ。中身は一覧の `permissions` と同じ集まり（画面の出し分けの印 `access.admin` は操作でないので除く）。先頭に、医療機関・出力した日時・出力した人を入れる。患者の情報は含まない。サーバーにファイルを残さない。
 
 ### 10.3 管理者権限の一覧
 
@@ -544,7 +548,7 @@ UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲�
 
 ### 11.2 差の一覧と「確かめた」
 
-- 今の値は、`ITenantSettingListing` を実装したすべてのモジュールから集める。今は Audit と BillingLink にないので足す。`ITenantSettingWriter` を持つモジュールが必ず `ITenantSettingListing` も持つことを試験で確かめる。
+- 今の値は、`ITenantSettingListing` を実装したすべてのモジュールから集める（実装Fで Audit と BillingLink にも足した）。`ITenantSettingWriter` を持つモジュールが必ず `ITenantSettingListing` も持つことを試験で確かめる。モジュールが口を持つだけでは足りず、**変えられるキーの全部**を返すことを、キーの単位で確かめる（21.7節の「レビューで直したこと」）。
 - 集めるもの：設定の有効な値と版番号、兼務の値、職員ごとの職種・利用状態と版番号、設定メモ 5.4 の `ISecurityReviewContributor` の項目（予診の測定の範囲など）。
 - 並びを決めた JSON にして SHA-256 を取り、`snapshotHash` とする。`GET …/diff` は、最後の `security_review` の写しとの差と、今の `snapshotHash` を返す（項目は 6.5）。
 - `POST` は、サーバーで写しを作り直して比べ、違えば 409 `snapshot-changed`。見ていない変更を「確かめた」にしない。
@@ -554,6 +558,7 @@ UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲�
   1. 履歴の最後の「後」・版番号と、今の値・版番号が違う。
   2. 履歴の行に、下の表の監査の記録がない、または監査の記録の操作した人が違う。
   3. 監査に記録があるのに、それが指す行がない（行の削除）。`staff.change_approved` は、申請・承認の決定・履歴の行の3つがそろっていることを見る。対象を持たない古い `settings.changed` は照らさない。
+  4. 承認された申請を指す履歴の行の、種類・対象（職員、設定のキー）・「後」の値・申請した人が、その申請と違う。DB の外部キーは「承認された申請を指すこと」までしか守らないので、照らさないと、別の申請の承認を使い回した行が「承認された変更」に見える。
 
 | 履歴の行 | 照らす監査の記録（どれも成功） | 監査の行為者と比べる列 |
 | --- | --- | --- |
@@ -566,7 +571,7 @@ UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲�
 - 監査は Audit の公開の口（`IAuditTrailLookup`。対象の種類を受け、操作の符号・対象のID・行為者の種類・行為者・成否を返す。Access の対象の種類に限り、患者の項目は返さない）で読む。
 - **前回からの期間で切らず、全部の行を照らす**（職員の変更は年に数十件）。履歴の時刻はロックの後、監査の時刻はコミットの直前なので、時刻で切ると、確かめた時刻をまたぐ変更で誤った差が出続ける。
 - `GET …/diff` と `POST` は、7.1 の1のロックを取ってから読む。変更は履歴と監査を同じトランザクションで書くので、途中の片方だけが見えることがない。
-- `before_approval` の行は照らさない。取り込んだ医療機関では、連鎖の番号1（`tenant_import`）の時刻より前の行も照らさない（元の監査は記録庫にあり、今の連鎖にはない。書き出しメモ 2.3節）。その分、実行用の利用者の資格情報を奪った者が、時刻を取り込みより前と偽った行を足すと、2では見つからない（1と、前回の写しとの差には出る）。
+- `before_approval` の行は照らさない。取り込んだ医療機関では、連鎖の番号1（`tenant_import`）の時刻より前の行も照らさない（元の監査は記録庫にあり、今の連鎖にはない。書き出しメモ 2.3節）。その分、実行用の利用者の資格情報を奪った者が、時刻を取り込みより前と偽った行を足すと、2では見つからない（1と4と、前回の写しとの差には出る）。
 - 照合を当てるのは Access の表まで。ほかのモジュールの設定は、前回の写しとの値・版番号の差だけを出す。設定メモ 5.3 はすべての設定に照合を求めるので、残りは設定モジュール（ADR-0014）を作るときに当てる（22節の10）。
 - 所有者の権限で履歴と監査の両方を書き換えた場合は見つからない（監査の連鎖の検証の範囲。ADR-0012）。
 
@@ -625,7 +630,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 
 `registeredBy`（誰が登録したか。NFR-010 の3）は、取り込み先にも残す。送り直しの照らしにだけ使う `register_request_id` は書き出さないので、5.2 の CHECK は片向きにしてある。指す利用者が書き出しの中にいることだけを確かめ（`reference.missing`）、登録した時点の職種は確かめない。
 
-書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`（認証の出来事の履歴。鍵は持たない。`auth_event` と同じく書き出しの範囲外で、目録の `scope.excluded` の `auth_history` に載る。`tenant-export.md` 35節）、`operator_account_action`（同じ区分。接続元と、運用者の理由を含む。`tenant-export.md` 5節の表に行を足す）、`user_notice_ack`（認証のデータ。ADR-0028 で外している）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
+書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`（認証の出来事の履歴。鍵は持たない。`auth_event` と同じく書き出しの範囲外で、目録の `scope.excluded` の `auth_history` に載る。`tenant-export.md` 35節）、`operator_account_action`（同じ区分。接続元と、運用者の理由を含む。`tenant-export.md` 5節の表に行を足す）、`user_notice_ack`（同じ区分。知らせのもとになる表の一部を書き出さず、`item_id` の連番も取り込み先で変わりうるので、入れても指す行がない。取り込み先では、確かめていない知らせとして出し直す）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
 
 `permission_setting_change` に足す3列（5.9）も、この表がもともと範囲の外なので書き出さない。
 
@@ -656,6 +661,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 | `IsActivePhysicianAsync`・`CanStaffPerformAsync` | `false` |
 | `GetStaffOperationStatesAsync` | 「できない」 |
 | `GetDisplayNamesAsync`・`GetRolesAtAsync` | 今までどおり返す（過去の記録の表示） |
+| `GetLoginStatesAsync`（実装Eで足した。今ログインできるか：有効で、資格情報が発行済みで、パスワードと鍵の両方があり、仮のパスワードの期限が切れていない。4.2 の「使える管理者」から職種を除いた条件で、式を共有する。失敗によるロックは短いので見ない） | `false`。Orders の検査結果の確認者（2か所）だけが使う |
 | `HasPhysicianRoleAsync`（足す。医師の職種があるか。利用状態は見ない） | `true`（職種は残る）。BillingLink の対応づけだけが使う |
 
 - 検査結果の未確認の一覧（LV-10）は、Orders を変えずに `reviewerActive = false` になる。実装Aで、停止・無効の医師の場合を試験に足し、HZ-527 の「確かめている試験」に名前を足す。あわせて、HZ-527 の「まだ確かめていないこと」の「#84 までは見分けられない」「休みは #84 の後も表せない」と、確認メモの同じ文（3.3、6.6、15節など）を直す。
@@ -664,6 +670,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 - **CareSupport（継続管理）**：主担当を停止している間に抽出された作業は、担当なしで作られ（`ExtractionService.cs`）、停止を解いても主担当には戻らない。「担当なし」の一覧に出るので見えなくはならないが、解除した後に割り当て直しが要る。停止の窓の文と手順書に書く。
 - 確認メモ 3.3 は「休みは表せない」としていた。長い休みは利用停止で表せるようになる（その間はログインできない）。数日の休みは今までどおり表せない。
 - 資格情報が未発行の医師は `active` なので、候補に出る（着任の前に予約の担当にできる）。
+- **検査結果の確認者だけは、今ログインできる医師に限る**（実装E）。確認はログインできないと行えないため。未発行・再発行待ち・鍵を外された・仮のパスワードの期限が切れた医師を選ぶと 400 `reviewer-not-physician`。すでに確認者になっている人（指示の書き手を含む。結び付けは止めない）は `reviewerActive = false` になり、一覧の先頭と `reviewerInactiveCount` に出る。取り込みの規則には足さない（正しい書き出しを拒むため）。
 - **残っている仕事**：次のことは、書いた本人しかできない（`record-corrections.md` 15節の3、`prescriptions.md` 15.12・15.14、`preinterview.md` の未決事項1）。無効にする窓（20.6）の項目は、この表から作る。
 
   | 本人だけに限る操作（ほかの人には 403） | 符号 | 残ると起きること | 当たる職種 |
@@ -1006,18 +1013,21 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 
 ### 20.10 管理者権限の一覧（SM5。P8）
 
-読み物の型。文「管理者だけができることと、できる人です。ZERO を動かしている運用者（サーバーを扱う人）は、この一覧の外です。」。表は「できること」「できる人（氏名・利用者ID）」「利用」。利用停止中・無効の人も、状態を付けて出す（職種は残っているため）。［CSVで保存する］。できることの名前は画面の対応表で持つ。
+読み物の型。文「管理者だけができることと、できる人です。ZERO を動かしている運用者（サーバーを扱う人）は、この一覧の外です。」。表は「できること」「できる人（氏名・利用者ID）」「利用」。利用停止中・無効の人も、状態を付けて出す（職種は残っているため）。［CSVで保存する］。できることの名前は、`GET /api/admin/privileges` の `operationName` をそのまま出す。画面に対応表を持たない（CSV はサーバーが作るので、表が2つになると食い違う）。表は Access の `OperationWording` で、漏れ・重なりがあればアプリが起動しない。言葉は仮のもので、G1 で `ux-designer` が見直す。
 
 | 操作 | 画面の言葉 |
 | --- | --- |
 | `staff.read` | 職員を見る・CSVで保存する |
 | `staff.manage` | 職員の登録・利用の停止・無効化・申請 |
 | `staff.approve` | 申請の承認と却下 |
-| `staff.roles.update`（`…read`） | 職種を変える申請（職種の履歴を見る） |
+| `staff.roles.update` | 職種を変える申請 |
+| `staff.roles.read` | 職種の履歴を見る |
 | `user.credentials.update` | パスワード・認証アプリ・ロックの操作 |
-| `settings.update`（`…read`） | 設定を見る・変える |
-| `security_review.confirm` | 安全設定を確かめたと記録する |
-| `audit.verify`・`audit.read` | 監査の記録を見る・検証する |
+| `settings.update` | 設定を変える |
+| `settings.read` | 設定を見る |
+| `security_review.confirm`（実装Fで足す） | 安全設定を確かめたと記録する |
+| `audit.verify` | 監査の記録を検証する |
+| `audit.read` | 監査の記録を見る |
 | `billing.mapping.manage` | 会計連携の医師・診療科の対応表 |
 
 ### 20.11 安全設定の確かめ（SM6。P9）
@@ -1027,7 +1037,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 まとまりを、上からこの順に出す。0件のまとまりは出さない（記録がない差だけは「変更の記録がない差はありません。」と出す）。
 
 1. **読めない設定**：「保存された値を読めないため、決まった値を使っています。」
-2. **変更の記録がない差**：注意「ZERO の画面を通らずに変わった跡です。ZERO を動かしている運用者に、すぐ伝えてください。確かめたと記録しても、この差は消えません。」。「分かっていること」に、変えた記録がない／記録した人が合わない／記録が指す変更がない、のどれかを文で出す。
+2. **変更の記録がない差**：注意「ZERO の画面を通らずに変わった跡です。ZERO を動かしている運用者に、すぐ伝えてください。確かめたと記録しても、この差は消えません。」。「分かっていること」に、変えた記録がない／記録した人が合わない／記録が指す変更がない／承認された申請と変更の中身が合わない（11.2 の4。実装Fのレビューで足した。文は実装Gで画面設計担当が決める）、のどれかを文で出す。
 3. **申請と承認**：同じ人が行える間は、確かめた後も出す。
 4. **医師の職種を付けた・外した**：医師を無効にした・戻したも、ここに入れる。
 5. **そのほかの変更**：変わった・増えた・使われなくなった設定、ほかの職種と利用。
@@ -1188,7 +1198,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | --- | --- |
 | **`before_approval` の行は、有効にする前の医療機関にだけ、実行用の利用者からも入れられる。** 5.4 は「取り込みは所有者」と書いていたが、実際の取り込みは実行用の利用者で、1つのトランザクションで書く（`tenant-export.md` 6.2節の5）。医療機関の状態は `zero_app` に SELECT しかなく、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、使われている医療機関にこの行は足せない。有効にしていない医療機関には、だれもログインできない | `Issue84ApprovalDecidedInImplementationTests.A_row_older_than_approvals_…`、`Issue84ApprovalDatabaseTests.SA11_the_application_cannot_write_…` |
 | 送り直しの「同じ中身」は、対象・求める値・版番号だけで比べ、理由は比べない。202 の応答に、先に記録した理由が入るので、違えば画面で分かる | `Issue84ApprovalRequestTests.SA19_sending_the_same_change_twice_…` |
-| `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`、`….A_request_for_a_permission_setting_cannot_be_approved_…` |
+| `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`。`not_supported`・`not-supported` は、権限の設定を適用できるようにした実装Fで外した |
 | 申請の一覧は新しい順で、上限を置かない（1つの医療機関の職員の数は限られ、承認待ちは対象ごとに1つ）。知らない状態の絞り込みと、形の違う申請の ID は 400 | `….An_unknown_status_or_a_broken_request_id_is_400` |
 | `--allow-self-approval` は、すでに認めていれば何も変えず 0 で終わる。医療機関コードの打ち直しを待つ間はロックを持たず、書く直前に、ロックの下でもう一度確かめる | `Issue84AllowSelfApprovalCommandTests` |
 | 開発用の医療機関は、兼務の履歴がないときに1度だけ、運用者の操作として兼務を認める（21節） | 試験なし。`scripts/dev-app.sh` で動かす確かめもまだ（PR の「確かめていないこと」） |
@@ -1211,7 +1221,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `not_issued` で、パスワードと鍵の両方がある行も CHECK で拒む | `awaiting_reissue` と同じ。`active` にする処理が抜けたら、そこで止まる | `….SA21_the_credential_status_…` |
 
 - **`credentialRevision` の上限の往復の限界**：取り込みは版を1つ進めるので、上限（1,000,000,000）ちょうどの書き出しは1回だけ入り、入れた先からの次の書き出しは `value.out_of_range` で拒まれる。上限をどこに置いても、ちょうどの値では同じになる。操作では届かない値なので限界として認め、`Issue84RegistrationExportTests.SA70_the_largest_accepted_credential_revision_…` で固定した。
-- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（運用者の行には、理由を持つ 5.10 の行が要る。`--create-initial-admin`・`--reissue-imported-admin` は理由を受け取らない）。実装Cでは、API の操作だけを試す。`--recover-admin` は 21.5節で決めた（残す）。
+- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（運用者の行には、理由を持つ 5.10 の行が要る。`--create-initial-admin`・`--reissue-imported-admin` は理由を受け取らない）。実装Cでは、API の操作だけを試す。`--recover-admin` は 21.5節で決めた（残す）。残りの2つは、実装Eの前に「足さない」と決めた（21.6節）。
 
 ### 21.4 実装Cで決めたこと
 
@@ -1299,8 +1309,135 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 
 #### 残した未決
 
-- `--create-initial-admin`・`--reissue-imported-admin` が出す鍵も `second_factor_change` に残すか（21.3節の最後の項目）。残すなら、この2つにも理由を受け取らせて 5.10 の種類を足す。実装Dでは残さない。
+- （決まった）`--create-initial-admin`・`--reissue-imported-admin` が出す鍵は、`second_factor_change` に残さない。出来事は `auth_event` と監査に残っている。後者は、その行から本人とほかの管理者に知らせる（21.6節）。
 - 運用者によるロックの解除・接続元の承認・復旧を、本人に知らせる文（20.9 の表に行がない）。画面設計担当が、G2 の前に足す。
+
+### 21.6 実装Eの受入テストで決めたこと
+
+9・10節と 6.5 に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの節を一緒に直す（試験の中身はテスト担当が直す）。
+
+**応答の形**（人はどれも `{ userId, displayName }`、前後は申請の応答と同じ `{ roles, usageStatus, selfApproval, settingValue }` のうち関わる項目）
+
+| 口 | 形 |
+| --- | --- |
+| `GET /api/admin/staff` | `{ asOf, tenantCode, tenantName, selfApproval, approversAvailable, approval: { guarded, normal }, staff: [...] }` |
+| 同じ口の職員ごと | `staffId`・`userId`・`displayName`・`isMe`・`roles`・`rolesRevision`・`permissions`（できる操作。セッションの応答の `permissions` と同じ符号に、医療機関の設定で許した操作を足す）・`usageStatus`・`usageRevision`・`lastLoginAt`・`registeredAt`・`registeredBy`・`sharedUserIdSuspected`・`usableAdmin`・`countedAdmin`・`session: { state, lastActivityAt }`・`credentials: { status, temporaryUntil, hasSecondFactor, lockedUntil, passwordIssued, secondFactorIssued }`（後の2つは `{ at, by }`。まだなら `null`、運用者が出したものは `by` が `null`）・`credentialActions: { resetPassword, enrolSecondFactor }`・`pendingChanges: [{ id, kind, before, after, requester, requestedAt, expiresAt }]`・`lastRolesRequest: { id, status, before, after, requester, requestedAt, expiresAt, decision }`・`ownPendingRequests` |
+| `GET /api/admin/privileges` | `{ asOf, operatorsNotIncluded: true, privileges: [{ operation, operationName, holders: [{ staffId, userId, displayName, usageStatus }] }] }` |
+| `GET /api/auth/notices` | `{ items: [...] }`。項目は `kind`・`id`（文字）・`action`・`occurredAt`・`audience`・`actorKind`（`user`・`operator`）・`performedBy`・`requestedBy`・`approvedBy`・`target`・`before`・`after`・`settingKey`・`reason`・`trustedSource`・`acknowledged` |
+
+**決めたこと**
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 知らせの `kind` は元の表の名前（`password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change`・`operator_account_action`・`permission_setting_change`・`approval_policy_change`・`auth_event`）、`id` はその行の番号。`action` は `second_factor_change` の `enrolled`・`re_enrolled`・`removed`、`operator_account_action` の `unlocked`・`recovered`、`auth_event` の `imported_admin.reissued` だけに入れる | 元の行と1対1にし、確かめた記録（`user_notice_ack`）が別の表の同じ番号と混ざらない | `Issue84NoticeTests` の全部、`Issue84ReissuedAdminNoticeTests` |
+| 自分で承認された「無効からの戻し」も、ほかの管理者に知らせる | #1241 の臨床安全の再確認の R1。兼務 `true` では、退職した医師を1人の管理者が戻せる。本人はログインしないので、ほかの管理者に出なければ、だれも気づかない | `….SA52_what_one_admin_did_alone_…` の `reactivated-a-doctor` |
+| 実装Eの間、権限の設定の変更は、変えた人以外の管理者の全員に知らせる | 承認（11.3）ができる実装Fまで、どれも1人で変えたものである。出さないと、一番知らせたい変更がFまで漏れる | 同 `changed-a-permission-setting` |
+| 別の管理者が承認した職種の変更は、ほかの管理者に知らせない。管理者でない人の停止と解除も同じ | 9節の表のとおり。2人が関わった変更まで出すと、1人で行われた変更が埋もれる | `….SA52_changes_seen_by_two_admins_…` |
+| 「管理者の停止と解除」かどうかは、その操作の時点の職種で決める | 今の職種で決めると、止めた後に管理者を外すだけで、1人で管理者を止めたという知らせが消える | `….SA52_whether_an_admin_was_suspended_…` |
+| `--recover-admin` で本人・ほかの管理者に出る `operator_account_action` は1件で、同じ復旧の `second_factor_change` は出さない | 9節 | `….SA52_a_recovery_by_the_operator_…` |
+| 管理者の職種が外れた人には、その時からほかの管理者あての項目も `pendingApprovals` も返さない。確かめる口も 404 | 宛先は、読むときの `staff.read` で決める | `….SA52_a_person_who_is_no_longer_an_admin_…` |
+| 確かめる口は、全部を記録するか、1つも記録しないか。1つでも自分あてでない項目があれば 404 で、何も残さない | 一部だけ残ると、画面が「記録した」と出した項目と食い違う | `….SA52_an_item_that_is_not_addressed_to_me_…` |
+| 件数の `unacknowledged` は、`GET /api/auth/notices` で `acknowledged` が偽の項目の数（管理者は、ほかの管理者あても含む） | 帯1の件数と、開いた後の件数を食い違わせない | `….SA52_the_count_is_the_number_of_…`・`Issue84DirectoryOrderTests` |
+| 運用者が出し直した資格情報は、一覧の「出した人」を `null` にする。前に出した管理者の名前を残さない | 出していない人の名前で「仮のパスワードを出した」と出ると、誰が行ったかを取り違える | `Issue84StaffListTests.SA50_credentials_issued_by_the_operator_…` |
+| 一覧・CSV・権限の一覧を読むと、監査に `staff.listed`（出力は `staff.exported`）が1件残る。対象は医療機関。監査に書けなければ、中身も返さない | 13節。ADR-0012 | `Issue84StaffExportTests.SA50_every_reading_…` |
+| CSV の見出しの行には、少なくとも `医療機関`・`利用者ID`・`氏名`・`職種`・`できる操作`・`利用`・`最終ログイン` を置く。職種と利用の値は画面の言葉（20.3節。複数の職種は `・` でつなぐ）、時刻は日本時間の `yyyy/MM/dd HH:mm`、なければ空。引用符は2つ重ねる。先頭の医療機関・出力した日時・出力した人の行も、同じ決まりで囲み、無害にする | 棚卸しで人が読む紙になる。先頭の行にも、職員が付けた氏名が入る | `Issue84StaffExportTests.SA50_the_csv_*` |
+| 権限の一覧の CSV の見出しは `できること`・`利用者ID`・`氏名`・`利用`。1人1行 | 20.10節 | `….SA51_the_exported_privileges_…` |
+| 見えない文字だけの氏名（U+3164・U+2800 など、`preinterview.md` の「比べる形」で除くと空になるもの）は、登録で 400 | #1312 のレビューの申し送り。一覧と CSV で、だれの行か分からない | `Issue84RegistrationNameTests` |
+
+**実装の前に決めたこと**（#84 の【相談への答え】、設計担当、2026-12-28。ここで「決めていないこと」としていた5点）
+
+| 問い | 決めたこと | 本文 | 試験 |
+| --- | --- | --- | --- |
+| 1. 今ログインできない医師を、検査結果の確認者に選べるか | 選べない。すでに確認者なら `reviewerActive = false`。予約・受付の担当には選べる | 15節、`lab-results-import.md` 7.5、`lab-results-review.md` 3.3・6.6 | `Issue84ReviewerWhoCannotLogInTests`、`Issue84NotIssuedPhysicianTests` |
+| 2. 自分も関わった自分の変更を、本人に知らせるか | 申請か承認のどちらかをほかの人が行っていれば知らせる | 9節 | `Issue84NoticeTests.SA52_a_change_of_my_roles_that_i_took_part_in_…`・`….SA52_my_own_disabling_…` |
+| 3. CSV の「できる操作」「できること」 | 「言葉（符号）」。言葉の表は Access に1つだけ置く | 10.2・20.10 | `Issue84StaffExportTests.SA50_the_operations_in_the_csv_…`・`….SA51_the_list_the_csv_and_the_staff_csv_…` |
+| 4. 兼務の変更と、1人で承認した管理者の無効化 | ほかの管理者に知らせる。兼務を許す変更は、2人が関わっても、関わっていない管理者に知らせる | 9節 | `Issue84NoticeTests.SA52_what_one_admin_did_alone_…` の `stopped-self-approval`・`….SA52_allowing_self_approval_with_…`・`….SA52_an_admin_disabled_by_the_only_admin_…` |
+| 5. 運用者のコマンドが出した鍵 | `--create-initial-admin` は知らせない。`--reissue-imported-admin` は、`auth_event` の行から、本人とほかの管理者に知らせる。`second_factor_change` には足さない | 9節 | `Issue84ReissuedAdminNoticeTests` |
+
+**実装で決めたこと**
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 知らせの `performedBy` は、申請を経た変更では承認した人（適用した人） | 監査の行為者（13節）と同じ人にする。申請した人は `requestedBy` に出る | `Issue84DirectoryImplementationTests.SA52_an_approved_change_is_told_as_performed_by_…` |
+| 承認の仕組みができる前の職種の変更（`before_approval`）は、本人にだけ知らせる | 1人で決まったのか2人で決めたのかが、行から分からない。この PR の後に新しくできることはなく（21.2節）、90日で消える | 試験なし。順番を変える試験の照らし（`Issue84DirectoryOrderTests`）には、この行がない |
+| 1回に確かめられるのは 1,000 件まで。同じ項目を重ねて送っても1件 | 大きな本文で DB に負荷を掛けさせない | `….SA52_up_to_a_thousand_items_…` |
+| 全角の `＝`・`＋`・`－`・`＠` で始まる値にも `'` を付ける | 10.2 | `….SA50_a_value_starting_with_a_half_or_full_width_…` |
+| 操作の言葉の表に、漏れ・重なり・区切りの文字（`／`）があれば、アプリが起動しない | 操作を足した人が言葉を忘れると、一覧の口が 500 になる。起動で気づける | `….SA51_every_operation_has_its_own_words_…` |
+| 氏名の「見える文字」の確かめで、異体字の指定だけ・非文字（U+FFFE・U+FDD0 など）だけの氏名も断る。見える文字の後の異体字の指定は受ける | 上の表の「見えない文字だけの氏名」。人の名前には異体字がある | `….SA22_a_name_needs_at_least_one_visible_character` |
+| CSV の「医療機関」の列には、医療機関の名前を入れる。ファイル名は `zero-staff-<医療機関コード>-<日時>.csv`・`zero-privileges-…` | 所属の列（NFR-010 の3）。名前は `ITenantDirectory.GetIdentityAsync`（Tenancy の公開の口。足した）で読む | `Issue84StaffExportTests.SA50_the_csv_has_everyone_…`（ファイル名は試していない） |
+
+**同じ PR で直したもの**：分離の目録（`TenantIsolation/AuthorizationCases.cs`）にこの段の7つの口、`user_notice_ack` を足すときの一覧（5.8節）、`audit-integrity-chain.md` 12節。
+
+### 21.7 実装Fの受入テストで決めたこと
+
+5.9・6.5・11節に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの節を一緒に直す（試験の中身はテスト担当が直す）。
+
+**応答と表の形**（人はどれも `{ userId, displayName }`、前後は申請の応答と同じ `{ roles, usageStatus, selfApproval, settingValue }` のうち関わる項目）
+
+| 口・表 | 形 |
+| --- | --- |
+| `GET /api/settings/security-review/diff` | `{ asOf, snapshotHash, previous, differences: [...], unchanged: [{ settingKey, staff, after }] }`。`previous` は `{ reviewedAt, reviewedBy }`、一度も確かめていなければ `null` |
+| 同じ口の差ごと | `category`・`settingKey`・`staff`・`before`・`after`・`unrecordedReason`・`changes: [{ requestedBy, approvedBy, at, reason }]`。`settingKey` と `staff` は、関わらなければ `null`（兼務の可否と、確かめた記録の項目は両方 `null`） |
+| `POST /api/settings/security-review` | 成功は 200。ハッシュがない・形が違うと 400、今の写しと違うと 409 `snapshot-changed` |
+| `access.auth_setting_change` | `id`・`tenant_id`・`key`・`old_value`・`new_value`・`reason`・`revision`・`changed_by`・`changed_at`。既定値は `NULL`、`revision` はキーごと |
+| `access.security_review` | `id`・`tenant_id`・写し・ハッシュ・`app_version`・`reviewed_by`・`reviewed_at` |
+| 設定の一覧（`GET /api/settings`）の `auth.*` | `min`・`max`・`source`・`revision` を付ける |
+
+**決めたこと**
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| `unrecordedReason` は、11.2 の1が `current_mismatch`、2が `audit_mismatch`、3が `missing_row`、4が `request_mismatch`（4はレビューで足した。下の「レビューで直したこと」）。申請が決まっているのに決定の行がないものは3、監査に接続元の承認があるのに運用者の行の `trusted_source` が空のものは2 | 画面が理由を言い分ける | `Issue84SecurityReviewIntegrityTests` の全部 |
+| `changes` の `requestedBy` は申請した人。申請を経ない変更では変えた人。承認がなければ `approvedBy` は `null` | 1人で変えたことが、行から分かる | `Issue84SecurityReviewTests.SA61_a_changed_setting_shows_…` |
+| 一度も確かめていないときは、`changed`・`removed`・`physician` を出さず、今の値の全部を `differences`（`added`）か `unchanged` のどちらかに出す | 比べる相手がないのに「変わった」と出すと、読む人が誤る | `….SA61_before_the_first_confirmation_…` |
+| 緩めてから元の値に戻した変更も、`changed` に出す（版の番号の差で分かる） | 値だけを比べると、緩んでいた間があったことに気づけない | `….SA61_a_setting_that_was_loosened_and_put_back_…` |
+| `current_mismatch`・`audit_mismatch`・`missing_row`・`invalid` は、確かめた後も出続ける | 確かめる操作で、記録のない変更を消せてはいけない | `Issue84SecurityReviewIntegrityTests.SA61_a_value_changed_directly_in_the_database_…`・`Issue84SecurityReviewIntegrityTests.SA61_a_change_whose_audit_entry_is_missing_…`・`Issue84SecurityReviewIntegrityTests.SA61_requests_confirmations_and_operator_actions_…`・`Issue84SecurityReviewTests.SA61_settings_that_appear_disappear_…` |
+| 医師の無効化も `physician` に出す | 医師の職種の付け外しと同じく、確定できる人が変わる | `….SA61_changes_to_people_show_the_person_…` |
+| 予診の測定の範囲の項目は、`settingKey` に行の ID を含む | 同じ測定項目に行が2つ以上ありうる | `….SA61_the_ranges_of_the_preinterview_measurements_…` |
+| 差の一覧と確かめる口は、口の定義で `settings.read` と `staff.read` の両方を求める | 差に職員の氏名と職種が出る。今は片方だけを持つ職種がなく、職種を替えた試験では見えない | `….SA61_SA9_only_people_who_may_read_both_…` |
+| `auth.*` の変更・権限の設定の変更（申請だけで終わるときも）・確かめる口は、職員の操作の勧告ロックを取った後に、操作した人とそのセッションを読み直す。違えば 403 で、拒否の記録を残す（操作は `settings.update`・`security_review.confirm`） | 待つ間に止められた管理者の変更を通さない。セッションを終えられた人の「確かめた」で、変更を差の一覧から消させない | `Issue84AuthSettingTests.SA60_only_an_admin_whose_session_is_open_…`・`Issue84PermissionSettingApprovalTests.SA62_an_admin_who_lost_their_standing_while_waiting_…`・`Issue84SecurityReviewTests.SA61_an_admin_whose_session_was_ended_while_waiting_…` |
+| 監査の対象の種類は `auth_setting_change`・`security_review`。権限の設定の `settings.changed` は、行為者が承認した人、対象が申請 | 11.2 の2で、履歴の行と監査を1行ずつ結び付ける | `….SA60_a_change_keeps_who_when_…`・`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` |
+| 知らせの `kind` に `auth_setting_change`（`settingKey` と前後の `settingValue`。初めての変更でも、前の値に既定値を出す）と `security_review` を足す | 11節・9節。1人の管理者が緩めて自分で確かめても、ほかの管理者に出る | `Issue84AuthSettingTests.SA60_the_other_admins_are_told_…`・`Issue84SecurityReviewTests.SA61_an_admin_who_loosens_a_setting_…` |
+
+**実装で決めたこと**（上の「試験は比べていない」としていた点と、実装して分かった点。試験は `Issue84SecuritySettingsImplementationTests`（下の表で「実装」と書く）と `Issue84SecuritySettingsExportImplementationTests`（「書き出し」））
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 差ごとに `auditDetail` を足した。`audit_mismatch` のときだけ、`no_record`（履歴の行はあるが、成功した監査の記録がない）・`actor_mismatch`（監査の操作した人が、履歴と違う）・`unexpected_record`（接続元を認めていない解除の行に、認めた監査の記録がある）のどれか。ほかは `null` | 11.2 の2には「記録がない」と「操作した人が違う」の両方が入る。20.11 の文「記録した人が合わない」は `actor_mismatch` にだけ合う。**画面（実装G）は `auditDetail` で文を分ける**：`no_record` は「変更の履歴はあるが、操作の記録がない」、`unexpected_record` は「履歴にない接続元を認めた記録がある」（文は仮。画面設計担当が決める） | 実装 `SA61_a_missing_audit_entry_and_…`・`SA61_a_trusted_source_erased_…` |
+| 既定に戻す申請は、`requested_setting_value` に JSON の `null` を入れる（列は NULL にしない）。適用すると、設定の行と履歴の「後」は SQL の NULL（既定値）になる | 5.3 の CHECK は、権限の設定の申請に求める値を必須にしている。値のない申請と、既定に戻す申請を見分ける | 実装 `SA62_going_back_to_the_default_…`、書き出し `SA70_a_request_to_go_back_…` |
+| 送り直しの「同じ中身」は、設定の値を文字でなく JSON の値として比べる | DB（jsonb）は空白をそろえて返すので、文字で比べると、2つ以上の職種を求めた申請の送り直しが「別の申請が承認待ち」になる | 実装 `SA62_sending_the_same_change_again_…` |
+| 申請が今と同じ値を求めることも、`auth.*` を今と同じ値に変えることも、断らない。版番号が1つ増え、履歴と監査と知らせが残る | 今までの設定の口と同じ。断ると、読んだ後に別の人が同じ値にした場合の扱いが増える | 専用の試験は置いていない |
+| 同じハッシュで2回 `POST` すると、確かめた記録は2行になる。差がなくても確かめられる | どちらも、その時点の値を見たという事実。1行にまとめる鍵を足すほどの害がない | 専用の試験は置いていない |
+| 写しは `{ format: 1, selfApproval, settings, staff }`。設定はキーの、職員は ID の順。値・出どころ・版番号・区分を入れ、氏名・利用者ID・理由は入れない。ハッシュは、この文字列（UTF-8）の SHA-256 の16進。形を変えるときは `format` を上げ、前の形も読む | 消せない記録に個人の情報を増やさない | 受入テスト `Issue84SecurityReviewTests` |
+| 区分 `operation` の設定も写しに入れる（設定メモ 5.3 は「入れない」としていた） | 区分を付け替えただけで差の一覧から外れないようにする。受入テストが、`operation` の設定が増えた・消えたことも差に出ることを求める | 受入テスト `….SA61_settings_that_appear_disappear_…` |
+| `auth.*` の区分は `security` | 設定メモ 7.2 の「S」 | — |
+| `ISecurityReviewContributor` の項目の識別子は、そのモジュールの名前（アセンブリの名前の最後。`Zero.Modules.Records` なら `records.`）で始まることを求める。違う先頭と、同じ識別子の2回目は、写しに入れずに `invalid` として出す（確かめても消えない） | 設定メモ 5.4。別のモジュールの行を上書き・隠すことを防ぐ | 実装 `SA61_an_item_named_after_another_module_…` |
+| `missing_row` は、申請が残っていれば、その申請の設定・職員・前後を出す。申請を経ない変更の行が消えたときは、監査に中身がないので、操作した人と時刻だけを出す | 監査には対象の ID しかない（`audit-integrity-chain.md` 12節） | 受入テスト `Issue84SecurityReviewIntegrityTests`、実装 `SA61_a_rejection_or_withdrawal_erased_…` |
+| 却下・取り下げの監査があるのに、その決定の行がないものも `missing_row` | 決定が消えると、決まった申請をもう一度承認できてしまう | 実装 `SA61_a_rejection_or_withdrawal_erased_…` |
+| 取り込んだ医療機関では、取り込みの時刻（連鎖の `tenant_import`）より前の行に**監査の記録がないこと**だけを差にしない。操作した人が違う記録があれば出す。権限の設定と兼務の申請で、取り込みより前に承認されたものは、履歴の行がなくても差にしない（値と履歴は書き出さない。14節） | 元の監査は記録庫にあり、今の連鎖にない。兼務を漏らすと、正しい操作だけで消せない差が残る | 受入テスト `Issue84SecuritySettingsExportTests`、書き出し `SA70_SA61_an_approved_self_approval_left_behind_…` |
+| `IAuditTrailLookup` は、申請・利用状態の変更・兼務の変更・運用者の操作・`auth.*` の変更・確かめた記録の6つの対象の種類だけを受ける。ほかは例外 | 患者の記録の監査を読む口にしない | 実装 `SA61_the_lookup_of_audit_entries_…` |
+| `auth_setting_change`・`permission_setting_change`・`security_review` は書き出さない（設定。14節）。取り込みは、JSON として正しくても jsonb に入らない値（`\u0000`、対でないサロゲート、大きすぎる指数の数）を `value.invalid` で断る | 断らないと、DB の誤りで止まり、どの行のせいか分からない（#1283 の申し送り） | 書き出し `SA70_a_well_formed_json_value_…` |
+
+**レビューで直したこと**（PR #1414 の必須の指摘。試験は `Issue84SecurityReviewCoverageTests`（「漏れ」））
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| `ITenantSettingWriter` は、変えられるキーの全部を `Keys` で宣言する。`PUT` が渡すのは `Keys` にあるキーだけ。`ITenantSettingListing` は `Keys` の全部を返し、設定の画面にまだ並べないものは `ShownInSettings` を false にする（`GET /api/settings` は出さず、差の一覧は出す） | 受診中断の抽出の条件などの5つ（`care.extraction.overdue_days`・`….since_last_visit_days`・`….early_window_days`・`care.visit_classes`・`orders.next_visit_guide.overdue_after_days`）が、変えても差に出なかった。画面に並べる・並べないと、差に出す・出さないは別に決める | 漏れ `SA61_every_key_that_the_settings_endpoint_accepts_…`・`SA61_a_change_to_a_setting_that_the_screen_does_not_list_…`・`SA61_an_unreadable_stored_value_of_a_setting_…` |
+| `ReviewItem` に番号 `Revision` を足し、写しに入れる。予診の測定の範囲の番号は、行の版番号でなく、**範囲か「使う・使わない」が変わった回数**。最後に変えた人も、その変更の中から選ぶ | 広げてから戻した変更を差に出す。行の版番号は並べ替えだけでも進むので、使うと範囲と関係のない差が出る。`changes` に出るのは最後の1件だけ（間の変更は測定の項目の履歴で見る） | 漏れ `SA61_a_measurement_range_that_was_widened_…`・`SA61_a_measurement_item_that_was_stopped_…` |
+| 11.2 の4を足し、理由の符号を `request_mismatch` とした。行に書かれている設定・職員・前後の値を出す（承認の元の申請の対象ではない）。同じ行に2（監査）の差は重ねて出さない。画面（実装G）は「承認された申請と、変更の中身が合わない」のように言い分ける（文は仮。画面設計担当が決める） | 実行用の利用者の権限だけで、職種の変更の承認を使い回した権限の設定の行を足せ、差の一覧では「Bが承認」と出ていた | 漏れ `SA61_an_approval_of_another_request_reused_…`・`SA61_a_history_row_that_differs_from_the_request_…` |
+
+**残る限界**：DB を直接書き換えた後に、同じ設定を画面や API で正しく変えると、履歴の最後と今の値が合うので `current_mismatch` は消える（履歴の行どうしのつながりは照らさない。つながりを照らすと、この仕組みより前に運用者が DB で変えた認証の設定が、入れ直しても消えない差になるので、扱いを決めてから足す）。時計が元と先でずれている取り込み、取り込みより前と偽った行（11.2）、ほかのモジュールの設定の履歴と監査（22節の10）は照らさない。運用者が作った職員で、職種の変更の履歴が1つもない人の職種を、版番号を変えずに DB で直接書き換えた場合は、`current_mismatch` でなく、前回の写しとの差（`changed`・`physician`）にだけ出る（作ったときの職種の履歴がないため）。
+
+**受入テストを設計に合わせて直したこと**（実装は変えていない。テスト担当が直した）：自分の申請の承認は、6.4 の表のとおり 409 `needs-another-admin`（と拒否の記録）。`Issue84PermissionSettingApprovalTests.SA62_a_change_takes_effect_only_after_…` は、はじめ 403 を求めていた。権限の設定に、もともと許された職種だけを送ったときは、`authorization.md` 4節のとおり受け付け、だれの範囲も広げない（`….SA62_a_role_that_is_allowed_from_the_start_…`）。`….SA62_people_without_the_permission_and_invalid_values_…` は、はじめこれに 400 を求めていた。
+
+**受入テストを書いた時点で決めていなかったこと**（答えは上の表）
+
+- 同じハッシュで2度押したとき、確かめた記録の行が1つか2つか。差がないまま確かめたときの扱い。
+- 今と同じ値への変更（権限の設定、`auth.*`）を断るか。
+- 写しの JSON の中の形と、ハッシュの計算の細部（人が ID だけで入ることは試している）。`auth.*` の一覧での `category`。
+- 履歴の行が消えた項目（`missing_row`）に、だれの・どの設定かを出せるか。
+- 11.2 の2には「監査の記録がない」と「操作した人が違う」の両方が入り、どちらも `audit_mismatch` になる。画面の文（20章の安全設定の確かめ、まとまりの2）は「記録した人が合わない」としか言わないので、監査の記録がないときに合わない。応答に見分ける項目を足すか、文を両方に当たるものにする。
+- 取り込んだ医療機関の照合を時刻で区切るか（#1241 の R9）。元と先の時計がずれている場合は試していない。
 
 ## 22. 未決事項・別のチケットの候補
 

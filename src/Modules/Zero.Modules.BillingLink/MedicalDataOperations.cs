@@ -120,7 +120,7 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(BillingOperations.ReceiptVisitCancelled(), ct);
         }
 
-        if (snapshot.CancellationStatus is "cancelling" or Outcomes.Unknown)
+        if (snapshot.CancellationUnsettled)
         {
             return await RollbackAsync(VisitCancellationUnsettled(), ct);
         }
@@ -928,6 +928,14 @@ internal sealed class MedicalDataOperations(
         if (refusal is { } problem)
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
+        }
+
+        // 4d. レセコンの受付の取消の結果を待つ間・結果が分からない間は、送り直しもしない（最初の送信の手順1a と同じ。12.6・12.13 の8。#1382、HZ-107）。
+        // 4b より先に答える（4b の案内する新しい世代も、手順1a で断られる）。手順4 より後に置く（ほかの職員が送って受理・不明・送信中なら、そちらを答える。
+        // 画面が「1つも送っていません」と書かないため）。4a の後の入り直しでも必ず通る。照会は中身を送らないので止めない。
+        if (!inquiry && snapshot.CancellationUnsettled)
+        {
+            return await RollbackAsync(VisitCancellationUnsettled(), ct);
         }
 
         // 4b. 同じ世代の送り直しは明細をそのまま送るので、送った後に中身（記録の数・処方の版の集まり）が変わっていれば送らない（12.4。HZ-111）。照会は止めない。

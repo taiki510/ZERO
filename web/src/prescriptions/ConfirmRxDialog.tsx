@@ -1,12 +1,11 @@
 // 処方の確定の窓（画面P3。docs/specs/prescriptions-ui.md 5節）と、訂正の形（14.5）。見本 design/mocks/pc-correct-confirm.html。
 // 中身はサーバーから読み直した下書き（confirm.draft）だけで出す。確定の要求は、この下書きの版・試み・revision を指す（UI-5-2）。
 import type { PatientDetail } from '../patients/api'
-import { staffName } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterDetail, StatusLabels } from '../reception/api'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook, formatDateOf } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook } from '../ui'
 import type { DraftBase, FinalizeBody, MyRxDraft, ReviewLine, RxLine } from './api'
-import { changedParts, changesTitle, diffLines, dispensingText, encounterLineText, fullText, viewOfLine } from './correctionText'
+import { changedParts, changesTitle, copiedFromText, diffLines, dispensingText, encounterLineText, fullText, viewOfLine } from './correctionText'
 import { durationText, perLabels, quantityText, timedText, totalText } from './format'
 import panelStyles from './PrescriptionPanel.module.css'
 import styles from './RxDialogs.module.css'
@@ -69,7 +68,7 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
           <>
             <p className={styles.line}>
               {dispensingText(d.dispensing)}
-              {d.copiedFrom !== null && `　写し（元：${formatDateOf(d.copiedFrom.finalizedAt)} ${staffName(d.copiedFrom.finalizedBy)} 確定）`}
+              {d.copiedFrom !== null && `　${copiedFromText(d.copiedFrom)}`}
             </p>
             <p className={styles.line}>確定すると、この処方は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は変わりません。</p>
           </>

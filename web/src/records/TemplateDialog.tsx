@@ -7,6 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
+import { useUnsavedInput } from '../shell/unsaved'
 import { Button, Candidates, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook } from '../ui'
 import { fieldMaxLength, type Soap, type SoapField } from './api'
 import { fetchTemplate, fetchTemplates, targetSections, templateUnitLabels, type TemplateDetail, type TemplateItem, type TemplateScope, type TemplateSummary } from './templateApi'
@@ -185,6 +186,7 @@ export function TemplateDialog(props: Props) {
 
   const items: readonly TemplateItem[] = picked !== null && detail.kind === 'ok' ? detail.value.items : []
   const answered = hasAnswer(items, answers)
+  useUnsavedInput(answered)
   const shownId = picked !== null && detail.kind === 'ok' ? detail.value.templateId : null
 
   // 答える段になったら、最初の項目にフォーカスを置く（14.4）。

@@ -3,6 +3,7 @@
 // 試験の名前の NG-U の番号は、確かめた範囲だけを名乗る（確かめていない項目は PR の本文）。
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import {
   button, cannotPress, card, cards, colleague, correctingRecord, deferred, dialog, dietitian, draftRecord, draftRows, e1, e1old, field, fieldOrNull, fillAll, finalizeButton, finalizedRecord, form, fourFields, historyItem, json, latest, lost, main,
   minutesField, nav, nHeading, openByNav, openHistory, openN, openPatient, p1, p3, page, plusMinutes, press, pressIn, readsOf, recordsJson, recordsPath, req, seen, serve, settle, show, squash, startButton, tab, text, timeField, type, version, voidedNow, world, writes,
@@ -850,5 +851,27 @@ describe('主な防御の順番の試験（種 1126）', () => {
     expect(written).toBeGreaterThan(5)
     expect(new Set(w.records.map((r) => r.who.patientId)).size).toBe(2)
     expect(w.records.some((r) => r.versions.length > 0), log.join(' → ')).toBe(true)
+  })
+})
+
+// #1363（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/leaveSite.acceptance.test.tsx。qa が書いた。
+describe('#1363 受入条件1・2・HZ-110：栄養指導の下書きに保存できていない入力があるあいだだけ、ブラウザの確かめが出る', () => {
+  it('開いただけでは出ない。保存に失敗している間は出て、保存し終えたら出ない', async () => {
+    let broken = true
+    const w = world({ requests: [req('甲', p1)], records: [ready('前の人')] })
+    w.on = (c) => (broken && c.path.endsWith('/draft') ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    await openByNav(p1)
+    await expectNoAsk('栄養指導を開いただけ')
+    type(field('S'), '架空の書きかけ')
+    await expectAsks('栄養指導を書いた直後')
+    await press(save)
+    await waitFor(() => expect(writes(w, '/draft').length).toBeGreaterThan(0))
+    await expectAsks('栄養指導の保存に失敗した後')
+    expect(field('S').value).toBe('架空の書きかけ')
+    broken = false
+    await press(save)
+    await waitFor(() => expect(w.records[0]!.draft!.subjective).toBe('架空の書きかけ'))
+    await expectNoAsk('栄養指導を保存した後')
   })
 })

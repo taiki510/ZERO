@@ -1,5 +1,6 @@
 using Npgsql;
 using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
 
 namespace Zero.Modules.Access;
 
@@ -38,5 +39,23 @@ internal static class LoginLocks
         }
 
         return released;
+    }
+
+    /// <summary>接続元ごとのロックが今かかっている利用者と、いちばん遅い終わりの時刻（職員の一覧。staff-administration.md 10.1）。接続元は返さない。</summary>
+    public static async Task<Dictionary<UserId, DateTimeOffset>> ReadSourceLocksAsync(IUnitOfWork unitOfWork, TenantId tenant, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT user_id, max(locked_until) FROM access.login_source_state WHERE tenant_id = @tenant AND locked_until > @now GROUP BY user_id",
+            (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenant.Value);
+        command.Parameters.AddWithValue("now", now);
+        var locks = new Dictionary<UserId, DateTimeOffset>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            locks[new UserId(reader.GetGuid(0))] = reader.GetFieldValue<DateTimeOffset>(1);
+        }
+
+        return locks;
     }
 }

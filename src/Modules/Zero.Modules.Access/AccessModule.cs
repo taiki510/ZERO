@@ -60,6 +60,8 @@ public static class AccessModule
         // 職種・申請・決定・兼務の履歴（#84 の実装B、staff-administration.md 5.3〜5.6）
         "access.staff_role_change", "access.staff_change_request", "access.staff_change_decision", "access.approval_policy_change",
         "access.second_factor_change", // 2つ目の要素の登録・再登録・解除（#84 の実装C、同 5.8）
+        "access.user_notice_ack", // 本人が知らせを確かめた記録（#84 の実装E、同 5.8）
+        "access.permission_setting_change", "access.auth_setting_change", "access.security_review", // 設定の変更の履歴と、確かめた記録（#84 の実装F、同 5.9・11章）
         "access.operator_account_action", // 運用者がアカウントに行ったこと（#84 の実装D、同 5.10。zero_app は SELECT だけで、INSERT も持たない）
     ];
 
@@ -67,6 +69,7 @@ public static class AccessModule
     {
         // 権限の設定の定義が、医師だけの操作に触れず、表の「△」の外に広げないこと（tenant-settings.md 6.1、T-F3）。違えば起動しない。
         PermissionSettings.EnsureSafe(PermissionSettings.All);
+        OperationWording.EnsureComplete(); // すべての操作に、一覧と CSV に出す言葉があること（staff-administration.md 10.2・10.3）
 
         services.AddTenantScopedDbContext<AccessDbContext>(
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
@@ -79,7 +82,13 @@ public static class AccessModule
         services.AddScoped<StaffRegistrationService>(); // 職員の登録（#84 の実装C）
         services.AddScoped<StaffUsageService>();
         services.AddScoped<StaffChangeService>(); // 権限の変更の申請と承認（#84 の実装B）
+        services.AddScoped<AuthSettingStore>(); // 認証の設定（#84 の実装F）
+        services.AddScoped<SecurityReviewService>(); // 安全設定の差の一覧と、確かめた記録（同）
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<AuthSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<AuthSettingStore>());
         services.AddScoped<ApprovalPolicyService>();
+        services.AddScoped<StaffListService>(); // 職員・管理者権限の一覧と CSV（#84 の実装E）
+        services.AddScoped<UserNoticeService>(); // 本人とほかの管理者への知らせ（同上）
         services.AddScoped<IStaffDirectory, StaffDirectory>();
         services.AddScoped<IFacilityProfileDirectory, FacilityProfileDirectory>(); // #910（prescription-slips.md 4.2）
         services.AddScoped<IAuthorizationDenialLog, AuthorizationDenialLog>();
@@ -160,8 +169,11 @@ public static class AccessModule
     {
         AuthEndpoints.Map(api);
         StaffEndpoints.Map(api);
+        StaffListEndpoints.Map(api);
+        UserNoticeEndpoints.Map(api);
         StaffChangeEndpoints.Map(api);
         PermissionSettingEndpoints.Map(api);
+        SecurityReviewEndpoints.Map(api);
         FacilityProfileEndpoints.Map(api); // #910（prescription-slips.md 8.2）
         return api;
     }
@@ -463,7 +475,7 @@ internal static class AccessOperator
         user.SecondFactorLastStep = null;
         user.CredentialStatus = CredentialStatuses.Active;
         user.CredentialRevision++;
-        db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "imported_admin.reissued", SubjectUserId = user.Id });
+        db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = AuthEvent.ImportedAdminReissued, SubjectUserId = user.Id });
         scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(
             new AuditEvent(AuditAction.ImportedAdminReissued, AuditOutcome.Succeeded) { Target = AuditTarget.OfUser(user.Id) });
         await db.SaveChangesAsync(cancellationToken);

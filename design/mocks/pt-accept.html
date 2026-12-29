@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付の段の中の今日の受付の知らせ（#1302）</title>
+<link rel="stylesheet" href="pt.css">
+</head>
+<body>
+<!--
+  docs/specs/patient-today-encounters.md 9節の見本（#1302）。値・氏名はすべて架空。
+  場面：予約一覧で内科の予約から［患者を開いて受け付ける］を押した直後。糖尿病内科では受付済み（設計メモ 10.3 の6）。
+-->
+<div class="app tall">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000201</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span>1958/03/14（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks"><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（10:32 時点）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000201</span>）</h2>
+        <ul><li><a href="#" aria-current="page">基本情報</a></li></ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：架空 春子（患者ID <span class="mono">0000201</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="patient-grid">
+          <section class="card today wide"><div class="pt-head"><h2>本日 2026/12/28（月）</h2></div><div class="pt-body"><div class="pt-panel"><h3>受付を作る（予約から）　対象：患者ID 0000201　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3><p>本人の確かめ：来院した方の診察券の患者ID、または氏名と生年月日を、上の対象の患者と照らしてください。</p><p><b>結び付ける予約：本日 11:00〜11:15 内科 担当 架空 二郎 診察</b></p>
+<div class="pt-fields">
+<div class="f"><b>診療科*</b><div class="opts"><label><input type="radio" name="d1" checked> 内科</label><label><input type="radio" name="d1"> 糖尿病内科</label><span class="sub">（予約の値）</span></div></div>
+<div class="f"><b>担当医*</b><select><option>架空 二郎</option></select></div>
+<div class="f"><b>来院の種類*</b><div class="opts"><label><input type="radio" name="k1"> 初診</label><label><input type="radio" name="k1"> 再診</label></div></div>
+</div>
+<div class="pt-slot"><div class="notice caution" role="status"><b>注意</b><div class="pt-in"><p>この患者には、本日の受付が1件あります。</p><ul><li>10:05 受付　糖尿病内科　担当 架空 一郎　予診済み</li></ul><p>受け付けると別の受付がもう1つでき、予診・記録・会計が分かれます。続きの診療なら［やめる］を押し、上の受付を開いてください。</p></div></div></div>
+<div class="pt-acts"><button>やめる</button><span class="spacer"></span><span class="sub"></span><button>受け付ける</button></div></div></div></section>
+          <section class="card">
+            <h2>患者の情報<span class="spacer"></span><button>住所・電話番号を変更する</button></h2>
+            <dl class="kv2">
+              <dt>氏名</dt><dd><b>架空 春子</b></dd>
+              <dt>カナ</dt><dd>カクウ ハルコ</dd>
+              <dt>生年月日</dt><dd><b>1958/03/14（満68歳）</b></dd>
+              <dt>性別</dt><dd>女</dd>
+              <dt>住所</dt><dd>架空県架空市見本町1-2-3</dd>
+            </dl>
+          </section>
+          <section class="card">
+            <h2>アレルギー</h2>
+            <table class="rows"><thead><tr><th>分類</th><th>状態</th><th>内容</th></tr></thead>
+            <tbody><tr><td>薬</td><td><span class="mark allergy">あり</span></td><td>架空薬エー錠　症状：発疹</td></tr></tbody></table>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

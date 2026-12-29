@@ -374,6 +374,9 @@ describe('#1310 画面の設計（D 案）1節（受入条件2・3）：列の�
     await openReception(people.map((p, i) => item(i + 1, p.name, p.kana, p.over)))
     const rows = bodyRows()
     expect(rows).toHaveLength(people.length)
+    // 開いたときは、画面の側から行を選ばない（#1363 で変えた。前は先頭の行が選ばれていた）。職員が先頭の行を選んでから確かめる
+    expect(within(table()).queryAllByText('選択中')).toHaveLength(0)
+    fireEvent.click(rows[0] as HTMLElement)
     expect(within(table()).getAllByText('選択中')).toHaveLength(1)
     people.forEach((p, i) => {
       const r = rows[i] as HTMLElement
@@ -381,7 +384,7 @@ describe('#1310 画面の設計（D 案）1節（受入条件2・3）：列の�
       expect(person.textContent, `行 ${i + 1}`).toBe([p.name, ...p.marks].join(''))
       expect(cellOf(r, 'カナ').textContent, `行 ${i + 1}`).toBe(p.kana)
       expect(Array.from(person.querySelectorAll('[data-mark="identity"]')).map((m) => m.textContent)).toEqual(p.marks)
-      // 開いたときは先頭の行が選ばれている
+      // 選んだ先頭の行だけが選ばれている
       expect(r.getAttribute('aria-selected')).toBe(i === 0 ? 'true' : 'false')
       expect(cellOf(r, '患者ID').textContent).toBe(`${String(131001 + i).padStart(7, '0')}${i === 0 ? '選択中' : ''}`)
       // 1段目に生年月日、2段目に年齢と性別（段が分かれて見えることは通し試験で測る）

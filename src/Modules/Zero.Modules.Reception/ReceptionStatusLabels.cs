@@ -180,7 +180,7 @@ internal sealed partial class ReceptionSettingStore(ReceptionDbContext db, IUnit
 {
     private const int ReasonMaxLength = 500;
 
-    public bool Owns(string key) => string.Equals(key, StatusLabelRules.Key, StringComparison.Ordinal);
+    public IReadOnlyCollection<string> Keys { get; } = [StatusLabelRules.Key];
 
     /// <summary>有効な表示名と出どころ。最新の記録が既定値に戻したものなら既定、読めなければ既定で failSafe（最後に有効だった値は使わない。6.3）。</summary>
     public async Task<StatusLabelsRead> ReadLabelsAsync(CancellationToken cancellationToken)
@@ -230,7 +230,7 @@ internal sealed partial class ReceptionSettingStore(ReceptionDbContext db, IUnit
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!Owns(request.Key))
+        if (!this.Owns(request.Key))
         {
             throw new ArgumentException("受付の設定のキーではありません。", nameof(request));
         }
