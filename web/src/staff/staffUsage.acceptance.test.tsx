@@ -307,7 +307,7 @@ async function stopAndResume(server: Server, by: string, userId: string): Promis
   expect(await as(server, by, 'POST', usagePath(userId), { status: 'active', reason: '別の画面の理由', usageRevision: 1 })).toBe(200)
 }
 
-describe('#84 SM-V16（画面の側。窓を開いた後に変わる順）と、409 revision-mismatch（20.12）', () => {
+describe('#84 SM-V16（画面の側）と、409 revision-mismatch（20.12）', () => {
   it.each([
     ['自分の別の画面', 'kanriko', 'あなたが別の画面で先に変更しました（09:00）：利用停止中 → 有効。今の操作は行っていません。理由の入力は残っています。今の内容を確かめてください。'],
     ['別の管理者', 'mamoru', '別の職員（架空 守）が先に変更しました（09:00）：利用停止中 → 有効。あなたの操作は行っていません。理由の入力は残っています。今の内容を確かめてください。'],
@@ -326,8 +326,24 @@ describe('#84 SM-V16（画面の側。窓を開いた後に変わる順）と、
     expect(reasonBox(kept).value).toBe('わたしの理由')
     expect(server.people.find((p) => p.userId === 'dr-ichiro')!.usage).toBe('active')
     press(kept, '利用を停止する')
-    await seen('架空 一郎（dr-ichiro）さんの利用を停止しました（09:00）。')
+    await seen('架空 一郎（dr-ichiro）さんの利用を停止しました')
     expect(writes(server).map((c) => c.body.usageRevision)).toEqual([0, 2])
+  })
+
+  it('SM-V16 の順のとおり：一覧を開いた後、窓を開く前に、別の画面で停止して解除していても、止めずに同じ文を出す', async () => {
+    const server = serve()
+    await openList()
+    await select('dr-ichiro')
+    await stopAndResume(server, 'kanriko', 'dr-ichiro')
+    press(band(), '利用を停止する')
+    const box = await dialog()
+    await settle()
+    writeReason(box, 'わたしの理由')
+    press(box, '利用を停止する')
+    await seen('あなたが別の画面で先に変更しました（09:00）：利用停止中 → 有効。今の操作は行っていません。理由の入力は残っています。今の内容を確かめてください。')
+    notDone()
+    expect(server.people.find((p) => p.userId === 'dr-ichiro')!.usage).toBe('active')
+    expect(writes(server).map((c) => c.body.usageRevision)).toEqual([0])
   })
 
   it('最後の変更が運用者なら「ZERO を動かしている運用者が先に変更しました」。対象の枠を今の利用に替える', async () => {

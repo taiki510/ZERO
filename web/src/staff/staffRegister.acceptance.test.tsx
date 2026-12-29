@@ -333,7 +333,11 @@ describe('#84 ログインに使うもの（20.8）', () => {
     await openStaff('dr-arata', '架空 新太')
     return server
   }
-  const everywhere = () => `${document.documentElement.outerHTML.replace(/\s+/g, '')}${stored()}`
+  /** 画面の中身（4文字ずつ別の要素でも見つかるように、文字だけを続けたもの）・要素の属性と欄の値・保存領域。 */
+  const everywhere = () => {
+    const values = [...document.querySelectorAll<HTMLInputElement>('input,textarea')].map((e) => e.value)
+    return [textOf(document.documentElement), document.documentElement.outerHTML, ...values, stored()].join('\n')
+  }
 
   it.each(each)('SM-V6（%s。閉じた後と保存領域だけ。ロックと戻るボタンの後は通し試験）：一度だけ値を出し、写しても空白が入らず、閉じると画面のどこにも残らない', async (_, k) => {
     const server = await start()

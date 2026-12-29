@@ -116,6 +116,12 @@ describe('#84 主な防御：どの順で操作しても、書き込みの相手
             press(kept, 'やめる')
             await noDialog()
           }
+          press(main(), '一覧を読み直す') // 一覧の版が古いまま次に進むと、次の操作も断られる（SM-V16）
+          await waitFor(async () => {
+            const now = server.people.find((p) => p.userId === selected)!
+            expect(textOf(await rowOf(selected)), where()).toContain(now.usage === 'active' ? '有効' : '利用停止中')
+          })
+          await settle(5)
         } else {
           await waitFor(() => expect(doneNotices().join(), where()).toContain(squeeze(`${same}（${selected}）さん`)))
           await noDialog()
