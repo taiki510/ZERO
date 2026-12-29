@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
-  as, band, card, change, dialog, doneNotices, focusOnDone, focusOnNotice, go, isDisabled, jst, listPath, callsTo, noDialog, openChanges, openList, openStaff, person, press, run, select, sent, serve, squeeze, staffOfClinic, suspended, textOf, usagePath, writeReason,
+  as, band, card, change, dialog, doneNotices, focusOnDone, focusOnNotice, go, isDisabled, jst, listPath, callsTo, noDialog, openChanges, openList, openStaff, person, press, rolesPath, run, seen, select, sent, serve, settle, squeeze, staffOfClinic, suspended, textOf, usagePath, writeReason,
   type Change, type Person, type Server,
 } from './staffKit.test'
 import { valueLostText } from './text'
@@ -76,6 +76,24 @@ describe('#84 実装で決めたこと（21.8）', () => {
     expect(isDisabled(run(box, '利用を停止する'))).toBe(true)
     fireEvent.click(run(box, '利用を停止する'))
     expect(sent(server)).toEqual([])
+  })
+
+  it('職員の画面を開いた後、窓を開く前に別の管理者が職種を変えていたら、職員の画面で見た版番号を送って 409 で止まる（見ていない変更を上書きしない）', async () => {
+    const server = serve(staffOfClinic(), [], { policy: { selfApproval: true, revision: 1, lastChange: null } })
+    await openList()
+    await openStaff('nt-sakae', '架空 栄')
+    server.now = jst('09:00')
+    expect(await as(server, 'mamoru', 'PUT', rolesPath('nt-sakae'), { roles: ['nurse'], reason: '先', rolesRevision: 3 })).toBe(200)
+    press(await card('職種'), '職種を変える')
+    const box = await dialog()
+    await settle()
+    fireEvent.click(within(box).getByRole('checkbox', { name: /^医事職員/ }))
+    writeReason(box, 'わたしの理由')
+    press(box, '職種を変える')
+    await seen('別の職員（架空 守）が先に変更しました（09:00）：管理栄養士 → 看護師。あなたの操作は行っていません。')
+    expect(sent(server).map(([, , body]) => (body as { rolesRevision: number }).rolesRevision)).toEqual([3])
+    expect(doneNotices()).toEqual([])
+    expect(server.people.find((x) => x.userId === 'nt-sakae')!.roles).toEqual(['nurse'])
   })
 
   it('同じ行き先を左の列でもう一度押すと、読み直す（職員の管理・申請）。古い一覧のまま承認へ進ませない', async () => {
