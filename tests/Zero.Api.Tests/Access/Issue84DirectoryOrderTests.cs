@@ -74,7 +74,7 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
         // どの操作も1回は通ることを、決まった並びで先に確かめる
         foreach (var (operation, actor, target) in new[]
                  {
-                     ("suspend", a, c), ("ack", b, b), ("resume", b, c), ("ack", c, c), ("setting", a, a), ("ack", b, b), ("reset", a, d), ("enrol", b, d), ("roles", a, n), ("approve", b, n),
+                     ("suspend", a, c), ("ack", b, b), ("resume", b, c), ("ack", c, c), ("setting", a, a), ("approve", b, a), ("ack", b, b), ("reset", a, d), ("enrol", b, d), ("roles", a, n), ("approve", b, n),
                      ("suspend", a, d), ("disable", a, d), ("return", a, d), ("approve", b, d), ("ack", d, d),
                      ("roles", a, a), ("approve", b, a), // 自分に職種を足す。兼務なら1人で、そうでなければ申請して別の管理者が承認する
                      ("disable", a, c), ("approve", b, c), ("return", a, c), ("approve", b, c), ("disable", a, c), ("withdraw", a, a), // 管理者の無効化と戻しは、兼務でも2人で行う
@@ -84,6 +84,8 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
         var policies = await StaffApproval.PolicyChangesAsync(Root, _tenant.Id);
         Assert.True(policies.Any(p => p.StartsWith("false|true|", StringComparison.Ordinal) && p.EndsWith("|other_admin", StringComparison.Ordinal)), Because("別の管理者が承認して、兼務を許した変更がない"));
         Assert.True(policies.Any(p => p.StartsWith("true|false|", StringComparison.Ordinal)), Because("兼務をやめた変更がない"));
+        var setting = Assert.Single(await SecuritySettings.PermissionChangesAsync(Root, _tenant)); // 権限の設定も、申請だけでなく、変わるところまで通っている（実装F）
+        Assert.True((setting.ChangedBy, setting.ApprovedBy, setting.ApprovalKind) == (a.Name, dual ? a.Name : b.Name, dual ? "self" : "other_admin"), Because("権限の設定を変えた人・承認した人が合わない"));
 
         for (var i = 0; i < Steps; i++)
         {
@@ -139,7 +141,7 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
                 response = await StaffApproval.PutPolicyAsync(admin, !policy.SelfApproval, policy.Revision);
                 break;
             case "setting":
-                response = await PutSettingAsync(admin, "staff.patient_registration_roles", planned || random.Next(2) == 0 ? NurseNames : ["clerk"]);
+                response = await SecuritySettings.PutAsync(admin, SecuritySettings.Registration, planned || random.Next(2) == 0 ? NurseNames : ["clerk"], await SecuritySettings.RevisionAsync(admin, SecuritySettings.Registration));
                 break;
             default:
                 response = await StaffUsage.SendAsync(admin, target.Staff.StaffId, operation switch { "suspend" => StaffUsage.Suspended, "disable" => StaffUsage.Disabled, _ => StaffUsage.Active }, (await StateAsync(target.Staff)).Revision);
@@ -220,7 +222,7 @@ public sealed class Issue84DirectoryOrderTests : Issue84DirectoryTestBase
                   (SELECT 'admin' = ANY (c.roles_before) FROM access.staff_role_change c WHERE c.tenant_id = s.tenant_id AND c.staff_id = s.id ORDER BY c.id LIMIT 1),
                   'admin' = ANY (s.roles)) AS admin) was
                 WHERE u.tenant_id = @t
-              UNION ALL SELECT 'permission_setting_change', id::text, NULL, changed_by, NULL, true FROM access.permission_setting_change WHERE tenant_id = @t
+              UNION ALL SELECT 'permission_setting_change', id::text, NULL, changed_by, approved_by, approval_kind = 'self' FROM access.permission_setting_change WHERE tenant_id = @t
               UNION ALL SELECT 'approval_policy_change', id::text, NULL, changed_by, approved_by, true FROM access.approval_policy_change WHERE tenant_id = @t)
             SELECT CASE WHEN target = @u THEN 'self ' ELSE 'admins ' END || kind || ' ' || id
             FROM change

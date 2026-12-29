@@ -82,6 +82,7 @@ public static class RecordsModule
         // 文書（#550、docs/specs/documents.md 4節）が使う、予診の測定値と測定の項目の読み。
         services.AddScoped<IQuotablePreinterviewValues, QuotablePreinterviewValues>();
         services.AddScoped<IMeasurementItemCatalog, MeasurementItemCatalog>();
+        services.AddScoped<Zero.Kernel.Settings.ISecurityReviewContributor, MeasurementItemReview>(); // 安全設定の差の一覧（#84 の実装F）
 
         // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
         services.AddScoped<NutritionRecordStore>();
