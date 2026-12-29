@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { staffName } from '../patients/api'
 import type { EncounterStatus } from '../reception/api'
-import { Button, Mark, Notice, StateLabel, formatDateOf } from '../ui'
+import { Button, Mark, Notice, StateLabel } from '../ui'
 import type { CancelledRx, FinalizedRx, RxLine, RxVersions } from './api'
-import { causeLabels, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
+import { causeLabels, copiedFromText, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
 import styles from './RxCards.module.css'
 
 /** 版の一覧の読み（患者・受付・処方の照らしと理由の窓は処方の面が受け持つ）。読めない・合わないなら null。 */
@@ -63,7 +63,7 @@ export function FinalizedCard({
           <StateLabel kind={rx.versionNumber > 1 ? 'corrected' : 'confirmed'}>{finalizedStateText(rx)}</StateLabel>
           {rx.correctionInProgress !== null && <Mark kind="caution">訂正中</Mark>}
         </h4>
-        {rx.copiedFrom !== null && <span>{`写し（元：${formatDateOf(rx.copiedFrom.finalizedAt)} ${staffName(rx.copiedFrom.finalizedBy)} 確定）`}</span>}
+        {rx.copiedFrom !== null && <span>{copiedFromText(rx.copiedFrom)}</span>}
         {rx.versionNumber > 1 && <VersionsButton open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />}
       </div>
       {rx.versionNumber > 1 && rx.correctionReason !== null && <p className={styles.written}>訂正の理由：{rx.correctionReason}</p>}

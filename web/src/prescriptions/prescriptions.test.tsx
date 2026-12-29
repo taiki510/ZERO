@@ -54,6 +54,9 @@ const finalized = (drugName: string) => ({
   acknowledgedNoteLines: [],
 })
 
+/** 写す元の候補の行（確定した処方に、元の受診の受付の値が付く）。 */
+const sourceRow = (drugName: string) => ({ ...finalized(drugName), encounterId: 'e-9', serviceDate: '2026-11-06', acceptedAt: '2026-11-06T00:40:00Z', department: { id: 'dep-1', code: '01', name: '内科' } })
+
 const usages = { items: [{ releaseId: 'u-1', source: 'ZERO架空マスタ', version: '2026.12.1', code: 'ZU0103', name: '1日3回 毎食後', timings: ['morning', 'noon', 'evening'], timesPerDay: 3, durationKind: 'days' }] }
 
 const drug = (code: string, name: string) => ({
@@ -126,7 +129,7 @@ describe('PU-3・HZ-007：応答の患者・受付が開いた受付と違えば
   it('PU3_写す元の候補の応答の patientId が別の患者なら「写す元を読み込めませんでした」で、候補を出さない', async () => {
     serve((url) => {
       if (url === '/api/encounters/e-1/prescriptions') return emptyList()
-      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-2', items: [finalized('別人の架空薬')] })
+      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-2', items: [sourceRow('別人の架空薬')] })
       return undefined
     })
     show()
@@ -139,7 +142,7 @@ describe('PU-3・HZ-007：応答の患者・受付が開いた受付と違えば
   it('PU4_写す元の候補の見出しに開いている患者を書き、受付からだけ読む（患者IDを問い合わせに入れない）', async () => {
     const calls = serve((url) => {
       if (url === '/api/encounters/e-1/prescriptions') return emptyList()
-      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-1', items: [finalized('架空薬A錠 250')] })
+      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-1', items: [sourceRow('架空薬A錠 250')] })
       return undefined
     })
     show()

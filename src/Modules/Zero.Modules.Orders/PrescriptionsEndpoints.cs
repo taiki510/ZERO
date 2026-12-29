@@ -881,6 +881,7 @@ internal static partial class PrescriptionsEndpoints
         var myDrafts = drafts.Where(d => d.Author == staff).ToList();
         var sourceIds = prescriptions.Where(p => p.CopiedFromVersionId is not null).Select(p => p.CopiedFromVersionId!.Value).ToList();
         var sources = await store.VersionsAsync(sourceIds, ct);
+        var sourceVisits = await SourceVisitsAsync(store, encounters, summary.PatientId, sources, ct);
         // 訂正の元の版（myDrafts の base）・取消した処方の版（cancelled）・訂正中の印（15.7）。
         var bases = await store.VersionsAsync(myDrafts.Where(d => d.BaseVersionId is not null).Select(d => d.BaseVersionId!.Value).ToList(), ct);
         var cancellations = await store.CancellationsAsync(ids, ct);
@@ -903,15 +904,8 @@ internal static partial class PrescriptionsEndpoints
                 return null;
             }
 
-            var result = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["versionId"] = s.Id,
-                ["versionNumber"] = s.VersionNumber,
-                ["finalizedAt"] = s.FinalizedAt,
-                ["finalizedBy"] = names(s.FinalizedBy),
-                ["dispensing"] = contents[s.ContentId].Dispensing,
-                ["correctionInProgress"] = CorrectionJson(correcting, s.PrescriptionId, names),
-            };
+            var result = CopiedFromJson(s, sourceVisits[s.PrescriptionId], contents[s.ContentId], names);
+            result["correctionInProgress"] = CorrectionJson(correcting, s.PrescriptionId, names);
             if (withLines)
             {
                 result["lines"] = lines[s.ContentId].Select(l => masters.LineJson(l, null)).ToList();
@@ -989,23 +983,53 @@ internal static partial class PrescriptionsEndpoints
         });
     }
 
-    private static object FinalizedJson(VersionRow v, PrescriptionRow rx, ContentRow content, List<LineRow> lines, MasterIndex masters, Func<Guid, object> names,
-        object? copiedFrom, bool withAvailability, object? correctionInProgress) => new
+    /// <summary>写した元の処方の受付（処方ごと）。写した先と同じ患者の受付でなければ例外（写す操作が同じ患者に限る。6.4節）。</summary>
+    private static async Task<Dictionary<Guid, EncounterSummary>> SourceVisitsAsync(
+        PrescriptionStore store, IEncounterDirectory encounters, PatientId patient, List<VersionRow> sources, CancellationToken ct)
+    {
+        if (sources.Count == 0)
         {
-            prescriptionId = rx.Id,
-            versionId = v.Id,
-            versionNumber = v.VersionNumber,
-            correctionReason = v.CorrectionReason,
+            return [];
+        }
+
+        var wanted = sources.Select(s => s.PrescriptionId).ToHashSet();
+        var prescriptions = (await store.PrescriptionsOfPatientAsync(patient.Value, ct)).Where(p => wanted.Contains(p.Id)).ToList();
+        var visits = await OrderVisits.VisitsAsync(encounters, patient, prescriptions.Select(p => p.EncounterId), ct);
+        return prescriptions.ToDictionary(p => p.Id, p => visits[p.EncounterId]);
+    }
+
+    /// <summary>写した元の版の要約。serviceDate・acceptedAt・department は、写した先でなく元の処方の受付の値（#1397）。</summary>
+    private static Dictionary<string, object?> CopiedFromJson(VersionRow source, EncounterSummary visit, ContentRow content, Func<Guid, object> names)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["versionId"] = source.Id,
+            ["versionNumber"] = source.VersionNumber,
+            ["finalizedAt"] = source.FinalizedAt,
+            ["finalizedBy"] = names(source.FinalizedBy),
+            ["dispensing"] = content.Dispensing,
+        };
+        result.AddVisit(visit);
+        return result;
+    }
+
+    private static Dictionary<string, object?> FinalizedJson(VersionRow v, PrescriptionRow rx, ContentRow content, List<LineRow> lines, MasterIndex masters, Func<Guid, object> names,
+        object? copiedFrom, bool withAvailability, object? correctionInProgress) => new(StringComparer.Ordinal)
+        {
+            ["prescriptionId"] = rx.Id,
+            ["versionId"] = v.Id,
+            ["versionNumber"] = v.VersionNumber,
+            ["correctionReason"] = v.CorrectionReason,
             // 訂正の下書きがあるか（書き手と版の番号だけ。なければ null。15.7）。写すことは止めないが、画面は訂正中であることを示す。
-            correctionInProgress,
-            encounterId = rx.EncounterId,
-            author = names(v.Author),
-            finalizedBy = names(v.FinalizedBy),
-            finalizedAt = v.FinalizedAt,
-            copiedFrom,
-            dispensing = content.Dispensing,
-            lines = lines.Select(l => masters.LineJson(l, withAvailability ? masters.AvailabilityOf(l, asCandidate: true) : null)).ToList(),
-            acknowledgedNoteLines = v.AcknowledgedNoteLines.Select(n => (int)n).ToList(),
+            ["correctionInProgress"] = correctionInProgress,
+            ["encounterId"] = rx.EncounterId,
+            ["author"] = names(v.Author),
+            ["finalizedBy"] = names(v.FinalizedBy),
+            ["finalizedAt"] = v.FinalizedAt,
+            ["copiedFrom"] = copiedFrom,
+            ["dispensing"] = content.Dispensing,
+            ["lines"] = lines.Select(l => masters.LineJson(l, withAvailability ? masters.AvailabilityOf(l, asCandidate: true) : null)).ToList(),
+            ["acknowledgedNoteLines"] = v.AcknowledgedNoteLines.Select(n => (int)n).ToList(),
         };
 
     private static async Task<IResult> SourcesAsync(
@@ -1031,15 +1055,18 @@ internal static partial class PrescriptionsEndpoints
         }
 
         // 受付から患者を決める（画面が別の患者の ID を渡す経路を作らない。6.4節の最後）。今の確定版だけ（訂正済み・取消は出さない。REQ-403 の6）。
-        var versions = await store.CurrentVersionsOfPatientAsync(summary.PatientId.Value, limit ?? 20, ct);
-        var prescriptions = new List<PrescriptionRow>();
-        foreach (var id in versions.Select(v => v.PrescriptionId).Distinct())
-        {
-            prescriptions.Add((await store.PrescriptionAsync(id, ct))!);
-        }
+        // 並びも件数の切り方も受診の新しい順（確定の日時で切ると、古い処方を訂正したときに前回の処方が落ちる。#1397）。
+        // 版を先に読む（処方は版より前に作られるので、間に確定が入っても、版の処方が見つからないことはない）。
+        var allVersions = await store.VersionsOfPatientAsync(summary.PatientId.Value, includeCancelled: false, ct);
+        var allPrescriptions = (await store.PrescriptionsOfPatientAsync(summary.PatientId.Value, ct)).ToDictionary(p => p.Id);
+        var shown = await OrderVisits.NewestVisitFirstAsync(
+            encounters, summary.PatientId, allVersions, v => allPrescriptions[v.PrescriptionId].EncounterId, from: null, before: null, limit ?? 20, ct);
+        var versions = shown.Select(x => x.Item).ToList();
+        var prescriptions = versions.Select(v => allPrescriptions[v.PrescriptionId]).ToList();
 
         var sourceIds = prescriptions.Where(p => p.CopiedFromVersionId is not null).Select(p => p.CopiedFromVersionId!.Value).ToList();
         var sources = await store.VersionsAsync(sourceIds, ct);
+        var sourceVisits = await SourceVisitsAsync(store, encounters, summary.PatientId, sources, ct);
         var contentIds = versions.Select(v => v.ContentId).Concat(sources.Select(s => s.ContentId)).ToList();
         var contents = (await store.ContentsAsync(contentIds, ct)).ToDictionary(c => c.Id);
         var lines = await store.LinesAsync(contentIds, ct);
@@ -1047,19 +1074,15 @@ internal static partial class PrescriptionsEndpoints
         var correcting = await store.CorrectionsInProgressAsync(prescriptions.Select(p => p.Id).ToList(), ct);
         var names = await StaffRefsAsync(staffDirectory,
             versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(sources.Select(s => s.FinalizedBy)).Concat(correcting.Values.Select(c => c.Author)), ct);
-        var items = versions.Select(v =>
+        var items = shown.Select(item =>
         {
-            var rx = prescriptions.Single(p => p.Id == v.PrescriptionId);
+            var (v, visit) = item;
+            var rx = allPrescriptions[v.PrescriptionId];
             var source = sources.FirstOrDefault(s => s.Id == rx.CopiedFromVersionId);
-            object? copiedFrom = source is null ? null : new
-            {
-                versionId = source.Id,
-                versionNumber = source.VersionNumber,
-                finalizedAt = source.FinalizedAt,
-                finalizedBy = names(source.FinalizedBy),
-                dispensing = contents[source.ContentId].Dispensing,
-            };
-            return FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, copiedFrom, withAvailability: true, CorrectionJson(correcting, rx.Id, names));
+            var copiedFrom = source is null ? null : CopiedFromJson(source, sourceVisits[source.PrescriptionId], contents[source.ContentId], names);
+            var row = FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, copiedFrom, withAvailability: true, CorrectionJson(correcting, rx.Id, names));
+            row.AddVisit(visit);
+            return row;
         }).ToList();
 
         await unitOfWork.CommitAsync(ct);

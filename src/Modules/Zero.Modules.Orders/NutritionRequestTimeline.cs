@@ -8,7 +8,7 @@ using Zero.Modules.Records;
 namespace Zero.Modules.Orders;
 
 /// <summary>
-/// 過去の記録の時系列に足す、確定した栄養指導の依頼（docs/specs/lab-orders-and-nutrition-requests.md 7.7節、#752）。患者の今の確定版だけを、確定の日時の新しい順に返す。
+/// 過去の記録の時系列に足す、確定した栄養指導の依頼（docs/specs/lab-orders-and-nutrition-requests.md 7.7節、#752）。患者の今の確定版だけを、受診の新しい順に返す（日付の決まりは処方の行と同じ。<see cref="OrderVisits"/>。#1397）。
 /// 取消した依頼は <see cref="PatientTimelineQuery.IncludeVoided"/> のときだけ「取消」の印つきで出す。取消の理由は、どの職種にも返さない（検査の指示の行と違う。管理栄養士も読み、
 /// 理由には取り違えた別の患者のことが書かれうる。HZ-535）。読めるのは record.nutrition.write.view（医師・看護師・管理栄養士）だけで、ほかの職種には空を返す。下書きは出さない。
 /// </summary>
@@ -34,53 +34,47 @@ internal sealed class NutritionRequestTimelineSource(NutritionRequestStore store
             return [];
         }
 
-        var versions = await store.VersionsOfPatientAsync(query.Patient.Value, query.From, query.Before, query.Limit, query.IncludeVoided, cancellationToken);
-        if (versions.Count == 0)
+        var all = await store.VersionsOfPatientAsync(query.Patient.Value, query.IncludeVoided, cancellationToken);
+        var requests = (await store.RequestsAsync(all.Select(v => v.NutritionRequestId).ToList(), cancellationToken)).ToDictionary(r => r.Id);
+        var shown = await OrderVisits.NewestVisitFirstAsync(
+            encounters, query.Patient, all, v => requests[v.NutritionRequestId].EncounterId, query.From, query.Before, query.Limit, cancellationToken);
+        if (shown.Count == 0)
         {
             return [];
         }
 
-        var ids = versions.Select(v => v.NutritionRequestId).ToList();
-        var requests = (await store.RequestsAsync(ids, cancellationToken)).ToDictionary(r => r.Id);
-        var cancellations = (await store.CancellationsAsync(ids, cancellationToken)).ToDictionary(c => c.NutritionRequestId);
-        // 依頼を出した日は、依頼を出した受付の診療日（検査の指示の orderedOn と同じ意味）。
-        var serviceDates = new Dictionary<Guid, DateOnly>();
-        foreach (var encounter in requests.Values.Select(r => r.EncounterId).Distinct())
-        {
-            var origin = await encounters.GetAsync(EncounterId.From(encounter), cancellationToken) ?? throw new InvalidOperationException("栄養指導の依頼の受付が見えません。");
-            serviceDates[encounter] = origin.ServiceDate;
-        }
-
+        var versions = shown.Select(x => x.Item).ToList();
+        var cancellations = (await store.CancellationsAsync(versions.Select(v => v.NutritionRequestId).ToList(), cancellationToken)).ToDictionary(c => c.NutritionRequestId);
         var staffIds = versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(cancellations.Values.Select(c => c.CancelledBy)).Distinct().Select(StaffId.From).ToList();
         var names = await staff.GetDisplayNamesAsync(staffIds, cancellationToken);
         object Name(Guid id) => new { staffId = id, displayName = names.TryGetValue(StaffId.From(id), out var n) ? n : null };
 
-        return versions.Select(v =>
+        return shown.Select(item =>
         {
-            var encounter = requests[v.NutritionRequestId].EncounterId;
+            var (v, visit) = item;
             var cancelled = cancellations.GetValueOrDefault(v.NutritionRequestId);
-            return new PatientTimelineItem(
-                PatientId.From(v.PatientId), v.NutritionRequestId, v.FinalizedAt,
-                new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["patientId"] = v.PatientId,
-                    ["nutritionRequestId"] = v.NutritionRequestId,
-                    ["versionId"] = v.Id,
-                    ["versionNumber"] = v.VersionNumber,
-                    ["encounterId"] = encounter,
-                    ["recordType"] = ItemType,
-                    ["profession"] = "physician",
-                    ["status"] = cancelled is null ? "finalized" : "cancelled",
-                    ["author"] = Name(v.Author),
-                    ["clinicalAt"] = v.FinalizedAt,
-                    ["finalizedAt"] = v.FinalizedAt,
-                    ["finalizedBy"] = Name(v.FinalizedBy),
-                    ["orderedOn"] = serviceDates[encounter].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    ["purpose"] = v.Text.Purpose,
-                    ["requestedGuidance"] = v.Text.RequestedGuidance,
-                    ["cautions"] = v.Text.Cautions,
-                    ["cancellation"] = NutritionRequestsEndpoints.CancellationJson(cancelled, Name),
-                });
+            var row = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["patientId"] = v.PatientId,
+                ["nutritionRequestId"] = v.NutritionRequestId,
+                ["versionId"] = v.Id,
+                ["versionNumber"] = v.VersionNumber,
+                ["encounterId"] = visit.EncounterId.Value,
+                ["recordType"] = ItemType,
+                ["profession"] = "physician",
+                ["status"] = cancelled is null ? "finalized" : "cancelled",
+                ["author"] = Name(v.Author),
+                ["clinicalAt"] = visit.AcceptedAt,
+                ["finalizedAt"] = v.FinalizedAt,
+                ["finalizedBy"] = Name(v.FinalizedBy),
+                ["orderedOn"] = visit.ServiceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), // 依頼を出した受付の診療日（検査の指示の orderedOn と同じ意味）
+                ["purpose"] = v.Text.Purpose,
+                ["requestedGuidance"] = v.Text.RequestedGuidance,
+                ["cautions"] = v.Text.Cautions,
+                ["cancellation"] = NutritionRequestsEndpoints.CancellationJson(cancelled, Name),
+            };
+            row.AddVisit(visit);
+            return new PatientTimelineItem(PatientId.From(v.PatientId), v.NutritionRequestId, visit.AcceptedAt, row);
         }).ToList();
     }
 }
