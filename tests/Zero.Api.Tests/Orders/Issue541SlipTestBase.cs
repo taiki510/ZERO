@@ -38,6 +38,10 @@ public abstract class Issue541SlipTestBase : Issue911TotalQuantityTestBase
     /// <summary>処方箋の印刷を許す職種の設定（staff.prescription_print_roles）に渡す値。</summary>
     protected static readonly string[] NurseOnly = ["nurse"];
 
+    /// <summary>看護師に処方箋の印刷を許す。権限の設定なので、別の管理者の承認を通す（#84 の実装F）。</summary>
+    protected async Task LetNursesPrintAsync(World w) =>
+        await ChangePermissionSettingAsync(w.Admin, await LoginAsync(w.Tenant, "test-admin-02", "試験 管理者二", Role.Admin), "staff.prescription_print_roles", NurseOnly);
+
     protected const string FacilityName = "架空内科クリニック";
     protected const string FacilityAddress = "架空県架空市架空町1-1";
     protected const string CorrectionReason = "架空の理由：量の入力の誤り";

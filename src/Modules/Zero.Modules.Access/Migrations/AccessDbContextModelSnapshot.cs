@@ -210,6 +210,72 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.AuthSettingChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("NewValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("new_value");
+
+                    b.Property<string>("OldValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("old_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_auth_setting_change");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_auth_setting_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "Key", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ix_auth_setting_change_tenant_id_key_revision");
+
+                    b.ToTable("auth_setting_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_auth_setting_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_auth_setting_change_key", "key IN ('auth.idle_lock_after', 'auth.lockout_duration', 'auth.lockout_failure_count')");
+
+                            t.HasCheckConstraint("ck_auth_setting_change_new_value", "new_value IS NULL OR CASE WHEN jsonb_typeof(new_value) = 'number' THEN CASE key WHEN 'auth.idle_lock_after' THEN (new_value)::numeric BETWEEN 1 AND 60 AND (new_value)::numeric = trunc((new_value)::numeric) WHEN 'auth.lockout_duration' THEN (new_value)::numeric BETWEEN 5 AND 1440 AND (new_value)::numeric = trunc((new_value)::numeric) WHEN 'auth.lockout_failure_count' THEN (new_value)::numeric BETWEEN 3 AND 10 AND (new_value)::numeric = trunc((new_value)::numeric) ELSE false END ELSE false END");
+
+                            t.HasCheckConstraint("ck_auth_setting_change_old_value", "old_value IS NULL OR CASE WHEN jsonb_typeof(old_value) = 'number' THEN CASE key WHEN 'auth.idle_lock_after' THEN (old_value)::numeric BETWEEN 1 AND 60 AND (old_value)::numeric = trunc((old_value)::numeric) WHEN 'auth.lockout_duration' THEN (old_value)::numeric BETWEEN 5 AND 1440 AND (old_value)::numeric = trunc((old_value)::numeric) WHEN 'auth.lockout_failure_count' THEN (old_value)::numeric BETWEEN 3 AND 10 AND (old_value)::numeric = trunc((old_value)::numeric) ELSE false END ELSE false END");
+
+                            t.HasCheckConstraint("ck_auth_setting_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_auth_setting_change_revision", "revision >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.AuthSettingRecord", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -488,6 +554,19 @@ namespace Zero.Modules.Access.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("ApprovalKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("approval_kind");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by");
+
+                    b.Property<Guid?>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
+
                     b.Property<DateTimeOffset>("ChangedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("changed_at");
@@ -525,14 +604,27 @@ namespace Zero.Modules.Access.Migrations
                     b.HasKey("Id")
                         .HasName("pk_permission_setting_change");
 
+                    b.HasIndex("TenantId", "ApprovedBy")
+                        .HasDatabaseName("ix_permission_setting_change_tenant_id_approved_by");
+
+                    b.HasIndex("TenantId", "ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_permission_setting_change_tenant_id_change_request_id")
+                        .HasFilter("change_request_id IS NOT NULL");
+
                     b.HasIndex("TenantId", "ChangedBy")
                         .HasDatabaseName("ix_permission_setting_change_tenant_id_changed_by");
 
                     b.HasIndex("TenantId", "Key")
                         .HasDatabaseName("ix_permission_setting_change_tenant_id_key");
 
+                    b.HasIndex("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasDatabaseName("ix_permission_setting_change_tenant_id_change_request_id_chang");
+
                     b.ToTable("permission_setting_change", "access", t =>
                         {
+                            t.HasCheckConstraint("ck_permission_setting_change_approval", "(approval_kind = 'before_approval' AND change_request_id IS NULL AND approved_by IS NULL) OR (approval_kind = 'other_admin' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by <> changed_by) OR (approval_kind = 'self' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by = changed_by)");
+
                             t.HasCheckConstraint("ck_permission_setting_change_key", "key ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$' AND char_length(key) <= 200");
 
                             t.HasCheckConstraint("ck_permission_setting_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
@@ -642,6 +734,60 @@ namespace Zero.Modules.Access.Migrations
                             t.HasCheckConstraint("ck_second_factor_change_kind", "kind IN ('enrolled', 're_enrolled', 'removed')");
 
                             t.HasCheckConstraint("ck_second_factor_change_method", "(kind = 'removed' AND identity_verification_method IS NULL AND operator_action_id IS NULL) OR (kind <> 'removed' AND changed_by IS NOT NULL AND operator_action_id IS NULL AND identity_verification_method IS NOT NULL AND btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200) OR (kind <> 'removed' AND changed_by IS NULL AND operator_action_id IS NOT NULL AND identity_verification_method IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.SecurityReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AppVersion")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("app_version");
+
+                    b.Property<DateTimeOffset>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<Guid>("ReviewedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("snapshot");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("snapshot_hash");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_security_review");
+
+                    b.HasIndex("TenantId", "ReviewedAt")
+                        .HasDatabaseName("ix_security_review_tenant_id_reviewed_at");
+
+                    b.HasIndex("TenantId", "ReviewedBy")
+                        .HasDatabaseName("ix_security_review_tenant_id_reviewed_by");
+
+                    b.ToTable("security_review", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_security_review_app_version", "btrim(app_version) <> '' AND char_length(app_version) <= 200");
+
+                            t.HasCheckConstraint("ck_security_review_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_security_review_snapshot", "jsonb_typeof(snapshot) = 'object'");
+
+                            t.HasCheckConstraint("ck_security_review_snapshot_hash", "snapshot_hash ~ '^[0-9a-f]{64}$'");
                         });
                 });
 
@@ -1198,7 +1344,7 @@ namespace Zero.Modules.Access.Migrations
                         {
                             t.HasCheckConstraint("ck_user_notice_ack_item_id", "item_id ~ '^([1-9][0-9]{0,18}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$'");
 
-                            t.HasCheckConstraint("ck_user_notice_ack_item_kind", "item_kind IN ('password_reset', 'second_factor_change', 'staff_role_change', 'user_usage_change', 'operator_account_action', 'permission_setting_change', 'approval_policy_change', 'auth_event')");
+                            t.HasCheckConstraint("ck_user_notice_ack_item_kind", "item_kind IN ('password_reset', 'second_factor_change', 'staff_role_change', 'user_usage_change', 'operator_account_action', 'permission_setting_change', 'approval_policy_change', 'auth_event', 'auth_setting_change', 'security_review')");
                         });
                 });
 
@@ -1355,6 +1501,17 @@ namespace Zero.Modules.Access.Migrations
                         .HasConstraintName("fk_auth_event_user_account_tenant_id_subject_user_id");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.AuthSettingChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_auth_setting_change_user_account_tenant_id_changed_by");
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.AuthorizationDenial", b =>
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
@@ -1410,11 +1567,25 @@ namespace Zero.Modules.Access.Migrations
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
                         .WithMany()
+                        .HasForeignKey("TenantId", "ApprovedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_permission_setting_change_user_account_tenant_id_approved_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
                         .HasForeignKey("TenantId", "ChangedBy")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_permission_setting_change_user_account_tenant_id_changed_by");
+
+                    b.HasOne("Zero.Modules.Access.StaffChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id", "RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_permission_setting_change_staff_change_requests_tenant_id_c");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.SecondFactorChange", b =>
@@ -1433,6 +1604,17 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_second_factor_change_user_account_tenant_id_user_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.SecurityReview", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ReviewedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_security_review_user_account_tenant_id_reviewed_by");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.SessionRecord", b =>

@@ -71,6 +71,8 @@ internal static class TenantExportTableCatalog
         ["access.approval_policy_change"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
+        ["access.auth_setting_change"] = Excluded("settings"), // #84 の実装F。認証の設定の変更の履歴。今の値（access.auth_setting）も書き出さない（staff-administration.md 14節）
+        ["access.security_review"] = Excluded("settings"), // #84 の実装F。確かめた記録は書き出さない設定の写しなので、移した先では一度も確かめていないことにする（同）
         // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。
         ["access.facility_profile_version"] = Same("access.facility_profile_version"),
 

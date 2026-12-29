@@ -39,9 +39,6 @@ internal static class StaffChangeBlocks
 
     /// <summary>対象の職員が無効になっている（職種の申請だけ。先に戻す）。</summary>
     public const string StaffDisabled = "staff_disabled";
-
-    /// <summary>この版ではまだ適用できない種類（権限の設定。実装F）。</summary>
-    public const string NotSupported = "not_supported";
 }
 
 /// <summary>ある時点の、申請の判定に使う値（申請・決定のほか、職員・利用者・兼務・設定の今の値）。ロックの後に読む。</summary>
@@ -152,7 +149,7 @@ internal sealed class StaffChangeFacts
             return StaffChangeBlocks.StaffDisabled;
         }
 
-        return request.Kind == StaffChangeKinds.PermissionSetting ? StaffChangeBlocks.NotSupported : null;
+        return null;
     }
 
     /// <summary>
@@ -264,7 +261,7 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
             // 送り直し（6.3）：同じ人の同じ中身なら前の申請を返す。理由は中身に数えない（返す申請に、残っている理由が入る）。
             var same = pending.RequestedBy == admin
                        && (pending.RequestedRoles ?? []).ToHashSet(StringComparer.Ordinal).SetEquals(request.RequestedRoles ?? [])
-                       && pending.RequestedSettingValue == request.RequestedSettingValue;
+                       && SameJson(pending.RequestedSettingValue, request.RequestedSettingValue);
             return await RefuseAsync(same ? Accepted(pending, facts, admin) : StaffProblems.ChangePending(pending.Id), cancellationToken);
         }
 
@@ -479,6 +476,9 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
             case StaffChangeKinds.SelfApproval:
                 await ApplyPolicyAsync(db, audit, true, request.RequestedBy, request.Reason, facts.Now, approver, approvalKind, request.Id, cancellationToken);
                 break;
+            case StaffChangeKinds.PermissionSetting:
+                await ApplyPermissionSettingAsync(request, approver, approvalKind, facts.Now, cancellationToken);
+                break;
             default:
                 throw new InvalidOperationException("この種類の申請は適用できません。");
         }
@@ -499,6 +499,34 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         staff.RolesRevision++;
         // 監査ログには対象の職員だけを残す。前後の職種と理由（自由記述）は access.staff_role_change に置く（NFR-016 の2、#86）。行為者は適用した人（13節）。
         audit.Record(new AuditEvent(AuditAction.StaffRolesChanged, AuditOutcome.Succeeded) { Actor = approver, Target = AuditTarget.OfStaff(staff.Id) });
+    }
+
+    /// <summary>
+    /// 権限の設定の値を変える（5.9）。前の版が申請のときと同じことは、呼ぶ前の判定（<see cref="StaffChangeFacts.StateOf"/>）と、
+    /// 勧告ロック（設定を変える道はすべてこのロックの後）で保たれている。監査の対象は申請（キー・値・理由は監査に入れない）。
+    /// </summary>
+    private async Task ApplyPermissionSettingAsync(StaffChangeRequest request, UserId approver, string approvalKind, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var key = request.SettingKey!;
+        var row = await db.PermissionSettingValues.SingleOrDefaultAsync(s => s.Key == key, cancellationToken);
+        var value = PermissionSettings.FromRequested(request.RequestedSettingValue!);
+        var change = new PermissionSettingChange
+        {
+            Key = key, OldValue = row?.Value, NewValue = value, Reason = request.Reason, Revision = (row?.Revision ?? 0) + 1, ChangedBy = request.RequestedBy, ChangedAt = now,
+            ChangeRequestId = request.Id, ApprovedBy = approver, ApprovalKind = approvalKind,
+        };
+        if (row is null)
+        {
+            row = new PermissionSettingRecord { Key = key };
+            db.PermissionSettingValues.Add(row);
+        }
+
+        row.Value = value;
+        row.Revision = change.Revision;
+        row.UpdatedAt = now;
+        row.UpdatedBy = request.RequestedBy;
+        db.PermissionSettingChanges.Add(change);
+        Audit(AuditAction.SettingsChanged, approver, AuditTargetType.StaffChangeRequest, request.Id);
     }
 
     /// <summary>兼務の値を変え、履歴と監査を積む（保存とコミットは呼ぶ側）。今の値と同じなら呼ばない。運用者のコマンドも同じ関数を使う。</summary>
@@ -606,6 +634,10 @@ internal sealed class StaffChangeService(AccessDbContext db, IUnitOfWork unitOfW
         StaffChangeKinds.SelfApproval => new ValuesView(null, null, true, null),
         _ => new ValuesView(null, null, null, Json(request.RequestedSettingValue)),
     };
+
+    /// <summary>同じ値か。DB の jsonb は空白などをそろえて返すので、文字でなく値で比べる。</summary>
+    internal static bool SameJson(string? left, string? right) =>
+        left is null || right is null ? left == right : JsonElement.DeepEquals(Json(left)!.Value, Json(right)!.Value);
 
     internal static JsonElement? Json(string? value)
     {
