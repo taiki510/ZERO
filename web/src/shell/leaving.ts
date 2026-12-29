@@ -1,6 +1,6 @@
 // 応答を待ってから開く確かめの窓を、見ていない所で開かないための印（docs/specs/ui-guidelines.md UI-5-11。#1296）。
 // 窓の有無を見るだけでは足りない：離れる前の確かめは保存が終わった後に出ることがあり、［入力を捨てて移る］の後は窓が閉じていても移る途中のことがある。
-import { createContext, useCallback, useContext, useEffect, useRef } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from 'react'
 
 /** 今の画面を離れる操作（画面の移動・別の患者・ログアウト・文書を書く画面）の進み具合。 */
 export type Leaving = {
@@ -14,12 +14,28 @@ export type Leaving = {
 
 export const LeavingContext = createContext<Leaving>({ mark: () => 0, inProgress: () => false, begin: () => () => undefined })
 
+/** ほかの窓（どの画面のものでも）が出ているか。出ている間は、窓を重ねず、フォーカスも後ろの画面へ移さない（UI-5-11・UI-7-6）。 */
+export const dialogIsOpen = (): boolean => document.querySelector('[role="dialog"]') !== null
+
+/** フォーカスがどこにもないか（body に落ちた、または押せなくなった所に残っている）。職員が移した先からは奪わない（UI-7-9）。 */
+export function focusIsLost(): boolean {
+  const active = document.activeElement
+  return active === null || active === document.body || active.matches(':disabled')
+}
+
+/**
+ * 確定の窓を開かずに終わったときの知らせ（HZ-191。押しただけで確定したと思わせない）。button は、もう一度押すボタンの名前。
+ * 前の確定の結果が分かっていない下書きでも事実と合うように、「確定していません」とは書かない。
+ */
+export const notProceeded = (button: string): string => `確定へ進んでいません。確定するときは、もう一度［${button}］を押してください。`
+
 /**
  * 確かめの窓を開く操作を押したときに呼ぶ。返した関数は、応答を待った後、窓を開く直前に呼ぶ（真なら開いてよい）。
  * 画面が消えた・待つ間に離れようとした・ほかの窓が出ている、のどれかなら偽。偽なら開かず、後から開き直しもしない（職員がもう一度押す）。
+ * place は、窓を描く面。タブを移って隠れている間も偽（見えない窓を開くと、見えないまま、ほかの窓も開かなくなる。#1322）。
  * 開くときは flushSync で開く（開いた窓が、続けて応答を受け取ったほかの操作の判定に、すぐ見えるように）。
  */
-export function useWindowGate(): () => () => boolean {
+export function useWindowGate(place?: RefObject<HTMLElement | null>): () => () => boolean {
   const leaving = useContext(LeavingContext)
   const mounted = useRef(true)
   useEffect(() => {
@@ -30,6 +46,7 @@ export function useWindowGate(): () => () => boolean {
   }, [])
   return useCallback(() => {
     const pressed = leaving.mark()
-    return () => mounted.current && !leaving.inProgress() && leaving.mark() === pressed && document.querySelector('[role="dialog"]') === null
-  }, [leaving])
+    const hidden = () => (place?.current?.closest('[hidden]') ?? null) !== null
+    return () => mounted.current && !leaving.inProgress() && leaving.mark() === pressed && !hidden() && !dialogIsOpen()
+  }, [leaving, place])
 }

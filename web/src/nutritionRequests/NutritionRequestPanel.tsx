@@ -6,6 +6,7 @@
 // - 取消には、行の値（依頼を出した受付の encounterId と versionId）を送る（HZ-533）。
 // - 照合の 409（nutrition-request-context-mismatch）を受けたら、入力を残して読むだけにし、自動の保存も止める（LU-4）。
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { parseStaff, ForbiddenError, type PatientDetail, type Problem, type StaffRef } from '../patients/api'
 import type { LinkedRecords } from '../nutritionRecords/api'
@@ -15,6 +16,7 @@ import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterStatus } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { finishedNotRevertableText } from '../reception/revertText'
+import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, TextArea, ZeroLook, type NoticeKind } from '../ui'
 import {
@@ -154,6 +156,8 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   const toldSeq = useRef(0)
   const noticesRef = useRef<HTMLDivElement>(null)
   const actsRef = useRef<HTMLDivElement>(null)
+  const paneRef = useRef<HTMLDivElement>(null)
+  const preparingRef = useRef(false)
   const fieldsRef = useRef<HTMLDivElement>(null)
 
   const patientId = patient.patientId
@@ -168,16 +172,17 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   // 押したボタンは結果で消えることがある。フォーカスを知らせに移す（UI-7-6）。
   // 知らせは面より高くなりうる。ブラウザに送らせると中ほどで止まり、引き受けた人の行が切れるので、知らせのある面の先頭まで戻す（UI-6-9）。
   useEffect(() => {
-    if (focusN === 0) return
+    // ほかの窓が出ている間は、後ろの知らせへ移さない（Esc も Tab も窓に届かなくなる）
+    if (focusN === 0 || dialogIsOpen()) return
     noticesRef.current?.focus({ preventScroll: true })
     const area = noticesRef.current?.closest('[role="tabpanel"]')
     if (area) area.scrollTop = 0
   }, [focusN])
 
-  const tell = useCallback((kind: NoticeKind, lines: readonly string[], stays = false): number => {
+  const tell = useCallback((kind: NoticeKind, lines: readonly string[], stays = false, focus = true): number => {
     const id = ++toldSeq.current
     setTold((all) => [...all.filter((t) => t.stays), { id, kind, lines, stays }])
-    setFocusN((n) => n + 1)
+    if (focus) setFocusN((n) => n + 1)
     return id
   }, [])
   const complain = useCallback((text: string, about: What | null) => {
@@ -469,12 +474,20 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
     return () => window.clearTimeout(timer)
   }, [typed, holding, save])
 
+  const windowGate = useWindowGate(paneRef)
   const openConfirm = async () => {
+    if (preparingRef.current) return // もう進んでいる（窓は1つだけ開く）
+    preparingRef.current = true
+    const mayOpen = windowGate()
     clearNotes()
     setPreparing(true)
     try {
       // 先に保存し、一覧を読み直して、保存されている中身と版で窓を開く（UI-5-2。ほかの依頼の件数も最新にする）
-      if (!(await save()) || !alive.current) return
+      if (!(await save()) || !alive.current) {
+        // 保存の間に押せなくなって失われたフォーカスを、保存できなかった知らせへ移す（UI-7-9）
+        if (alive.current && focusIsLost()) setFocusN((n) => n + 1)
+        return
+      }
       const { id, revision } = ed.current
       if (id === null) return
       const d = await load()
@@ -494,8 +507,14 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
         return
       }
       if (!hasVisibleText(draft.purpose)) return
-      setConfirm({ id, revision, text: draft, requestId: crypto.randomUUID(), phase: 'confirm' })
+      // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1322）
+      if (!mayOpen()) {
+        tell('warning', [notProceeded('内容を確かめて確定する')], false, focusIsLost())
+        return
+      }
+      flushSync(() => setConfirm({ id, revision, text: draft, requestId: crypto.randomUUID(), phase: 'confirm' }))
     } finally {
+      preparingRef.current = false
       if (alive.current) setPreparing(false)
     }
   }
@@ -756,7 +775,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
 
   return (
     <ZeroLook>
-      <div className={styles.pane}>
+      <div className={styles.pane} ref={paneRef}>
         <div ref={noticesRef} tabIndex={-1} className={styles.notices}>
           {told.map((t) => (
             <Notice key={t.id} kind={t.kind}>

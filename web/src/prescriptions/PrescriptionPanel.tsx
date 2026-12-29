@@ -3,11 +3,13 @@
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
+import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
@@ -352,18 +354,13 @@ function scrollPane(el: Element): HTMLElement | null {
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
 /** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。 */
-type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string; readonly saveOf?: string }
+type PanelMessage = { readonly kind: 'error' | 'warning' | 'info'; readonly text: string; readonly saveOf?: string }
 
 /**
  * 次の描画の後に移すフォーカスの行き先（UI-7-6）。lost は、押した所が消えたり押せなくなったりしたときだけ移す。
  * unsaved は、押した［下書きを保存する］が失敗したとき（理由の欄・行の誤り・知らせの順に、直す所へ移す）。
  */
 type FocusTarget = { kind: 'notice' } | { kind: 'unsaved'; id: string } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
-
-const focusLost = () => {
-  const active = document.activeElement
-  return active === null || active === document.body || (active as HTMLButtonElement).disabled === true
-}
 
 type Current =
   | { kind: 'ok'; rx: FinalizedRx; encounter: EncounterDetail; data: EncounterPrescriptions }
@@ -400,6 +397,7 @@ export function PrescriptionPanel({
   const [discard, setDiscard] = useState<Card | null>(null)
   /** 確定の窓を開くための保存と読み直しの間（この間は欄を書き換えさせない。窓の中身と欄がずれるため。UI-5-2）。 */
   const [opening, setOpening] = useState<string | null>(null)
+  const openingRef = useRef(false)
   /** 取消の前の読み直しの間の処方（PU-9）。 */
   const [reading, setReading] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
@@ -464,6 +462,11 @@ export function PrescriptionPanel({
     const target = nextFocus.current
     const root = rootRef.current
     if (target === null || root === null || windowOpen) return
+    // ほかの窓（離れる前の確かめなど）が出ている間は、後ろの面へ移さない。後から移すこともしない（閉じたときの行き先は、その窓が決める）
+    if (dialogIsOpen()) {
+      nextFocus.current = null
+      return
+    }
     const find = (attribute: string, id: string) => Array.from(root.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === id) ?? null
     const shown = () => (noticeRef.current?.firstElementChild ?? null) as HTMLElement | null
     let el: HTMLElement | null = null
@@ -482,7 +485,7 @@ export function PrescriptionPanel({
       el = root.querySelector('[data-rx-list="finalized"] [data-rx-head]') ?? root.querySelector('[data-rx-head]') ?? root.querySelector('[data-rx-other]') ?? shown() ?? root.querySelector('h3')
     else {
       nextFocus.current = null
-      if (!focusLost()) return
+      if (!focusIsLost()) return
       el = shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
     }
     if (el === null) return
@@ -918,7 +921,11 @@ export function PrescriptionPanel({
 
   // ---- 確定（5節・14.5） ----
 
+  const windowGate = useWindowGate(rootRef)
   const openConfirm = async (id: string) => {
+    if (openingRef.current) return // もう進んでいる（窓は1つだけ開く）
+    openingRef.current = true
+    const mayOpen = windowGate()
     clearNotices()
     setOpening(id)
     try {
@@ -951,9 +958,15 @@ export function PrescriptionPanel({
       if (!draft.complete && draft.lines.length === 0) reasons.push('薬が1つもありません')
       setBlockers((b) => ({ ...b, [draftKey(draft)]: reasons }))
       if (reasons.length > 0) return
+      // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1322）
+      if (!mayOpen()) {
+        say(notProceeded(draft.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'), 'warning')
+        return
+      }
       onRereadAllergy()
-      writeConfirms((now) => [...now.filter((c) => c.prescriptionId !== id), { prescriptionId: id, draft, requestId: newRequestId(), acks: [], phase: 'confirm', notice: null, sent: null, open: true }])
+      flushSync(() => writeConfirms((now) => [...now.filter((c) => c.prescriptionId !== id), { prescriptionId: id, draft, requestId: newRequestId(), acks: [], phase: 'confirm', notice: null, sent: null, open: true }]))
     } finally {
+      openingRef.current = false
       setOpening(null)
       if (nextFocus.current === null) focusSoon({ kind: 'lost', id })
     }
@@ -1205,6 +1218,7 @@ export function PrescriptionPanel({
   const openCancel = async (rx: FinalizedRx) => {
     if (busy.current !== null) return
     busy.current = 'read'
+    const mayOpen = windowGate()
     const id = rx.prescriptionId
     clearNotices()
     setReading(id)
@@ -1213,25 +1227,29 @@ export function PrescriptionPanel({
     if (!alive.current) return
     setReading(null)
     if (now.kind === 'ok') {
-      writeCancels((c) => [
-        ...c.filter((x) => x.prescriptionId !== id),
-        {
-          prescriptionId: id,
-          requestId: newRequestId(),
-          rx: now.rx,
-          encounter: now.encounter,
-          cause: null,
-          reason: '',
-          replaced: null,
-          reissueChecked: false,
-          phase: 'input',
-          notice: null,
-          causeError: null,
-          reasonError: null,
-          sent: null,
-          open: true,
-        },
-      ])
+      // 確定の窓と同じ：読み直しを待つ間に離れようとした・ほかの窓が出たなら、取消の窓を開かない（UI-5-11。#1322）
+      if (!mayOpen()) {
+        say('取消へ進んでいません。取消すときは、もう一度［取消にする］を押してください。', 'warning')
+        focusSoon({ kind: 'lost', id })
+        return
+      }
+      const entry: CancelEntry = {
+        prescriptionId: id,
+        requestId: newRequestId(),
+        rx: now.rx,
+        encounter: now.encounter,
+        cause: null,
+        reason: '',
+        replaced: null,
+        reissueChecked: false,
+        phase: 'input',
+        notice: null,
+        causeError: null,
+        reasonError: null,
+        sent: null,
+        open: true,
+      }
+      flushSync(() => writeCancels((c) => [...c.filter((x) => x.prescriptionId !== id), entry]))
       return
     }
     focusSoon({ kind: 'notice' })
