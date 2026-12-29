@@ -1,9 +1,10 @@
 // #84 実装G1 の実装前の受入テスト（qa）。登録（SM3）、最初のログインまで・履歴（SM2）、ログインに使うもの、管理者権限の一覧（SM5）。
 // 設計は docs/specs/staff-administration.md 20.5・20.8・20.10・20.12。
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import App from '../App'
 import {
-  as, callsTo, card, change, dialog, doneNotices, downloads, filterButton, focusOnNotice, go, holder, isDisabled, jst, kanriko, listPath, mamoru, navItem, noDialog, offline, once, openList, openStaff, person, press,
+  as, asKanriko, callsTo, card, change, dialog, doneNotices, downloads, filterButton, focusOnNotice, go, holder, isDisabled, jst, kanriko, listPath, mamoru, navItem, noDialog, offline, once, openList, openStaff, person, press,
   privileges, problem, processedOnly, reply, roleNames, rowOf, rowsWith, run, seen, select, sent, serve, settle, show, squeeze, staffOfClinic, suspended, textOf, usagePath, writeReason, writes, type Change, type Json, type Person, type Role, type Server,
 } from './staffKit.test'
 
@@ -339,7 +340,7 @@ describe('#84 ログインに使うもの（20.8）', () => {
     return [textOf(document.documentElement), document.documentElement.outerHTML, ...values, stored()].join('\n')
   }
 
-  it.each(each)('SM-V6（%s。閉じた後と保存領域だけ。ロックと戻るボタンの後は通し試験）：一度だけ値を出し、写しても空白が入らず、閉じると画面のどこにも残らない', async (_, k) => {
+  it.each(each)('SM-V6（%s。閉じた後と保存領域だけ。ロックの後は下の試験、戻るボタンの後は通し試験）：一度だけ値を出し、写しても空白が入らず、閉じると画面のどこにも残らない', async (_, k) => {
     const server = await start()
     const box = await ask(k.button)
     has(box, '架空 新太', 'dr-arata', '身分証の番号は書かないでください。')
@@ -363,6 +364,62 @@ describe('#84 ログインに使うもの（20.8）', () => {
     expect(document.activeElement).not.toBe(document.body)
     expect(writes(server).map((c) => [c.method, c.path, c.body])).toEqual([[k.method, k.path, { identityVerificationMethod: '本人が目の前にいる' }]])
     expect(server.calls.some((c) => c.path.includes(secret) || JSON.stringify(c.body).includes(secret))).toBe(false)
+  })
+
+  /** App ごと描いて、職員の画面を開く。セッションの口（尋ねる・ロック・操作の知らせ・再認証）も答え、ロック中は業務の口を 403 にする。 */
+  async function startApp() {
+    const server = serve()
+    const session = { locked: false, reload: vi.fn() }
+    server.first = (call) => {
+      if (call.path === '/api/auth/session') return reply(session.locked ? { locked: true, userId: asKanriko.userId, tenantCode: asKanriko.tenantCode } : asKanriko)
+      if (call.path === '/api/auth/lock' || call.path === '/api/auth/login') {
+        session.locked = call.path === '/api/auth/lock'
+        return session.locked ? reply(null, 204) : reply(asKanriko)
+      }
+      if (session.locked) return problem(403, 'session-locked')
+      return call.path === '/api/auth/activity' ? reply(null, 204) : undefined
+    }
+    render(<App reloadPage={session.reload} />)
+    await go('職員の管理', '職員の管理')
+    await openStaff('dr-arata', '架空 新太')
+    return { server, session }
+  }
+
+  // 通し試験の「ロックの後」はページを読み直すので、メモリに残した値は見つからない。ここでは読み直さずに、無操作のロックと再認証を通す。
+  it.each(each)('SM-V6（%s。ページを読み直さない、無操作のロックの後）：値の窓を開いたままロックがかかると値は消え、解いた後も、職員の画面と出す前の窓を開き直しても、どこにもない。表示が終わったことを知らせる', async (kind, k) => {
+    const { server, session } = await startApp()
+    await issue(k.button, k.value)
+    const secret = k.secret(server)
+    expect(everywhere()).toContain(secret)
+    await act(async () => {
+      vi.setSystemTime(Date.now() + asKanriko.idleTimeoutSeconds * 1000 + 1000)
+      window.dispatchEvent(new Event('focus')) // 離れていた窓に戻ったとき。経過は時刻の差で決まる（shell/useIdleTimer.ts）
+    })
+    const lock = await screen.findByRole('dialog', { name: '画面ロック' })
+    has(lock, '一定の時間、操作がなかったため')
+    await settle()
+    expect(session.locked).toBe(true)
+    expect(everywhere(), 'ロックの間').not.toContain(secret)
+
+    fireEvent.change(within(lock).getByLabelText('パスワード'), { target: { value: 'kakuu-no-password' } })
+    fireEvent.change(within(lock).getByLabelText('ワンタイムコード'), { target: { value: '123456' } })
+    press(lock, '再認証')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull())
+    await seen(kind === '仮のパスワード' ? '仮のパスワードの表示は終わりました。伝えていなければ、もう一度出してください。' : '表示は終わりました。')
+    if (kind === '認証アプリ') hasNot(document.body, '仮のパスワードの表示は終わりました') // 認証アプリの文は設計に全文がないので、骨だけ
+    await settle()
+    expect(everywhere(), 'ロックを解いた後').not.toContain(secret)
+    expect(screen.queryByRole('dialog', { name: k.value })).toBeNull()
+
+    await go('職員の管理', '職員の管理')
+    await openStaff('dr-arata', '架空 新太')
+    expect(everywhere(), '職員の画面を開き直した後').not.toContain(secret)
+    press(await card('ログインに使うもの'), kind === '仮のパスワード' ? k.button : '認証アプリを登録し直す')
+    await waitFor(async () => has(await dialog(), 'dr-arata'))
+    await settle()
+    expect(everywhere(), '出す前の窓を開き直した後').not.toContain(secret)
+    expect(writes(server), '出すのは最初の1回だけ').toHaveLength(1)
+    expect(session.reload, 'ページを読み直していない').not.toHaveBeenCalled()
   })
 
   it.each(each)('%s：チェックがないまま閉じようとすると（Esc も）確かめる。［閉じずに戻る］なら値が残る', async (_, k) => {
