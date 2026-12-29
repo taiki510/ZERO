@@ -83,7 +83,7 @@ describe('#84 申請の一覧（SM4）', () => {
   })
 })
 
-describe('#84 承認（20.7。SM-K3）', () => {
+describe('#84 承認（20.7）', () => {
   it('同じ氏名の人への申請が2つある：選んだ申請の中身と対象・申請した人を窓に出し、その申請へだけ送る。完了の文にフォーカスが移り、対象の職種が変わる', async () => {
     const other = change('roles', 'dr-ichiro', 'mamoru', { baseRoles: ['physician'], requestedRoles: ['physician', 'clerk'], reason: '上の一郎' })
     const mine = change('roles', 'ck-ichiro', 'mamoru', { baseRoles: ['clerk'], requestedRoles: ['physician', 'clerk'], reason: '免許の写しを確かめた' })

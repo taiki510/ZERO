@@ -29,7 +29,7 @@ async function openRoles(userId: string, name: string): Promise<HTMLElement> {
 }
 const both = { selfApproval: true, revision: 1, lastChange: null }
 
-describe('#84 SM-V2・SM-K（画面の側）：職種を変える窓と、申請になったとき', () => {
+describe('#84 SM-V2（画面の側）：職種を変える窓と、申請になったとき', () => {
   it('今の職種を入れた状態で開き、前後と変わるところを出す。202 の後は「まだ変わっていません」で、完了の知らせがなく、職種の札は前のまま', async () => {
     const server = serve()
     await openList()

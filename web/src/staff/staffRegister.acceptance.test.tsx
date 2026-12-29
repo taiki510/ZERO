@@ -42,7 +42,7 @@ async function toConfirm(): Promise<HTMLElement> {
   return box
 }
 
-describe('#84 職員を登録する（SM3。20.5。SM-K4）', () => {
+describe('#84 職員を登録する（SM3。20.5）', () => {
   it('変えられないことを入れる前から書き、窓で全部を確かめて登録する。201 の後は、その人の SM2 へ移り、完了と「最初のログインまで」が出る', async () => {
     const server = serve()
     await openRegister()
