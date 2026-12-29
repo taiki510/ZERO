@@ -182,7 +182,7 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
         </Notice>
       )}
       {op === 'reactivate' && <ComeBackWarning />}
-      {op === 'disable' && <OnlyThem roles={row.roles} usageStatus={row.usageStatus} isMe={row.isMe} before="申請を出す前に、" />}
+      {op === 'disable' && <OnlyThem roles={row.roles} usageStatus={row.usageStatus} isMe={row.isMe} before="申請を出す前に" />}
       {op === 'disable' && hasRole(row.roles, 'physician') && <p>{resultsLeft}</p>}
       <ReasonField value={reason} onChange={setReason} submits={!immediate} extra={op === 'suspend' ? '疑いを調べている途中なら、理由は「確認のため」などにしてください。' : undefined} />
       {checkText !== null && (

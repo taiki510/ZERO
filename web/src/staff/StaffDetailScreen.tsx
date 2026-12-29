@@ -126,7 +126,7 @@ export function StaffDetailScreen({ staffId, arrival, onArrivalShown, onBack }: 
               <div className={styles.columns}>
                 <div className={styles.gap}>
                   <RolesCard row={row} stale={failed} onChange={() => show({ kind: 'roles' })} />
-                  <UsageCard row={row} stale={failed} onOpen={(op) => show({ kind: 'usage', op })} />
+                  <UsageCard row={row} histories={histories} stale={failed} onOpen={(op) => show({ kind: 'usage', op })} />
                 </div>
                 <div className={styles.gap}>
                   <LoginCard row={row} list={list} stale={failed} unlocking={unlocking} onIssue={(what) => show({ kind: 'issue', what })} onUnlock={() => void unlock(row)} />
@@ -328,7 +328,8 @@ function RolesCard({ row, stale, onChange }: { row: StaffRow; stale: boolean; on
   )
 }
 
-function UsageCard({ row, stale, onOpen }: { row: StaffRow; stale: boolean; onOpen: (op: UsageOp) => void }) {
+function UsageCard({ row, histories, stale, onOpen }: { row: StaffRow; histories: Histories | 'failed' | null; stale: boolean; onOpen: (op: UsageOp) => void }) {
+  const last = histories === null || histories === 'failed' ? undefined : histories.usage[0]
   const first: UsageOp = row.usageStatus === 'suspended' ? 'resume' : row.usageStatus === 'disabled' ? 'reactivate' : 'suspend'
   const button = (op: UsageOp) => {
     const reason = usageBlocked(op, row)
@@ -348,6 +349,11 @@ function UsageCard({ row, stale, onOpen }: { row: StaffRow; stale: boolean; onOp
           <span>{sessionText(row)}</span>
           <span className={styles.sub}>最後のログイン：{row.lastLoginAt === null ? 'まだない' : formatDateTime(row.lastLoginAt)}</span>
         </div>
+        {last !== undefined && (
+          <p className={styles.breakAll}>
+            最後の変更：{usageText(last.statusBefore)} → {usageText(last.statusAfter)}（{formatDateTime(last.changedAt)} {last.byOperator || last.changedBy === null ? operatorName : last.changedBy.displayName}）。理由：{last.reason}
+          </p>
+        )}
         {button(first)}
         {row.usageStatus !== 'disabled' && button('disable')}
       </div>

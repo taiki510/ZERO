@@ -412,11 +412,11 @@
 }
 
 .qrLight {
-  fill: white;
+  fill: var(--zero-neutral-0);
 }
 
 .qrDark {
-  fill: black;
+  fill: var(--zero-neutral-900);
 }
 
 /* 窓を閉じた直後の2度押しを受ける、透明の覆い（窓の後ろの幕より上） */

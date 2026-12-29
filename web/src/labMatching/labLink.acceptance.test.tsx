@@ -566,7 +566,7 @@ describe('REQ-602・LI-V10：断られたときの文と、次の状態', () => 
   it.each([
     ['link-reason-required', '理由を入れてください。'],
     ['reviewer-required', '確認する医師を選んでください。'],
-    ['reviewer-not-physician', 'この職員は医師ではありません。選び直してください。'],
+    ['reviewer-not-physician', 'この職員は、今は確認する医師に選べません（医師でないか、今はログインできません）。別の医師を選んでください。選べる医師がいなければ、管理者に伝えてください。'],
     ['reviewer-not-allowed', '指示を選んだときは、確認する医師は指示した医師になります。'],
   ])('400 %s：窓を閉じ「%s」を出す。入れた理由は残し、直して送るときは新しい requestId', async (type, text) => {
     const { calls } = await dialogFor(fail(400, type), '入れた理由')

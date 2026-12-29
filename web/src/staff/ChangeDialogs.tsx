@@ -233,7 +233,7 @@ export function DecisionDialog({ action, change, list, reloadStaff, reloadChange
       {action !== 'approve' && <p className={styles.strongLine}>{changeName(change)}</p>}
       <Content change={change} />
       {action === 'approve' && change.kind === 'roles' && <RolesWarnings before={change.before.roles ?? []} after={change.after.roles ?? []} approving />}
-      {action === 'approve' && change.kind === 'disable' && now !== null && <OnlyThem roles={now.roles} usageStatus={now.usageStatus} isMe={change.targetIsMe} before="承認する前に、" />}
+      {action === 'approve' && change.kind === 'disable' && now !== null && <OnlyThem roles={now.roles} usageStatus={now.usageStatus} isMe={change.targetIsMe} before="承認する前に" />}
       {action === 'approve' && change.kind === 'disable' && now !== null && hasRole(now.roles, 'physician') && <p>{resultsLeft}</p>}
       {action === 'approve' && change.kind === 'reactivate' && <ComeBackWarning />}
       {action === 'approve' && change.kind === 'self_approval' && <OnePersonWarning />}

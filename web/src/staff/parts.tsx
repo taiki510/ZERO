@@ -296,7 +296,7 @@ export function OnlyThem({ roles, usageStatus, isMe, before }: { roles: readonly
           </p>
         ) : (
           <p>
-            残っていれば、{before}本人に片付けてもらってください。{notOthers}
+            残っていれば、{before}、本人に片付けてもらってください。{notOthers}
           </p>
         )}
       </div>
