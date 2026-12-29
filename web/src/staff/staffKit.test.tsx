@@ -296,6 +296,12 @@ export function serve(people: Person[] = staffOfClinic(), changes: Change[] = []
     }
     if (path === '/api/admin/staff' && method === 'POST') {
       if (!known(body, 'userId', 'displayName', 'roles', 'reason', 'requestId') || !reasonOk(body) || (body.roles as Role[]).length === 0) return reply({ errors: {} }, 400)
+      // 本物の検査（StaffRegistration.cs・LoginId）のうち、試験で使うものだけ。文は本物から写した。
+      const errors: Record<string, string[]> = {}
+      if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(String(body.userId))) errors.userId = ['利用者IDは、半角の英小文字・数字・点・下線・ハイフンで3〜64文字、先頭は英小文字か数字で入力してください。']
+      else if (/^(reception|uketsuke|nurse|staff)\d*$/.test(String(body.userId))) errors.userId = ['共用の利用者IDは作れません。']
+      if (String(body.displayName).length > 40 || /^[\s\u3164\u2800]*$|\u200B/.test(String(body.displayName))) errors.displayName = ['氏名を1〜40文字で入力してください（改行や、見えない文字・文字の向きを変える文字は使えません）。']
+      if (Object.keys(errors).length > 0) return reply({ title: 'One or more validation errors occurred.', status: 400, errors }, 400)
       const view = (userId: string, status: number) => {
         const c1 = server.changes.find((x) => x.kind === 'roles' && x.target === userId)!
         return reply({ staffId: staffIdOf(userId), change: viewOf(c1), approversAvailable: c1.decision === null ? available() : null, selfApproval: server.policy.selfApproval }, status)
