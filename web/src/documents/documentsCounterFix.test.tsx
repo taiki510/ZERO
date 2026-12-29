@@ -1,5 +1,5 @@
 // 文書の一覧と窓口（DO）で、実装のときに決めた振る舞いの試験（docs/specs/documents.md 20.8・28節）。受入テストの部品（偽のサーバー）を使う。架空の値だけを使う。
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentCounts } from './api'
 import { CountsBoard } from './documentCounts'
@@ -201,5 +201,15 @@ describe('HZ-110 ロックの前の保存（documents.md 28節）', () => {
     expect(page()).not.toContain(LOST)
     await held.answer(server500())
     await waitPage(LOST)
+  })
+  it('「戻る」で復元された後に、サーバーの側でロックされていたと分かった：解いた後に、消えたことを知らせる（#1402。web-shell.md 2.3節）', async () => {
+    const c = await write('復元の前に書いた文')
+    c.locked = true
+    const restored = (type: string) => act(() => void window.dispatchEvent(Object.defineProperty(new Event(type), 'persisted', { value: true })))
+    restored('pagehide')
+    restored('pageshow')
+    await unlock()
+    await waitPage(LOST)
+    expect(page()).not.toContain('復元の前に書いた文')
   })
 })
