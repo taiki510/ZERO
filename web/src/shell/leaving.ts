@@ -50,3 +50,24 @@ export function useWindowGate(place?: RefObject<HTMLElement | null>): () => () =
     return () => mounted.current && !leaving.inProgress() && leaving.mark() === pressed && !hidden() && !dialogIsOpen()
   }, [leaving, place])
 }
+
+/**
+ * 確定の窓を開かずに終わった知らせ（el）が、面の外に隠れたままにならないようにする（UI-6-9）。知らせが見えるようになった時点で、面を1回だけそこまで送る。
+ * タブを移っている間に出た知らせは、その面に戻って見えたときに送る。フォーカスは移さない。同じ面の欄を書いている間は送らない。
+ * shown は出している知らせ（出していなければ null）。
+ */
+export function useReveal(el: RefObject<HTMLElement | null>, shown: unknown): void {
+  useEffect(() => {
+    const at = el.current
+    if (shown === null || at === null || typeof ResizeObserver === 'undefined') return
+    const seen = new ResizeObserver(() => {
+      if (at.offsetHeight === 0) return // まだ隠れた面にある
+      seen.disconnect()
+      const active = document.activeElement
+      if (active?.matches('input, textarea, select') === true && at.closest('[role="tabpanel"]')?.contains(active) === true) return
+      at.scrollIntoView({ block: 'nearest' })
+    })
+    seen.observe(at)
+    return () => seen.disconnect()
+  }, [el, shown])
+}

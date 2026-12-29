@@ -2,7 +2,7 @@
 // その受付の患者 patientId だけを要求に入れる（LU-1。例外は前の受付の指示の取消で、encounterId に照らした応答の orderEncounterId を入れる）。
 // 読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（LU-3）。
 // 検査の推奨・既定の日・既定の外注か院内か・重なりの判定・印は持たない（ADR-0007、検査メモ 4.4）。出し分けは表示の補助で、許可の判断はサーバーが行う。
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
@@ -10,7 +10,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
-import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import type { EncounterStatus } from '../reception/api'
@@ -547,6 +547,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   }
 
   const windowGate = useWindowGate(rootRef)
+  useReveal(heldRef, held)
   const openConfirm = async (id: string, index: number) => {
     if (openingRef.current) return // もう進んでいる（窓は1つだけ開く）
     openingRef.current = true
@@ -786,11 +787,6 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       )}
       {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
       {message !== null && <Notice kind="error">{message}</Notice>}
-      {cards.some((c) => c.labOrderId === held) && (
-        <div ref={heldRef} tabIndex={-1}>
-          <Notice kind="warning">{notProceeded('内容を確かめて確定する')}</Notice>
-        </div>
-      )}
 
       <section aria-labelledby="lab-due-title" className="lab-due">
         <h3 id="lab-due-title">この受付に当たる、前の受付で出した検査の指示（{due.length}件）</h3>
@@ -857,6 +853,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           masterText={masterText}
           sets={sets}
           readOnly={card.block !== null || confirm !== null || !started}
+          heldRef={card.labOrderId === held ? heldRef : null}
           onChange={(f) => updateCard(card.labOrderId, f)}
           onSave={() => void saveCard(card.labOrderId)}
           onFinalize={() => void openConfirm(card.labOrderId, i + 1)}
@@ -1001,6 +998,7 @@ function DraftCard({
   masterText,
   sets,
   readOnly,
+  heldRef,
   onChange,
   onSave,
   onFinalize,
@@ -1014,6 +1012,8 @@ function DraftCard({
   masterText: string
   sets: SetsView
   readOnly: boolean
+  /** この下書きの確定の窓を開かずに終わったときの、知らせの置き場（終わっていなければ null）。 */
+  heldRef: RefObject<HTMLDivElement | null> | null
   onChange: (f: (c: Card) => Card) => void
   onSave: () => void
   onFinalize: () => void
@@ -1232,6 +1232,11 @@ function DraftCard({
         ))}
       </fieldset>
       <p>確定できない理由：{reasons.length === 0 ? 'なし' : reasons.join('／')}</p>
+      {heldRef !== null && (
+        <div ref={heldRef} tabIndex={-1}>
+          <Notice kind="warning">{notProceeded('内容を確かめて確定する')}</Notice>
+        </div>
+      )}
       <div className="form-actions">
         <button type="button" disabled={readOnly || !dirty} onClick={onSave}>
           下書きを保存する

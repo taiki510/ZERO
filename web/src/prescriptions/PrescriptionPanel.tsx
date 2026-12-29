@@ -9,7 +9,7 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
-import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
@@ -498,6 +498,8 @@ export function PrescriptionPanel({
     const pane = card === null ? null : scrollPane(card)
     if (card !== null && pane !== null) pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top
   })
+
+  useReveal(noticeRef, message?.kind === 'warning' ? message : null)
 
   const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error', saveOf?: string) => setMessage({ kind, text, saveOf }), [])
   const clearNotices = useCallback(() => {

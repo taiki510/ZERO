@@ -16,7 +16,7 @@ import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterStatus } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { finishedNotRevertableText } from '../reception/revertText'
-import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, TextArea, ZeroLook, type NoticeKind } from '../ui'
 import {
@@ -475,6 +475,8 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   }, [typed, holding, save])
 
   const windowGate = useWindowGate(paneRef)
+  const [heldNote, setHeldNote] = useState<number | null>(null)
+  useReveal(noticesRef, heldNote)
   const openConfirm = async () => {
     if (preparingRef.current) return // もう進んでいる（窓は1つだけ開く）
     preparingRef.current = true
@@ -509,7 +511,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
       if (!hasVisibleText(draft.purpose)) return
       // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1322）
       if (!mayOpen()) {
-        tell('warning', [notProceeded('内容を確かめて確定する')], false, focusIsLost())
+        setHeldNote(tell('warning', [notProceeded('内容を確かめて確定する')], false, focusIsLost()))
         return
       }
       flushSync(() => setConfirm({ id, revision, text: draft, requestId: crypto.randomUUID(), phase: 'confirm' }))

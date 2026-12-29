@@ -679,6 +679,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     if (closed && (document.activeElement === null || document.activeElement === document.body)) (recheckButtonRef.current ?? finalizeButtonRef.current)?.focus()
   }, [confirmOpen])
   const windowGate = useWindowGate()
+  // 確定の窓を開かずに終わった知らせは記録の面の上のほうに出る。下へ送ったままだと見えないので、そこまで送る（UI-6-9。#1322）
+  useEffect(() => {
+    if (paneMessage?.held === true) revealBelowHeader(messageRef.current)
+  }, [paneMessage])
   const backRef = useRef<HTMLButtonElement>(null)
   // 開けなかった画面に替わると、押したボタンは消える。どこにもフォーカスがなければ見出しへ移す（UI-7-6。#1201）
   useEffect(() => {
