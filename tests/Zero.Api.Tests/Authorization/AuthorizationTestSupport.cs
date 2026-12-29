@@ -505,6 +505,25 @@ public abstract class AuthzTestBase : AuthTestBase
         return (int)(await command.ExecuteScalarAsync(Ct))!;
     }
 
+    /// <summary>
+    /// 設定を変える要求。権限の設定（<c>staff.…</c>）は、兼務を許していない医療機関では申請になり（202）、別の管理者が承認するまで変わらない（#84 の実装F。
+    /// 変えるところまで進めるのは <see cref="ChangePermissionSettingAsync"/>）。ほかの区分の設定は、1人で変わる（200）。
+    /// </summary>
     protected static Task<HttpResponseMessage> PutSettingAsync(Browser admin, string key, object value, int expectedRevision = 0) =>
         admin.SendAsync(HttpMethod.Put, AuthzApi.Setting(key), new { value, useDefault = false, expectedRevision, reason = "試験のため" });
+
+    /// <summary>権限の設定を、別の管理者 <paramref name="approver"/> の承認で変える（申請と承認そのものを確かめる試験は、Access の Issue84PermissionSetting* にある）。</summary>
+    protected static async Task ChangePermissionSettingAsync(Browser requester, Browser approver, string key, object value, int expectedRevision = 0)
+    {
+        using var requested = await PutSettingAsync(requester, key, value, expectedRevision);
+        await ApproveSettingAsync(requested, approver);
+    }
+
+    /// <summary>権限の設定の申請（202）を、別の管理者が承認する。</summary>
+    protected static async Task ApproveSettingAsync(HttpResponseMessage requested, Browser approver)
+    {
+        var id = await Access.StaffApproval.AcceptedIdAsync(requested);
+        using var approved = await Access.StaffApproval.ApproveAsync(approver, id);
+        Assert.True(approved.StatusCode == HttpStatusCode.OK, $"権限の設定の承認が {(int)approved.StatusCode}：{await approved.Content.ReadAsStringAsync(Ct)}");
+    }
 }

@@ -11,11 +11,24 @@ namespace Zero.Kernel.Settings;
 /// </summary>
 public interface ITenantSettingWriter
 {
-    /// <summary>このモジュールが持つキーか。</summary>
-    bool Owns(string key);
+    /// <summary>
+    /// このモジュールが持ち、この口で変えられるキーの全部。渡されるのはここにあるキーだけ（<see cref="TenantSettingWriterExtensions.Owns"/>）で、
+    /// どれも <see cref="ITenantSettingListing.ListAsync"/> が返す（漏れると、変えても安全設定の差の一覧に出ない）。
+    /// </summary>
+    IReadOnlyCollection<string> Keys { get; }
 
     /// <summary>値を検証して保存する。認可（管理者だけ）は呼び出し側のエンドポイントが済ませている。</summary>
     Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken);
+}
+
+public static class TenantSettingWriterExtensions
+{
+    /// <summary>このモジュールが持つキーか。実装ごとに別の判定を書けないように、<see cref="ITenantSettingWriter.Keys"/> だけで決める。</summary>
+    public static bool Owns(this ITenantSettingWriter writer, string key)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return writer.Keys.Contains(key, StringComparer.Ordinal);
+    }
 }
 
 /// <param name="Value">新しい値。既定値に戻すときは null。</param>
@@ -36,4 +49,7 @@ public abstract record TenantSettingWriteResult
     public sealed record Invalid(string Error) : TenantSettingWriteResult;
 
     public sealed record Conflict(long CurrentRevision) : TenantSettingWriteResult;
+
+    /// <summary>ロックの後に読み直すと、操作した人がもう変えられる人でなかった（拒否の記録は、実装が残している）。</summary>
+    public sealed record NotAllowed : TenantSettingWriteResult;
 }

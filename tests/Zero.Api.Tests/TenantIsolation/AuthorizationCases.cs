@@ -230,3 +230,29 @@ internal sealed class PutPermissionSettingCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
+
+/// <summary>安全設定の差の一覧（#84 の実装F）。いまの医療機関の設定・職員・監査の記録だけから作る。対象を指定する入力はない。</summary>
+internal sealed class SecurityReviewDiffCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/settings/security-review/diff";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/settings/security-review/diff", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+/// <summary>安全設定の差を確かめた記録（#84 の実装F）。写しのハッシュは資源のIDではなく、いまの医療機関の値から作り直した写しと比べるだけ（違えば 409）。</summary>
+internal sealed class ConfirmSecurityReviewCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/settings/security-review";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/settings/security-review", new { snapshotHash = new string('0', 64) }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}

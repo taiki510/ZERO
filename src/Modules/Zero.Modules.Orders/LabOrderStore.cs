@@ -180,16 +180,18 @@ internal sealed class LabOrderStore(PrescriptionStore db)
         db.QueryAsync($"SELECT {VersionColumns} FROM orders.lab_order_version v WHERE v.lab_order_id = ANY(@o) AND {CurrentVersionCondition} ORDER BY v.finalized_at, v.id",
             MapVersion, ct, ("o", orders.ToArray()));
 
-    /// <summary>患者の確定した版（時系列）。<paramref name="includeCancelled"/> なら取消した指示の版も（印は呼ぶ側が付ける）。新しい順。</summary>
-    public Task<List<LabVersionRow>> VersionsOfPatientAsync(Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, bool includeCancelled, CancellationToken ct) =>
+    /// <summary>
+    /// 患者の確定した版のすべて（時系列。確定した順）。<paramref name="includeCancelled"/> なら取消した指示の版も（印は呼ぶ側が付ける）。
+    /// 受診の順に並べる・期間で絞る・件数で切るのは <see cref="OrderVisits.NewestVisitFirstAsync"/>（#1397）。
+    /// </summary>
+    public Task<List<LabVersionRow>> VersionsOfPatientAsync(Guid patient, bool includeCancelled, CancellationToken ct) =>
         db.QueryAsync($"""
             SELECT {VersionColumns} FROM orders.lab_order_version v
             WHERE v.patient_id = @p
               AND NOT EXISTS (SELECT 1 FROM orders.lab_order_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)
               AND (@inc OR NOT EXISTS (SELECT 1 FROM orders.lab_order_cancellation x WHERE x.tenant_id = v.tenant_id AND x.lab_order_id = v.lab_order_id))
-              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
-            ORDER BY v.finalized_at DESC, v.id LIMIT {limit}
-            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime));
+            ORDER BY v.finalized_at, v.id
+            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled));
 
     private const string CancellationColumns = "lab_order_id, patient_id, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id";
 

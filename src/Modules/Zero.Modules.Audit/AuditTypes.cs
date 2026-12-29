@@ -422,6 +422,8 @@ public sealed partial class AuditAction
     public static readonly AuditAction UserSourceTrustedByOperator = Define("user.source_trusted_by_operator", ChainKind.Audit);
     public static readonly AuditAction AdminRecovered = Define("admin.recovered", ChainKind.Audit);
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
+    // 安全設定の差の一覧を確かめた（#84 の実装F、同11・13節）。対象は access.security_review の行。写しの中身は入れない。
+    public static readonly AuditAction SecurityReviewed = Define("settings.security_reviewed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
     // ---- 医療機関単位の書き出しと取り込み（#274、docs/specs/tenant-export.md 6.1・6.2・6.3.2節。操作した者は system。audit の連鎖） ----
@@ -502,6 +504,13 @@ public sealed class AuditTargetType
 
     /// <summary>運用者がアカウントに行ったこと（access.operator_account_action の行。#84 の実装D、同13節）。</summary>
     public static readonly AuditTargetType OperatorAccountAction = new("operator_account_action");
+
+    /// <summary>認証の設定（auth.*）の変更（access.auth_setting_change の行。#84 の実装F、同11.1・13節）。</summary>
+    public static readonly AuditTargetType AuthSettingChange = new("auth_setting_change");
+
+    /// <summary>安全設定を確かめた記録（access.security_review の行。#84 の実装F、同11.2・13節）。</summary>
+    public static readonly AuditTargetType SecurityReview = new("security_review");
+
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>

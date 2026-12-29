@@ -72,7 +72,7 @@ public sealed class Issue84StaffListTests : Issue84DirectoryTestBase
         Assert.DoesNotContain(Register, StaffDirectoryApi.Names((await StaffDirectoryApi.RowAsync(w.A, w.Nurse))["permissions"]));
         using (var refused = await CallAsync(nurse, Register)) Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
 
-        using (var set = await PutSettingAsync(w.A, "staff.patient_registration_roles", NurseNames)) Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        await ChangePermissionSettingAsync(w.A, w.B, "staff.patient_registration_roles", NurseNames);
 
         using (var allowed = await CallAsync(nurse, Register)) Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Contains(Register, StaffDirectoryApi.Names((await StaffDirectoryApi.RowAsync(w.A, w.Nurse))["permissions"]));

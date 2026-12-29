@@ -3,7 +3,8 @@ using Zero.Kernel.Identifiers;
 namespace Zero.Modules.Records;
 
 /// <summary>
-/// 患者の時系列の項目を読む口の要求（docs/specs/record-history.md 3節）。期間は診療の日時で、<paramref name="From"/> 以上・<paramref name="Before"/> 未満。
+/// 患者の時系列の項目を読む口の要求（docs/specs/record-history.md 3節）。期間は診療の日時で、<paramref name="From"/> 以上・<paramref name="Before"/> 未満
+/// （どちらも診療日の始まりの時刻）。受付で出した指示（処方・検査の指示・栄養指導の依頼）は、確定の日時でなく受付の診療日で当てる（#1397）。
 /// </summary>
 /// <param name="Profession">職種で絞る（null なら絞らない）。</param>
 /// <param name="ItemType">項目の種類で絞る（null なら絞らない）。</param>
@@ -13,7 +14,8 @@ public sealed record PatientTimelineQuery(
     PatientId Patient, string? Profession, string? ItemType, DateTimeOffset? From, DateTimeOffset? Before, int Limit, bool IncludeVoided = false);
 
 /// <summary>
-/// 時系列の項目1件。<paramref name="Row"/> は画面にそのまま返す行（JSON にする値の組）で、集める側は中身を読まず並べるだけ。
+/// 時系列の項目1件。<paramref name="At"/> は並べる時刻（受付で出した指示は受付の時刻）。口は <paramref name="At"/> の新しい順に返し、同じ時刻の中は、
+/// 集める側が口の順のまま並べる。<paramref name="Row"/> は画面にそのまま返す行（JSON にする値の組）で、集める側は中身を読まず並べるだけ。
 /// 行は <c>recordType</c>・<c>profession</c>・<c>clinicalAt</c> などを口の側が持つ。
 /// </summary>
 public sealed record PatientTimelineItem(PatientId Patient, Guid ItemId, DateTimeOffset At, IReadOnlyDictionary<string, object?> Row);
