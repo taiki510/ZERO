@@ -2,8 +2,9 @@
 // ここは値から文を作るだけで、読み・送信はしない。量の増減・差・適否は判定しない（ADR-0007。14.4）。
 import { staffName, type StaffRef } from '../patients/api'
 import type { EncounterDetail, EncounterStatus, StatusLabels } from '../reception/api'
+import { visitReceptionText } from '../reception/visit'
 import { formatDate, formatDateOf, formatTime } from '../ui'
-import { timingOrder, type CancelCause, type Cancellation, type Dose, type RxLine } from './api'
+import { timingOrder, type CancelCause, type Cancellation, type CopiedFrom, type Dose, type RxLine } from './api'
 import { durationText, perLabels, substanceLabels, timedText, totalText } from './format'
 
 /** 訂正の理由・取消の理由の上限（prescriptions.md 15.6）。 */
@@ -27,6 +28,13 @@ export const rxName = (lines: readonly { readonly drugName: string }[]): string 
 
 /** 「氏名 日時」。 */
 export const whoWhen = (who: StaffRef, at: string): string => `${staffName(who)} ${formatDateOf(at)} ${formatTime(at)}`
+
+/** 写した下書き・確定の窓・確定したカードに添える元の処方（4.5）。選んだときと同じ手がかりの、元の受診の日を先に出す（#1397）。 */
+export const copiedFromText = (c: CopiedFrom): string => `写し（元：${formatDate(c.serviceDate)} の受診。確定：${staffName(c.finalizedBy)} ${formatDateOf(c.finalizedAt)}）`
+
+/** ［元を見る］を開いた所の見出し（4.5）。 */
+export const copySourceText = (c: CopiedFrom): string =>
+  `元の処方：${formatDate(c.serviceDate)} の受診（${visitReceptionText(c)}）。確定：${staffName(c.finalizedBy)} ${formatDateOf(c.finalizedAt)}（第${c.versionNumber}版）。写した元の処方は変わりません。`
 
 /** 状態の文字（14.3・14.6）：第1版は「確定（第1版。…）」、第2版以上は「訂正あり（第N版。…）」。 */
 export const finalizedStateText = (v: { readonly versionNumber: number; readonly finalizedBy: StaffRef; readonly finalizedAt: string }): string =>

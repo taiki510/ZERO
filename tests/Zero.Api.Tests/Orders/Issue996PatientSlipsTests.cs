@@ -162,7 +162,7 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await PatientSlipsAsync(NewBrowser(), at2.P)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(a.Admin, "staff.prescription_print_roles", NurseOnly)).StatusCode);
+        await LetNursesPrintAsync(a);
         Assert.Equal([r2.Rx], PrescriptionsOf(await PatientSlipsOkAsync(nurse, at2.P)));
         Assert.Equal(HttpStatusCode.Forbidden, (await PatientSlipsAsync(dietitian, at2.P)).StatusCode);
     }

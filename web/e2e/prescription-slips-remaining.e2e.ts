@@ -463,7 +463,7 @@ test('PS-V11 (d)・HZ-561：2つのタブで同じ処方の再発行の窓を開
   expect(await printArea(tab2)).toBe('')
 })
 
-test('PS-V7・HZ-562・HZ-565：1つの受付の2つの処方は、選んだ方だけが刷られ、もう一方の発行は増えない。控えを開いた画面を印刷すると「この画面は処方箋ではありません」だけになる', async ({ page }) => {
+test('PS-V7・HZ-562・HZ-565：1つの受付の2つの処方は、選んだ方だけが刷られ、もう一方の発行は増えない。控えを開いた画面を印刷すると「この画面は、渡すための紙ではありません」だけになる', async ({ page }) => {
   test.setTimeout(240000)
   const [visit] = await prepare(page, async () => prepareVisit(page, uniqueKana(), '1975-04-05', '架空 太郎'), async (d, v) => {
     const m = await masters(d)
@@ -494,7 +494,7 @@ test('PS-V7・HZ-562・HZ-565：1つの受付の2つの処方は、選んだ方�
   await page.getByRole('button', { name: '控えを見る' }).click()
   await expect(page.getByText(/^控え（印刷用ではありません）/)).toBeVisible()
   await page.emulateMedia({ media: 'print' })
-  await expect(page.getByText(/^この画面は処方箋ではありません。/)).toBeVisible()
+  await expect(page.getByText(/^この画面は、渡すための紙ではありません。/)).toBeVisible()
   await expect(page.locator('#root')).toBeHidden()
   expect(await printArea(page)).toBe('')
 })

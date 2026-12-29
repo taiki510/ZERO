@@ -180,7 +180,7 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
 
   const { list, counts } = documents
   // 破棄した下書きは行にしない（保存の時刻も確定の時刻もなく、開けるものもない。documents.md 27節の12）
-  const rows = list.kind === 'ok' ? list.list.documents.filter((d) => d.encounterId === encounterId && d.status !== 'discarded') : []
+  const rows = list.kind === 'ok' ? list.list.documents.filter((d) => d.encounter.encounterId === encounterId && d.status !== 'discarded') : []
   return (
     <div className={styles.examPane}>
       {arrived !== null && arrived.notice !== null && (
@@ -262,7 +262,8 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
 const UNKNOWN = '文書が作られたか分かりません。もう一度同じボタンを押すと、作られていればその文書を開きます。'
 
 function Row({ d, busy, onOpen }: { d: DocumentRow; busy: boolean; onOpen: () => void }) {
-  const { draft, latest } = d
+  const { draft } = d
+  const latest = d.versions[0] ?? null
   return (
     <div className={styles.examRow}>
       <span className={styles.line}>
@@ -280,7 +281,7 @@ function Row({ d, busy, onOpen }: { d: DocumentRow; busy: boolean; onOpen: () =>
             <span>保存 {formatDateTime(draft.lastSavedAt)}</span>
           </>
         )}
-        {draft !== null && draft.isMine && draft.kind === 'new' && (
+        {draft !== null && draft.isMine && (
           <>
             <span className={styles.spacer} />
             <Button disabled={busy} onClick={onOpen}>
@@ -290,7 +291,6 @@ function Row({ d, busy, onOpen }: { d: DocumentRow; busy: boolean; onOpen: () =>
         )}
       </span>
       {draft !== null && !draft.isMine && <span>書き手：{draft.authorName ?? '（氏名を読めません）'}</span>}
-      {draft !== null && draft.isMine && draft.kind === 'correction' && <span className={styles.sub}>訂正の続きを書く画面は、まだありません。</span>}
     </div>
   )
 }

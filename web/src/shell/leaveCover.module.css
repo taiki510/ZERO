@@ -1,0 +1,7 @@
+/* 窓（z-index 20）と ScreenVeil（30）より上に、画面の全体を無地で覆う */
+.cover {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--zero-color-bg);
+}

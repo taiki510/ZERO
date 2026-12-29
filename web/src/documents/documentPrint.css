@@ -1,0 +1,34 @@
+/*
+ * 患者に渡す文書を刷るときの見え方（docs/specs/documents.md 20.8・20.11）。main.tsx から読み、どの画面でも効かせる。
+ * 紙の部品と用紙（A4）は、記録の写し（records/recordPrint.css）と同じ。印刷用の要素は種類ごとに分け、同時に1つだけが中身を持つ。
+ */
+@media screen {
+  #document-print {
+    display: none;
+  }
+}
+
+@media print {
+  @page document-print {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  body:has(#document-print:not(:empty)),
+  #document-print [data-record-sheet] {
+    page: document-print;
+  }
+
+  #document-print:not(:empty) ~ #slip-print-refusal {
+    display: none;
+  }
+
+  #document-print [data-record-sheet] {
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  #document-print [data-record-sheet]:last-child {
+    break-after: auto;
+  }
+}

@@ -3,7 +3,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidate, candidatesRead, checkButton, copyCheck, copyPost, CORRECTING, createPost, dateBox, discardPost, docTab, documentRead, earlier, ELSEWHERE, focusKept, haruko2, insert, json, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
+  box, candidate, candidatesRead, checkButton, copyCheck, copyPost, CORRECTING, createPost, dateBox, discardPost, docTab, documentRead, earlier, ELSEWHERE, focusKept, focusText, haruko2, insert, json, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
   squeeze, start, stop, TODAY, type, typeDate, waitPage, writing, type Call, type Desk, type Doc,
 } from './documentKit.test'
 import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
@@ -529,7 +529,7 @@ describe('HZ-006・HZ-110 離れる・破棄する（20.4・20.14・DOC-V16）',
     expect(desk.find('doc-1').cells.behavior_goal?.text).toBe('離れる前の文')
   })
 
-  it('破棄：理由がなければ送れない。送った後は診察画面の文書の面に戻り、件数を読み直す', async () => {
+  it('破棄：理由がなければ送れない。送った後は「文書」の画面（DO）へ移り、知らせにフォーカスを移して、件数を読み直す（20.14。E2a の間だけの「診察画面に戻る」を、E2b で置き換えた。26.0）', async () => {
     const desk = start([plan('doc-1')])
     await openWriting()
     press('下書きを破棄する')
@@ -541,10 +541,13 @@ describe('HZ-006・HZ-110 離れる・破棄する（20.4・20.14・DOC-V16）',
     expect(desk.of(discardPost)).toEqual([])
     type(within(dialog).getByRole('textbox'), '架空の理由')
     fireEvent.click(run())
-    await waitFor(() => expect(docTab()?.getAttribute('aria-selected')).toBe('true'))
-    expect(desk.of(discardPost).map((c) => c.body)).toEqual([expect.objectContaining({ patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1, reason: '架空の理由', requestId: expect.any(String) as string })])
-    await waitFor(() => expect(squeeze(docTab()?.textContent)).toBe('文書'))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'この患者の文書' })).not.toBeNull())
+    await waitFor(() => expect(focusText()).toContain('破棄しました'))
     await focusKept()
+    expect(squeeze(screen.getByRole('region', { name: 'この患者の文書' }).textContent)).toContain('この患者の文書はありません。')
+    expect(desk.of(discardPost).map((c) => c.body)).toEqual([expect.objectContaining({ patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1, reason: '架空の理由', requestId: expect.any(String) as string })])
+    press('診察に戻る')
+    await waitFor(() => expect(squeeze(docTab()?.textContent)).toBe('文書'))
     expect(orders()).toBeTruthy()
     expect(desk.of(createPost)).toEqual([])
   })

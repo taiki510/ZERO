@@ -41,12 +41,14 @@ internal static class NoticeKinds
     public const string OperatorAccountAction = "operator_account_action";
     public const string PermissionSettingChange = "permission_setting_change";
     public const string ApprovalPolicyChange = "approval_policy_change";
+    public const string AuthSettingChange = "auth_setting_change";
+    public const string SecurityReview = "security_review";
 
     /// <summary>認証の出来事のうち、取り込んだ管理者を運用者が戻したもの（<see cref="Access.AuthEvent.ImportedAdminReissued"/>）だけ。</summary>
     public const string AuthEvent = "auth_event";
 
     public static readonly string[] All =
-        [PasswordReset, SecondFactorChange, StaffRoleChange, UserUsageChange, OperatorAccountAction, PermissionSettingChange, ApprovalPolicyChange, AuthEvent];
+        [PasswordReset, SecondFactorChange, StaffRoleChange, UserUsageChange, OperatorAccountAction, PermissionSettingChange, ApprovalPolicyChange, AuthEvent, AuthSettingChange, SecurityReview];
 }
 
 /// <summary>
@@ -324,15 +326,31 @@ internal sealed class UserNoticeService(AccessDbContext db, IUnitOfWork unitOfWo
         return alone.Where(c => timeline.RolesAt(staffOf[c.UserId], c.ChangedAt.UtcDateTime)?.Contains(StaffRole.Admin) == true).Select(c => c.Id).ToHashSet();
     }
 
-    /// <summary>権限の設定と兼務の変更（対象の人はいない。ほかの管理者あてだけ）。権限の設定は、承認（実装F）ができるまで、どれも1人で変えたもの。</summary>
+    /// <summary>
+    /// 権限の設定・認証の設定・兼務の変更と、安全設定の差の一覧を確かめた記録（対象の人はいない。ほかの管理者あてだけ）。
+    /// 権限の設定は、別の管理者が承認したものは出さず、1人で決まったもの（兼務の自己承認と、承認の仕組みより前の変更）だけを出す。
+    /// </summary>
     private async Task AddSettingRowsAsync(List<Row> rows, DateTimeOffset since, CancellationToken cancellationToken)
     {
         rows.AddRange((await db.PermissionSettingChanges.AsNoTracking().Where(c => c.ChangedAt > since).ToListAsync(cancellationToken))
             .Select(c => new Row(NoticeKinds.PermissionSettingChange, c.Id.ToString(CultureInfo.InvariantCulture), c.ChangedAt)
             {
-                ChangedBy = c.ChangedBy, SettingKey = c.Key, Reason = c.Reason, ForAdmins = true,
+                ChangedBy = c.ChangedBy, ApprovedBy = c.ApprovedBy, Requested = c.ChangeRequestId is not null, SettingKey = c.Key, Reason = c.Reason,
+                ForAdmins = c.ApprovalKind != ApprovalKinds.OtherAdmin,
                 Before = new StaffChangeService.ValuesView(null, null, null, StaffChangeService.Json(c.OldValue)), After = new StaffChangeService.ValuesView(null, null, null, StaffChangeService.Json(c.NewValue)),
             }));
+
+        // 認証の設定は、いつも1人で変える。既定値は、変えた時点の数字が分かるように、今の既定値を出す（値の NULL を「値なし」と読ませない）。
+        rows.AddRange((await db.AuthSettingChanges.AsNoTracking().Where(c => c.ChangedAt > since).ToListAsync(cancellationToken))
+            .Select(c => new Row(NoticeKinds.AuthSettingChange, c.Id.ToString(), c.ChangedAt)
+            {
+                ChangedBy = c.ChangedBy, SettingKey = c.Key, Reason = c.Reason, ForAdmins = true,
+                Before = AuthSettings.ValuesOf(c.Key, c.OldValue), After = AuthSettings.ValuesOf(c.Key, c.NewValue),
+            }));
+
+        // 差の一覧は1人で確かめて「差なし」にできるので、確かめたこと自体を、ほかの管理者に知らせる。
+        rows.AddRange((await db.SecurityReviews.AsNoTracking().Where(r => r.ReviewedAt > since).Select(r => new { r.Id, r.ReviewedAt, r.ReviewedBy }).ToListAsync(cancellationToken))
+            .Select(r => new Row(NoticeKinds.SecurityReview, r.Id.ToString(), r.ReviewedAt) { ChangedBy = r.ReviewedBy, ForAdmins = true }));
 
         // 兼務は、やめる変更（1人）・運用者が認めた変更に加えて、2人が関わって認めた変更も出す。
         rows.AddRange((await db.ApprovalPolicyChanges.AsNoTracking().Where(c => c.ChangedAt > since).ToListAsync(cancellationToken))

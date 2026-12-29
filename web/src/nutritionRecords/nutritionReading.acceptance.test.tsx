@@ -301,6 +301,7 @@ describe('過去の記録 H（15.10）', () => {
   }
   const requestRow = {
     patientId: 'p-1', nutritionRequestId: '甲', versionId: 'v-甲', versionNumber: 1, encounterId: 'e-1', recordType: 'nutrition-request', profession: 'physician', status: 'finalized', author: doctor,
+    serviceDate: '2026-12-12', acceptedAt: '2026-12-12T01:21:00Z', department: { id: 'dep-1', code: '01', name: '内科' },
     clinicalAt: '2026-12-12T01:21:00Z', finalizedAt: '2026-12-12T01:21:00Z', finalizedBy: doctor, orderedOn: '2026-12-12', purpose: '依頼の行の目的', requestedGuidance: '', cautions: '', cancellation: null,
   }
 

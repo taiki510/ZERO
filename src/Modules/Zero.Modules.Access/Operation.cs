@@ -203,6 +203,9 @@ public sealed partial class Operation
     /// <summary>医療機関の設定を見る。</summary>
     public static readonly Operation SettingsRead = Define("settings.read", "settings", OperationAction.Read);
 
+    /// <summary>安全設定と職種の「前回確かめた時点との差」を確かめたと記録する（NFR-013 の2、#84 の実装F）。差を見るのは settings.read と staff.read の両方。</summary>
+    public static readonly Operation SecurityReviewConfirm = Define("security_review.confirm", "settings.security_review", OperationAction.Confirm);
+
     /// <summary>利用者のパスワードの再設定、2つ目の要素の登録・解除（NFR-002 の2、NFR-006）。</summary>
     public static readonly Operation UserCredentialsUpdate = Define("user.credentials.update", "user.credentials", OperationAction.Update);
 

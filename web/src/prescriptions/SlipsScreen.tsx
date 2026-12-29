@@ -3,6 +3,7 @@
 // - 8.1 の応答は、患者と受付が開いているものと合うときだけ出す。後から頼んだ読みだけを当てる（HZ-006）。
 // - 選んだ処方は処方の ID で持ち、読み直しで並びが変わっても別の処方に移らない（HZ-562）。
 // - 自動では読み直さない（刷る前に必ず窓を開いて 8.1 を読み直す。17.13）。
+import { DocumentCountsLine, type DocumentCountsUse } from '../documents/DocumentCountsLine'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type AccessReason, type PatientDetail } from '../patients/api'
@@ -41,6 +42,8 @@ import styles from './Slips.module.css'
 export type SlipsBack = { readonly label: string; readonly run: () => void }
 
 type Props = {
+  /** 文書の件数の1行（読める職種だけ。documents.md 20.6 の2）。 */
+  documents?: DocumentCountsUse | undefined
   patient: PatientDetail
   encounterId: string
   /** 患者を開いたときの理由（読みと発行に付ける。9.2）。 */
@@ -89,7 +92,7 @@ type Window =
   | { readonly kind: 'waive'; readonly rx: SlipPrescription; readonly n: number }
   | { readonly kind: 'insurance'; readonly reason: AccessReason | null; readonly n: number }
 
-export function SlipsScreen({ patient, encounterId, accessReason, initialPrescriptionId, myName, canPrint, canWaive, canInsurance, back, onReception, askReason, onLateIssue, onChanged }: Props) {
+export function SlipsScreen({ patient, encounterId, accessReason, initialPrescriptionId, myName, canPrint, canWaive, canInsurance, back, onReception, askReason, onLateIssue, onChanged, documents }: Props) {
   const env = useContext(PatientsEnvContext)
   const alive = useAlive()
   const [data, setData] = useState<Loaded | null>(null)
@@ -351,6 +354,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
           {back !== null && <Button onClick={back.run}>{back.label}</Button>}
           {onReception !== null && <Button onClick={onReception}>受付一覧に戻る</Button>}
         </div>
+        {documents !== undefined && <DocumentCountsLine use={documents} />}
         <div className={styles.grid}>
           <div className={styles.pane}>
             <Panel title={`この受付の院外処方${data === null ? '' : `（${prescriptions.length}件）`}`}>
@@ -427,6 +431,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
         )}
         {window_ !== null && visit !== null && window_.kind === 'issue' && (
           <SlipIssueDialog
+          documents={documents}
             key={window_.n}
             patient={patient}
             visit={visit}

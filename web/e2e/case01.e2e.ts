@@ -480,9 +480,9 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await expect(page.getByRole('heading', { name: new RegExp(`予診\\s対象：患者ID ${p1.number}`) })).toContainText('架空　春子')
   await expect(page.getByRole('banner')).toContainText(p1.number)
   await expect(page.getByText('この受付の予診はまだありません。')).toBeVisible()
-  // 予診の画面を開いたとき、フォーカスは入力の欄にない（body）ので、最初の欄は押して移る。離れた欄（体重・聞き取り）と［予診を記録する］へは、Tab を重ねるより押すほうが少ない。
+  // 予診の画面を開いた直後のフォーカスは最初の欄にある（#1362）ので、押さずに打ち始める。離れた欄（体重・聞き取り）と［予診を記録する］へは、Tab を重ねるより押すほうが少ない。
   const systolic = preinterviewForm.getByLabel('血圧（上）')
-  await meter.click(systolic)
+  await expect(systolic).toBeFocused()
   await meter.type(systolic, '138')
   await meter.key('Tab')
   await meter.type(preinterviewForm.getByLabel('血圧（下）'), '82')
@@ -495,7 +495,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await meter.click(interview)
   await meter.type(interview, p1Interview)
   const measuredField = await preinterviewForm.getByLabel('測った日時').inputValue()
-  await meter.click(preinterviewForm.getByRole('button', { name: '予診を記録する' }))
+  await meter.click(page.getByRole('button', { name: '予診を記録する' }))
   await meter.ready(page.getByText('予診を記録しました。受付の状態：予診済み'))
   // R3：P1 の受付に、値と単位・測った日時（欄に出ていた日本時間のまま）・記録した看護師の予診が1件だけ残る。画面にも同じものが出る。
   const p1Preinterviews = await readPreinterviews(page, p1Encounter, p1.patientId)
@@ -1087,8 +1087,8 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     await page.keyboard.press('Enter')
     const form = page.getByRole('form', { name: '予診を記録する' })
     await expect(page.getByRole('heading', { name: new RegExp(`予診\\s対象：患者ID ${number}`) })).toBeVisible()
-    const submit = form.getByRole('button', { name: '予診を記録する' })
-    const confirm = form.getByRole('button', { name: '値を確かめたので保存する' })
+    const submit = page.getByRole('button', { name: '予診を記録する' }) // form の外の、下に留めた帯にある（#1362）
+    const confirm = page.getByRole('button', { name: '値を確かめたので保存する' })
     const posted = () => page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/encounters/${encounterId}/preinterviews`)
     const send = async (button: Locator) => {
       const response = posted()
@@ -1107,14 +1107,17 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
     expect((await api(page, 'GET', `/api/encounters/${encounterId}`)).json.status).toBe('accepted')
 
-    // 2. 値を変えると、項目ごとの答えと［値を確かめたので保存する］が消える（上の知らせは次に送るまで残る）。変えた値も範囲の外なら、改めて 422 で確かめを求める。
+    // 2. 値を変えると、項目ごとの答えと［値を確かめたので保存する］と上の知らせが消える（#1362）。変えた値も範囲の外なら、改めて 422 で確かめを求める。
     await form.getByLabel('脈拍').fill('28')
     await expect(confirm).toHaveCount(0)
     await expect(form).not.toContainText('の外です')
+    await expect(page.getByText('範囲の外の値があります')).toHaveCount(0)
+    await page.waitForTimeout(1_200) // 答えのすぐ後の押しは、2度押しの2回目として受けない（#1362 の画面の設計 2.3）。間を置く
     expect((await send(submit)).status()).toBe(422)
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
 
     // 3. 測り直して確かめた値として保存する。確かめの印は、範囲の外の脈拍にだけ付けて送る。
+    await page.waitForTimeout(1_200) // 上と同じ
     const saved = await send(confirm)
     expect(saved.status()).toBe(201)
     const sent = saved.request().postDataJSON() as { measurements: { itemId: string; confirmOutOfRange: boolean }[] }

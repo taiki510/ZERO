@@ -26,9 +26,9 @@ public sealed class Issue84ApprovalDecidedInImplementationTests : Issue84Approva
 
     [Fact]
     [Trait("Req", "SA-15")]
-    public async Task A_request_for_a_permission_setting_cannot_be_approved_until_it_can_be_applied()
+    public async Task A_request_for_a_permission_setting_that_did_not_come_through_the_api_is_really_applied_when_it_is_approved()
     {
-        // 申請を作る口は実装F。それまでに行だけがあっても（取り込みなど）、承認したのに何も変わらない決定を作らない
+        // 行だけがあっても（取り込みなど）、承認したのに何も変わらない決定を作らない。実装Fまでは承認できない（not_supported）ことで、実装Fからは本当に変わることで守る
         var w = await TwoAdminsAsync();
         var id = Guid.NewGuid();
         await StaffUsage.ExecAsync(Root,
@@ -38,10 +38,13 @@ public sealed class Issue84ApprovalDecidedInImplementationTests : Issue84Approva
             VALUES (@id, @t, 'permission_setting', 'staff.patient_registration_roles', 0, '["nurse"]'::jsonb, '試験', 0, 0, 0, @a, now() - interval '30 days', now() + interval '30 days')
             """, ("id", id), ("t", w.Tenant.Id), ("a", await UserIdOf(w.AStaff)));
         var detail = await StaffApproval.DetailAsync(w.B, id);
-        Assert.Equal(("not_supported", false), ((string?)detail["approveBlockedBy"], (bool)detail["canApprove"]!));
-        await AssertApprovalRefusedAsync(w.Tenant, w.B, id, "not-supported");
-        using var rejected = await StaffApproval.RejectAsync(w.B, id);
-        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        Assert.Equal((null, true, true), ((string?)detail["approveBlockedBy"], (bool)detail["canApprove"]!, (bool)detail["canReject"]!));
+        await ApproveOkAsync(w.B, id);
+        var change = Assert.Single(await SecuritySettings.PermissionChangesAsync(Root, w.Tenant));
+        Assert.Equal((id, "[\"nurse\"]", w.AStaff.User.UserId, w.BStaff.User.UserId, "other_admin"), (change.ChangeRequestId, change.New, change.ChangedBy, change.ApprovedBy, change.ApprovalKind));
+        var item = await SecuritySettings.ItemAsync(w.A, SecuritySettings.Registration);
+        Assert.Equal((1L, "nurse"), ((long)item["revision"]!, string.Join(",", StaffDirectoryApi.Names(item["value"]))));
+        Assert.Equal((id, "approved"), (Assert.Single(await DecisionsAsync(w.Tenant)).RequestId, (await DecisionsAsync(w.Tenant))[0].Outcome));
     }
 
     [Theory]
