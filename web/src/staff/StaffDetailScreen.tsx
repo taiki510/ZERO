@@ -1,6 +1,6 @@
 // 職員の画面（SM2。docs/specs/staff-administration.md 20.5・20.6・20.8・20.12。見本 design/mocks/sm-detail.html）。詳細の型。
 // 枠が staffId ごとに作り直す（key）ので、前の人の知らせ・窓・出した値・遅れて届いた履歴を、次の人の画面に持ち越さない。
-import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react'
 import { useArrivalFocus } from '../labMatching/reader'
 import { Button, formatDateTime, formatTime, Mark, Notice, Panel, StateLabel } from '../ui'
 import { getRolesHistory, getUsageHistory, type Issued, type Person, type RolesChange, type StaffList, type StaffRow, type UsageChange } from './api'
@@ -313,16 +313,25 @@ function RolesCard({ row, stale, onChange }: { row: StaffRow; stale: boolean; on
         : !row.roles.every(isKnownRole)
           ? 'この画面が知らない職種を持っているので、変えられません。'
           : null
+  const reasonId = useId()
   return (
-    <Panel title="職種" variant="card">
+    <Panel
+      title="職種"
+      variant="card"
+      actions={
+        <Button disabled={stale || reason !== null} aria-describedby={reason === null ? undefined : reasonId} onClick={onChange}>
+          職種を変える
+        </Button>
+      }
+    >
       <div className={styles.gap}>
         <p className={styles.strongLine}>{rolesLine(row.roles)}</p>
         <PendingLines row={row} />
-        <div>
-          <Button disabled={stale || reason !== null} disabledReason={reason ?? undefined} onClick={onChange}>
-            職種を変える
-          </Button>
-        </div>
+        {reason !== null && (
+          <p id={reasonId} className={styles.sub}>
+            {reason}
+          </p>
+        )}
       </div>
     </Panel>
   )
@@ -331,18 +340,18 @@ function RolesCard({ row, stale, onChange }: { row: StaffRow; stale: boolean; on
 function UsageCard({ row, histories, stale, onOpen }: { row: StaffRow; histories: Histories | 'failed' | null; stale: boolean; onOpen: (op: UsageOp) => void }) {
   const last = histories === null || histories === 'failed' ? undefined : histories.usage[0]
   const first: UsageOp = row.usageStatus === 'suspended' ? 'resume' : row.usageStatus === 'disabled' ? 'reactivate' : 'suspend'
-  const button = (op: UsageOp) => {
-    const reason = usageBlocked(op, row)
-    return (
-      <div key={op}>
-        <Button variant="heavy" disabled={stale || reason !== null} disabledReason={reason ?? undefined} onClick={() => onOpen(op)}>
-          {usageOpName[op]}
-        </Button>
-      </div>
-    )
-  }
+  const firstBlocked = usageBlocked(first, row)
+  const reasonId = useId()
   return (
-    <Panel title="利用" variant="card">
+    <Panel
+      title="利用"
+      variant="card"
+      actions={
+        <Button variant="heavy" disabled={stale || firstBlocked !== null} aria-describedby={firstBlocked === null ? undefined : reasonId} onClick={() => onOpen(first)}>
+          {usageOpName[first]}
+        </Button>
+      }
+    >
       <div className={styles.gap}>
         <div className={styles.line}>
           <UsageLabel status={row.usageStatus} />
@@ -354,8 +363,18 @@ function UsageCard({ row, histories, stale, onOpen }: { row: StaffRow; histories
             最後の変更：{usageText(last.statusBefore)} → {usageText(last.statusAfter)}（{formatDateTime(last.changedAt)} {last.byOperator || last.changedBy === null ? operatorName : last.changedBy.displayName}）。理由：{last.reason}
           </p>
         )}
-        {button(first)}
-        {row.usageStatus !== 'disabled' && button('disable')}
+        {firstBlocked !== null && (
+          <p id={reasonId} className={styles.sub}>
+            {firstBlocked}
+          </p>
+        )}
+        {row.usageStatus !== 'disabled' && (
+          <div>
+            <Button variant="heavy" disabled={stale || usageBlocked('disable', row) !== null} disabledReason={usageBlocked('disable', row) ?? undefined} onClick={() => onOpen('disable')}>
+              {usageOpName.disable}
+            </Button>
+          </div>
+        )}
       </div>
     </Panel>
   )

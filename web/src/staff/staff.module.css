@@ -3,7 +3,9 @@
  * 器は、一覧（SM1・SM4）が一覧の型、職員の画面（SM2）が詳細の型、登録（SM3）が入力の型、管理者権限の一覧（SM5）が読み物の型（experience-design.md 4節）。
  * どれも本体の高さいっぱいに置き（Workspace の mainWork）、見出しの行・知らせ・下の帯を留めて、間だけをスクロールさせる。
  */
-.screen {
+/* 窓を開くと、画面は枠の最後の子でなくなる（Workspace の mainWork は最後の子だけを伸ばす）。開いている間も高さを保ち、一覧の送った位置を失わない */
+.screen.screen {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -269,6 +271,7 @@
 
 .kv dd {
   margin: 0;
+  font-family: var(--zero-font-sans);
   overflow-wrap: anywhere;
 }
 
