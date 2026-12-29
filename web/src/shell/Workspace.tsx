@@ -6,7 +6,7 @@
 //
 // 「患者を開く」はどの経路からでも openPatient を通る（2.2節）：詳細を1回で読み、開く理由が要れば選ばせ、
 // 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PermissionProvider } from '../auth/Can'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
@@ -57,6 +57,7 @@ import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/u
 import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
 import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
 import { LeavingContext, type Leaving } from './leaving'
+import { useNavScroll } from './navScroll'
 import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import { UnsavedContext, unsavedInputs, useBrowserLeavePrompt, type HoldUnsaved } from './unsaved'
@@ -2004,22 +2005,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }
   }, [hereEncounterId, herePatientId, hereTimeKnown, hereReason])
 
-  /**
-   * 左の行き先の列の今の項目を、列の見える範囲に入れる（V-01。experience-design.md 3.3 の「列は本体と別にスクロールする」）。
-   * 医師の列は「未確認の結果」の3行と「検査結果」で長くなり、1366×660 では患者の組の［診察］が列の下にはみ出す（#534）。
-   * 今の項目が変わったときと、列の中身（件数・患者の組・受付の見出し）が変わって項目がずれたときに、列だけを最小限スクロールする。
-   * ページと本体は動かさない（scrollIntoView は祖先の区画も動かしうるので使わない）。
-   */
-  const navRef = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    const navEl = navRef.current
-    const current = navEl?.querySelector<HTMLElement>('[aria-current="page"]')
-    if (navEl == null || current == null) return
-    const area = navEl.getBoundingClientRect()
-    const item = current.getBoundingClientRect()
-    if (item.top < area.top) navEl.scrollTop -= area.top - item.top
-    else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, countsState, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, slipCount, openCorrectionCount, examHere, preinterviewHere, questionnaireHere, questionnaireStatus, billingHere, slipsHere, encounterHeading, nutritionReadingHere, nutritionUnread, nutritionEncounterHere])
+  const navId = useId()
+  /** 左の行き先の列の2つの区画を、現在の項目が見えるように送る（V-01・V-59。experience-design.md 3.3.1）。 */
+  const navScroll = useNavScroll(`${view}/${labPending.scope}/${followUpList.scope}`, opened?.token ?? null)
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
@@ -2151,20 +2139,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           />
         </header>
         <div className={styles.body}>
-          <nav ref={navRef} aria-label="業務の行き先" className={styles.nav}>
-            {/* 「業務」の組：患者に結び付かない一覧・画面（experience-design.md 3.3） */}
-            <div className={styles.group}>
-              <h2 className={styles.groupTitle}>業務</h2>
+          {/* 2つの組を、別々に送る区画にする。高さが足りないときは「業務」の組だけが縮む（experience-design.md 3.3.1） */}
+          <nav aria-label="業務の行き先" className={styles.nav}>
+            {/* 「業務」の組：患者に結び付かない一覧・画面（experience-design.md 3.3）。見出しは読み上げにだけ残す */}
+            <div ref={navScroll.businessRef} role="group" aria-labelledby={`${navId}-business`} className={styles.business}>
+              <h2 id={`${navId}-business`} className="visually-hidden">
+                業務
+              </h2>
               <ul className={styles.list}>
                 {navItem('reception', '受付一覧', PERM.reception)}
                 {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
                 {navItem('nutritionList', '栄養指導の一覧', PERM.nutrition)}
-                {/* 依頼した医師の未読（NU1。nutrition-records.md 15.8）：医師にだけ */}
-                {showsNutritionUnread && navItem('nutritionUnread', `栄養指導の記録・未読${nutritionUnread === null ? '' : nutritionUnread === 'error' ? '（件数を読み込めません）' : `（${nutritionUnread}件）`}`, PERM.nutritionRead)}
-                {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
-                {navItem('unbooked', '次回の目安・予約なし', PERM.appointments)}
-                {navItem('search', '患者を探す（F2）', PERM.read)}
-                {navItem('register', '新しい患者を登録する', PERM.register)}
+                {/* ここから［対応待ち］の「知らせ」までは、来たことに気づくべき件数。患者を開いている間、業務の組は上の数行しか見えないので、急ぐものから前に出す（experience-design.md 3.3.1。UI-4-4・HZ-524） */}
                 {/* 未確認の結果（LP。13.7）：医師にだけ。その下に字下げして「全部の未確認」と「知らせ」。各項目は LP をその範囲で開く */}
                 {can(PERM.labPending) && (
                   <li>
@@ -2187,6 +2173,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     )}
                   </li>
                 )}
+                {/* 照合できなかった結果（LM1。件数つき。lab-results-import.md 13.1） */}
+                {canSeeUnmatched && navItem('labUnmatched', `照合できなかった結果${navCountText(unmatchedCount)}`, PERM.labUnmatched)}
                 {/* 対応待ち（LF1。lab-result-followups.md 13.2）：看護師・医事職員・医師。その下に字下げして取消の「知らせ」 */}
                 {showsFollowUpList && (
                   <li>
@@ -2202,13 +2190,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </ul>
                   </li>
                 )}
-                {/* 検査結果の取り込み（LI1）と、その下に字下げした照合できなかった結果（LM1。件数つき。lab-results-import.md 13.1） */}
+                {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
+                {/* 検査結果の取り込み（LI1。lab-results-import.md 13.1） */}
                 {navItem('labImport', '検査結果の取り込み', PERM.labImport)}
-                {canSeeUnmatched && (
-                  <li>
-                    <ul className={`${styles.list} ${styles.indent}`}>{navItem('labUnmatched', `照合できなかった結果${navCountText(unmatchedCount)}`, PERM.labUnmatched)}</ul>
-                  </li>
-                )}
+                {/* 依頼した医師の未読（NU1。nutrition-records.md 15.8）：医師にだけ */}
+                {showsNutritionUnread && navItem('nutritionUnread', `栄養指導の記録・未読${nutritionUnread === null ? '' : nutritionUnread === 'error' ? '（件数を読み込めません）' : `（${nutritionUnread}件）`}`, PERM.nutritionRead)}
+                {navItem('unbooked', '次回の目安・予約なし', PERM.appointments)}
+                {navItem('search', '患者を探す（F2）', PERM.read)}
+                {navItem('register', '新しい患者を登録する', PERM.register)}
                 {/* 処方の訂正の下書き（prescriptions-ui.md 14.9）：医師にだけ。0件でも件数を出す */}
                 {navItem(
                   'openCorrections',
@@ -2252,12 +2241,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               別の患者の画面へ移る経路はここに作らない（UI-3-8。列の患者の組は帯2の患者だけ）。
             */}
             {opened !== null && (
-              <div className={styles.group}>
-                <h2 className={`${styles.groupTitle} ${styles.patientGroupTitle}`}>
+              <div ref={navScroll.patientRef} role="group" aria-labelledby={`${navId}-patient`} className={styles.patientGroup}>
+                <h2 id={`${navId}-patient`} className={`${styles.groupTitle} ${styles.patientGroupTitle}`}>
                   <span>開いている患者</span>
-                  <span>{opened.detail.name}</span>
                   <span>
-                    （<PatientNumber value={opened.detail.patientNumber} />）
+                    {opened.detail.name}
+                    <span className={styles.patientId}>
+                      （<PatientNumber value={opened.detail.patientNumber} />）
+                    </span>
                   </span>
                 </h2>
                 <ul className={styles.list}>
