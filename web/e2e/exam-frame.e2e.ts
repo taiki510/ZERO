@@ -1642,36 +1642,44 @@ async function expectIdentityInsideBand2(page: Page, visit: LongVisit, when: str
 /** 診察画面の見出しの行（「診察 対象：患者ID …」の見出しを含む行）。 */
 const examHeadRow = (page: Page, number: string) => page.locator('header').filter({ has: examHeading(page, number) })
 /**
- * 左の列の項目（領域でなく項目ごと。6節）：列の上端、「業務」の組の見出しと最初の項目。
- * 列は自分の中でスクロールし、開いた画面の項目（［診察］［基本情報］）が見えるように送られる（1366×660 の医師では「業務」の組が上へ送られる。
- * Workspace の、列の今の項目を見える範囲に入れる処理）。列の中のスクロールで隠れた項目を「帯が覆った」と読まないよう、列のスクロールが
- * 止まるのを待ってから、送られていなければ「業務」の見出しと最初の項目を、送られていれば列の中で一番上に見えている項目を比べる。
- * 列の上端（列の箱の y）は、どちらでも比べる（列の項目は列の箱の中で切り取られるので、列の箱が帯の下から始まれば、帯は列のどの項目も覆わない）。
+ * 左の列の項目（領域でなく項目ごと。6節）：列の箱と、列の2つの区画（「業務」と、患者を開いていれば「開いている患者」。experience-design.md 3.3.1、#1365）ごとに、区画の箱と、
+ * 区画の中で一番上に見えている項目。区画が送られていなければ、最初の項目（患者の組は、その上の見出しも）。
+ * 区画はそれぞれ自分の中でスクロールし、開いた画面の項目が見えるように送られる（shell/navScroll.ts）。区画の中のスクロールで隠れた項目を「帯が覆った」と
+ * 読まないよう、2つの区画のスクロールが止まるのを待ってから比べる。列と区画の上端（箱の y）は、どちらでも比べる（項目は区画の箱の中で切り取られるので、
+ * 箱が帯の下から始まれば、帯はどの項目も覆わない）。「業務」の見出しは読み上げにだけ残り、画面に描かれないので、比べない。
  */
 async function navTargets(page: Page): Promise<[string, Locator][]> {
   const list = nav(page)
-  let last = -1
+  const regions = list.getByRole('group')
+  const tops = () => regions.evaluateAll((els) => els.map((el) => el.scrollTop))
+  let last = ''
   await expect
     .poll(
       async () => {
-        const now = await list.evaluate((el) => el.scrollTop)
-        const settled = now === last
+        const now = (await tops()).join(',')
+        const settled = now !== '' && now === last
         last = now
         return settled
       },
-      { message: '左の列のスクロールが止まらない', intervals: [300], timeout: 10000 },
+      { message: '左の列の区画のスクロールが止まらない', intervals: [300], timeout: 10000 },
     )
     .toBe(true)
   const targets: [string, Locator][] = [['左の列（行き先の列）の箱', list]]
-  if (last === 0) {
-    targets.push(['左の列の「業務」の見出し', list.getByRole('heading', { name: '業務', exact: true })], ['左の列の最初の項目', list.getByRole('button').first()])
-  } else {
-    const index = await list.evaluate((el) => {
+  for (const [i, scrolled] of (await tops()).entries()) {
+    const region = regions.nth(i)
+    const name = i === 0 ? '「業務」の組' : '「開いている患者」の組'
+    targets.push([`左の列の${name}の箱`, region])
+    if (scrolled === 0) {
+      if (i > 0) targets.push([`左の列の${name}の見出し`, region.getByRole('heading')])
+      targets.push([`左の列の${name}の最初の項目`, region.getByRole('button').first()])
+      continue
+    }
+    const index = await region.evaluate((el) => {
       const top = el.getBoundingClientRect().top
       return [...el.querySelectorAll('button')].findIndex((b) => b.getBoundingClientRect().top >= top - 0.5)
     })
-    expect(index, '左の列に見えている項目がない').toBeGreaterThanOrEqual(0)
-    targets.push([`左の列の一番上に見えている項目（列は ${last}px 送られている）`, list.getByRole('button').nth(index)])
+    expect(index, `左の列の${name}に見えている項目がない`).toBeGreaterThanOrEqual(0)
+    targets.push([`左の列の${name}の一番上に見えている項目（組は ${scrolled}px 送られている）`, region.getByRole('button').nth(index)])
   }
   return targets
 }
@@ -1689,7 +1697,7 @@ function note(text: string): void {
 }
 
 for (const size of [sizes.small, sizes.standard, sizes.wide]) {
-  test(`#966 受入条件1・2・3・V-01（帯2が最も高くなる患者：氏名14字・カナ22字・男・同じ読み・アレルギー・同一人物の疑い3人）・UI-2-7：${size.width}×${size.height} の診察画面（［診察を始める］の後）と基本情報で、帯2の下端が左の列（列の箱と、一番上に見えている項目。列が送られていなければ「業務」の見出しと最初の項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中に組ごと省略されずに出て、区画をスクロールしても帯は動かずページはスクロールしない`, async ({ page }) => {
+  test(`#966 受入条件1・2・3・V-01（帯2が最も高くなる患者：氏名14字・カナ22字・男・同じ読み・アレルギー・同一人物の疑い3人）・UI-2-7：${size.width}×${size.height} の診察画面（［診察を始める］の後）と基本情報で、帯2の下端が左の列（列の箱と、2つの組それぞれの箱と一番上に見えている項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中に組ごと省略されずに出て、区画をスクロールしても帯は動かずページはスクロールしない`, async ({ page }) => {
     test.setTimeout(240000)
     await page.setViewportSize(size)
     await page.goto('/')
@@ -1735,7 +1743,7 @@ for (const size of [sizes.small, sizes.standard, sizes.wide]) {
   })
 }
 
-test('#966 受入条件1・V-01（帯2が最も高くなる患者）：診察画面を開いた後に画面の大きさを 1920×1080 → 1366×660 → 1366×768 と変えても、そのたびに帯2の下端が左の列（列の箱と、一番上に見えている項目。列が送られていなければ「業務」の見出しと最初の項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中にある（撮影集 disease-cancel の 03 は開いた後に大きさを変えて撮った）', async ({ page }) => {
+test('#966 受入条件1・V-01（帯2が最も高くなる患者）：診察画面を開いた後に画面の大きさを 1920×1080 → 1366×660 → 1366×768 と変えても、そのたびに帯2の下端が左の列（列の箱と、2つの組それぞれの箱と一番上に見えている項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中にある（撮影集 disease-cancel の 03 は開いた後に大きさを変えて撮った）', async ({ page }) => {
   test.setTimeout(240000)
   await page.setViewportSize(sizes.wide)
   await page.goto('/')

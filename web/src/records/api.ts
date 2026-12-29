@@ -6,6 +6,7 @@ import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
 import { isEncounterStatus, type EncounterStatus } from '../reception/api'
+import { parseVisit, type VisitValues } from '../reception/visit'
 import { parseGuidance, parseRequestLink, type RequestLink } from '../nutritionRecords/api'
 import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
 import { groupQuotations, parseQuotations, type Quotation, type SourceRef } from './quotations'
@@ -567,7 +568,7 @@ export type HistoryRow = Soap & {
 export type HistoryAddendum = AddendumEntry & { readonly attemptNumber: number; readonly revision: number | null; readonly correctionReason: string | null }
 
 /** 時系列に足した前回の処方（今の確定版。訂正した版は versionNumber が2以上。REQ-302 の5。#448）。 */
-export type HistoryPrescription = {
+export type HistoryPrescription = VisitValues & {
   readonly patientId: string
   readonly prescriptionId: string
   readonly versionId: string
@@ -575,7 +576,10 @@ export type HistoryPrescription = {
   readonly encounterId: string
   readonly profession: HistoryProfession
   readonly author: StaffRef
+  /** 時系列を並べ合わせる時刻（受付の時刻）。どの受診のものかは serviceDate・acceptedAt、確定した日時は finalizedAt で出す（#1397）。 */
   readonly clinicalAt: string
+  /** 今の版の確定の日時（訂正した版なら、訂正を確定した日時）。 */
+  readonly finalizedAt: string
   readonly finalizedBy: StaffRef
   readonly dispensing: string
   readonly lines: readonly RxLine[]
@@ -606,13 +610,15 @@ function prescriptionCancellation(value: unknown): HistoryPrescriptionCancellati
 }
 
 /** 時系列に足した確定した検査の指示（lab-orders-ui.md 10節。#532）。読めるのは医師・看護師だけ。 */
-export type HistoryLabOrder = {
+export type HistoryLabOrder = VisitValues & {
   readonly patientId: string
   readonly labOrderId: string
   readonly versionId: string
   readonly encounterId: string
   readonly author: StaffRef
+  /** 並べ合わせる時刻（受付の時刻。処方の行と同じ）。 */
   readonly clinicalAt: string
+  readonly finalizedAt: string
   readonly orderedOn: string
   readonly timing: 'same_day' | 'next_visit' | 'date' | null
   readonly scheduledOn: string | null
@@ -639,6 +645,8 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
     encounterId: str(f.encounterId, '受付ID'),
     author: staffRef(f.author),
     clinicalAt: str(f.clinicalAt, '診療の日時'),
+    finalizedAt: str(f.finalizedAt, '確定の日時'),
+    ...parseVisit(f),
     orderedOn: str(f.orderedOn, '指示の日'),
     timing,
     scheduledOn: typeof f.scheduledOn === 'string' ? f.scheduledOn : null,
@@ -693,12 +701,14 @@ function parseHistoryNutritionRecord(f: Record<string, unknown>): HistoryNutriti
 }
 
 /** 時系列に足した確定した栄養指導の依頼（lab-orders-and-nutrition-requests.md 7.7。#752）。読めるのは医師・看護師・管理栄養士。 */
-export type HistoryNutritionRequest = {
+export type HistoryNutritionRequest = VisitValues & {
   readonly patientId: string
   readonly nutritionRequestId: string
   readonly versionId: string
   readonly author: StaffRef
+  /** 並べ合わせる時刻（受付の時刻。処方の行と同じ）。 */
   readonly clinicalAt: string
+  readonly finalizedAt: string
   readonly purpose: string
   readonly requestedGuidance: string
   readonly cautions: string
@@ -720,6 +730,8 @@ function parseHistoryNutritionRequest(x: unknown): HistoryNutritionRequest {
     versionId: str(f.versionId, '版ID'),
     author: staffRef(f.author),
     clinicalAt: str(f.clinicalAt, '診療の日時'),
+    finalizedAt: str(f.finalizedAt, '確定の日時'),
+    ...parseVisit(f),
     purpose: str(f.purpose, '依頼の目的'),
     requestedGuidance: str(f.requestedGuidance, '指導してほしいこと'),
     cautions: str(f.cautions, '注意点'),
@@ -915,6 +927,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           profession: historyProfession(f.profession),
           author: staffRef(f.author),
           clinicalAt: str(f.clinicalAt, '診療の日時'),
+          finalizedAt: str(f.finalizedAt, '確定の日時'),
+          ...parseVisit(f),
           finalizedBy: staffRef(f.finalizedBy),
           dispensing: str(f.dispensing, '院内・院外'),
           lines: list(f.lines).map(parseRxLine),
