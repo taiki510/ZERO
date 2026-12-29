@@ -46,46 +46,26 @@ internal sealed class PrescriptionTimelineSource(PrescriptionStore store, IEncou
             return [];
         }
 
-        var versions = shown.Select(x => x.Item).ToList();
-
-        var prescriptionIds = versions.Select(v => v.PrescriptionId).Distinct().ToList();
+        var prescriptionIds = shown.Select(x => x.Item.PrescriptionId).Distinct().ToList();
         var cancellations = (await store.CancellationsAsync(prescriptionIds, cancellationToken)).ToDictionary(c => c.PrescriptionId);
         var correcting = await store.CorrectionsInProgressAsync(prescriptionIds, cancellationToken);
-
-        var contentIds = versions.Select(v => v.ContentId).ToList();
-        var contents = (await store.ContentsAsync(contentIds, cancellationToken)).ToDictionary(c => c.Id);
-        var lines = await store.LinesAsync(contentIds, cancellationToken);
-        var masters = await MasterIndex.LoadAsync(store, lines.Values.SelectMany(l => l), cancellationToken);
-        var staffIds = versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(correcting.Values.Select(c => c.Author))
-            .Concat(cancellations.Values.Select(c => c.CancelledBy)).Distinct().Select(StaffId.From).ToList();
-        var names = await staff.GetDisplayNamesAsync(staffIds, cancellationToken);
-        object Name(Guid id) => new { staffId = id, displayName = names.TryGetValue(StaffId.From(id), out var n) ? n : null };
+        var (rows, name) = await PrescriptionRows.BuildAsync(
+            store, staff, shown.Select(x => (x.Item, x.Visit.EncounterId.Value)).ToList(),
+            correcting.Values.Select(c => c.Author).Concat(cancellations.Values.Select(c => c.CancelledBy)), cancellationToken);
 
         return shown.Select(item =>
         {
             var (v, visit) = item;
-            var row = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["patientId"] = v.PatientId,
-                ["prescriptionId"] = v.PrescriptionId,
-                ["versionId"] = v.Id,
-                ["versionNumber"] = v.VersionNumber,
-                ["encounterId"] = visit.EncounterId.Value,
-                ["recordType"] = ItemType,
-                ["profession"] = "physician",
-                ["status"] = cancellations.ContainsKey(v.PrescriptionId) ? "cancelled" : "finalized",
-                ["correctionReason"] = v.CorrectionReason,
-                ["correctionInProgress"] = correcting.TryGetValue(v.PrescriptionId, out var c) ? new { author = Name(c.Author), versionNumber = c.VersionNumber } : null,
-                ["cancellation"] = cancellations.TryGetValue(v.PrescriptionId, out var x)
-                    ? new { cancelledAt = x.CancelledAt, cancelledBy = Name(x.CancelledBy), cause = x.Cause, reason = x.Reason }
-                    : null,
-                ["author"] = Name(v.Author),
-                ["clinicalAt"] = visit.AcceptedAt,
-                ["finalizedAt"] = v.FinalizedAt,
-                ["finalizedBy"] = Name(v.FinalizedBy),
-                ["dispensing"] = contents[v.ContentId].Dispensing,
-                ["lines"] = lines[v.ContentId].Select(l => masters.LineJson(l, null)).ToList(),
-            };
+            var row = rows[v.Id];
+            row["recordType"] = ItemType;
+            row["profession"] = "physician";
+            row["status"] = cancellations.ContainsKey(v.PrescriptionId) ? "cancelled" : "finalized";
+            row["correctionReason"] = v.CorrectionReason;
+            row["correctionInProgress"] = correcting.TryGetValue(v.PrescriptionId, out var c) ? new { author = name(c.Author), versionNumber = c.VersionNumber } : null;
+            row["cancellation"] = cancellations.TryGetValue(v.PrescriptionId, out var x)
+                ? new { cancelledAt = x.CancelledAt, cancelledBy = name(x.CancelledBy), cause = x.Cause, reason = x.Reason }
+                : null;
+            row["clinicalAt"] = visit.AcceptedAt;
             row.AddVisit(visit);
             return new PatientTimelineItem(PatientId.From(v.PatientId), v.PrescriptionId, visit.AcceptedAt, row);
         }).ToList();
