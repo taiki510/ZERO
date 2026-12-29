@@ -2,8 +2,10 @@
 // 設計の正本は docs/specs/prescriptions-ui.md 5・7節と、チケット #1397 の画面の設計の8節。画面の試験（jsdom）では測れない、見える・切れないことを本物のブラウザで見る：
 //   写す元の一覧：同じ日の2つの受付の処方が、受診の日・受付の時刻・診療科で見分けられ、訂正した処方に「訂正あり（第2版）」、開いている受付の処方に「この受付」が付く。
 //     列が面からはみ出さず、［この処方を写す］が切れない・1字ずつの縦書きにならない（1366×660・1366×768・1920×1080）。
-//   確定の窓（V-07）：訂正した処方の写し・最も長い氏名の患者と医師で、［やめる］［確定する］と元の受診の日が、1366×660 で、開いた直後・送信中・結果が分からない間に見え続ける。
-// 前の日の受診は API から作れないので、一覧の並びと切り方は API の試験（Issue1397*）が確かめる。確定の窓の元の受診の日と医師の氏名は、処方の一覧の応答のその2つだけを差し替える。
+//     3剤の処方が2件続いても、どの薬がどの受診のものか分かる：行の下に線があり、受診の日・最初の薬・［この処方を写す］が同じ高さから始まり、薬は1剤ごとに分かれ、量・用法・日数が数字の途中で折れない（同じ3つの大きさ）。
+//   確定の窓（V-07 のうち、患者ID・ボタン・元の受診の日だけ）：訂正した処方の写し・最も長い氏名の患者と医師で、［やめる］［確定する］と元の受診の日が、1366×660 で、開いた直後・送信中・結果が分からない間に見え続ける。
+//     V-07 の表のうち、氏名・生年月日と年齢・8行の処方・最後まで送った後・1366×768 は、ここでは確かめない。
+// 前の日の受診は API から作れないので、一覧の並びと切り方は API の試験（Issue1397*）が確かめる。確定の窓の元の受診の日と医師の氏名は、処方の一覧の応答のその2つだけを差し替える。写す元の一覧は、列の幅を最も厳しくするため、医師の氏名・訂正中の印・この受付の処方の量だけを差し替える（受診の日・受付は本物のまま）。
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e prescription-copy-source-visit
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
@@ -62,7 +64,41 @@ const seen = async (when: string, items: readonly (readonly [string, Locator])[]
   for (const [label, l] of items) await expect(l, `1366×660・${when}：${label}が見えない`).toBeInViewport({ ratio: 1 })
 }
 
-test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診の日・受付の時刻・診療科で見分けて選べ、訂正した処方（第2版）を写した確定の窓の［やめる］［確定する］と元の受診の日が、最も長い氏名でも 1366×660 で見え続ける', async ({ page }) => {
+/** 写す元の1行の、薬の並びの形（1剤＝1つの項目）。折れてはいけない語（量・1日の回数・日数）は、その語が何段に分かれたかを数える。 */
+const rowShape = (row: Locator) =>
+  row.evaluate((tr) => {
+    const textTop = (el: Element) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getBoundingClientRect().top
+    }
+    const items = Array.from(tr.querySelectorAll('li'))
+    const split: string[] = []
+    let words = 0
+    for (const li of items) {
+      const text = li.firstChild as Text
+      for (const m of text.data.matchAll(/1回量|[0-9.]+錠(?= )|[0-9]+日[0-9]+回|[0-9]+日分/g)) {
+        words++
+        const range = document.createRange()
+        range.setStart(text, m.index)
+        range.setEnd(text, m.index + m[0].length)
+        if (new Set(Array.from(range.getClientRects(), (r) => Math.round(r.top))).size > 1) split.push(m[0])
+      }
+    }
+    const cells = Array.from(tr.children)
+    return {
+      lines: cells.map((c) => getComputedStyle(c)).map((c) => `${c.borderBottomStyle} ${c.borderBottomWidth}`),
+      dayTop: textTop(cells[0].firstElementChild!),
+      firstDrugTop: textTop(items[0]),
+      buttonTop: tr.querySelector('button')!.getBoundingClientRect().top,
+      drugs: items.map((li) => ({ top: li.getBoundingClientRect().top, bottom: li.getBoundingClientRect().bottom })),
+      drugWidth: cells[3].getBoundingClientRect().width,
+      words,
+      split,
+    }
+  })
+
+test('REQ-403-1・REQ-404-5・V-07（患者ID・ボタン・元の受診の日だけ。氏名・生年月日・8行・最後まで送った後・1366×768 は見ない）：同じ日の2つの受付の処方を受診の日・受付の時刻・診療科で見分けて選べ、3剤ずつの処方の境と1剤ごとの切れ目が読め、訂正した処方（第2版）を写した確定の窓の［やめる］［確定する］と元の受診の日が、最も長い氏名でも 1366×660 で見え続ける', async ({ page }) => {
   await page.goto('/')
   await sameDay(page, 240000)
   await loginByScreen(page, 'dev-clerk')
@@ -73,7 +109,7 @@ test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診
   await startExamination(page, first)
   const corrected = await finalizeRx(page, first, 3, await finalizeRx(page, first, 3))
   await startExamination(page, second)
-  const own2 = await finalizeRx(page, second, 1)
+  const own2 = await finalizeRx(page, second, 3)
   const [visit1, visit2] = [await apiOk(page, 'GET', `/api/encounters/${first.encounterId}`), await apiOk(page, 'GET', `/api/encounters/${second.encounterId}`)]
 
   // 2つ目の受付を開く（訂正した処方は、同じ日の先の受付のもの）
@@ -85,7 +121,19 @@ test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診
   await row.press('Enter')
   await page.getByRole('tablist', { name: '指示の面' }).getByRole('tab', { name: /^処方/ }).click()
 
-  // ---- 写す元の一覧 ----
+  // ---- 写す元の一覧（薬の列が最も狭くなる値：確定した医師の氏名が長く、この受付の処方は訂正中で、量に小数がある） ----
+  const sourcesUrl = `**/api/encounters/${second.encounterId}/prescription-sources`
+  await page.route(sourcesUrl, async (route: Route) => {
+    const response = await route.fetch()
+    const json = (await response.json()) as { items: { encounterId: string; finalizedBy: Json; correctionInProgress: Json | null; lines: { dose: Json }[] }[] }
+    for (const i of json.items) {
+      i.finalizedBy = { ...i.finalizedBy, displayName: LONG_DOCTOR }
+      if (i.encounterId !== second.encounterId) continue
+      i.correctionInProgress = { author: i.finalizedBy, versionNumber: 2 }
+      for (const l of i.lines) l.dose = { ...l.dose, amount: '1.5' }
+    }
+    await route.fulfill({ response, json })
+  })
   await rxPanel(page).getByRole('button', { name: '前回の処方を写す' }).click()
   await expect(rxPanel(page).getByRole('heading', { name: /の処方（今の確定版。受診の新しい順）/ })).toBeVisible()
   const table = rxPanel(page).getByRole('table').filter({ hasText: '受診の日' })
@@ -96,6 +144,9 @@ test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診
   await expect(mine).toContainText(`${hhmm(String(visit2.acceptedAt))} 受付 内科`)
   await expect(mine.getByText('この受付', { exact: true })).toBeVisible()
   await expect(mine).not.toContainText('訂正あり')
+  await expect(mine.getByText('訂正中', { exact: true })).toBeVisible()
+  await expect(mine).toContainText('1回量 1.5錠')
+  await expect(source).toContainText(LONG_DOCTOR)
   await expect(source).toContainText(slash(String(visit1.serviceDate)))
   await expect(source).toContainText(`${hhmm(String(visit1.acceptedAt))} 受付 糖尿病内科`)
   await expect(source.getByText('この受付', { exact: true })).toHaveCount(0)
@@ -111,6 +162,16 @@ test('REQ-403-1・REQ-404-5・V-07：同じ日の2つの受付の処方を受診
         const box = await r.getByRole('button', { name: 'この処方を写す' }).boundingBox()
         expect(box!.x + box!.width, `${at}：［この処方を写す］が面の外に出た`).toBeLessThanOrEqual(panel.right)
         expect(box!.width, `${at}：［この処方を写す］が縦書きのように折れた`).toBeGreaterThan(box!.height)
+        // どの薬がどの受診の処方のものか（HZ-113）
+        const shape = await rowShape(r)
+        expect(shape.lines, `${at}：処方の行の下に線がない`).toEqual(Array<string>(6).fill('solid 1px'))
+        expect(Math.abs(shape.firstDrugTop - shape.dayTop), `${at}：受診の日が、その処方の最初の薬と離れた`).toBeLessThanOrEqual(8)
+        expect(Math.abs(shape.firstDrugTop - shape.buttonTop), `${at}：［この処方を写す］が、その処方の最初の薬と離れた`).toBeLessThanOrEqual(8)
+        expect(shape.drugs, `${at}：薬が1剤ごとに分かれていない`).toHaveLength(3)
+        for (const i of [1, 2]) expect(shape.drugs[i].top, `${at}：薬の間に切れ目がない`).toBeGreaterThan(shape.drugs[i - 1].bottom)
+        expect(shape.drugWidth, `${at}：薬の列が狭い（6.5字に足りない）`).toBeGreaterThanOrEqual(104)
+        expect(shape.words, '量・1日の回数・日数の語が見つからない').toBe(12)
+        expect(shape.split, `${at}：量・用法・日数が途中で折れた`).toEqual([])
       }
     }).toPass({ timeout: 10_000 })
   }

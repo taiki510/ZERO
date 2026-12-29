@@ -14,9 +14,43 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* 写す元の一覧（段P2）：受診の日・確定の2列に日時が入って残りが狭いとき、1字ずつの縦書きに折れないようにする（#1397。1920 幅の3列の器で起きる） */
+/* 写す元の一覧（段P2。#1397）：どの薬がどの受診の処方のものかを、行の下の線（visual-design.md 5.5節）と上揃えで見分ける。
+   受診の日と［この処方を写す］が、その処方の最初の薬と同じ高さに来る */
+.sources {
+  border-collapse: collapse;
+}
+
+.sources th,
+.sources td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-half);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* 受診の日・確定の2列に日時が入って残りが狭いとき、1字ずつの縦書きに折れないようにする（1920 幅の3列の器で起きる） */
 .sourceDispensing {
   white-space: nowrap;
+}
+
+/* 薬の列：1剤を1つの項目にする。折り返しは空白の所だけにし、量や用法を数字の途中で折らない（列より長い1語だけは中で折る）。
+   最小の幅は、1920 幅で確定した医師の氏名が長く「訂正中」の印がある行でも、表が面からはみ出さない広さ（7em でははみ出す） */
+.sourceDrugs {
+  min-width: 6.5em;
+}
+
+.sourceDrugs ul {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: var(--zero-line-height-dense);
+}
+
+.sourceDrugs li {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .sourceAction {

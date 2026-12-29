@@ -49,6 +49,17 @@ describe('#1397 写す元の一覧の列（REQ-403・HZ-103）', () => {
     expect(lines(old.children[1])).toEqual(['架空 一郎', '2026/12/15 00:30', '訂正あり（第2版）'])
   })
 
+  it('薬は1剤ごとに1つの項目で、処方の行の順のまま並ぶ（「／」でつながない。隣の受診の薬・量と読み違えない）', async () => {
+    const two = rx(p1, 'rx-two', { encounterId: 'e-old', versions: [ver('rx-two', 1, { lines: [line(1, 'ZX0010', drugX), line(2, 'ZX0020', drugZ)] })] })
+    await openSources(world({ visits: [visit(p1), oldVisit], rxs: [thisVisitRx, two] }))
+    const [, now, old] = within(await screen.findByRole('table')).getAllByRole('row')
+    const drugsOf = (row: Element) => within(row.children[3] as HTMLElement).getAllByRole('listitem').map((i) => i.textContent)
+    expect(drugsOf(now)).toEqual([expect.stringContaining(drugZ)])
+    expect(drugsOf(old)).toEqual([expect.stringContaining(drugX), expect.stringContaining(drugZ)])
+    for (const text of drugsOf(old)) expect(text).toMatch(/1回量 .*日分$/)
+    expect(old.children[3].textContent).not.toContain('／')
+  })
+
   it('同じ日の別の受付の処方には「この受付」が付かない（日付から推し量らない）', async () => {
     const other = visit(p1, { encounterId: 'e-same-day', acceptedAt: '05:10', status: 'settled', row: {} })
     // 受付一覧は同じ患者の2行になるので、診察中の 09:55 の行を開く

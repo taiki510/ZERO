@@ -1739,7 +1739,7 @@ export function PrescriptionPanel({
                 <h3 id="rx-sources-title">
                   患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。受診の新しい順）
                 </h3>
-                <table>
+                <table className={styles.sources}>
                   <thead>
                     <tr>
                       <th scope="col">受診の日</th>
@@ -1765,7 +1765,14 @@ export function PrescriptionPanel({
                           {s.versionNumber > 1 && <StateLabel kind="corrected">{`訂正あり（第${s.versionNumber}版）`}</StateLabel>}
                         </td>
                         <td className={styles.sourceDispensing}>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
-                        <td>{s.lines.map((l) => lineSummary(l)).join('／')}</td>
+                        {/* 1剤ごとに行を分ける。つなげると、狭い列で隣の受診の薬・量と読み違える（#1397） */}
+                        <td className={styles.sourceDrugs}>
+                          <ul>
+                            {s.lines.map((l) => (
+                              <li key={l.lineNo}>{lineSummary(l)}</li>
+                            ))}
+                          </ul>
+                        </td>
                         <td>
                           {/* 写すことは止めない。前の版の内容であることだけを、同じ行に出す（14.12。HZ-141） */}
                           {s.correctionInProgress !== null && (
