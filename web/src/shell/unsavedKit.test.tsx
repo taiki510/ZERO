@@ -27,7 +27,8 @@ export function before(server: Server, answer: Server['first']): void {
   const rest = server.first
   server.first = (c) => answer(c) ?? rest(c)
 }
-export const writes = (server: Server) => server.calls.filter((c) => c.method !== 'GET' && !c.path.startsWith('/api/care/extraction-runs'))
+/** 書き込みの要求（方法と口だけ）。継続管理の抽出と対象の検索は、画面を開くと出る POST（読み）なので数えない。 */
+export const writes = (server: Server) => server.calls.filter((c) => c.method !== 'GET' && !/^\/api\/care\/(extraction-runs|enrollments\/search)/.test(c.path)).map((c) => `${c.method} ${c.path}`)
 
 type Entry = Json & { entryId: string; versionId: string; version: number }
 type Background = { allergies: (Entry & { category: string })[]; history: Entry[]; outside: Entry[] }
