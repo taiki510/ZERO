@@ -94,6 +94,18 @@ describe('#1475 打った文字・印・止めが、ほかの処方・ほかの�
   })
 })
 
+describe('#1475 選んでいない間は、量の形も変えられない', () => {
+  it('［時点ごとに量を変える］は、打ち替えた行だけ押せない。元の薬に戻すと、量の形は打ち替える前のままで、また押せる', async () => {
+    await start({ rxs: [fresh('rx-a')] })
+    const checks = () => within(panel()).getAllByRole<HTMLInputElement>('checkbox', { name: '時点ごとに量を変える' })
+    expect(checks().map((c) => [c.checked, c.disabled])).toEqual([[false, false], [false, false]])
+    type(boxes()[0], typed)
+    expect(checks().map((c) => [c.checked, c.disabled])).toEqual([[false, true], [false, false]])
+    fireEvent.click(buttonIn(panel(), RESTORE))
+    expect(checks().map((c) => [c.checked, c.disabled])).toEqual([[false, false], [false, false]])
+  })
+})
+
 describe('#1475 打った文字だけが残っているときも、離れる前に知らせる（UI-3-8）', () => {
   it('ほかの欄は保存したうえで知らせ、保存の失敗とは書かない。残れば打った文字と印が残り、元の薬に戻すと、知らせずに移る', async () => {
     const { w, calls } = await start({ rxs: [fresh('rx-a')] })
