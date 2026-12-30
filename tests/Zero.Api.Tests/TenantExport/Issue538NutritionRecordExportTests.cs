@@ -23,8 +23,8 @@ namespace Zero.Api.Tests.TenantExport;
 ///    受付だけ元の患者のままだと、記録のモジュールの受付と患者の照らし（reference.patient_mismatch）が先に止め、依頼の患者の照らしまで届かないため。
 ///    版の基本情報の版は、移した先の患者の確定の時点の版にそろえる。</item>
 /// </list>
-/// 確かめていないこと：依頼の受付の診療日が記録の受付の診療日より後（orders.nutrition_record_before_request）は、場面の受付がすべて同じ日で、
-/// 受付の診療日を書き換えると受付のファイルのほかの規則に当たるため、細工を置いていない（PR #926 の本文に書いた）。
+/// 依頼の受付の診療日が記録の受付の診療日より後（orders.nutrition_record_before_request）は、共通の場面の受付がすべて同じ日なので、下の Theory でなく、
+/// 受付を1つだけ前の日にずらした場面を別に作って確かめる（#929。NG14_import_refuses_a_record_of_an_earlier_day_… ）。
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "538")]
@@ -438,6 +438,51 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キー・CHECK・トリガーより先に、アプリの確かめが止める（20.8）
         await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoValues(output, x, values);
+    }
+
+    /// <summary>
+    /// 日をまたぐ受付（#929）。p2 に、記録も依頼もない受付 eOld を足し、書き出しの中で eOld だけを1日前（受け付け・状態の変化の時刻と診療日をそろえて）にする。
+    /// (1) ずらしただけの書き出しは取り込める（受付のファイルの規則に当たらない。細工が狙った規則まで届く前提）。
+    /// (2) 依頼が前の日・記録が今日（正しい向き）は取り込める。(3) 依頼が今日・記録が前の日は orders.nutrition_record_before_request で拒み、何も書かない。
+    /// </summary>
+    [Fact]
+    [Trait("Issue", "929")]
+    [Trait("Req", "M3-09")]
+    [Trait("Req", "NG-14")]
+    public async Task NG14_import_refuses_a_record_of_an_earlier_day_than_its_requests_encounter_and_accepts_the_opposite_order()
+    {
+        var x = await SeedNgScenarioAsync();
+        var setup = x.S.Setup;
+        var eOld = await CreateOkAsync(setup.Clerk, CreateBody(x.P2, setup, visitKind: "return", sameDayReason: "別の用件の受診（試験）", acknowledged: true));
+        var shifted = Clone(await ExportOkAsync(x.S.Tenant));
+        Edit(shifted, "reception/encounter.ndjson", r => (string?)r["id"] == eOld, r =>
+        {
+            r["acceptedAt"] = Shift(r["acceptedAt"], -TimeSpan.TicksPerDay);
+            r["serviceDate"] = DateOnly.ParseExact((string)r["serviceDate"]!, "yyyy-MM-dd", CultureInfo.InvariantCulture).AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        });
+        Edit(shifted, "reception/encounter_status_change.ndjson", r => (string?)r["encounterId"] == eOld, r => r["changedAt"] = Shift(r["changedAt"], -TimeSpan.TicksPerDay));
+        await ImportOkAsync(await NewTargetAsync(), shifted);
+
+        // (2) 依頼 Q2 を前の日の受付に移す（Q2 の記録 G3・G6 は今日の受付 eB のまま）
+        var requestEarlier = Clone(shifted);
+        Edit(requestEarlier, "orders/nutrition_request.ndjson", r => (string?)r["id"] == x.Q2, r => r["encounterId"] = eOld);
+        await ImportOkAsync(await NewTargetAsync(), requestEarlier);
+
+        // (3) 記録 G3 を前の日の受付に移す（依頼 Q2 は今日の受付 eB のまま）。指導の日時も前の日にそろえる（受付の診療日の外だと記録の規則が先に止める）
+        var recordEarlier = Clone(shifted);
+        Edit(recordEarlier, RecordFile, r => (string?)r["id"] == x.G3, r => r["encounterId"] = eOld);
+        foreach (var file in new[] { DraftFile, VersionFile })
+            Edit(recordEarlier, file, r => (string?)r["recordId"] == x.G3, r => r["clinicalAt"] = Shift(r["clinicalAt"], -TimeSpan.TicksPerDay));
+        var target = await NewTargetAsync();
+
+        var (exit, output) = await ImportAsync(target, recordEarlier);
+
+        Assert.True(exit != 0, "依頼の受付より前の日の受付の記録が拒まれなかった");
+        Assert.True(output.Contains("規則 orders.nutrition_record_before_request ", StringComparison.Ordinal), $"狙った規則で拒まれなかった（出力：{output}）");
+        Assert.Contains(RecordFile, output, StringComparison.Ordinal);
+        Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
+        AssertNoValues(output, x, [eOld]);
     }
 
     /// <summary>その医療機関の行（患者・記録・既読・取消の確かめ・依頼）が取り込み先になく、医療機関は有効でない。</summary>
