@@ -26,7 +26,7 @@ import { VersionsPanel, VoidedContent } from './CorrectionParts'
 import { SoapView } from './SoapView'
 import type { LatePrint, PrintUse } from './RecordPrintDialog'
 import { AddendaSection } from './AddendaParts'
-import { useAddendaDirty } from './addendaDirty'
+import { useAddendaDirty, type AddendaChanged, type ReportAddendum } from './addendaDirty'
 import type { Reread } from './AddendumDraftEditor'
 import { draftKey, liveAddendaBadge } from './addendumFormat'
 import styles from './addenda.module.css'
@@ -60,6 +60,8 @@ type Props = {
   canWriteAddendum?: boolean
   /** 追記の下書きに保存していない入力があるかを Workspace に知らせる（別の患者を開く前などの確かめ。UI-3-8。#548 の画面の確認の必須3）。 */
   onDirtyChange?: (dirty: boolean) => void
+  /** 追記の下書きの書きかけの鍵が変わった（離れる前の確かめの文を、終わった保存に合わせるため）。 */
+  onAddendaChange?: AddendaChanged
   /** 検査結果の行の［検査結果の画面で開く］（lab-results-review.md 13.10。同じ患者の検査結果の画面 LR でその報告を開く）。なければボタンを出さない。 */
   onOpenLabReport?: (reportId: string) => void
   /** 栄養指導の記録の行の行き先（nutrition-records.md 15.10）。渡されたときだけボタンを出す。 */
@@ -106,7 +108,7 @@ const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) ===
 
 const noReason = () => Promise.resolve(null)
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onAddendaChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
   const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
@@ -129,7 +131,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const stayRef = useRef<HTMLButtonElement>(null)
 
   // 追記の下書きの書きかけ（下書きごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
-  const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty()
+  const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty(onAddendaChange)
   useEffect(() => {
     onDirtyChange?.(dirtyKeys.size > 0)
   }, [dirtyKeys, onDirtyChange])
@@ -432,7 +434,7 @@ function HistoryList({
   accessReason: string | null
   canWriteAddendum: boolean
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   onOpenLabReport?: (reportId: string) => void
   nutrition?: NutritionLinks
   print?: PrintUse
@@ -533,7 +535,7 @@ function HistoryItem({
   otherAddendumAuthors: readonly StaffRef[]
   canWriteAddendum: boolean
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   onOpenLabReport?: (reportId: string) => void
   print?: PrintUse
 }) {

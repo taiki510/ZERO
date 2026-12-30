@@ -1,6 +1,7 @@
 // 文書を書く画面（DW）の、下書きの保管役（docs/specs/documents.md 20.5「保存の順」・20.7・20.13・26.4・26.7）。
 // 書き込みは1つの列に並べて順に送り、開いたときの患者・受付・下書きの番号を持ち続ける。画面（React）は、ここの状態を描くだけにする。
 // 応答を待つたびに「この画面がまだ残っているか（alive）」を確かめ、消えた後は続きの要求を1つも送らない（HZ-006・HZ-007）。
+import { flushSync } from 'react-dom'
 import type { Problem } from '../patients/api'
 import { formatTime } from '../ui'
 import {
@@ -13,6 +14,7 @@ import {
 } from './draftInput'
 import { because, SessionBase, titleOf, type BaseEnv, type Outcome } from './sessionBase'
 import * as T from './text'
+import { notProceeded } from '../shell/leaving'
 
 /** 送った書き込みの種類（捨てた結果の知らせの名前）。 */
 export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄' | '印刷' | '交付の記録' | '訂正の開始' | '取消' | '知らせの確かめ'
@@ -126,6 +128,7 @@ export const invalidFields = (s: SessionState): DocumentField[] => (s.draft === 
 const REASON = '訂正の理由'
 /** 訂正の理由の欄を名指しする名前（様式の欄ではない。サーバーの document-incomplete も、この名前で返す）。 */
 export const REASON_KEY = 'correctionReason'
+const NOT_PROCEEDED = notProceeded('内容を確かめて確定する')
 
 /** 確定できない理由（なければ null）。元の値のこと、入力の途中、空の欄の順に出す。 */
 export function finalizeBlock(s: SessionState): string | null {
@@ -561,7 +564,8 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
 
   // ---- 確定 ----
 
-  readonly prepare = async (): Promise<void> => {
+  /** mayOpen：待った後に、確定の窓を開いてよいか（離れる途中・ほかの窓が出ているなら開かない。UI-5-11。shell/leaving.ts）。 */
+  readonly prepare = async (mayOpen: () => boolean): Promise<void> => {
     if (isLocked(this.s) || this.s.conflict !== null || finalizeBlock(this.s) !== null) return
     const token = ++this.prepareToken
     this.stopTimer()
@@ -584,7 +588,13 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
     this.apply(doc, [])
     const stop = finalizeBlock(this.s)
     if (stop !== null) return this.unprepare()
-    this.set({ preparing: false, window: this.newWindow(doc, {}) })
+    if (!mayOpen()) {
+      this.set({ finalizeNote: NOT_PROCEEDED })
+      this.unprepare()
+      return this.focusOn('button:finalize', 'lost')
+    }
+    // 続けて応答を受け取ったほかの操作の判定に、開いた窓がすぐ見えるように描く
+    flushSync(() => this.set({ preparing: false, window: this.newWindow(doc, {}) }))
   }
   private unprepare(): void {
     this.set({ preparing: false })
@@ -725,7 +735,7 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
     this.stopTimer()
     const { s } = this
     if (s.draft === null) return true
-    if (s.preparing) this.set({ preparing: false })
+    if (s.preparing) this.set({ preparing: false, finalizeNote: NOT_PROCEEDED })
     if (endingSent(s)) return true
     const waiting = this.pending > 0
     const before = await this.tail
