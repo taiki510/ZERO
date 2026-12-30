@@ -43,7 +43,7 @@ import {
   type PastKind,
   type PastSentence,
 } from './previousVisitsText'
-import type { PreviousLoaded, PreviousReader } from './usePreviousVisits'
+import type { PreviousLoaded, PreviousReader, PreviousTab } from './usePreviousVisits'
 import styles from './PreviousVisits.module.css'
 
 /** 中身を出すのに要るもの。reason は、読めたときに付けた開く理由。 */
@@ -52,7 +52,7 @@ type Context = {
   readonly loaded: PreviousLoaded
   readonly withReason: WithReason
   readonly onOpenLabReport?: (reportId: string) => void
-  /** 面全体を読み直し、フォーカスを先頭の［読み直す］へ移す（押したボタンは、読み直すと消えるため）。 */
+  /** 面全体を読み直し、フォーカスを同じタブの先頭の［読み直す］へ移す（押したボタンは、読み直すと消えるため）。 */
   readonly rereadAll: () => void
   readonly rereading: boolean
 }
@@ -76,7 +76,7 @@ export function LaterVisitsNotice({ reader }: { reader: PreviousReader }) {
 }
 
 /** いつの時点の内容かと［読み直す］、読めないときの知らせ。ボタンは、どの状態でも同じ要素のまま置く（押した後のフォーカスを body に落とさない）。 */
-function ReadHead({ reader }: { reader: PreviousReader }) {
+function ReadHead({ reader, tab }: { reader: PreviousReader; tab: PreviousTab }) {
   const { loaded, reading, stale, blocked } = reader.view
   return (
     <>
@@ -84,7 +84,7 @@ function ReadHead({ reader }: { reader: PreviousReader }) {
         <span>{loaded !== null && `${formatTime(loaded.first.readAt)} 時点の内容`}</span>
         {stale && <Mark kind="caution">古い表示</Mark>}
         <span className={styles.spacer} />
-        <Button ref={reader.headRef} variant="quiet" aria-disabled={reading || undefined} onClick={reader.reread}>
+        <Button ref={reader.headRefs[tab]} variant="quiet" aria-disabled={reading || undefined} onClick={reader.reread}>
           読み直す
         </Button>
       </p>
@@ -292,10 +292,10 @@ function VisitContents({ visit, subject, heading, full, context }: { visit: Past
   })
 }
 
-const contextOf = ({ reader, patient, withReason, onOpenLabReport }: PreviousUse): Context | null => {
+const contextOf = ({ reader, patient, withReason, onOpenLabReport }: PreviousUse, tab: PreviousTab): Context | null => {
   if (reader.view.loaded === null) return null
   const rereadAll = () => {
-    reader.headRef.current?.focus()
+    reader.headRefs[tab].current?.focus()
     reader.reread()
   }
   return { patient, loaded: reader.view.loaded, withReason, onOpenLabReport, rereadAll, rereading: reader.view.reading }
@@ -307,7 +307,7 @@ const omitted = (data: PreviousVisits): boolean => data.previous !== null && dat
 
 /** 「本日」の組に出す、同じ日の先の受付（中身は「前回」と同じ形）。 */
 export function EarlierToday(props: PreviousUse) {
-  const context = contextOf(props)
+  const context = contextOf(props, 'today')
   if (context === null) return null
   const data = context.loaded.first
   return earlyVisits(data).map((v) => {
@@ -318,12 +318,12 @@ export function EarlierToday(props: PreviousUse) {
 
 /** 「前回から」の組に出す、前回の処方と記録（6.3）。 */
 export function LastVisit({ labTab, ...props }: PreviousUse & { /** ［検査結果］のタブがあるか（案内の文）。 */ labTab: boolean }) {
-  const context = contextOf(props)
+  const context = contextOf(props, 'today')
   const data = context?.loaded.first ?? null
   const group = data === null ? null : previousGroup(data)
   return (
     <div className={styles.scope}>
-      <ReadHead reader={props.reader} />
+      <ReadHead reader={props.reader} tab="today" />
       {data !== null && omitted(data) && <Notice kind="warning">{omittedText}</Notice>}
       {data !== null && group === null && <p className={styles.text}>{earlyVisits(data).length > 0 ? noVisitBeforeDayText : noVisitText}</p>}
       {context !== null && group !== null && (
@@ -375,7 +375,7 @@ function VisitMarks({ visit }: { visit: PastVisit }) {
 
 /** これまでの受診を、新しい順に並べる（6.4）。はじめに開いているのは、中身のあるいちばん新しい1件だけ。 */
 export function PastVisits({ receptionText, ...props }: PreviousUse & { /** この受付の時刻（「09:55」）。 */ receptionText: string }) {
-  const context = contextOf(props)
+  const context = contextOf(props, 'past')
   const { view, readMore } = props.reader
   /** 職員が開いた・閉じた受診。読み直しても残す。 */
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({})
@@ -398,7 +398,7 @@ export function PastVisits({ receptionText, ...props }: PreviousUse & { /** こ�
   if (context === null)
     return (
       <div className={styles.scope}>
-        <ReadHead reader={props.reader} />
+        <ReadHead reader={props.reader} tab="past" />
       </div>
     )
   const { first: data, visits, nextBefore } = context.loaded
@@ -406,7 +406,7 @@ export function PastVisits({ receptionText, ...props }: PreviousUse & { /** こ�
   const here = data.serviceDateIsToday ? `本日 ${receptionText}` : `${formatDate(data.serviceDate)} ${receptionText}。本日ではありません`
   return (
     <div className={styles.scope}>
-      <ReadHead reader={props.reader} />
+      <ReadHead reader={props.reader} tab="past" />
       {visits.length === 0 ? <p className={styles.text}>{noVisitText}</p> : <p className={styles.sub}>{`この受付（${here}）より前の受診です。新しい順に出しています。`}</p>}
       <LaterVisitsNotice reader={props.reader} />
       {omitted(data) && <Notice kind="warning">{omittedText}</Notice>}

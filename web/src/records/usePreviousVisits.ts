@@ -33,10 +33,16 @@ export type PreviousView = {
   readonly arrived: { readonly encounterId: string } | null
 }
 
+/** 参照の面のタブ。today：「本日と前回」（「本日 先の受付」を含む）、past：「前回まで」。 */
+export type PreviousTab = 'today' | 'past'
+
 export type PreviousReader = {
   readonly view: PreviousView
-  /** 出しているタブの先頭の［読み直す］（どの状態でも残る。知らせの中の［読み直す］を押した後のフォーカスの行き先）。 */
-  readonly headRef: RefObject<HTMLButtonElement | null>
+  /**
+   * 先頭の［読み直す］（どの状態でも残る。知らせの中の［読み直す］を押した後のフォーカスの行き先）。
+   * 2つのタブの中身は同時にあり、選んでいない方は隠れている。隠れたボタンにはフォーカスが移らないので、タブごとに持つ（PV-30）。
+   */
+  readonly headRefs: Readonly<Record<PreviousTab, RefObject<HTMLButtonElement | null>>>
   readonly reread: () => void
   readonly readMore: () => void
 }
@@ -160,8 +166,9 @@ export function usePreviousVisits({ encounterId, patientId, ready, withReason, a
     reread()
   }, [ready, reread])
 
-  const headRef = useRef<HTMLButtonElement>(null)
-  return { view, headRef, reread, readMore }
+  const todayHead = useRef<HTMLButtonElement>(null)
+  const pastHead = useRef<HTMLButtonElement>(null)
+  return { view, headRefs: { today: todayHead, past: pastHead }, reread, readMore }
 }
 
 /**

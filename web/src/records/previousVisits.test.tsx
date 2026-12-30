@@ -372,6 +372,37 @@ describe('#1364 PV-30（画面の確認 U1）：［古い版を見る］の知�
     expect(document.activeElement).toBe(toggle())
   })
 
+  // 2つのタブの中身は同時にあり、選んでいない方は隠れている。隠れた側のボタンへ移そうとすると、本物のブラウザではフォーカスが動かず、
+  // 読み直しで知らせが消えたときに body に落ちる（jsdom は隠れた要素にも移すので、どちらの側のボタンかを照らす。落ちないことは通し試験が見る）
+  const headOf = (where: () => HTMLElement) => within(where()).getAllByRole('button', { name: /^読み直す$/ }).filter((b) => b.parentElement!.textContent!.includes('時点の内容'))
+  /** 押した知らせの［読み直す］。先頭の［読み直す］は除く。 */
+  const noticeIn = (where: () => HTMLElement) => within(where()).getAllByRole('button', { name: /^読み直す$/ }).filter((b) => b.parentElement!.textContent!.includes('読んだ後に取消か訂正がされています'))
+  const earlyOnly = (plan = '架空の今の計画') =>
+    answer([early({ records: [record('r-1', 'v-early', plan, { versionId: 'r-1-v2', versionNumber: 2 })], prescriptions: [rx('x-1', 'v-early', [line(1, '架空の薬A錠')], { versionId: 'x-1-v2', versionNumber: 2 })] })], { visit: [], records: [], rx: [] })
+  const places = {
+    '「本日と前回」の前回': { where: today, encounterId: 'v-1', body: corrected },
+    '「本日と前回」の「本日 先の受付」': { where: today, encounterId: 'v-early', body: earlyOnly },
+    前回まで: { where: past, encounterId: 'v-1', body: corrected },
+  } as const
+  it.each<[keyof typeof places, Kind, string]>((Object.keys(places) as (keyof typeof places)[]).flatMap((p) => (['処方', '記録'] as const).flatMap((k) => ['成功', '失敗'].map((r): [keyof typeof places, Kind, string] => [p, k, r]))))(
+    '%s・%s・読み直しが%s：知らせの［読み直す］を押すと、フォーカスは、押したのと同じタブの先頭の［読み直す］へ移る（画面の確認 U3・コード M1）',
+    async (place, kind, result) => {
+      const { where, encounterId, body } = places[place]
+      serve(first, () => json(body()), () => (result === '成功' ? json(body('読み直した計画')) : problem(500, 'server')))
+      serve(kinds[kind].path, () => json({ ...kinds[kind].body(true), encounterId }))
+      show()
+      await seen(where, '架空の今の計画')
+      await act(async () => { fireEvent.click(within(where()).getAllByRole('button', { name: /^古い版を見る$/ }).at(kinds[kind].index)!) })
+      await waitFor(() => expect(noticeIn(where)).toHaveLength(1))
+      const b = noticeIn(where)[0]
+      b.focus()
+      await act(async () => { fireEvent.click(b) })
+      await seen(where, result === '成功' ? '読み直した計画' : '古い表示')
+      expect(headOf(where)).toHaveLength(1)
+      expect(document.activeElement === headOf(where)[0], '押したタブの先頭の［読み直す］にない').toBe(true)
+    },
+  )
+
   it('一覧を開いた後に、版を開いて取消に気づいた：消えたボタンの代わりに、押した見出しのボタンへフォーカスが戻る', async () => {
     serve(first, () => json(corrected()))
     serve(kinds.記録.path, () => json(recordVersions(false)))

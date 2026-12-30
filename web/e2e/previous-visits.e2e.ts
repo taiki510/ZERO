@@ -5,7 +5,7 @@
 // 前の日の受付は画面・API から作れないので、前の受診の中身は previous-visits と版の読みの応答だけを差し替える。項目名は 7.2 節と今の版の口の形から写した。
 // 差し替えた応答の形が本物とずれていないかは、本物のサーバーで通す最後の試験が、項目名の集まりで照らす（値の意味は tests/Zero.Api.Tests/Records/Issue1364* が受け持つ）。
 // ここで確かめないこと：前の日の受付の処方を本日訂正した形の通し（PV-1。API の試験と画面の試験が受け持つ）、本日の問診のまとまりがある患者での V-04・V-60〜V-62（このファイルの重い患者は、問診を入れていない）。
-// PV-30・PV-31（知らせが面の中に見えること）は、実装の PR #1459 の画面の確認の指摘から、実装者が最後に足した。
+// PV-30（2件）・PV-31（知らせが面の中に見えることと、知らせの［読み直す］の後のフォーカス）は、実装の PR #1459 の画面の確認の指摘から、実装者が最後に足した。
 // 架空の患者・薬・職員だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e previous-visits
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
@@ -543,6 +543,74 @@ test('PV-30（1366×660・1366×768。本日の問診なし）・#1364 受入条
           await close.click()
         }
       }
+    }
+  }
+})
+
+test('PV-30（操作の後のフォーカス。1366×660。本日の問診なし）・#1364 受入条件3：「読んだ後に取消か訂正」の知らせの［読み直す］を押すと、読み直しの成功でも失敗でも、フォーカスは同じタブの先頭の［読み直す］にあり、面の中に見える（「本日と前回」「前回まで」×処方・記録×マウス・Enter、本日 先の受付）', async ({ page }) => {
+  test.setTimeout(300_000)
+  const v = await heavyPatient(page)
+  const today = await todayOf(page, v)
+  const NEW_PLAN = '架空の読み直した計画'
+  /** 読み直した後の受診：処方も記録も第3版に替わっている（開いていた知らせは、行ごと消える）。 */
+  const replaced = (visitOf: Json): Json => ({
+    ...visitOf,
+    records: (visitOf.records as Json[]).map((r) => ({ ...r, versionId: 'r-v-last-v3', versionNumber: 3, plan: NEW_PLAN })),
+    prescriptions: (visitOf.prescriptions as Json[]).map((x) => ({ ...x, versionId: 'x-v-last-v3', versionNumber: 3 })),
+  })
+  let early = false
+  let reply: 'first' | 'replaced' | 'broken' = 'first'
+  await fake(page, v, async () => {
+    if (reply === 'broken') return null
+    const last = visit(v, 'v-last', early ? today : LAST, early ? 1 : 8)
+    const body = firstRead(v, today, [reply === 'replaced' ? replaced(last) : last])
+    const none = { serviceDate: null, encounterIds: [] }
+    return early ? { ...body, previous: { visit: none, records: { ...none, skippedEncounterCount: 0 }, prescriptions: { ...none, skippedEncounterCount: 0 } } } : body
+  })
+  await page.route('**/api/prescriptions/x-v-last/versions*', (route) => route.fulfill({ json: cancelledRx(v) }))
+  await page.route('**/api/records/r-v-last/versions*', (route) => route.fulfill({ json: recordVersionsOf(v, true) }))
+  const panel = referencePanel(page)
+  const head = panel.locator('p').filter({ hasText: '時点の内容' }).getByRole('button', { name: '読み直す', exact: true })
+  await resizeAndSettle(page, small)
+  const cases = [
+    { tab: '本日と前回', open: openToday, early: false, how: 'マウス' },
+    { tab: '本日と前回', open: openToday, early: false, how: 'Enter' },
+    { tab: '前回まで', open: openPast, early: false, how: 'マウス' },
+    { tab: '前回まで', open: openPast, early: false, how: 'Enter' },
+    { tab: '本日と前回（本日 先の受付）', open: openToday, early: true, how: 'マウス' },
+  ] as const
+  for (const c of cases) {
+    for (const [kind, index] of [['処方', 0], ['記録', 1]] as const) {
+      const when = `${c.tab}・${kind}・${c.how}`
+      early = c.early
+      reply = 'first'
+      await openExam(page, v)
+      await c.open(page)
+      await expectInPanel(page, planLines[9]!)
+      // 先の受付の中身が届くと予診の下の行が動くので、その後の1秒はマウスの押しを受けない（PV-29）。過ぎてから押す
+      if (c.early) await page.waitForTimeout(1_500)
+      await button(panel, /^古い版を見る$/).nth(index).click()
+      const text = `この${kind}は、読んだ後に取消か訂正がされています。`
+      await expectInPanel(page, text)
+      const named = panel.locator('div').filter({ hasText: text }).filter({ has: page.getByRole('button', { name: '読み直す', exact: true }) }).last().getByRole('button', { name: '読み直す', exact: true })
+      const press = async (): Promise<void> => {
+        if (c.how === 'マウス') return named.click()
+        await named.focus()
+        await page.keyboard.press('Enter')
+      }
+      // 失敗：知らせは残り、上に「古い表示」の注意が入る
+      reply = 'broken'
+      await press()
+      await expectInPanel(page, '古い表示')
+      await expect(head, `${when}・失敗：先頭の［読み直す］にフォーカスがない`).toBeFocused()
+      expect.soft(await hiddenBecause(head), `${when}・失敗：フォーカスのある［読み直す］が見えない`).toBeNull()
+      // 成功：版が替わり、押したボタンは知らせごと消える
+      reply = 'replaced'
+      await press()
+      await expectInPanel(page, NEW_PLAN)
+      expect(await panelText(page)).not.toContain(text)
+      await expect(head, `${when}・成功：先頭の［読み直す］にフォーカスがない`).toBeFocused()
+      expect.soft(await hiddenBecause(head), `${when}・成功：フォーカスのある［読み直す］が見えない`).toBeNull()
     }
   }
 })
