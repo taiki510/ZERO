@@ -78,6 +78,26 @@ const ledgerOf = (k: Key): Json => ({
   }],
 })
 
+/** 過去の記録（時系列）：自分（ログイン中の医師）が確定した記録1件と、それへの自分の追記1件。 */
+const historyOf = (k: Key): Json => {
+  const mine = { author: staff, finalizedBy: staff, clinicalAt: '2026-11-20T01:00:00Z', finalizedAt: '2026-11-20T01:10:00Z', objective: '', assessment: '', plan: '', voiding: null, quotationCount: 0, quotationSourceChanged: false }
+  return {
+    patientId: k, truncated: false, otherItems: [], omittedItemTypes: [], otherDrafts: [],
+    records: [{
+      ...mine, patientId: k, recordId: `r-${k}`, versionId: `r-${k}-v1`, versionNumber: 1, encounterId: `e-${k}`, recordType: 'physician_soap', profession: 'physician', status: 'finalized', subjective: `架空の訴え ${k}`,
+      rewriteOf: null, voidedAddendumCount: 0,
+      addenda: [{ ...mine, recordId: `ad-${k}`, status: 'finalized', writtenByMe: true, versionId: `ad-${k}-v1`, versionNumber: 1, addendumOfVersionNumber: 1, subjective: `架空の追記 ${k}` }],
+    }],
+  }
+}
+/** 結果への対応の指示1件（対応待ち）。 */
+const followUpOf = (k: Key): Json => ({
+  patientId: k, followUpId: `f-${k}`, reportId: `rep-${k}`, code: 'phone', name: '電話で連絡', assigneeRole: 'nurse', memo: `架空のメモ ${k}`, instructedBy: staff, instructedAt: at, collectedOn: '2026-11-30', sourceName: '架空検査センター', itemNames: 'HbA1c',
+  state: 'pending', attemptCount: 0, completion: null, withdrawal: null, linkUnlinked: null, correctionMark: null, blockedCorrection: null, specimenDoubt: null, toldPatient: false, toldAt: null, toldMethod: null,
+  reportReviewState: 'reviewed', contactedPatient: null, unlinkAcked: null, correctionValues: null, correctionValuesWithheld: true, actions: [],
+})
+const followUpsOf = (k: Key): Json => ({ patientId: k, openCount: 1, openExplainAtVisitCount: 0, reports: [{ reportId: `rep-${k}`, collectedOn: '2026-11-30', sourceName: '架空検査センター', itemNames: 'HbA1c', followUps: [followUpOf(k)] }] })
+
 // ───────── 偽のサーバー（セッションのロックを含む） ─────────
 
 const session: Session = {
@@ -88,6 +108,10 @@ const session: Session = {
   ],
 }
 const another: Session = { ...session, userId: 'clerk-02', displayName: '架空 次郎' }
+/** 「開いている患者」の組の画面で書ける職種。段の外で出る操作（writing）を同じ並びで照らすため、上の権限に足す。登録と過去の記録・追記の両方を持つのは医師（PermissionTable.cs）。 */
+const respond = ['lab_result.respond', 'lab_result.respond.view']
+const physician: Session = { ...session, userId: 'doctor-01', roles: ['physician'], permissions: [...session.permissions, 'record.history.read', 'record.history.read.view', 'record.physician.write', ...respond] }
+const responder: Session = { ...session, permissions: [...session.permissions, ...respond] }
 
 type Call = { method: string; url: string; body: Json; headers: Headers }
 type Answer = Response | Promise<Response>
@@ -141,6 +165,9 @@ class Server {
     if (url === '/api/care/conditions') return json({ sourceConfigured: true, sourceKind: 'zero', patientIdentifierSystem: CARE_SYSTEM, repickAfterCloseDays: null, conditions: [], limitations: [], enrollmentsToCheckCount: 0 })
     if (url === '/api/care/staff-candidates') return json({ items: [{ ...nurseA, roles: ['nurse'], isCurrentUser: false }] })
     if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
+    if (url === '/api/lab-followups/count') return json({ role: 0, instructed: 0, all: 0, correctionMarks: 0, blockedCorrections: 0, unlinkNotices: 0 })
+    const past = /^\/api\/record-history\/(p-\d)(?:\?.*)?$/.exec(url)
+    if (past !== null) return json(historyOf(past[1] as Key))
     if (url === '/api/reception/options') return json({ departments: [department], physicians: [] })
     const m = /^\/api\/patients\/(p-\d)(?:\/([^?]+))?(?:\?.*)?$/.exec(url)
     if (m === null) return json({}, 404)
@@ -160,6 +187,10 @@ class Server {
         return json({ patientId: k, insurances: [] })
       case 'appointments':
         return this.appointments(k) ?? json(appointmentsOf(k))
+      case 'lab-followups':
+        return json(followUpsOf(k))
+      case `lab-followups/f-${k}`:
+        return json(followUpOf(k))
       default:
         return json({}, 404)
     }
@@ -217,8 +248,9 @@ async function go(name: string | RegExp): Promise<boolean> {
   await settle()
   return asked
 }
-const start = async () => {
+const start = async (as: Session = session) => {
   const server = new Server()
+  server.who = as
   render(<App />)
   await navList()
   await settle()
@@ -300,12 +332,11 @@ const looseness = (k: Key): string | null => {
   if (!staged()) return `${k} が段なしで開いている（書ける操作：${enabledWriting().join('、') || 'なし'}）`
   return enabledWriting().length > 0 ? `${k} の段の間に書ける（${enabledWriting().join('、')}）` : null
 }
-/** 途中の一瞬も拾う。target が null の間（決めた後）は見ない。 */
-function watch(target: () => Key | null) {
+/** 途中の一瞬も拾う。find は、あってはならない状態の文（なければ null）。 */
+function watchFor(find: () => string | null) {
   const seen = new Set<string>()
   const look = () => {
-    const k = target()
-    const found = k === null ? null : looseness(k)
+    const found = find()
     if (found !== null) seen.add(found)
   }
   const observer = new MutationObserver(look)
@@ -318,6 +349,12 @@ function watch(target: () => Key | null) {
     stop: () => observer.disconnect(),
   }
 }
+/** target が null の間（決めた後）は見ない。 */
+const watch = (target: () => Key | null) =>
+  watchFor(() => {
+    const k = target()
+    return k === null ? null : looseness(k)
+  })
 const undecided = (k: Key) => watch(() => k)
 
 const cardsRead = () =>
@@ -682,6 +719,46 @@ describe('#1510 コメントの2（HZ-005・患者の識別）：段の間に［
     // 探して開き直した患者には、今までどおり記録できる
     await search('p-1')
     await expectWritable('p-1', '探して開き直した')
+  })
+})
+
+/**
+ * 移り先が「開いている患者」の組の画面のとき。開いている患者がないと出せない画面なので、組の外へ移ったときだけ候補を閉じる直しでは止まらない。
+ * 候補を閉じる・段に留まる・移った先で読むだけにする、のどれでも通る。どの形でも、決めていない候補には書けない。
+ * writes：その画面の書き込みを始めるボタン。
+ */
+const patientScreens: Record<string, { as: Session; nav: string; writes: readonly string[] }> = {
+  '医師が［過去の記録］': { as: physician, nav: '過去の記録', writes: ['追記する', 'この追記を訂正する', 'この追記を取消にする'] },
+  '医事職員が［結果への対応］': { as: responder, nav: '結果への対応', writes: ['連絡の試みを記録する', '対応済みにする'] },
+}
+
+describe('#1510 コメントの2（HZ-005・患者の識別）：段の間に「開いている患者」の組の画面へ移っても、決めていない候補の患者には書けない', () => {
+  it.each(Object.keys(patientScreens))('%sへ移る：移った先でも、続けて［基本情報］を押した後でも、候補の患者に書く操作は押せず、段なしで開かない。探して開き直した患者には、移った先で書ける', async (name) => {
+    const { as, nav, writes } = patientScreens[name]!
+    const pressable = () => writes.filter((w) => enabled().includes(w))
+    const read = () => waitFor(() => expect(main().textContent).not.toMatch(/読み込んでいます/))
+    const server = await start(as)
+    await toStage('p-1')
+    const seen = undecided('p-1')
+    // 探して開き直すまで、開いている患者は、いるとしても決めていない候補だけ
+    const wrote = watchFor(() => (pressable().length === 0 ? null : `［${nav}］で、決めていない候補に書ける（${pressable().join('、')}）`))
+    await go(nav)
+    expect(leaveDialog()).toBeNull()
+    await read()
+    await settle()
+    wrote.expectNone('移った先')
+    seen.expectNone('移った先')
+    await expectNotLoose('p-1', '移った先')
+    wrote.expectNone('［基本情報］の後')
+    seen.expectNone('［基本情報］の後')
+    wrote.stop()
+    seen.stop()
+    expect(server.writes).toEqual([])
+    // 対照（止めすぎない。上で見張ったボタンが、この画面に実際に出ることも確かめる）
+    await search('p-1')
+    await expectWritable('p-1', '探して開き直した')
+    await go(nav)
+    await waitFor(() => expect(pressable(), '探して開き直した患者の、移った先').toEqual(writes))
   })
 })
 
