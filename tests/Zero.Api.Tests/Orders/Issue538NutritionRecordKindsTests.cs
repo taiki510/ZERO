@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Orders;
 /// 栄養指導の記録が医師の SOAP として扱われないこと（#538、NG-12。設計メモ docs/specs/nutrition-records.md の 4.3、12節の (f)）。実装より先に qa が書いた。
 /// 受付の状態（診察終了に進めない）、会計連携の確定した記録の件数、医師の受付ごとの記録の一覧、受付一覧の「記録はすべて取消」、書き直しの写す元、追記の元、
 /// 受付の取消（生きている栄養指導の記録で止まる）を見る。記録の種類の一覧は DB の CHECK（ck_clinical_record_type）から読み、4.3 の表が扱う種類と照らす。
-/// まだ確かめていないこと：FHIR の往復変換の読み（IFhirInterchangeRecordReads）に出ないこと（HTTP の入口がなく、型を参照しないと呼べないため。実装の PR で足す）。
+/// FHIR の往復変換の読み（IFhirInterchangeRecordReads）に出ないことは、書き出しのコマンドを通して Issue929NutritionNotInterchangedTests が確かめる（#929）。
 /// </summary>
 public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordTestBase
 {
