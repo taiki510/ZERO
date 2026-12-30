@@ -2309,12 +2309,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
 
   /** 文書を書く画面へ移る前の保存。残ったものがあれば、移らずにその文を出す（documents.md 20.3）。 */
   const saveBeforeDocument = async (): Promise<string | null> => {
-    const heldBackground = `${BACKGROUND_INPUT}文書を書く画面へは移っていません。`
-    if (backgroundInput) return heldBackground
     const left = await saveBoth()
-    // 待つ間に既往歴などを書き始めた
-    if (backgroundInputNow.current) return heldBackground
-    if (left.length === 0) return null
+    // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
+    if (left.length === 0) return backgroundInputNow.current ? `${BACKGROUND_INPUT}文書を書く画面へは移っていません。` : null
     return left.includes('unsaved') ? EXAM_UNSAVED : `${left.map((x) => examLeftHeads[x]).join('')}文書を書く画面へは移っていません。`
   }
   const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)
