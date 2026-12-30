@@ -3,7 +3,8 @@
 // 開くボタンは行ごとに置かず、選んだ患者の識別を大きく出した帯の［患者を開く］だけにする（隣の行を押す誤りを、押す前に読める形で減らす。HZ-001）。
 // 探すのは Enter か［探す］のときだけ。患者IDで1件だけ出ても自動では開かず、結果の行にフォーカスを移す（UI-3-11）。
 // 結果が2件以上のときは、画面の側から行を選ばない（#1409、HZ-015・HZ-001。同じ読みの先頭の患者を、続けての Enter で開かせない）。
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+// 応答を待つ間に条件を打ち直していたら、前の条件の結果は出すだけで、1件でも行を選ばず、フォーカスも移さない（#1476、HZ-015・HZ-001）。
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { searchPatients, type IdentityRow, type SearchQuery } from './api'
 import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
@@ -58,6 +59,12 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
   const [areaFocus, setAreaFocus] = useState(0)
   /** 探した回。先に頼んだ検索の応答が後から届いたら捨てる（帯と開く患者を、後に頼んだ検索のままにする。UI-6-12・HZ-001）。 */
   const asked = useRef(0)
+  /** 今の欄の内容。応答が届いたときに、頼んだときの内容と比べる（打ち直したら、前の条件の結果へ進めない）。カナは画面が自分で直すので、直した形で比べる。 */
+  const typed = JSON.stringify([number, normalizeKana(kana).value, birth, phone])
+  const typedNow = useRef(typed)
+  useLayoutEffect(() => {
+    typedNow.current = typed
+  }, [typed])
 
   useEffect(() => {
     numberRef.current?.focus()
@@ -135,11 +142,13 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
       }
       const rows = result.value.results
       setOutcome({ kind: 'done', rows, truncated: result.value.truncated, condition: condition.join('、') })
-      // 1件だけなら、条件に合うただ1人なので、その行を選ぶ（自動では開かない。UI-3-11）。2件以上なら、職員が選ぶまで、どの行も選ばない（前の検索の選びも残さない）
-      const only = rows.length === 1 ? rows[0] : undefined
+      // 1件だけなら、条件に合うただ1人なので、その行を選ぶ（自動では開かない。UI-3-11）。2件以上なら、職員が選ぶまで、どの行も選ばない（前の検索の選びも残さない）。
+      // 待つ間に打ち直していたら「今の条件に合うただ1人」ではないので、1件でも選ばず、フォーカスも移さない（続けての Enter で、前の条件の患者を開かせない。#1476）
+      const retyped = typedNow.current !== typed
+      const only = rows.length === 1 && !retyped ? rows[0] : undefined
       setSelectedId(only?.patientId ?? null)
       const active = document.activeElement
-      const free = active === null || active === document.body || active === from
+      const free = !retyped && (active === null || active === document.body || active === from)
       setFocusTarget(free && only !== undefined ? { key: only.patientId, n: round } : null)
       if (free && rows.length > 1) setAreaFocus((n) => n + 1)
     } catch (error) {

@@ -4,7 +4,7 @@
 // 画面の側から行を選ばない（#1409、HZ-015・HZ-001）：選ばれるのは、職員が選んだ受付と、照らし合わせていた受付（initialSelect）だけ。
 // 形は受付一覧・予約一覧と同じ一覧の型（#822 の画面の設計5節）：見出しの行・日付の行・知らせ・一覧・選んだ行の帯を置き、一覧だけをスクロールする。
 // レセコンから毎回読むので、見出しに読んだ時刻を出し、読めなかった（503）ときは空の一覧と別の見た目にする。
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { parseDateInput } from '../appointments/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
@@ -34,8 +34,9 @@ type Load = { kind: 'loading' } | { kind: 'ok'; at: string } | { kind: 'failed';
 /**
  * 一覧の読み出しの求め。keep：同じ日の読み直し（押したボタンにフォーカスを残す）。
  * from：求めたときにフォーカスのあった所（待つ間に職員が動かしたら、一覧へ奪わない）。
+ * typed：求めたときの日付の欄の内容（待つ間に打ち直していたら、続きを打っている欄から奪わない。#1476）。
  */
-type Request = { n: number; keep: boolean; from: Element | null }
+type Request = { n: number; keep: boolean; from: Element | null; typed: string }
 
 function nowText(): string {
   return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
@@ -57,7 +58,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
   /** 選んでいる受付。初めの読みが失敗しても持ち続け、読み直せたときに選ぶ（戻ってきた受付を忘れない）。日付を変えたら捨てる。 */
   const [selectedRef, setSelectedRef] = useState<string | null>(initialSelect)
   const [missing, setMissing] = useState(false)
-  const [request, setRequest] = useState<Request>(() => ({ n: 0, keep: false, from: document.activeElement }))
+  const [request, setRequest] = useState<Request>(() => ({ n: 0, keep: false, from: document.activeElement, typed: dateInput }))
   const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
   /** どの行も選んでいないときに、一覧の区画へフォーカスを移す求めの数。 */
   const [areaFocus, setAreaFocus] = useState(0)
@@ -66,6 +67,11 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
   useEffect(() => {
     selectedNow.current = selectedRef
   }, [selectedRef])
+  /** 今の日付の欄の内容（読みを待つ間に打ち直したかを見る）。 */
+  const typedNow = useRef(dateInput)
+  useLayoutEffect(() => {
+    typedNow.current = dateInput
+  }, [dateInput])
 
   useEffect(() => {
     let live = true
@@ -102,9 +108,11 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
         setSelectedRef(chosen)
         // 開いたとき・日付を変えたときは、選んだ行か、選んでいなければ一覧の区画へ移す（区画では Enter を押しても何も開かない）。
         // 読み直しは、押したボタンにフォーカスを残す。待つ間に職員が別の所へ移していたら奪わない（UI-7-6）。
+        // 待つ間に日付の欄を打ち直していたら、欄から奪わず、行へも移さない（前の日付の一覧の患者を、続けての Enter で開かせない。#1476、HZ-015）。
         const lost = focusLost()
-        if (lost || (!request.keep && document.activeElement === request.from)) {
-          if (chosen !== null) setFocusTarget({ key: chosen, n: request.n })
+        const retyped = typedNow.current !== request.typed
+        if (lost || (!request.keep && !retyped && document.activeElement === request.from)) {
+          if (chosen !== null && !retyped) setFocusTarget({ key: chosen, n: request.n })
           else if (lost || r.value.items.length > 0) setAreaFocus((n) => n + 1)
         }
       })
@@ -160,7 +168,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
 
   const reload = () => {
     setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, keep: true, from: document.activeElement }))
+    setRequest((r) => ({ n: r.n + 1, keep: true, from: document.activeElement, typed: dateInput }))
   }
 
   const select = (row: ReceiptVisitRow) => {
@@ -186,7 +194,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
     setMissing(false)
     setLoad({ kind: 'loading' })
     setDate(iso)
-    setRequest((r) => ({ n: r.n + 1, keep: false, from: document.activeElement }))
+    setRequest((r) => ({ n: r.n + 1, keep: false, from: document.activeElement, typed: formatDate(iso) }))
   }
 
   const linkedSamePatient = (row: ReceiptVisitRow) => row.linkedEncounterId !== null && !row.linkedToOtherPatient && row.zeroPatient !== null
