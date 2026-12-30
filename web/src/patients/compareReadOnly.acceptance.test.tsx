@@ -579,7 +579,8 @@ function mulberry32(seed: number): () => number {
 }
 
 type Op = '登録する' | '候補を開く' | '別の人' | '同じ人' | '捨てて移る' | '探して開く' | '記録する'
-type State = { at: 'none' | 'candidates' } | { at: 'comparing' | 'open'; k: Key; written: boolean }
+type WithPatient = { at: 'comparing' | 'open'; k: Key; written: boolean }
+type State = { at: 'none' | 'candidates' } | WithPatient
 const possible = (s: State): Op[] => {
   switch (s.at) {
     case 'none':
@@ -627,7 +628,7 @@ describe('#1499 受入条件1・3（患者の識別。順番を変えても成�
         case '同じ人':
           press(button(SAME))
           await waitFor(() => expect(comparing()).toBeNull())
-          state = { ...(state as Extract<State, { at: 'comparing' }>), at: 'open' }
+          state = { ...(state as WithPatient), at: 'open' }
           break
         case '捨てて移る':
           nav(/患者を探す/)
@@ -640,7 +641,7 @@ describe('#1499 受入条件1・3（患者の識別。順番を変えても成�
           state = { at: 'open', k, written: false }
           break
         case '記録する': {
-          const open = state as Extract<State, { at: 'open' }>
+          const open = state as WithPatient
           press(button('＋薬のアレルギーを記録する'))
           change(within(card('アレルギー')).getByRole('textbox', { name: /^原因/ }), `架空の薬${i}`)
           press(button('記録する', card('アレルギー')))
