@@ -2,7 +2,7 @@
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1409 の受入条件と申し送り（PR #1406 の臨床安全 R2・動作確認 R1・セキュリティ R1 と既存の問題）、
 // experience-design.md 5.3 の「画面の側から行を選ばない」、visit-flow.md 14.3、billing-link-m3-ui.md 3節、patients-ui.md 4.1。
 // 受付一覧そのものは #1363 の web/src/reception/selectedRow.acceptance.test.tsx が確かめている。
-// 名前の頭の【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。【Pending】は、実装がないと落ちる試験（実装の PR で、この印だけを外す）。
+// 名前の頭の【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。印のないものは、実装がないと落ちる試験（実装の PR で【Pending】の印だけを外した）。
 // 選んだ行の帯は、選んでいないときに出さない形でも、文だけ・押せないボタンを出す形でもよい（置き場と見た目はこのチケットで決めない）。
 // 照らすのは、選ばれた行・押せる操作・帯の患者がないことと、Enter を続けても患者が開かないこと。架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -273,10 +273,10 @@ async function reread(c: ListCase): Promise<void> {
 
 describe.each([
   // 実装の前は、レセコンの受付・予約一覧・訂正の確かめ待ちが、画面の側から行を選ぶ。処方箋の対応待ちは選ばない
-  { c: receipts, mark: '【Pending】', later: '【Pending】', gone: '【回帰】' },
+  { c: receipts, mark: '', later: '', gone: '【回帰】' },
   // 予約一覧は、読み直しではもう選ばない（開いたときと日付を変えたときだけ選ぶ）
-  { c: appointments, mark: '【Pending】', later: '【回帰】', gone: '【回帰】' },
-  { c: reviews, mark: '【Pending】', later: '【Pending】', gone: '【Pending】' },
+  { c: appointments, mark: '', later: '【回帰】', gone: '【回帰】' },
+  { c: reviews, mark: '', later: '', gone: '' },
   { c: attention, mark: '【回帰】', later: '【回帰】', gone: '【回帰】' },
 ])('#1409 受入条件2・3・HZ-015：$c.list は、画面の側から行を選ばない', ({ c, mark, later, gone }) => {
   it(`${mark}開いた直後：どの行も選ばれておらず、Enter を続けても患者が開かない`, async () => {
@@ -384,7 +384,7 @@ describe.each([{ c: receipts }, { c: appointments }])('#1409 受入条件2・HZ-
   it.each([
     ['前の日に変えた', yesterday],
     ['同じ日のまま', today],
-  ])('【Pending】%s Enter を続けて押しても、読み終えた後にどの行も選ばれず、患者が開かない', async (_, date) => {
+  ])('%s Enter を続けて押しても、読み終えた後にどの行も選ばれず、患者が開かない', async (_, date) => {
     const server = serve()
     show()
     await openList(c)
@@ -399,7 +399,7 @@ describe.each([{ c: receipts }, { c: appointments }])('#1409 受入条件2・HZ-
     await expectEnterOpensNothing(server, c.heading, '日付の欄の Enter の後')
   })
 
-  it('【Pending】職員が行を選んだ後に日付を変えたら、その行も先頭の行も選ばれず、Enter を続けても患者が開かない', async () => {
+  it('職員が行を選んだ後に日付を変えたら、その行も先頭の行も選ばれず、Enter を続けても患者が開かない', async () => {
     const server = serve()
     show()
     await openList(c)
@@ -415,7 +415,7 @@ describe.each([{ c: receipts }, { c: appointments }])('#1409 受入条件2・HZ-
     await expectEnterOpensNothing(server, c.heading, '日付を変えた後')
   })
 
-  it.each(c === receipts ? ['日付を変える'] : ['前の日', '次の日', '今日', '表示する'])('【Pending】［%s］を押した後も、どの行も選ばれず、Enter を続けても患者が開かない', async (name) => {
+  it.each(c === receipts ? ['日付を変える'] : ['前の日', '次の日', '今日', '表示する'])('［%s］を押した後も、どの行も選ばれず、Enter を続けても患者が開かない', async (name) => {
     const server = serve()
     show()
     await openList(c)
@@ -431,7 +431,7 @@ describe.each([{ c: receipts }, { c: appointments }])('#1409 受入条件2・HZ-
 })
 
 describe('#1409 受入条件3・HZ-015・HZ-001：予約一覧の、日付のほかの選び直し', () => {
-  it.each(['担当医の絞り込みを変えた', '［日ごとの一覧に戻る］を押した'])('【Pending】%s後：前に選んだ行も先頭の行も選ばれず、Enter を続けても患者が開かない', async (how) => {
+  it.each(['担当医の絞り込みを変えた', '［日ごとの一覧に戻る］を押した'])('%s後：前に選んだ行も先頭の行も選ばれず、Enter を続けても患者が開かない', async (how) => {
     const server = serve()
     show()
     await openList(appointments)
@@ -466,7 +466,7 @@ describe('#1409 受入条件2：レセコンの受付を開いた直後（HZ-015
     ['照らし合わせる行', {}],
     ['ZERO の受付に結び付いた行（Enter が会計連携を開く）', { linkedEncounterId: 'e-9' }],
     ['患者の対応のない行（Enter が、開いている患者を閉じて対応づけの手順を出す）', { zeroPatient: null, zeroEncounters: null, identityMatch: 'not_comparable' }],
-  ])('【Pending】先頭が、%sでも：選ばれておらず、Enter を続けても一覧のまま', async (_, over) => {
+  ])('先頭が、%sでも：選ばれておらず、Enter を続けても一覧のまま', async (_, over) => {
     const server = serve()
     server.entries = [{ ...four[0]!, over }, ...four.slice(1)]
     show()
@@ -475,7 +475,7 @@ describe('#1409 受入条件2：レセコンの受付を開いた直後（HZ-015
     await expectEnterOpensNothing(server, receipts.heading, '開いた直後')
   })
 
-  it('【Pending】フォーカスは、行でも body でもなく一覧の区画（experience-design.md 5.3）。そこから↓で先頭の行に入って初めて選ばれ、Enter でその患者が開く', async () => {
+  it('フォーカスは、行でも body でもなく一覧の区画（experience-design.md 5.3）。そこから↓で先頭の行に入って初めて選ばれ、Enter でその患者が開く', async () => {
     serve()
     show()
     await openList(receipts)
@@ -490,7 +490,7 @@ describe('#1409 受入条件2：レセコンの受付を開いた直後（HZ-015
     await waitFor(() => expect(opened()).toBe(taro.name))
   })
 
-  it('【Pending】読み込みの間に職員がフォーカスを動かしていたら、読み終えても奪わず、行も選ばない', async () => {
+  it('読み込みの間に職員がフォーカスを動かしていたら、読み終えても奪わず、行も選ばない', async () => {
     const server = serve()
     let release: (r: Response) => void = () => undefined
     server.instead = () => new Promise<Response>((r) => (release = r))
@@ -561,7 +561,7 @@ describe('#1409 申し送り・HZ-015・HZ-001：照らし合わせる画面か�
     ['サーバーの失敗（500）', () => json({}, 500)],
     ['通信の失敗', () => Promise.reject(new TypeError('Failed to fetch'))],
   ]
-  it.each(failures)('【Pending】戻ったときの読みが失敗し（%s）、読み直しても失敗した後に、読み直せた：照らし合わせていた受付だけが選ばれ、先頭の患者は選ばれない', async (_, fail) => {
+  it.each(failures)('戻ったときの読みが失敗し（%s）、読み直しても失敗した後に、読み直せた：照らし合わせていた受付だけが選ばれ、先頭の患者は選ばれない', async (_, fail) => {
     const server = serve()
     show()
     await openList(receipts)
@@ -578,7 +578,7 @@ describe('#1409 申し送り・HZ-015・HZ-001：照らし合わせる画面か�
     expect(missingNotice()).toBeNull()
   })
 
-  it('【Pending】戻ったときの読みが失敗し、読み直したらその受付が消えていた：どの行も選ばれず、「前に選んでいた受付が一覧にありません」と出て、Enter を続けても患者が開かない', async () => {
+  it('戻ったときの読みが失敗し、読み直したらその受付が消えていた：どの行も選ばれず、「前に選んでいた受付が一覧にありません」と出て、Enter を続けても患者が開かない', async () => {
     const server = serve()
     show()
     await openList(receipts)
@@ -595,7 +595,7 @@ describe('#1409 申し送り・HZ-015・HZ-001：照らし合わせる画面か�
     expect(opened()).toBe(hanako.name)
   })
 
-  it('【Pending】戻ったときの読みが失敗し、別の日に変えた：前の日の受付を引き継がず、どの行も選ばれず、消えたという知らせも出さない', async () => {
+  it('戻ったときの読みが失敗し、別の日に変えた：前の日の受付を引き継がず、どの行も選ばれず、消えたという知らせも出さない', async () => {
     const server = serve()
     show()
     await openList(receipts)
@@ -626,7 +626,7 @@ describe('#1409 申し送り・HZ-015・HZ-001：照らし合わせる画面か�
     expect(chosen()).toEqual([hanako.name])
   })
 
-  it('【Pending】左の列から開き直したとき・結び付いた受付の会計連携から戻ったとき：先頭の患者は選ばれない（選ばれてよいのは、職員が開いた受付だけ）', async () => {
+  it('左の列から開き直したとき・結び付いた受付の会計連携から戻ったとき：先頭の患者は選ばれない（選ばれてよいのは、職員が開いた受付だけ）', async () => {
     const server = serve()
     server.entries = [four[0]!, { ...four[1]!, over: { linkedEncounterId: 'e-9' } }, four[2]!]
     show()
@@ -685,7 +685,7 @@ describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
     }
   })
 
-  it('【Pending】結果を待つ間に職員が別の条件の欄へ移っていたら、フォーカスを結果の行へ奪わず、その欄の Enter で先頭の患者が開かない', async () => {
+  it('結果を待つ間に職員が別の条件の欄へ移っていたら、フォーカスを結果の行へ奪わず、その欄の Enter で先頭の患者が開かない', async () => {
     const server = serve()
     let release: (r: Response) => void = () => undefined
     server.search = () => new Promise<Response>((r) => (release = r))
@@ -709,7 +709,7 @@ describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
     ['同じ読みの2件', '［探す］', 2, false],
     ['4件', '欄の Enter', 4, false],
     ['打ち切られた結果（51件以上の知らせつき）', '欄の Enter', 4, true],
-  ] as const)('【Pending】%sを、%sで出した後：どの行も選ばれず、Enter を続けても患者が開かない', async (_, how, n, truncated) => {
+  ] as const)('%sを、%sで出した後：どの行も選ばれず、Enter を続けても患者が開かない', async (_, how, n, truncated) => {
     const server = serve()
     server.search = () => found(four.slice(0, n), truncated)
     show()
@@ -756,12 +756,12 @@ describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
   const one = (p: Person): Ask => ({ result: four.filter((e) => e.who === p) })
   const sameKana: Ask = { result: four.slice(0, 2) }
   it.each<[string, string, Ask[]]>([
-    ['【Pending】', '1件（太郎）→ 太郎を含む4件', [one(taro), { result: four }]],
-    ['【Pending】', '1件（花子）→ 花子を含まない2件', [one(hanako), sameKana]],
-    ['【Pending】', '2件で太朗を押す → 太朗を含む4件', [{ ...sameKana, press: taro2 }, { result: four }]],
-    ['【Pending】', '1件（花子）→ 0件 → 4件', [one(hanako), { result: [] }, { result: four }]],
-    ['【Pending】', '1件（花子）→ 失敗 → 4件', [one(hanako), { result: null }, { result: four }]],
-    ['【Pending】', '2件で太朗を押す → 1件（花子）→ 2件', [{ ...sameKana, press: taro2 }, one(hanako), sameKana]],
+    ['', '1件（太郎）→ 太郎を含む4件', [one(taro), { result: four }]],
+    ['', '1件（花子）→ 花子を含まない2件', [one(hanako), sameKana]],
+    ['', '2件で太朗を押す → 太朗を含む4件', [{ ...sameKana, press: taro2 }, { result: four }]],
+    ['', '1件（花子）→ 0件 → 4件', [one(hanako), { result: [] }, { result: four }]],
+    ['', '1件（花子）→ 失敗 → 4件', [one(hanako), { result: null }, { result: four }]],
+    ['', '2件で太朗を押す → 1件（花子）→ 2件', [{ ...sameKana, press: taro2 }, one(hanako), sameKana]],
     ['【回帰】', '4件で太朗を押す → 1件（花子）', [{ result: four, press: taro2 }, one(hanako)]],
     ['【回帰】', '1件（花子）→ 1件（太郎）', [one(hanako), one(taro)]],
   ])('%s条件を変えて探し直す（%s）：前の選びが残らず、選ばれるのは1件だけの結果のその患者だけ。Enter を続けても、ほかの患者は開かない', async (_, name, asks) => {
@@ -793,7 +793,7 @@ describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
   })
 
   it.each([
-    ['【Pending】', '1件（花子）の応答が、後に頼んだ4件より遅れて届いた：4件のまま、どの行も選ばれない', [four[2]!], four],
+    ['', '1件（花子）の応答が、後に頼んだ4件より遅れて届いた：4件のまま、どの行も選ばれない', [four[2]!], four],
     ['【回帰】', '4件の応答が、後に頼んだ1件（花子）より遅れて届いた：花子だけが選ばれたまま', four, [four[2]!]],
   ])('%s%s', async (_, __, late, latest) => {
     const server = serve()
@@ -834,7 +834,7 @@ function mulberry32(seed: number): () => number {
 }
 
 describe('#1409・HZ-015・HZ-001：どの順番で操作しても、レセコンの受付で選ばれているのは職員が選んだ受付だけで、Enter が開くのもその患者だけ（乱数の種を固定）', () => {
-  it.each([1409, 822, 20261230])('【Pending】種 %i', async (seed) => {
+  it.each([1409, 822, 20261230])('種 %i', async (seed) => {
     const random = mulberry32(seed)
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!
     const server = serve()

@@ -196,6 +196,7 @@
 
 /* 1段目がレセコンの受付、2段目が ZERO の患者。どの行でも2段の高さを取り、行を移ってもボタンの位置を変えない */
 .bandIdentity {
+  margin: 0;
   min-height: calc(var(--zero-font-size-heading-2) * var(--zero-line-height-dense) * 2);
   font-size: var(--zero-font-size-heading-2);
   font-weight: var(--zero-font-weight-bold);

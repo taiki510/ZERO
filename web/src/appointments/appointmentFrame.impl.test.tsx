@@ -97,6 +97,8 @@ async function openList() {
 
 const listUrls = (calls: readonly Call[]) => calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/appointments')).map((c) => c.url)
 const posts = (calls: readonly Call[]) => calls.filter((c) => c.method === 'POST')
+/** 行を選ぶ（開いた直後・日を変えた後は、どの行も選ばれていない。#1409） */
+const choose = (number: RegExp) => fireEvent.click(screen.getByRole('row', { name: number }))
 const title = () => within(screen.getByRole('main')).getByRole('heading', { level: 1 }).textContent
 const dateField = () => screen.getByLabelText('予約の日') as HTMLInputElement
 const physicianField = () => screen.getByLabelText('担当医') as HTMLSelectElement
@@ -119,7 +121,7 @@ describe('#823 別の一覧の読み込みに失敗したとき、残ってい�
     let down = true
     const calls = fakeServer({ list: (_url, n) => (n > 0 && down ? json({}, 500) : json(day([appt(taro), appt(hanako, { startTime: '14:00' })]))) })
     await openList()
-    fireEvent.click(screen.getByRole('row', { name: /0012365/ })) // 今の時刻に近い行ではない方を選んでおく
+    fireEvent.click(screen.getByRole('row', { name: /0012365/ })) // 2行目を選んでおく
     await act(async () => change())
     await screen.findByText(kept)
     await screen.findByText('10:42 時点の内容（読み直しに失敗）')
@@ -181,6 +183,7 @@ describe('#823 予約の窓で送ったときの 403（権限がない。画面�
   it('来院せずにする：理由を窓の中に出し、窓を閉じず、「来院せずにしました」と出さない', async () => {
     const calls = fakeServer({ list: () => json(day([appt(taro)])), post: () => json({}, 403) })
     await openList()
+    choose(/0012340/)
     press(within(band()).getByRole('button', { name: '来院せずにする' }))
     const dialog = await screen.findByRole('dialog', { name: '来院せずにする' })
     press(within(dialog).getByRole('button', { name: '来院せずにする' }))
@@ -306,6 +309,7 @@ describe('#823 送信中に窓を閉じ、応答が後から届いても、選�
       post: () => new Promise<Response>((resolve) => (answer = resolve)),
     })
     await openList()
+    choose(/0012340/)
     const dialog = await openWindow(windows[0])
     press(within(dialog).getByRole('button', { name: '来院せずにする' }))
     await waitFor(() => expect(posts(calls)).toHaveLength(1))
@@ -319,7 +323,9 @@ describe('#823 送信中に窓を閉じ、応答が後から届いても、選�
     expect(urls[1]).toContain('date=2026-12-07')
     expect(urls[2]).toBe(urls[1])
     expect(dateField().value).toBe('2026/12/07')
-    expect(band().textContent).toContain('0012365')
+    // 選び直した日の行が出て、前の日に選んでいた患者は帯に残らず、画面の側から別の患者も選ばない（#1409）
+    expect(row(/0012365/).getAttribute('aria-selected')).toBe('false')
+    expect(band().textContent).toBe('予約を選んでいません。一覧の行を選んでください。')
     expect(screen.getByText(windows[0].done)).toBeTruthy()
   })
 
@@ -331,6 +337,7 @@ describe('#823 送信中に窓を閉じ、応答が後から届いても、選�
       ofPatient: [appt(taro), appt(taro, { appointmentId: 'a-late', startTime: '15:00' })],
     })
     await openList()
+    choose(/0012340/)
     press(within(band()).getByRole('button', { name: '患者を開く' }))
     await screen.findByRole('table', { name: 'これからの予約（日時の早い順）' })
     fireEvent.click(within(screen.getByRole('region', { name: '予約' })).getByRole('row', { name: /10:00/ }))
@@ -363,6 +370,7 @@ describe('#1273 予約を作る：同じ日の予約があると断られた後�
           : json({ appointmentId: 'a-new', status: 'booked', lastSequence: 1, ...taro, hasSameKana: false, hasActiveIdentityLink: false }, 201),
     })
     await openList()
+    choose(/0012340/)
     press(within(band()).getByRole('button', { name: '患者を開く' }))
     fireEvent.click(await screen.findByRole('button', { name: '予約を作る' }))
     const step = await screen.findByRole('region', { name: /予約を作る/ })
