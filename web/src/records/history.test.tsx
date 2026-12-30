@@ -196,6 +196,41 @@ describe('画面H：過去の記録（REQ-302）', () => {
     expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
   })
 
+  it('#777・UW-4-7：診療の日は文字の欄で、読めない字のまま押すと一覧を変えず誤りを出し（条件なしとして当てない）、直すと当たる。Enter でも形を直し、やめると欄の字と誤りが消える', async () => {
+    const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
+    const from = screen.getByLabelText<HTMLInputElement>('診療の日（から）')
+    const to = screen.getByLabelText<HTMLInputElement>('診療の日（まで）')
+    const reads = () => calls.filter((c) => c.url.includes('record-history')).length
+    const submit = () => fireEvent.submit(screen.getByRole('form', { name: '記録の絞り込み' }))
+    expect([from.type, to.type]).toEqual(['text', 'text'])
+    fireEvent.change(to, { target: { value: '12/15' } })
+    submit()
+    expect(screen.getByText('診療の日（まで）は 2026/12/15 の形で入れてください。')).toBeTruthy()
+    expect(screen.queryByText('診療の日（から）は 2026/12/15 の形で入れてください。'), '空は誤りにしない').toBeNull()
+    expect(document.activeElement).toBe(to)
+    expect(to.value).toBe('12/15')
+    expect(reads()).toBe(1)
+    // Enter（欄を離れない）で送っても、形を直してから当てる
+    fireEvent.change(from, { target: { value: '20261201' } })
+    fireEvent.change(to, { target: { value: '２０２６／１２／１０' } })
+    submit()
+    await screen.findByText('一覧の絞り込み：診療の日 2026/12/01〜2026/12/10')
+    expect([from.value, to.value]).toEqual(['2026/12/01', '2026/12/10'])
+    expect(calls.filter((c) => c.url.includes('record-history')).at(-1)!.url).toBe('/api/record-history/p-1?from=2026-12-01&to=2026-12-10')
+    // 書き方が違うだけなら「当てていない」と言わない
+    fireEvent.change(from, { target: { value: '2026-12-01' } })
+    expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
+    fireEvent.change(from, { target: { value: '令和8年' } })
+    submit()
+    expect(screen.getByText('診療の日（から）は 2026/12/15 の形で入れてください。')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みをやめる' }))
+    await screen.findByText('一覧の絞り込み：なし（すべての記録）')
+    expect([from.value, to.value]).toEqual(['', ''])
+    expect(screen.queryByText(/の形で入れてください/)).toBeNull()
+  })
+
   it('HZ-006・007：患者を切り替えたとき、遅れて届いた前の患者の応答で一覧が入れ替わらず、前の患者の記録が残らない', async () => {
     let releaseFirst: (r: Response) => void = () => undefined
     const first = new Promise<Response>((resolve) => {

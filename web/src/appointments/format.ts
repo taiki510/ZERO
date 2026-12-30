@@ -53,36 +53,14 @@ export function appointmentText(row: AppointmentRow, today: string | null): stri
   return `${day} ${timeRange(row)}　${row.department.name}${physician}　${kindLabels[row.kind]}`
 }
 
-/** 日付の入力（8桁の数字か YYYY/MM/DD）を YYYY-MM-DD にする。読めなければ null。 */
-export function parseDateInput(value: string): string | null {
-  const text = value.normalize('NFKC').trim()
-  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(text) ?? /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text)
-  if (m === null) return null
-  const y = Number(m[1])
-  const mo = Number(m[2])
-  const d = Number(m[3])
-  const date = new Date(Date.UTC(y, mo - 1, d))
-  if (y < 1900 || mo < 1 || mo > 12 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${y}-${p(mo)}-${p(d)}`
-}
+// 日付・時刻の入力の読み取りは、共通の書式（ui/format.ts）に移した（#777）。ここから読んでいる画面のために、同じ名前で出し直す。
+export { parseDateInput, parseTimeInput } from '../ui/format'
 
 /** YYYY-MM-DD に日数を足す。 */
 export function addDays(iso: string, days: number): string {
   const [y, m, d] = iso.split('-').map(Number)
   const date = new Date(Date.UTC(y, m - 1, d + days))
   return date.toISOString().slice(0, 10)
-}
-
-/** 時刻の入力（HH:MM か 4桁の数字）を HH:MM にする。読めなければ null。 */
-export function parseTimeInput(value: string): string | null {
-  const text = value.normalize('NFKC').trim()
-  const m = /^(\d{1,2}):(\d{2})$/.exec(text) ?? /^(\d{2})(\d{2})$/.exec(text)
-  if (m === null) return null
-  const h = Number(m[1])
-  const mi = Number(m[2])
-  if (h > 23 || mi > 59) return null
-  return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`
 }
 
 // 本人の確かめ（HZ-205。13.5・13.6）の照らし。画面だけのもので、サーバーには送らない。

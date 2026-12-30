@@ -1,0 +1,66 @@
+/* 日付・時刻の欄（visual-design.md の VD-5-9・VD-5-16）。欄の形は TextField。ここは幅と、欄の下の1行の置き方だけ。 */
+
+/* 全角で打っている間も切れない幅（10字）。欄を離れると半角になる */
+.date {
+  width: 11em;
+}
+
+.time {
+  width: 7em;
+}
+
+/* 誤りの枠（2px）になっても欄の高さを変えない（下や横の押せるものを動かさない。VD-5-16） */
+.date,
+.time {
+  height: var(--zero-control-height);
+}
+
+.single {
+  display: grid;
+  gap: var(--zero-space-half);
+  justify-items: start;
+  align-content: start;
+}
+
+/* 1組：2つの欄を横に並べ、下の1行は2つの欄の幅にまたがる */
+.pair {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  column-gap: var(--zero-space-4);
+  row-gap: var(--zero-space-half);
+  align-items: start;
+  /* いちばん長い誤りの文（両方が違う）が1行に入る幅を、初めから組の側で決める（VD-5-16）。下の1行は subgrid なので、そこに書いた幅は効かず、文の長さで組が広がって欄が横へ動く */
+  width: calc(var(--zero-font-size-sub) * 36);
+  max-width: 100%;
+}
+
+/* 下の1行：誤りの文が出ても消えても周りが動かないように、幅と高さを初めから決めておく（VD-5-16） */
+.line,
+.pairLine {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 欄1つ：いちばん長い誤りの文（ラベルが「診療の日（から）」）が2行に収まる幅 */
+.line {
+  width: 16em;
+  min-height: calc(2em * var(--zero-line-height-dense));
+}
+
+/* 1組：2つの欄の列にそろえて例を置く。幅は .pair が決める */
+.pairLine {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-height: calc(1em * var(--zero-line-height-dense));
+}
+
+.spanning {
+  grid-column: 1 / -1;
+}
+
+.error {
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
