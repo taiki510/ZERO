@@ -78,7 +78,8 @@ async function withStaff(browser: Browser, run: (open: (user: 'dev-clerk' | 'dev
 const heading = (page: Page, v: Visit) => page.getByRole('heading', { name: new RegExp(`^予診\\s*対象：患者ID\\s*${v.number}`) })
 const form = (page: Page) => page.getByRole('form', { name: recordName })
 const field = (page: Page, name: string) => form(page).getByLabel(new RegExp(`^${name}`))
-const measured = (page: Page) => main(page).getByLabel('測った日時', { exact: true })
+const measured = (page: Page) => main(page).getByLabel('測った日', { exact: true })
+const measuredTime = (page: Page) => main(page).getByLabel('時刻', { exact: true })
 async function openP(page: Page, v: Visit): Promise<void> {
   await button(nav(page), '受付一覧').click()
   await rowOf(page, v).click()
@@ -139,7 +140,7 @@ test('#1362 受入条件1・UI-7-5・HZ-192（看護師。測定の7つの欄と
     await field(nurse, '脈拍').fill('72')
     const names = ['血圧（上）', '血圧（下）', '脈拍', '体温', '身長', '体重', 'SpO2']
     const pressEach = async () => {
-      for (const target of [...names.map((n) => field(nurse, n)), measured(nurse)]) {
+      for (const target of [...names.map((n) => field(nurse, n)), measured(nurse), measuredTime(nurse)]) {
         await target.focus()
         await nurse.keyboard.press('Enter')
         await expect(target, 'Enter で別の所へ移った').toBeFocused()
@@ -175,7 +176,8 @@ test('#1362 受入条件2・3・UI-6-2・UI-7-4（1366×660 と 1366×768。氏�
       await expect(field(nurse, '血圧（上）'), `1366×${height}：開いた直後のフォーカス`).toBeFocused()
       await expectSeen(`1366×${height}：`, [
         ['［予診を記録する］', button(nurse, recordName)],
-        ['測った日時の欄', measured(nurse)],
+        ['測った日の欄', measured(nurse)],
+        ['時刻の欄', measuredTime(nurse)],
         ['最初の測定の欄', field(nurse, '血圧（上）')],
       ])
     }
@@ -257,7 +259,7 @@ test('#1362 受入条件2・UI-6-2（1366×660 と 1366×768。氏名14字・病
       await nextCreate(nurse, refuse(403, {}))
       await button(nurse, resendName).click()
       await expectText(nurse, '前に送った予診が記録されたかは、確かめられませんでした。')
-      const at = (await measured(nurse).inputValue()).replace(/-/g, '/').replace('T', ' ').slice(0, 16)
+      const at = `${await measured(nurse).inputValue()} ${await measuredTime(nurse).inputValue()}`
       await check('送り直しが 403', `前に送った予診が記録されたかは、確かめられませんでした。上の並びに、測った日時が ${at} の予診があるかを確かめてください。`, [resendName])
 
       await nurse.waitForTimeout(1_200)
@@ -284,7 +286,7 @@ test('#1362 受入条件4・HZ-104：記録がサーバーに届いて応答だ�
     await button(nurse, recordName).click()
     await expectText(nurse, unknown)
     await expect(button(nurse, recordName)).toHaveCount(0)
-    for (const [name, target] of [['脈拍', field(nurse, '脈拍')], ['体重', field(nurse, '体重')], ['聞き取り', field(nurse, '聞き取り')], ['測った日時', measured(nurse)]] as const) await expect(target, `${name}が書ける`).not.toBeEditable()
+    for (const [name, target] of [['脈拍', field(nurse, '脈拍')], ['体重', field(nurse, '体重')], ['聞き取り', field(nurse, '聞き取り')], ['測った日', measured(nurse)], ['時刻', measuredTime(nurse)]] as const) await expect(target, `${name}が書ける`).not.toBeEditable()
     await expect(field(nurse, '体重')).toHaveValue('58.4')
     expect(await rowsOf(nurse, v), 'サーバーには1件記録されている').toHaveLength(1)
 
