@@ -129,7 +129,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
 
   protected override reasonChosen(reason: string): void {
     super.reasonChosen(reason)
-    this.counts.useReason(reason)
+    this.counts.setReason(reason)
   }
 
   private focusOn(at: FocusAt, lost = false): void {

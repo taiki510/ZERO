@@ -502,6 +502,7 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
     if (isLocked(this.s) || this.s.conflict !== null || this.s.copying || keys.length === 0) return
     // 写す先の欄は、押した時から読むだけにする（保存を待つ間に打った文が、写しで消えない。HZ-110・HZ-593）
     this.set({ copying: true, copyNote: null, waits: { ...this.s.waits, ...Object.fromEntries(keys.map((k) => [k, { state: 'waiting' as const, blank: false }])) } })
+    let missed: readonly string[] = []
     const step = await this.enqueue(async () => {
       if ((this.canSend() || this.uncertain !== null) && !(await this.writeSave(null, '写し', true))) {
         if (this.alive) this.set({ copyNote: T.COPY_AFTER_SAVE_FAILED, waits: this.waitingOff(keys) })
@@ -524,9 +525,13 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
       }
       this.uncertain =
         out.kind === 'ok'
-          ? { base: out.value, sent: null, force: keys, what: 'copy' }
+          ? { base: out.value.revision, sent: null, force: keys, what: 'copy' }
           : { base, sent: fingerprint(editableFields(draft.fields).map((f) => sentField(f, saved.fields[f.fieldKey]!, null)), saved.head, keys), force: keys, what: 'copy' }
-      if (out.kind === 'ok' && (await this.settle())) return true
+      if (out.kind === 'ok' && (await this.settle())) {
+        missed = out.value.notCopied
+        if (missed.length > 0) this.set({ copyNote: T.notCopiedText(source.fields, this.s.draft!.fields, missed) })
+        return true
+      }
       if (!this.alive || this.s.blocked !== null || this.s.conflict !== null) return false
       this.markUnknown(keys, false)
       this.set({ copyNote: '写せたか分かりません。' })
@@ -534,9 +539,9 @@ export class DraftSession extends SessionBase<SessionState, SessionEnv> {
     })
     if (!this.alive) return
     this.set({ copying: false, ...(step === 'dropped' ? { copyNote: this.s.copyNote ?? T.COPY_AFTER_SAVE_FAILED, waits: this.waitingOff(keys) } : {}) })
-    const first = this.s.draft?.fields.find((f) => keys.includes(f.fieldKey))
+    const first = this.s.draft?.fields.find((f) => keys.includes(f.fieldKey) && !missed.includes(f.fieldKey))
     if (step === 'ok' && first !== undefined) this.focusOn(first.fieldKey, true)
-    else if (step !== 'ok' && this.s.blocked === null && this.s.conflict === null) this.focusOn('copy-note', 'lost')
+    else if ((step !== 'ok' || missed.length > 0) && this.s.blocked === null && this.s.conflict === null) this.focusOn('copy-note', 'lost')
   }
 
   // ---- 重なり ----
