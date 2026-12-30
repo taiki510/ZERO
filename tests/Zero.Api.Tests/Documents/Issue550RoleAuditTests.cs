@@ -23,7 +23,7 @@ public sealed class Issue550RoleAuditTests : Issue550Base
 
     /// <summary>医師でない職員の応答に現れてはいけない項目の名前（8.1）。</summary>
     private static readonly string[] PhysicianOnlyNames =
-        ["sourceState", "copiedSourceState", "blockedCorrection", "unlinked", "superseded", "withdrawn", "needsAttention", "observedId", "sourceId", "copiedFrom", "\"notices\"", "correctionReason", "\"reason\""];
+        ["copyPaper", "sourceState", "copiedSourceState", "blockedCorrection", "unlinked", "superseded", "withdrawn", "needsAttention", "observedId", "sourceId", "copiedFrom", "\"notices\"", "correctionReason", "\"reason\""];
 
     private static async Task<string> RawAsync(HttpResponseMessage response, HttpStatusCode status = HttpStatusCode.OK)
     {

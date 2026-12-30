@@ -17,9 +17,10 @@ import * as T from './text'
 import { notProceeded } from '../shell/leaving'
 
 /** 送った書き込みの種類（捨てた結果の知らせの名前）。 */
-export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄' | '印刷' | '交付の記録' | '訂正の開始' | '取消' | '知らせの確かめ'
+export type WriteName = '保存' | '差し込み' | '写し' | '確定' | '破棄' | '印刷' | '交付の記録' | '訂正の開始' | '取消' | '知らせの確かめ' | '写しの印刷'
 /** 画面が消えた後に届いた書き込みの結果。 */
-export type LateWrite = { readonly documentName: string; readonly write: WriteName; readonly saveFailed: boolean }
+/** versionNumber は、どの版への操作かで紙が変わるもの（写しの印刷）だけに付ける。 */
+export type LateWrite = { readonly documentName: string; readonly write: WriteName; readonly saveFailed: boolean; readonly versionNumber?: number }
 
 export type SessionEnv = BaseEnv & {
   readonly onLate: (late: LateWrite) => void
