@@ -19,3 +19,9 @@ export function focusLost(): boolean {
   const active = document.activeElement
   return active === null || active === document.body || active.matches(':disabled')
 }
+
+/** 操作の結果の知らせを、面が送られていても見える位置まで送る（UI-6-9）。見えていれば動かさない。 */
+export function reveal(el: Element | null): void {
+  // jsdom には scrollIntoView がない
+  el?.scrollIntoView?.({ block: 'nearest' })
+}

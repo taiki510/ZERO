@@ -300,6 +300,14 @@ export function MedicalDataCorrection({
   if (unread && pending?.phase === 'confirm') setPending(null)
   const statusLabels = useStatusLabels()
   const sending = useRef(false)
+  /** この部品がまだ画面にあるか（応答を待つ間に別の患者を開いた・ロックされた後に、読み直しや知らせを続けない。#1342）。 */
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const uid = useId()
   const ids = { done: `${uid}-done`, unseen: `${uid}-unseen`, error: `${uid}-error`, retry: `${uid}-retry`, op: (op: Op) => `${uid}-op-${op}` }
   // 操作の後のフォーカス（描いた後に置く。置き終えたら空にする。UI-7-6：body に落とさない）
@@ -372,6 +380,7 @@ export function MedicalDataCorrection({
       if (p.op === 'delete') r = await deleteMedicalData(p.submissionId, patient.patientId, encounterId, p.key)
       else if (p.op === 'fixed') r = await recordFixedAtReceipt(encounterId, patient.patientId, p.submissionId, p.key, p.seen.version)
       else r = await resendDeletion(p.submissionId, patient.patientId, encounterId, p.key)
+      if (!alive.current) return
       if (r.ok) {
         setPending(null)
         const at = formatTime(new Date())
@@ -401,6 +410,7 @@ export function MedicalDataCorrection({
       focusOn(ids.error)
       onReload()
     } catch (e) {
+      if (!alive.current) return
       if (e instanceof UnauthorizedError) {
         setPending(null)
         onUnauthorized()
@@ -484,12 +494,17 @@ export function MedicalDataCorrection({
           {`比べるのは、レセコンのこの受付（${day}）の病名です。`}
         </Notice>
       )}
-      {!noInstruction && md.deletion !== null && deletionTexts[md.deletion] !== undefined && (
-        <p className={md.deletion === 'deleting' || md.deletion === 'deleted' ? 'billing-guide' : 'billing-attention billing-guide'}>
-          {deletionTexts[md.deletion]}
-          {md.deletion === 'deleted' && md.resendRequired === false && '送り直すものはありません（送った内容がすべて取消されています）。'}
-        </p>
-      )}
+      {!noInstruction &&
+        md.deletion !== null &&
+        deletionTexts[md.deletion] !== undefined &&
+        (md.deletion === 'deleting' || md.deletion === 'deleted' ? (
+          <p>
+            {deletionTexts[md.deletion]}
+            {md.deletion === 'deleted' && md.resendRequired === false && '送り直すものはありません（送った内容がすべて取消されています）。'}
+          </p>
+        ) : (
+          <Notice kind="warning">{deletionTexts[md.deletion]}</Notice>
+        ))}
       <ZeroLook>
         {done !== null && (!unread || done.unreadText !== undefined) && (
           <Notice kind={unread || changedAgain ? 'warning' : 'done'}>
@@ -509,7 +524,7 @@ export function MedicalDataCorrection({
           <Notice kind="warning">
             {unknownTexts[pending.op]}
             {unread && unknownUnreadTexts[pending.op]}{' '}
-            <Button id={ids.retry} data-hold="" variant="primary" busy={pending.phase === 'retrying'} busyText="確かめています…" onClick={() => void send(pending)}>
+            <Button id={ids.retry} data-hold="" variant={primaryElsewhere ? 'normal' : 'primary'} busy={pending.phase === 'retrying'} busyText="確かめています…" onClick={() => void send(pending)}>
               {retryLabels[pending.op]}
             </Button>
           </Notice>
@@ -533,7 +548,8 @@ export function MedicalDataCorrection({
               </div>
             ) : (
               <div className={styles.acts}>
-                {deleteButton(!primaryElsewhere)}
+                {/* 一部だけ登録では、レセコンで残りを入れるのが先で、削除をすすめない。内容の表を出せていないときも、見ずに消させない（#822・#1342）。塗らず、最初のフォーカスも置かない */}
+                {deleteButton(!primaryElsewhere && md.status !== 'partial' && unseen !== 'contents')}
                 {fixButton(md.deletion === 'rejected' && !primaryElsewhere)}
                 {/* 拒否では、送り直しは間を空けて後ろに置く（14.6。UI-2-6） */}
                 {md.deletion === 'rejected' && redeleteButton !== false ? <span className={styles.gap}>{redeleteButton}</span> : redeleteButton}

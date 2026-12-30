@@ -1,6 +1,6 @@
 // 確定した処方のカード・取消した処方のカード・版の一覧（docs/specs/prescriptions-ui.md 14.3・14.8、PU-10・PU-13）。
 // 取消した処方・古い版・訂正中の処方の中身を出す場所には、必ず同じ所に状態の文字を出す（HZ-139・HZ-141）。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { staffName } from '../patients/api'
 import type { EncounterStatus } from '../reception/api'
 import { Button, Mark, Notice, StateLabel } from '../ui'
@@ -36,6 +36,7 @@ export function FinalizedCard({
   viewerStaffId,
   locked,
   reading,
+  heldNote,
   readVersions,
   onStart,
   onCancel,
@@ -49,6 +50,8 @@ export function FinalizedCard({
   locked: boolean
   /** 取消の前の読み直しの間（PU-9）。 */
   reading: boolean
+  /** 取消の窓を開かずに終わった知らせ（なければ null）。［取消にする］の行のすぐ上に出す。 */
+  heldNote: ReactNode
   readVersions: ReadVersions
   onStart: () => void
   onCancel: () => void
@@ -80,6 +83,7 @@ export function FinalizedCard({
       {encounterStatus !== 'cancelled' && rx.correctionInProgress === null && notAuthor && rx.author !== null && (
         <p className={styles.text}>{`訂正・取消は、確定した医師（${staffName(rx.author)}）だけができます。`}</p>
       )}
+      {heldNote}
       {(operable || (onOpenSlips !== undefined && rx.dispensing === 'outside')) && (
         <div className={styles.ops}>
           {operable && (

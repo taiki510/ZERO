@@ -11,7 +11,7 @@ import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiRes
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
-import { useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, notProceeded, useWindowGate } from '../shell/leaving'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
@@ -71,7 +71,7 @@ import { ReasonDialogFrame, ReasonField, RewritePanel, VersionsPanel, VoidedCont
 import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
-import { useAddendaDirty } from './addendaDirty'
+import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
 import { examLeftHeads, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
@@ -120,6 +120,8 @@ type Props = {
   onBack: () => void
   /** 保存していない入力があるか（Workspace が画面を離れる前の確かめに使う）。 */
   onDirtyChange: (dirty: boolean) => void
+  /** 追記の下書きの書きかけの鍵が変わった（追記は自動では保存しない。離れる前の確かめの文を、終わった保存に合わせるため）。 */
+  onAddendaChange?: AddendaChanged
   /** 画面を離れる前に呼ぶ保存（保存できた・保存するものがなければ true）。 */
   registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
@@ -242,7 +244,8 @@ function fateOf(all: EncounterRecords, seen: Draft): '確定' | '破棄' {
 const saveFailedText = '保存できませんでした'
 
 /** 記録の面の知らせ。ofSave：下書きの保存の失敗の知らせ（画面の文がすべて保存できたら消す。ほかの操作の知らせは残す。UI-4-7、#1361）。 */
-type PaneMessage = { readonly text: string; readonly ofSave: boolean }
+/** held：確定の窓を開かずに終わった知らせ（HZ-191。誤りではなく注意の形で出す）。 */
+type PaneMessage = { readonly text: string; readonly ofSave: boolean; readonly held?: true }
 
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
 
@@ -318,7 +321,6 @@ function newRequestId(): string {
 const focusIsLost = (): boolean => document.activeElement === null || document.activeElement === document.body
 /** フォーカスのあるボタン・欄（診療の日時）が使えなくなった（ブラウザは、この後の描画でフォーカスを外す）。 */
 const focusedIsOff = (): boolean => (document.activeElement instanceof HTMLButtonElement || document.activeElement instanceof HTMLInputElement) && document.activeElement.disabled
-const dialogIsOpen = (): boolean => document.querySelector('[role="dialog"]') !== null
 
 const noReasonDialog = (): Promise<AccessReason | null> => Promise.resolve(null)
 
@@ -366,7 +368,7 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -526,7 +528,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const guideDirtyRef = useRef<GuideDirty>(false)
   const [guideReload, setGuideReload] = useState(0)
   // 追記の下書きの書きかけ（下書きごと。#548・#658）。画面を離れる前の確かめに足す。
-  const { keys: addendaDirty, current: addendaDirtyNow, report: reportAddendumDirty } = useAddendaDirty()
+  const { keys: addendaDirty, current: addendaDirtyNow, report: reportAddendumDirty } = useAddendaDirty(onAddendaChange)
   // AD-5：有効な追記がある元の記録の［取消にする］を止めた知らせ。押した元の記録のカードの中に出し、そこへ画面を動かす（UI-6-2。#548 の画面の確認の必須1）。
   const [addendaBlock, setAddendaBlock] = useState<{ readonly recordId: string; readonly text: string } | null>(null)
   const addendaBlockRef = useRef<HTMLDivElement>(null)
@@ -679,6 +681,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (closed && (document.activeElement === null || document.activeElement === document.body)) (recheckButtonRef.current ?? finalizeButtonRef.current)?.focus()
   }, [confirmOpen])
   const windowGate = useWindowGate()
+  // 確定の窓を開かずに終わった知らせは記録の面の上のほうに出る。下へ送ったままだと見えないので、そこまで送る（UI-6-9。#1322）
+  useEffect(() => {
+    if (paneMessage?.held === true) revealBelowHeader(messageRef.current)
+  }, [paneMessage])
   const backRef = useRef<HTMLButtonElement>(null)
   // 開けなかった画面に替わると、押したボタンは消える。どこにもフォーカスがなければ見出しへ移す（UI-7-6。#1201）
   useEffect(() => {
@@ -1326,7 +1332,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       // 保存を待つあいだに依頼を書き始めた：窓を開かない（止まる理由は確定の帯に出ている。HZ-511）
       if (nrOpenRef.current) return
       // 待つ間に離れようとした・ほかの窓が出た：確定の窓を開かない（UI-5-11。#1296）
-      if (!mayOpen()) return
+      if (!mayOpen()) {
+        setPaneMessage({ text: notProceeded(d.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'), ofSave: false, held: true })
+        return
+      }
       const next: Confirm = {
         recordId: d.recordId,
         revision: d.revision,
@@ -2564,7 +2573,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && (
               <div ref={messageRef} tabIndex={-1}>
-                <Notice kind="error">{message}</Notice>
+                <Notice kind={paneMessage?.held === true ? 'warning' : 'error'}>{message}</Notice>
               </div>
             )}
             {keptInputs}

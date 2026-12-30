@@ -6,6 +6,8 @@ import styles from './Panel.module.css'
 type Props = {
   /** 枠の見出し（面は 16px、カードは 18px。3.2節）。 */
   title: string
+  /** 見出しを画面に出さず、読み上げだけにする（中に見出しのある節を並べる面で、面の見出しを重ねると高さを取るとき。#822 の会計連携の左の面）。 */
+  titleHidden?: boolean
   /** 見出しの段（h2・h3）。画面の見出し（h1）の下に置く。 */
   level?: 2 | 3
   /**
@@ -27,14 +29,14 @@ type Props = {
 }
 
 /** 区切りの枠。入力欄・ボタン・表は、地（bg）の上でなくこの枠（surface）の上に置く（2.7節）。 */
-export function Panel({ title, level = 2, variant = 'pane', draft = false, titleNote, headingId, actions, headingRef, children }: Props) {
+export function Panel({ title, titleHidden = false, level = 2, variant = 'pane', draft = false, titleNote, headingId, actions, headingRef, children }: Props) {
   const made = useId()
   const id = headingId ?? made
   const noteId = `${made}-note`
   const Heading = level === 2 ? 'h2' : 'h3'
   return (
     <section aria-labelledby={titleNote === undefined ? id : `${id} ${noteId}`} className={[styles.panel, styles[variant], draft ? styles.draft : ''].filter(Boolean).join(' ')}>
-      <div className={styles.head}>
+      <div className={titleHidden ? 'visually-hidden' : styles.head}>
         <Heading id={id} ref={headingRef} tabIndex={headingRef !== undefined || headingId !== undefined ? -1 : undefined} className={styles.title}>
           {title}
         </Heading>

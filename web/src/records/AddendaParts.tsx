@@ -9,6 +9,7 @@ import { useFailureText } from '../patients/env'
 import { Button, Notice } from '../ui'
 import styles from './addenda.module.css'
 import { AddendumSoap } from './AddendumContent'
+import type { ReportAddendum } from './addendaDirty'
 import { AddendumDraftEditor, type AddendumDraftCard, type Reread } from './AddendumDraftEditor'
 import { addendumBand, draftKey, liveAddendaBadge, outcomeUnknown, staleVersionNote, withdrawnInAddendum } from './addendumFormat'
 import { ReasonDialogFrame, VersionsPanel, VoidedContent } from './CorrectionParts'
@@ -49,7 +50,7 @@ type Props = {
   /** 一覧を読み直す。読めなかった・差し替えなかったときは null。 */
   readonly onReread: Reread
   /** 書きかけの有無を、下書きの鍵（draftKey）ごとに知らせる。 */
-  readonly onDirtyChange: (key: string, dirty: boolean) => void
+  readonly onDirtyChange: ReportAddendum
 }
 
 type Message = {

@@ -27,6 +27,7 @@ export function Button({ variant = 'normal', busy = false, busyText, disabledRea
   const button = (
     <button
       {...rest}
+      data-variant={variant}
       ref={ref}
       type={type}
       disabled={off}
