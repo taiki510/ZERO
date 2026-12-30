@@ -827,6 +827,7 @@ describe('#777：開始日・転帰日は文字の欄（UW-4-7）', () => {
     expect(within(dialog()).getByRole('row', { name: /開始日 2026\/12\/01/ })).toBeTruthy()
     confirmSend()
     await screen.findByText(/確定しました（10:40）/)
-    expect((posts(calls)[0]!.body?.disease as { startedOn: string }).startedOn).toBe('2026-12-01')
+    const sent = posts(calls)[0]!.body!.disease as { startedOn: string }
+    expect(sent.startedOn).toBe('2026-12-01')
   })
 })
