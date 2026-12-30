@@ -454,6 +454,49 @@ export function fetchEncounters(): Promise<ApiResult<EncounterList>> {
   return call('GET', '/api/encounters', parseEncounterList)
 }
 
+/** 患者の今日の受付の1件（patient-today-encounters.md 4節）。 */
+export type TodayEncounter = {
+  readonly encounterId: string
+  readonly acceptedAt: string
+  readonly department: Department
+  readonly attendingPhysician: StaffRef
+  readonly visitKind: VisitKind
+  readonly status: EncounterStatus
+  /** 予約から作った受付の予約（予約なしの受付は null）。 */
+  readonly appointmentId: string | null
+}
+
+export type TodayEncounters = { readonly patientId: PatientId; readonly serviceDate: string; readonly items: readonly TodayEncounter[] }
+
+function todayEncounter(value: unknown): TodayEncounter {
+  const r = rec(value)
+  const acceptedAt = str(r.acceptedAt, '受付時刻')
+  if (Number.isNaN(new Date(acceptedAt).getTime())) throw new UnexpectedResponseError('受付時刻の形が違います')
+  return {
+    encounterId: str(r.encounterId, '受付ID'),
+    acceptedAt,
+    department: department(r.department),
+    attendingPhysician: staffRef(r.attendingPhysician),
+    visitKind: visitKind(r.visitKind),
+    status: encounterStatus(r.status),
+    appointmentId: r.appointmentId === null ? null : str(r.appointmentId, '予約ID'),
+  }
+}
+
+/**
+ * 患者の今日の受付（取消を含む。patient-today-encounters.md 4節）。形の違う行・知らない状態が1つでもあれば全体を失敗にする
+ * （その行だけを除くと「受付なし」に見える。7.1 の4）。患者の照らしは呼ぶ側がする（応答を当てる時点の患者と比べる）。
+ */
+export function fetchTodayEncounters(patientId: PatientId, accessReason: string | null): Promise<ApiResult<TodayEncounters>> {
+  const query = accessReason === null ? '' : `?accessReason=${encodeURIComponent(accessReason)}`
+  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/encounters/today${query}`, (v) => {
+    const r = rec(v)
+    const serviceDate = str(r.serviceDate, '診療日')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(serviceDate)) throw new UnexpectedResponseError('診療日の形が違います')
+    return { patientId: pid(r.patientId), serviceDate, items: list(r.items).map(todayEncounter) }
+  })
+}
+
 /** 読み直しの口の応答（7.4）。変わっていなければ一覧を持たない。 */
 export type Refreshed = { readonly changed: false; readonly listVersion: string; readonly serverNow: string } | { readonly changed: true; readonly list: EncounterList }
 

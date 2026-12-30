@@ -18,6 +18,7 @@ import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../pati
 import { Button, Dialog, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
+import { ENCOUNTER_SCREEN_PERM, encounterScreenLabels, encounterScreens, type EncounterScreen } from './openActions'
 import { RevertDialog } from './RevertDialog'
 import { StatusHistoryDialog } from './StatusHistoryDialog'
 import { openWorkSummary, revertDoneText } from './revertText'
@@ -42,11 +43,7 @@ import styles from './ReceptionListScreen.module.css'
 const PERM = {
   manage: 'appointment.manage',
   manageView: 'appointment.manage.view',
-  read: 'patient.basic.read',
-  exam: 'record.physician.write',
-  billing: 'billing.operate.view',
-  /** 予診を記録する（看護師。#531。医師は診察画面で読む） */
-  preinterview: 'preinterview.record',
+  ...ENCOUNTER_SCREEN_PERM,
   /** 問診（画面Q）を開く（読む権限。questionnaire-intake.md 17.2）。 */
   questionnaire: 'questionnaire.import.view',
 } as const
@@ -538,12 +535,18 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const selectionHidden = list !== null && selectedId !== null && selected === null && filtering && allItems.some((i) => i.encounterId === selectedId)
   const busy = load.kind === 'loading'
 
-  /** 行の上の Enter（とダブルクリック）で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
+  const screensOf = (row: EncounterRow) => encounterScreens(row.status, { open: canOpen, exam: canExam, preinterview: canPreinterview, billing: canBilling })
+  const openScreen = (screen: EncounterScreen, row: EncounterRow) => {
+    if (screen === 'exam') onOpenExam(row)
+    else if (screen === 'preinterview') onOpenPreinterview?.(row)
+    else onOpenBilling(row)
+  }
+
+  /** 行の上の Enter（とダブルクリック）で働く既定の操作（14.3節）。開ける画面の先頭（reception/openActions.ts）、なければ患者を開く。取消の行では何もしない。 */
   const defaultAction = (row: EncounterRow) => {
     if (busy || row.status === 'cancelled' || !canOpen) return
-    if (canExam) onOpenExam(row)
-    else if (canPreinterview) onOpenPreinterview?.(row) // 看護師の主な仕事は予診（#531）
-    else if (canBilling) onOpenBilling(row)
+    const first = screensOf(row)[0]
+    if (first !== undefined) openScreen(first, row)
     else onOpenPatient(row)
   }
 
@@ -552,9 +555,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     // 取り消した受付は、問診だけを開ける（別の患者の問診票が残っていたら、画像の取り除きと結び付けの取消ができる。questionnaire-intake.md 17.11）
     if (row.status === 'cancelled') return canOpen && canQuestionnaire ? [{ label: '問診を開く', run: () => onOpenQuestionnaire?.(row), isDefault: false }] : []
     const opens: { label: string; run: () => void; show: boolean }[] = [
-      { label: '診察画面を開く', run: () => onOpenExam(row), show: canOpen && canExam },
-      { label: '予診を開く', run: () => onOpenPreinterview?.(row), show: canOpen && canPreinterview },
-      { label: '会計連携を開く', run: () => onOpenBilling(row), show: canOpen && canBilling },
+      ...screensOf(row).map((screen) => ({ label: encounterScreenLabels[screen], run: () => openScreen(screen, row), show: true })),
       { label: '問診を開く', run: () => onOpenQuestionnaire?.(row), show: canOpen && canQuestionnaire },
       { label: '患者を開く', run: () => onOpenPatient(row), show: canOpen },
     ]

@@ -31,7 +31,8 @@ import { noHistoryFilter, type HistoryFilter } from '../records/api'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { LatePrint } from '../records/RecordPrintDialog'
 import { TemplateManageScreen } from '../records/TemplateManageScreen'
-import { fetchEncounter, type EncounterRow } from '../reception/api'
+import { fetchEncounter, type EncounterRow, type TodayEncounter } from '../reception/api'
+import type { EncounterScreen } from '../reception/openActions'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
 import { FacilityProfileScreen } from '../facility/FacilityProfileScreen'
@@ -1711,6 +1712,32 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }
 
   /**
+   * 開いている患者の本日の受付の画面を開く（基本情報の「本日」の札。patient-today-encounters.md 7.4）。同じ患者なので開き直さない。
+   * ほかの受付の画面は捨てる（「この受付」に別の受付の画面を混ぜない。HZ-101）。
+   */
+  const openEncounterHere = (screen: EncounterScreen, encounter: Pick<TodayEncounter, 'encounterId' | 'acceptedAt'>) => {
+    if (opened === null) return
+    const patientId = opened.ref.patientId
+    const target = { encounterId: encounter.encounterId, patientId }
+    guard(
+      () => {
+        setOpenError(null)
+        keepEncounterScreens(target.encounterId)
+        setEncounterTime({ ...target, acceptedAt: encounter.acceptedAt })
+        if (screen === 'exam') {
+          setExam(target)
+          setExamDirty(false)
+        } else if (screen === 'preinterview') setPreinterview(target)
+        else setBilling(target)
+        setView(screen)
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /**
    * 開いている患者の読み・発行（処方箋・診察・保険の窓）で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。
    * 呼んだ時点で別の患者を開いている・閉じているときは、窓を出さずに「選ばずに閉じた」とする（遅れて届いた前の患者の求め。#1207）。
    */
@@ -2782,6 +2809,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 guideSource={bookFrom !== null && bookFrom.token === opened.token ? bookFrom.source : null}
                 onGuideSourceClosed={() => setBookFrom(null)}
                 onShowEncounter={showEncounter}
+                onOpenEncounter={openEncounterHere}
+                accessReason={opened.ref.accessReason as AccessReason | null}
+                askReason={askSlipReason}
                 onSearch={() => go('search')}
                 onOpenHistory={can(PERM.history) ? () => go('history') : undefined}
                 detail={opened.detail}

@@ -1,6 +1,8 @@
 // 処方箋の画面の通し試験の残り（#1086。docs/specs/prescription-slips.md 17.16）。本物のブラウザと手元で起動したアプリで確かめる。
-// ここで確かめていないもの：前の日の受付は通し試験の API では作れないので、PS-V16・V19・V11 (a)(c) は本物のサーバーでは通していない。
-//   PS-V20 は、8.1 の応答の印だけを差し替えて、本物のブラウザでの見え方を見る。
+// ここで確かめていないもの：前の日の受付は通し試験の API では作れず、通し試験のブラウザからは DB に届かないので、
+//   前の日の受付の場面（PS-V16・PS-V11 (a)(c)・PS-V19・PS-V20 (a)(c)(d) の前の日の分）は自動の試験にない。
+//   #1086 で、手元の DB の受付・確定・発行の日時を過去へずらして、本物のサーバーで一度だけ確かめた（PR の本文）。
+//   自動の PS-V20 は、8.1 の応答の印だけを差し替えて、本物のブラウザでの見え方を見る。
 // 版の番号の指定など、処方の保存・確定の口の細部には頼らない（support/prescriptionSlips.ts の saveAndFinalize）。
 // 架空の患者・保険だけを使う（保険者番号・公費の番号は架空の形式の値）。部品は support/prescriptionSlips.ts。
 import type { BrowserContext, Locator, Page, Route } from '@playwright/test'
@@ -276,6 +278,47 @@ test('PS-V19（今日の受付だけ）・HZ-564：刷った後に保険が直�
   await expect.poll(async () => (await printed(page)).length).toBe(2)
   expect((await printed(page))[1]).toContain('5678')
   expect((await printed(page))[1]).not.toContain('1234')
+})
+
+test('PS-V19（今日の受付で、保険を一度も選んでいない場合だけ）・PS-V20 (b)・PS-V11 (a)（交付の当日だけ）：理由の行の［保険と資格確認］で［保険なしで受け付ける］を押すと理由が消えて刷れ、今日の受付の初回には前の日の注意とチェックが出ず、同じ日の再発行には使用期間を過ぎた注意が出ず最後の日が出る', async ({ page }) => {
+  test.setTimeout(300000)
+  await recordPrints(page)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, uniqueKana(), '1975-04-05', '架空 太郎', [], 'later')
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor', { exact: true })
+  await prescribe(page, visit)
+  await logout(page)
+  await loginByScreen(page, 'dev-clerk')
+  await openSlips(page, visit)
+
+  const print = page.getByRole('region', { name: '処方箋の操作' }).getByRole('button', { name: '内容を確かめて印刷する' })
+  await expect(print).toBeDisabled()
+  const open = page.getByRole('listitem').getByRole('button', { name: '保険と資格確認' })
+  await expect(open).toHaveCount(1)
+  await open.click()
+  const insuranceDialog = page.getByRole('dialog', { name: '保険と資格確認' })
+  await expect(insuranceDialog).toContainText(visit.number)
+  await insuranceDialog.getByRole('button', { name: '保険なしで受け付ける' }).click()
+  await expect(insuranceDialog).toContainText('保険なし（この受付では保険を使いません）')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(open).toHaveCount(0)
+  await expect(print).toBeEnabled()
+
+  await expect(page.getByRole('main')).not.toContainText('まだ一度も発行していません')
+  const first = await openPrintDialog(page)
+  await expect(first).not.toContainText('まだ一度も発行していません')
+  await expect(first.getByRole('checkbox')).toHaveCount(0)
+  await first.getByRole('button', { name: 'やめる' }).click()
+  await printFromScreen(page, visit, '内容を確かめて印刷する', '処方箋を印刷する', '印刷する')
+
+  const listed = (await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/prescription-slips`)).prescriptions as { usePeriodLastDate: string }[]
+  const lastDate = listed[0].usePeriodLastDate.replaceAll('-', '/')
+  const again = await openPrintDialog(page, '再発行する', '処方箋を再発行する')
+  await expect(again).toContainText(`薬局に出せるのは ${lastDate}`)
+  await expect(again).not.toContainText('使用期間を過ぎています')
 })
 
 test('PS-V10・HZ-560・HZ-561：院内へ訂正した処方は、左の列・受付一覧・対応待ちのどの入口から開いても院外と出ず、理由は1行、古い紙は1枚ずつ交付で文が分かれ、印刷のボタンと見本がなく、始末を記録できる。取消した処方も同じ形', async ({ page }) => {

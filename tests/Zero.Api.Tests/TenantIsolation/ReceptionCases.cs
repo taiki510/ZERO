@@ -63,6 +63,20 @@ internal sealed class EncounterDetailCase : ITenantIsolationCase
         clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}", ct);
 }
 
+/// <summary>患者ごとの今日の受付（#1302）。中身の確かめ（404 が存在しない患者と同じ本文・閲覧の記録が残らない）は Issue1302TodayEncountersAcceptanceTests の TE4。</summary>
+internal sealed class PatientTodayEncountersCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/patients/{patientId}/encounters/today";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{b.ResourceIds["patient"]}/encounters/today", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{Guid.NewGuid()}/encounters/today", ct);
+}
+
 internal sealed class StartExaminationCase : ITenantIsolationCase
 {
     public string Method => "POST";

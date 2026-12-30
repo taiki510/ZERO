@@ -60,6 +60,7 @@ function fakeServer(appointments: () => Response, post: (url: string, n: number)
       if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
       if (url === '/api/reception/options') return json({ departments: [department], physicians: [] })
       if (url.startsWith('/api/patients/p-5/appointments')) return appointments()
+      if (url.startsWith('/api/patients/p-5/encounters/today')) return json({ patientId: 'p-5', serviceDate: TODAY, items: [] }) // 今日の受付は0件（#1302）
       if (/^\/api\/patients\/p-5(\?|$)/.test(url)) return json(detail)
       return json({}, 404)
     }),
