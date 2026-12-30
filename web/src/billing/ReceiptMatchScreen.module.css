@@ -85,3 +85,14 @@
   gap: var(--zero-space-1) var(--zero-space-3);
   margin-bottom: var(--zero-space-2);
 }
+
+/* 断りの理由（#1407）。画面が送られるのに合わせてフォーカスも移すので、マウスで押した後でも印を出す（UI-7-3）。
+   見える所まで送るときに、印が区画の端で切れないだけの間を残す */
+.reason {
+  scroll-margin-block: var(--zero-space-2);
+}
+
+.reason:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
