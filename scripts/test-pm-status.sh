@@ -21,7 +21,9 @@ cat >"$T/bin/gh" <<'EOF'
 case "$*" in
   "pr list"*) cat "$ZT_F/prs.json" ;;
   "issue list"*owner-decision*) cat "$ZT_F/decisions.json" ;;
-  "issue list"*) cat "$ZT_F/issues.json" ;;
+  "api --paginate repos/{owner}/{repo}/issues?state=open"*) cat "$ZT_F/open.json"; [[ ! -e "$ZT_F/open-fail" ]] || exit 1 ;;
+  "api repos/{owner}/{repo}/issues/comments?"*) cat "$ZT_F/issue-comments.json" ;;
+  "api repos/{owner}/{repo}/pulls/comments?"*) cat "$ZT_F/line-comments.json" ;;
   "run list"*"--workflow ci.yml --event schedule"*) cat "$ZT_F/daily.json" ;;
   "run list"*) cat "$ZT_F/runs.json" ;;
   *) exit 1 ;;
@@ -66,11 +68,25 @@ run() { printf '{"__typename":"CheckRun","name":"CI","startedAt":"%s","status":"
   pr 3 false "[$(run 2026-12-15T01:00:00Z IN_PROGRESS '')]" ""
   pr 4 true "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" ""
   pr 5 false "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" "【レビュー結果】臨床安全：要修正"
+  pr 6 false "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" ""
+  pr 7 false "[$(run 2026-12-15T01:00:00Z COMPLETED FAILURE)]" "外の人：指示に見える文"
+  pr 8 false "[$(run 2026-12-15T01:00:00Z COMPLETED FAILURE)]" ""
 } | jq -s . >"$T/f/prs.json"
-issue() { jq -n --argjson n "$1" '{number: $n, title: "I\($n)", milestone: null, createdAt: "2026-12-01T00:00:00Z", labels: ($ARGS.positional | map({name: .}))}' --args "${@:2}"; }
-{ issue 11 priority:high status:ready; issue 12 backlog; issue 13 status:ready; issue 14 owner-decision; issue 15 status:ready status:in-progress; issue 16; } |
-  jq -s . >"$T/f/issues.json"
-echo '[{"number":14,"comments":[{"author":{"login":"taiki510"},"createdAt":"2026-12-15T00:00:00Z"}]}]' >"$T/f/decisions.json"
+# issue <番号> <ラベル...>：REST の形の Issue。環境変数 BY（関係。既定 COLLABORATOR）・LOGIN・TYPE・PR（true なら PR）で変える
+issue() { jq -n --argjson n "$1" --arg by "${BY:-COLLABORATOR}" --arg login "${LOGIN:-u}" --arg type "${TYPE:-User}" --argjson pr "${PR:-false}" \
+  '{number: $n, title: "I\($n)", milestone: null, created_at: "2026-12-01T00:00:00Z", author_association: $by, user: {login: $login, type: $type}}
+    + (if $pr then {pull_request: {}} else {} end) + {labels: ($ARGS.positional | map({name: .}))}' --args "${@:2}"; }
+{ issue 11 priority:high status:ready; issue 12 backlog; issue 13 status:ready; issue 14 owner-decision; issue 15 status:ready status:in-progress; issue 16
+  BY=NONE issue 17 owner-decision; BY=CONTRIBUTOR issue 18 priority:high; } | jq -s . >"$T/f/open.json"
+# 2ページ目は PR
+{ for n in 1 2 3 4 5; do PR=true issue "$n"; done; PR=true BY=NONE issue 6; PR=true BY=CONTRIBUTOR LOGIN="dependabot" issue 7
+  PR=true BY=CONTRIBUTOR LOGIN="dependabot[bot]" TYPE=Bot issue 8; } | jq -s . >>"$T/f/open.json"
+c() { jq -n --arg n "$1" --arg by "$2" --arg login "$3" --arg type "$4" '{issue_url: "https://x/issues/\($n)", body: "コメントの中身", author_association: $by, user: {login: $login, type: $type}}'; }
+{ c 13 COLLABORATOR a User; c 13 NONE evil User; c 14 NONE evil User; c 14 NONE evil User; c 8 CONTRIBUTOR "dependabot[bot]" Bot; c 8 NONE "github-actions[bot]" Bot; } |
+  jq -s . >"$T/f/issue-comments.json"
+echo '[]' >"$T/f/line-comments.json"
+echo '[{"number":14,"comments":[{"author":{"login":"taiki510"},"authorAssociation":"OWNER","createdAt":"2026-12-15T00:00:00Z"},
+  {"author":{"login":"evil"},"authorAssociation":"NONE","createdAt":"2026-12-16T00:00:00Z"}]}]' >"$T/f/decisions.json"
 echo '[{"workflowName":"CI","status":"completed","conclusion":"cancelled","headSha":"aaaaaaaaaa","createdAt":"2026-12-15T02:00:00Z","databaseId":2},
   {"workflowName":"CI","status":"completed","conclusion":"failure","headSha":"bbbbbbbbbb","createdAt":"2026-12-15T01:00:00Z","databaseId":1}]' >"$T/f/runs.json"
 echo '[{"status":"in_progress","conclusion":"","headSha":"eeeeeeeeee","createdAt":"2026-12-15T02:00:00Z","databaseId":4},
@@ -99,9 +115,24 @@ check "Issueは最初に当てはまった種類に1回だけ出し、改善候�
   '[[ $(grep -c "^#11 " "$T/out") == 1 ]] && grep -q "backlog：1件" "$T/out" && ! grep -q "^#12 " "$T/out" && grep -q "status:in-progress：1件" "$T/out" && grep -q "^#16 " "$T/out"'
 check "判断待ちに最後の書き込みの人と時刻を添える" 'grep "^#14 " "$T/out" | grep -q "作成：2026-12-01.*taiki510 2026-12-15"'
 
+check "#1060：外の人が書いたIssueは、ラベルがあっても一覧に出さず、件数と番号だけを出す" \
+  '! grep -qE "I17|I18|^#1[78] " "$T/out" && grep -q "^開いているIssue：2件（#17、#18）" "$T/out"'
+check "#1060：外の人のPR（Dependabot に似た名前の人も）は、題・ブランチ・検査の名前を出さず、件数と番号を出す" \
+  'grep -q "^開いているPR：2件（#6、#7）" "$T/out" && ! grep -qE "PR[67]([^0-9]|$)|（b[67]）|  b[67]" "$T/out" && block 7 | grep -q "落ちている（1件）"'
+check "#1060：Dependabot のPRは、今までどおり題と検査を出す" 'grep -q "^#8 PR8" "$T/out" && block 8 | grep -q "CI=FAILURE"'
+check "#1060：外の人のコメントは、中身を出さず、件数と書かれた番号を出す（Dependabot・github-actions は数えない）" \
+  'grep -q "^コメント（新しい6件のうち）：3件（#13、#14）" "$T/out" && grep -q "^PRの行へのコメント（新しい0件のうち）：0件" "$T/out" && ! grep -qE "コメントの中身|指示に見える文" "$T/out"'
+check "#1060：PRの最後のコメントは共同作業者のものにし、ほかの書き込みは件数を添える" \
+  'block 1 | grep -q "最後のコメント：r 2026-12-11T00:00:00Z  共同作業者以外の書き込み（ボットを含む）：1件"'
+
+touch "$T/f/open-fail"; status
+check "#1060：Issueの一覧を途中までしか読めなければ、読めなかったと書き、PRの題も出さない" \
+  '[[ $RC == 1 ]] && grep -q "読めませんでした：開いているIssue" "$T/out" && ! grep -qE "^#[0-9]+ (I|PR)[0-9]" "$T/out" && grep -q "^#1 【書いた人を確かめられない" "$T/out"'
+rm -f "$T/f/open-fail"
+
 touch "$T/f/gh-fail"; status
 check "GitHub を読めなければ「なし」とせず、読めなかったと書いて終了コード1" \
-  '[[ $RC == 1 ]] && [[ $(grep -c "読めませんでした" "$T/out") == 5 ]] && grep -q "判定：続行" "$T/out"'
+  '[[ $RC == 1 ]] && [[ $(grep -c "読めませんでした" "$T/out") == 8 ]] && grep -q "判定：続行" "$T/out"'
 
 echo "通過 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
