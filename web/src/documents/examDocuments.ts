@@ -77,7 +77,7 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
         const chosen = (await latest.current.askReason?.()) ?? null
         if (chosen !== null && alive.current) {
           reason.current = chosen
-          board.useReason(chosen)
+          board.setReason(chosen)
           await readWith(chosen).catch(noteRefused)
         }
       }
