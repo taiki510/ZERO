@@ -41,7 +41,7 @@ type SectionProps = {
   guideSource?: GuideSource | null
   /** 目安から開いた段を閉じた（やめた・予約した）。枠が、もとの受付を忘れる。 */
   onGuideSourceClosed?: () => void
-  /** 今は記録・変更させない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。予約の操作と操作の注を出さず、書ける職員に理由を出す。 */
+  /** 今は記録・変更させない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。予約の操作と操作の注を出さず、書ける職員に理由を出す。患者の開き直しも頼まない（開き直すと、照らし合わせを終えないまま書ける。#1510）。 */
   blockedReason?: string
 }
 
@@ -267,7 +267,7 @@ export function PatientAppointmentsSection({ detail, state, reload, onSearch, on
         />
       )}
       {state.kind === 'loading' && <p role="status">この患者の予約を読み込んでいます…</p>}
-      {state.kind === 'failed' && <Notice kind="error">この患者の予約を読み込めませんでした。時間をおいて、患者を開き直してください。</Notice>}
+      {state.kind === 'failed' && <Notice kind="error">この患者の予約を読み込めませんでした。{blockedReason === undefined && '時間をおいて、患者を開き直してください。'}</Notice>}
       {state.kind === 'ok' && (
         <>
           <h3 className={styles.subtitle}>これからの予約</h3>
