@@ -142,6 +142,8 @@ const parseVisit = (value: unknown): Visit => {
 
 export type HandoverState = 'not-handed' | 'handed' | 'corrected-after-handover' | 'cancelled-after-handover'
 export type HandoutPrint = { readonly printNumber: number; readonly printedAt: string; readonly printedByName: string | null }
+/** 写しを刷った記録（医師だけに返る）。 */
+export type CopyPrint = HandoutPrint & { readonly purpose: string }
 export type Handover = { readonly handedAt: string; readonly handedByName: string | null; readonly methodLabel: string | null }
 /** 出所の状態（値は入らない。医師だけに返る）。 */
 export type VersionSource = { readonly fieldKey: string; readonly state: SourceState; readonly blockedCorrection: boolean; readonly linkReviewMissing: boolean }
@@ -162,6 +164,7 @@ export type VersionRow = {
   readonly handoverState: HandoverState
   readonly handoutPrints: readonly HandoutPrint[]
   readonly handovers: readonly Handover[]
+  readonly copies: readonly CopyPrint[]
   readonly correctionReason: string | null
   readonly sources: readonly VersionSource[]
   readonly notices: readonly DocumentNotice[]
@@ -187,11 +190,9 @@ export function parseVersionRow(value: unknown): VersionRow {
     nameChanged: list(r.patientDemographicsChanged).includes('name'),
     currentDemographicsVersionId: str(r.currentDemographicsVersionId, '基本情報の版ID'),
     handoverState: state as HandoverState,
-    handoutPrints: list(r.handoutPrints).map((v) => {
-      const p = rec(v)
-      return { printNumber: num(p.printNumber, '印刷の番号'), printedAt: str(p.printedAt, '印刷の時刻'), printedByName: optStr(p.printedByName) }
-    }),
+    handoutPrints: list(r.handoutPrints).map(parsePrint),
     handovers: list(r.handovers).map(parseHandover),
+    copies: r.copies === undefined ? [] : list(r.copies).map((v) => ({ ...parsePrint(v), purpose: str(rec(v).purpose, '写しの目的') })),
     correctionReason: optStr(r.correctionReason),
     sources: r.sources === undefined ? [] : list(r.sources).map((v) => {
       const s = rec(v)
@@ -201,6 +202,10 @@ export function parseVersionRow(value: unknown): VersionRow {
   }
 }
 
+const parsePrint = (v: unknown): HandoutPrint => {
+  const p = rec(v)
+  return { printNumber: num(p.printNumber, '印刷の番号'), printedAt: str(p.printedAt, '印刷の時刻'), printedByName: optStr(p.printedByName) }
+}
 const parseHandover = (v: unknown): Handover => {
   const h = rec(v)
   return { handedAt: str(h.handedAt, '交付の時刻'), handedByName: optStr(h.handedByName), methodLabel: optStr(h.methodLabel) }
@@ -293,6 +298,8 @@ export type SourceState = 'current' | 'superseded' | 'withdrawn' | 'unlinked' | 
 
 /** 欄に差し込んだ値と、元の今の状態（20.10）。 */
 export type FieldSource = SourceValue & {
+  /** 差し込みの行の ID。写しの印刷で、別の患者の値を確かめた印に送る（6.8）。返らない口では null。 */
+  readonly sourceRowId: string | null
   readonly state: SourceState
   readonly linkReviewMissing: boolean
   readonly blockedCorrection: boolean
@@ -327,6 +334,7 @@ function parseFieldSource(value: unknown): FieldSource {
   const r = rec(value)
   return {
     ...parseSourceValue(r),
+    sourceRowId: optRef(r.sourceRowId),
     state: parseState(r.sourceState),
     linkReviewMissing: r.linkReviewMissing === true,
     blockedCorrection: r.blockedCorrection === true,
@@ -336,13 +344,13 @@ function parseFieldSource(value: unknown): FieldSource {
   }
 }
 
-/** 写した元（または知らせが指す元）の文書の版。 */
-export type OtherVersion = { readonly number: number; readonly currentNumber: number; readonly date: string }
+/** 写した元（または知らせが指す元）の文書の版。id は文書の ID（なければ null。同じ相手だとは読まない）。 */
+export type OtherVersion = { readonly id: string | null; readonly number: number; readonly currentNumber: number; readonly date: string }
 
 const parseOther = (value: unknown): OtherVersion | null =>
   orNull(value, (v) => {
     const r = rec(v)
-    return { number: num(r.number, '版の番号'), currentNumber: num(r.currentNumber, '今の版の番号'), date: str(r.date, '文書の日付') }
+    return { id: optRef(r.id), number: num(r.number, '版の番号'), currentNumber: num(r.currentNumber, '今の版の番号'), date: str(r.date, '文書の日付') }
   })
 
 export type DocumentField = {

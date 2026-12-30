@@ -2,92 +2,24 @@
 // 画面の試験（web/src/documents/documents*.test.tsx）は偽のサーバーで動くので、ここでは、本物のサーバーで刷って交付を記録できること、紙（A4）、窓の大きさを確かめる。
 // 印刷の画面は開かず、window.print を差し替えて回数だけ数える。紙は印刷用の表示（emulateMedia）と page.pdf() で見る。架空の患者・値だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e documents-counter（CI は ci.yml の e2e）。
-import type { Browser, Locator, Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
-import { addTemplate, finalizedPlan, isoToday, sourceIds, type Template } from './support/documents.ts'
+import { buttonsOf, closePrint, countPrints, detail, expectSeen, finalized, list, LONG_BIRTH, openCounter, patientOf, place, prints, secondVersion, seen, SIZES, squeeze } from './support/documentsCounter.ts'
 import { K_TARGETS } from './support/kTargets.ts'
-import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, recordBody, sameDay, staffPage, startExamination, suffix, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { apiOk, button, nav, openPatient, own, prepareLongPatient, prepareVisit, recordBody, sameDay, staffPage, uniqueKana, type Json } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
-import { hiddenBecause } from './support/visibleInWindow.ts'
 
-const SIZES = [{ width: 1366, height: 768 }, { width: 1366, height: 660 }] as const
-const squeeze = (t: string | null) => (t ?? '').replace(/\s/g, '')
-/** 項目ごとに、全部が送らずに見えること。 */
-async function expectSeen(at: string, items: [string, Locator][]): Promise<void> {
-  for (const [name, target] of items) {
-    await expect(target.first(), `${at}${name} がない`).toBeVisible()
-    expect.soft(await hiddenBecause(target.first()), `${at}${name} の全部が見えない`).toBeNull()
-  }
-}
 const PRINT = '内容を確かめて印刷する'
 const HANDOVER = '交付を記録する'
-
-const place = (page: Page) => button(nav(page), /^文書/)
-const list = (page: Page) => page.getByRole('region', { name: 'この患者の文書' })
-const detail = (page: Page) => page.getByRole('region', { name: '選んだ文書' })
 const printWindow = (page: Page) => page.getByRole('dialog', { name: /を印刷する$/ })
 const handoverWindow = (page: Page) => page.getByRole('dialog', { name: /の交付を記録する$/ })
 
-const countPrints = (page: Page) =>
-  page.addInitScript(() => {
-    const w = window as unknown as { zeroPrints: number }
-    w.zeroPrints = 0
-    window.print = () => {
-      w.zeroPrints += 1
-    }
-  })
-const prints = (page: Page) => page.evaluate(() => (window as unknown as { zeroPrints: number }).zeroPrints)
-const closePrint = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
-/** 今の表示（画面・印刷）で見えている文字。 */
-const seen = async (page: Page) => squeeze(await page.evaluate(() => document.body.innerText))
-
-/** 様式を1つ足し、医師が受付の診察を始め、療養計画書を1つ確定したところまで。 */
-async function finalized(browser: Browser, make: (clerk: Page) => Promise<Visit>, goal: string, behavior = '架空の行動の目標'): Promise<{ v: Visit; doctor: Awaited<ReturnType<typeof staffPage>>; template: Template; documentId: string; versionId: string }> {
-  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
-  const code = `C${suffix()}`
-  await apiOk(admin.page, 'POST', '/api/admin/lab-result-sources', { code, name: `架空検査センター ${code}`, format: 'zero-fictional-v1', active: true })
-  const template = await addTemplate(admin.page, (await sourceIds(admin.page))[0]!)
-  const v = await make(clerk.page)
-  await admin.close()
-  await clerk.close()
-  await startExamination(doctor.page, v)
-  return { v, doctor, template, ...(await finalizedPlan(doctor.page, v, template, goal, behavior)) }
-}
-async function openCounter(page: Page, v: Visit): Promise<void> {
-  await openPatient(page, v)
-  await place(page).click()
-  await expect(list(page)).toBeVisible()
-}
 /** ［印刷する］を押し、応答の紙を返す。 */
 async function runPrint(page: Page): Promise<{ pageCount: number; pages: (Json & { lines: { label: string; text: string }[] })[] }> {
   const [response] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/prints') && r.request().method() === 'POST'), button(printWindow(page), '印刷する').click()])
   expect(response.status()).toBe(201)
   return ((await response.json()) as { paper: { pageCount: number; pages: (Json & { lines: { label: string; text: string }[] })[] } }).paper
 }
-/** 医師が訂正の第2版を確定したところまで（API）。weight なら、予診の体重を候補から差し込む。 */
-async function secondVersion(doctor: Page, v: Visit, documentId: string, baseVersionId: string, goal = '架空の直した目標', weight = false): Promise<string> {
-  const started = await apiOk(doctor, 'POST', `/api/documents/${documentId}/corrections`, { ...own(v), requestId: crypto.randomUUID(), baseVersionId })
-  const numbers = { ...own(v), versionNumber: started.versionNumber, attemptNumber: started.attemptNumber }
-  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
-  const source = async () => {
-    const { fields } = (await apiOk(doctor, 'GET', `/api/documents/${documentId}/source-candidates?patientId=${v.patientId}&encounterId=${v.encounterId}`)) as { fields: { fieldKey: string; candidates: Json[] }[] }
-    const { sourceKind, sourceId, source2Id } = fields.find((f) => f.fieldKey === 'weight')!.candidates[0]!
-    return { sourceKind, sourceId, source2Id }
-  }
-  const saved = await apiOk(doctor, 'PUT', `/api/documents/${documentId}/draft`, {
-    ...numbers, expectedRevision: started.revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: '架空の書き誤り',
-    fields: [{ fieldKey: 'main_disease', selected: [] }, { ...empty('weight'), source: weight ? await source() : null }, empty('hba1c'), { fieldKey: 'goal', text: goal }, { fieldKey: 'behavior_goal', text: '' }, { fieldKey: 'achievement', text: '架空の最後の欄' }],
-  })
-  return String((await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })).versionId)
-}
-/** 窓の患者の枠の項目（V-47。氏名・患者ID・生年月日と年齢）。紙の中身にも同じ値が出るので、枠の中だけを見る。birth は「1958/03/14」の形。 */
-const patientOf = (dialog: Locator, name: string, number: string, birth: string): [string, Locator][] => {
-  const frame = dialog.locator('[data-part="dialog-patient"]')
-  return [['患者の氏名', frame.getByText(name)], ['患者番号', frame.getByText(number)], ['生年月日と年齢', frame.getByText(new RegExp(`^${birth}（満\\d+歳）$`))]]
-}
-/** prepareLongPatient の患者の生年月日。 */
-const LONG_BIRTH = '1958/03/14'
-const buttonsOf = (dialog: Locator, cancel: RegExp, action: string): [string, Locator][] => [['やめる側のボタン', dialog.getByRole('button', { name: cancel })], [`［${action}］`, button(dialog, action)]]
 
 test('DOC-V8・V11・V14・K-33（HZ-588・HZ-590・HZ-592 のうち、この流れだけ）：医事職員が左の列の件数から文書を開き、内容を確かめて A4 で刷り、渡し方を選んで交付を記録すると、未交付の件数が消える。画面は紙に写らず、刷った中身は残らない', async ({ browser, page }) => {
   await sameDay(page, 180_000)
@@ -217,9 +149,24 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   // 刷った後に氏名が訂正された（DOC-V10 の (b)）
   const now = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
   const renamed = '架空 改姓春子左衛門尉子'
+  await button(m, PRINT).click()
+  await expect(printWindow(m)).toBeVisible()
   await apiOk(m, 'POST', `/api/patients/${v.patientId}/demographics-versions`, {
     expectedVersionId: (now.demographicsVersion as Json).versionId, reason: '架空の改姓', name: renamed, nameKana: now.nameKana, birthDate: now.birthDate, sex: now.sex, postalCode: now.postalCode, address: now.address, phone: now.phone,
   })
+  // 印刷の窓を開いた後に氏名が変わって断られた：低い画面でも、刷る内容が見える高さがある（PR #1374 の画面 R6）
+  await button(printWindow(m), '印刷する').click()
+  await expect(printWindow(m)).toContainText('この紙の氏名は前のものです。')
+  const content = printWindow(m).getByRole('region', { name: '印刷する内容' })
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    const at = `氏名の変更で断られた印刷の窓 ${size.height}：`
+    expect.soft(await content.evaluate((e) => e.clientHeight), `${at}刷る内容の高さ`).toBeGreaterThanOrEqual(96)
+    await expectSeen(at, [...patientOf(printWindow(m), renamed, v.number, LONG_BIRTH), ['印刷できない理由', printWindow(m).getByText(/^印刷できない理由：/)], ...buttonsOf(printWindow(m), /^やめる$/, '印刷する')])
+  }
+  await snap(m, 'document-print-renamed')
+  await button(printWindow(m), 'やめる').click()
+
   await openCounter(m, v)
   await button(m, HANDOVER).click()
   const dialog = handoverWindow(m)
