@@ -577,8 +577,12 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await meter.key('Tab') // 欄を離れると下書きが自動で保存され、記録ができて、引用の候補が読まれる（record-quotations.md 14.3）
 
   // O：予診の値と検査結果を、値ごとに［O欄に引用］で引用する。文に写さない（二重入力 0）。
-  await meter.scene('5の引用 予診の血圧・脈拍・体重を O欄に引用する', '医師A')
   const todayPanel = page.getByRole('tabpanel', { name: /本日と前回/ })
+  // 前回の受診の代わりの受付は P1 の受付より後なので、「後の受付がある」の注意が予診の上に入り、予診の行が下へ動く。動いてから1秒のマウスの押しは、
+  // 動く前の場所を押した分として受けない（#1364。record-history.md 6.11 の PV-29）。手順は診察画面を開いてから1秒たたずにここへ来るので、注意が出てから間を置く（操作にも待ちにも数えない）
+  await expect(todayPanel.getByText('本日、この受付より後の受付があります')).toBeVisible()
+  await page.waitForTimeout(1_200)
+  await meter.scene('5の引用 予診の血圧・脈拍・体重を O欄に引用する', '医師A')
   for (const value of p1QuotableValues) {
     const button = (label: string) => todayPanel.getByRole('button', { name: `${label}　${value}`, exact: true })
     await expect(button('O欄に引用')).toBeVisible()
