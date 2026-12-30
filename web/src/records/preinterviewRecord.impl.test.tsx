@@ -143,7 +143,7 @@ describe('#1362 15.14：送り直しの断りで「上の並びに…」と頼�
 describe('#1362 15.6：送り直しが欄の形の誤り（400 errors）で断られた（実装前の確かめの推奨3）', () => {
   it.each([
     ['interview', '使えない文字が含まれています', () => entry('聞き取り')],
-    ['measuredAt', '測った日時が読めません', () => screen.getByLabelText('測った日時')],
+    ['measuredAt', '測った日時が読めません', () => screen.getByLabelText('測った日')],
   ] as const)('%s：1回目も同じ本文で断られているので、入力を残して欄を書ける形に戻し、その欄へ移る', async (key, text, field) => {
     await toUnknown(false)
     answers.push(() => reply({ title: 'x', status: 400, errors: { [key]: [text] } }, 400))
@@ -188,7 +188,7 @@ describe('#1362 15.14・UI-4-7・HZ-110：記録した後に続けて入れた�
 
   it('測った日時だけを変えたときは足さない', async () => {
     await toRecorded()
-    fireEvent.change(screen.getByLabelText('測った日時'), { target: { value: '2026-12-17T10:15' } })
+    fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:15' } })
     await settle()
     expect(screenSays(recorded)).toBe(true)
     expect(screenSays(notYet)).toBe(false)
