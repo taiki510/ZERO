@@ -208,12 +208,13 @@ const opened = () => {
 }
 const patientReads = (server: Server) => server.calls.filter((c) => /^\/api\/patients\/p-\d(\/|\?|$)/.test(c.url)).map((c) => c.url)
 
-/** 今フォーカスのある所で Enter を押す（本物のブラウザと同じく、止められなければ、ボタンは押される）。 */
+/** 今フォーカスのある所で Enter を押す（本物のブラウザと同じく、止められなければ、ボタンは押され、欄からはその書式が送られる）。 */
 async function enter(times_ = 1): Promise<void> {
   for (let i = 0; i < times_; i++) {
     const at = document.activeElement ?? document.body
     const goesOn = fireEvent.keyDown(at, { key: 'Enter' })
     if (goesOn && at instanceof HTMLButtonElement) fireEvent.click(at, { detail: 0 })
+    if (goesOn && at instanceof HTMLInputElement && at.form !== null) fireEvent.submit(at.form)
     fireEvent.keyUp(at, { key: 'Enter' })
     await settle()
   }
@@ -429,6 +430,35 @@ describe.each([{ c: receipts }, { c: appointments }])('#1409 受入条件2・HZ-
   })
 })
 
+describe('#1409 受入条件3・HZ-015・HZ-001：予約一覧の、日付のほかの選び直し', () => {
+  it.each(['担当医の絞り込みを変えた', '［日ごとの一覧に戻る］を押した'])('【Pending】%s後：前に選んだ行も先頭の行も選ばれず、Enter を続けても患者が開かない', async (how) => {
+    const server = serve()
+    show()
+    await openList(appointments)
+    const settled = async () => {
+      await settle()
+      await waitFor(() => expect(isBusy()).toBe(false))
+      await settle()
+    }
+    if (how.includes('担当医')) {
+      press(rowOf(taro2))
+      const physician = within(main()).getByLabelText<HTMLSelectElement>('担当医')
+      act(() => physician.focus())
+      fireEvent.change(physician, { target: { value: doctor.staffId } })
+    } else {
+      press(within(main()).getByRole('button', { name: '表示する' }))
+      await settled()
+      press(rowOf(taro2))
+      press(within(main()).getByRole('button', { name: '日ごとの一覧に戻る' }))
+    }
+    await settled()
+    if (how.includes('担当医')) expect(server.calls.at(-1)?.url, '絞った一覧を読んでいない（場面の作り違い）').toContain(doctor.staffId)
+    else expect(within(main()).queryByRole('button', { name: '日ごとの一覧に戻る' })).toBeNull()
+    expectNothingChosen(how)
+    await expectEnterOpensNothing(server, appointments.heading, how)
+  })
+})
+
 // ───────────────────────── レセコンの受付：開いたときの置き場と、行の種類（受入条件2） ─────────────────────────
 
 describe('#1409 受入条件2：レセコンの受付を開いた直後（HZ-015・HZ-001）', () => {
@@ -612,14 +642,31 @@ describe('#1409 申し送り・HZ-015・HZ-001：照らし合わせる画面か�
 })
 
 // ───────────────────────── 患者を探す（受入条件3。patients-ui.md 4.1） ─────────────────────────
-// 検索の結果の先頭を選ぶことは patients-ui.md 4.1 にあり、残すかどうかは設計で決める（受入条件3の後半）。ここでは、どちらに決めても守ることだけを確かめる。
+// PM の決定（2026-12-30、#1409）：結果が2件以上のときは、画面の側から行を選ばない。1件だけのときは、職員が入れた条件に合うただ1人なので、今の動き（その行を選び、フォーカスを移す。自動では開かない）を残す。
+// 2件以上のときのフォーカスの置き場は決まっていないので、行の上にないことだけを照らす。この画面に、続きを読み足す操作はない（50件で打ち切り、条件を足すよう知らせる）。
 
 describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
-  const askKana = () => {
-    const kana = within(main()).getByLabelText('カナ（先頭から）')
-    kana.focus()
-    fireEvent.change(kana, { target: { value: 'カクウ' } })
-    fireEvent.submit(kana.closest('form')!)
+  const askKana = (value = 'カクウ', how: '欄の Enter' | '［探す］' = '欄の Enter') => {
+    const kana = within(main()).getByLabelText<HTMLInputElement>('カナ（先頭から）')
+    act(() => kana.focus())
+    fireEvent.change(kana, { target: { value } })
+    if (how === '欄の Enter') fireEvent.submit(kana.form!)
+    else press(within(main()).getByRole('button', { name: '探す' }))
+  }
+  const found = (entries: readonly Entry[], truncated = false) => json({ results: entries.map((e) => identity(e.who)), truncated })
+  /** 結果が1件のとき：その1人だけが選ばれ、フォーカスもその行。前の結果の患者は帯に残らない。 */
+  const expectOnly = (p: Person, where: string) => {
+    expect(rows().map(personOf), where).toEqual([p])
+    expect(chosen(), where).toEqual([p.name])
+    expect(document.activeElement, where).toBe(rowOf(p))
+    expect(band()?.textContent, where).toContain(no7(p))
+    for (const other of people) if (other !== p) expect(band()?.textContent, `${where}：前に選んだ患者が帯に残っている`).not.toContain(no7(other))
+  }
+  const expectEnterOpensOnly = async (server: Server, p: Person) => {
+    expect(patientReads(server), '開く前に患者を読んだ').toEqual([])
+    await enter()
+    await waitFor(() => expect(opened()).toBe(p.name))
+    expect([...new Set(patientReads(server).map((u) => /p-\d/.exec(u)?.[0]))]).toEqual([p.patientId])
   }
   const goSearch = () => press(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: /^患者を探す/ }))
 
@@ -655,6 +702,120 @@ describe('#1409 受入条件3・HZ-001・HZ-015：患者を探す', () => {
     await enter()
     expect(patientReads(server)).toEqual([])
     expect(opened()).toBeNull()
+  })
+
+  it.each([
+    ['同じ読みの2件', '欄の Enter', 2, false],
+    ['同じ読みの2件', '［探す］', 2, false],
+    ['4件', '欄の Enter', 4, false],
+    ['打ち切られた結果（51件以上の知らせつき）', '欄の Enter', 4, true],
+  ] as const)('【Pending】%sを、%sで出した後：どの行も選ばれず、Enter を続けても患者が開かない', async (_, how, n, truncated) => {
+    const server = serve()
+    server.search = () => found(four.slice(0, n), truncated)
+    show()
+    goSearch()
+    askKana('カクウ', how)
+    await waitFor(() => expect(rows()).toHaveLength(n))
+    await settle()
+    expect(within(main()).queryAllByText(/51件以上あります/)).toHaveLength(truncated ? 1 : 0)
+    expectNothingChosen('探した後')
+    await expectEnterOpensNothing(server, '患者を探す', '探した後')
+  })
+
+  it('【回帰】2件以上の結果からは、職員がキーボードで選べる：Tab で入る行は先頭の1つで、↓で2行目へ移って Enter を押すと、2行目の患者だけが開く', async () => {
+    const server = serve()
+    show()
+    goSearch()
+    askKana()
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    await settle()
+    expect(rows().filter((r) => r.tabIndex === 0)).toEqual([rowOf(taro)])
+    act(() => rowOf(taro).focus())
+    expect(chosen()).toEqual([taro.name])
+    fireEvent.keyDown(rowOf(taro), { key: 'ArrowDown' })
+    await settle()
+    expect(chosen()).toEqual([taro2.name])
+    expect(band()?.textContent).toContain(no7(taro2))
+    await expectEnterOpensOnly(server, taro2)
+  })
+
+  it('【回帰】結果が1件だけのときは、今の動きのまま：その行が選ばれてフォーカスも移るが、自動では開かず、Enter でその患者だけが開く', async () => {
+    const server = serve()
+    server.search = () => found([four[2]!])
+    show()
+    goSearch()
+    askKana('カクウ　ハナコ')
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    await settle()
+    expectOnly(hanako, '1件の結果')
+    await expectEnterOpensOnly(server, hanako)
+  })
+
+  // 条件を変えて探し直す。each の1つずつが、出る結果（失敗は null）と、職員が押す行
+  type Ask = { result: readonly Entry[] | null; press?: Person }
+  const one = (p: Person): Ask => ({ result: four.filter((e) => e.who === p) })
+  const sameKana: Ask = { result: four.slice(0, 2) }
+  it.each<[string, string, Ask[]]>([
+    ['【Pending】', '1件（太郎）→ 太郎を含む4件', [one(taro), { result: four }]],
+    ['【Pending】', '1件（花子）→ 花子を含まない2件', [one(hanako), sameKana]],
+    ['【Pending】', '2件で太朗を押す → 太朗を含む4件', [{ ...sameKana, press: taro2 }, { result: four }]],
+    ['【Pending】', '1件（花子）→ 0件 → 4件', [one(hanako), { result: [] }, { result: four }]],
+    ['【Pending】', '1件（花子）→ 失敗 → 4件', [one(hanako), { result: null }, { result: four }]],
+    ['【Pending】', '2件で太朗を押す → 1件（花子）→ 2件', [{ ...sameKana, press: taro2 }, one(hanako), sameKana]],
+    ['【回帰】', '4件で太朗を押す → 1件（花子）', [{ result: four, press: taro2 }, one(hanako)]],
+    ['【回帰】', '1件（花子）→ 1件（太郎）', [one(hanako), one(taro)]],
+  ])('%s条件を変えて探し直す（%s）：前の選びが残らず、選ばれるのは1件だけの結果のその患者だけ。Enter を続けても、ほかの患者は開かない', async (_, name, asks) => {
+    const server = serve()
+    show()
+    goSearch()
+    for (const [i, ask] of asks.entries()) {
+      const where = `${name} の${i + 1}回目`
+      server.search = () => (ask.result === null ? json({}, 500) : found(ask.result))
+      askKana(`カクウ${'　タロウ'.slice(0, i)}`)
+      const n = ask.result?.length ?? 0
+      if (ask.result === null) await within(main()).findByText(/探せませんでした/)
+      else if (n === 0) await within(main()).findByText(/条件に合う患者はいません/)
+      else await waitFor(() => expect(rows().map(personOf), where).toEqual(ask.result!.map((e) => e.who)))
+      await settle()
+      if (n === 1) expectOnly(ask.result![0]!.who, where)
+      else if (n === 0) {
+        expect(rows(), where).toEqual([])
+        expect(bandButtons(), `${where}：結果がないのに、帯に押せる操作がある`).toEqual([])
+      } else if (i > 0) expectNothingChosen(where) // 1回目の2件以上は、上の試験で確かめている
+      if (ask.press !== undefined) {
+        press(rowOf(ask.press))
+        expect(chosen(), where).toEqual([ask.press.name])
+      }
+    }
+    const last = asks.at(-1)!.result!
+    if (last.length === 1) await expectEnterOpensOnly(server, last[0]!.who)
+    else await expectEnterOpensNothing(server, '患者を探す', name)
+  })
+
+  it.each([
+    ['【Pending】', '1件（花子）の応答が、後に頼んだ4件より遅れて届いた：4件のまま、どの行も選ばれない', [four[2]!], four],
+    ['【回帰】', '4件の応答が、後に頼んだ1件（花子）より遅れて届いた：花子だけが選ばれたまま', four, [four[2]!]],
+  ])('%s%s', async (_, __, late, latest) => {
+    const server = serve()
+    let release: (r: Response) => void = () => undefined
+    server.search = () => new Promise<Response>((r) => (release = r))
+    show()
+    goSearch()
+    askKana('カクウ')
+    await settle()
+    server.search = () => found(latest)
+    askKana('カクウ　タ')
+    await waitFor(() => expect(rows()).toHaveLength(latest.length))
+    await act(async () => release(found(late)))
+    await settle()
+    expect(rows().map(personOf)).toEqual(latest.map((e) => e.who))
+    if (latest.length === 1) {
+      expectOnly(hanako, '遅れた応答の後')
+      await expectEnterOpensOnly(server, hanako)
+    } else {
+      expectNothingChosen('遅れた応答の後')
+      await expectEnterOpensNothing(server, '患者を探す', '遅れた応答の後')
+    }
   })
 })
 
