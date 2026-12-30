@@ -444,7 +444,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                     <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
                   </Notice>
                 </div>
-                <div ref={actionsRef} className="form-actions">
+                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
                   <Button onClick={guarded(onBack)}>
                     やめる
                   </Button>
@@ -473,7 +473,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                     <Notice kind="error">{error}</Notice>
                   </div>
                 )}
-                <div ref={actionsRef} className="form-actions">
+                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
                   <Button onClick={guarded(onBack)} disabled={busy}>
                     やめる
                   </Button>
@@ -524,7 +524,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <Notice kind="error">{error}</Notice>
                 </div>
               )}
-              <div ref={actionsRef} className="form-actions">
+              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
                 <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
@@ -640,7 +640,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>
                 </div>
               )}
-              <div ref={actionsRef} className="form-actions">
+              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
                 <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
