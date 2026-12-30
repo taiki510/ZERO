@@ -57,6 +57,8 @@
 
 /* 製品名と「試作・架空データ専用」は太字（UI-2-8 の枠つきの文字にはまだしていない。PR #779 の本文の「違いとその理由」） */
 .title {
+  flex: none;
+  white-space: nowrap;
   font-weight: var(--zero-font-weight-bold);
 }
 
@@ -64,10 +66,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--zero-space-3);
+  /* 長い氏名と多い職種は、この文字だけを折り返し、ボタンと製品名は折らない（staff-administration.md 20.2） */
+  flex: 1 1 0;
+  min-width: 14em;
+  overflow-wrap: anywhere;
+  line-height: var(--zero-line-height-dense);
   font-weight: var(--zero-font-weight-bold);
 }
 
 .sessionActions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--zero-space-2);
@@ -82,6 +90,15 @@
   background: var(--zero-color-surface);
   color: var(--zero-color-text);
   font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+}
+
+/* 確かめていない知らせがある［自分のアカウント］：注意の形（20.2） */
+.sessionActions .hasNotice {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
 }
 
 .sessionActions button:disabled {
