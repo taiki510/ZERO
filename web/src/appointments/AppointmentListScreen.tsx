@@ -41,9 +41,10 @@ type Shown = { list: AppointmentList; mode: Mode }
 /**
  * 読み込みの求め。keep：選んでいた予約を選び直す（なければ選びを外す）。偽なら（一覧を選び直したとき）、どの行も選ばない。
  * focus：読んだ後に、選んだ行へフォーカスを移す（一覧を選び直したときは、一覧の区画へ）。origin：求めたときにフォーカスのあった要素（待つ間に職員が別の所へ移っていたら、フォーカスを奪わない）。
- * 画面を開いたときの読み込みでは origin を持たず、いつも移す。
+ * typed：求めたときの日付の欄の内容（待つ間に打ち直していたら、続きを打っている欄から奪わない。#1476、HZ-015）。
+ * 画面を開いたときの読み込みでは origin・typed を持たず、いつも移す（日付の欄は、一覧を読めるまで出ない）。
  */
-type Request = { n: number; mode: Mode; keep: boolean; focus: boolean; origin?: Element | null }
+type Request = { n: number; mode: Mode; keep: boolean; focus: boolean; origin?: Element | null; typed?: string }
 type DialogState = { kind: 'noshow' | 'cancel' | 'revert'; target: DialogTarget } | null
 
 const statusOrder: readonly AppointmentStatus[] = ['booked', 'arrived', 'fulfilled', 'noshow', 'cancelled']
@@ -148,10 +149,10 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const bandRef = useRef<HTMLElement>(null)
   const focusCount = useRef(0)
   /** 今の値。遅れて届いた応答の続きは、送ったときの描画の値を持っているので、選び・窓・読み込みの状態はここから読む（HZ-010）。 */
-  const latest = useRef<{ selectedId: string | null; shown: Shown | null; dialog: DialogState; loading: boolean }>({ selectedId: null, shown: null, dialog: null, loading: true })
+  const latest = useRef<{ selectedId: string | null; shown: Shown | null; dialog: DialogState; loading: boolean; dateInput: string }>({ selectedId: null, shown: null, dialog: null, loading: true, dateInput: '' })
   useEffect(() => {
-    latest.current = { selectedId, shown, dialog, loading: load.kind === 'loading' }
-  }, [selectedId, shown, dialog, load])
+    latest.current = { selectedId, shown, dialog, loading: load.kind === 'loading', dateInput }
+  }, [selectedId, shown, dialog, load, dateInput])
 
   const focusRow = useCallback((key: string) => setFocusTarget({ key, n: ++focusCount.current }), [])
 
@@ -160,12 +161,12 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
    * 読み込みの途中なら、同じ求めをもう一度読む（窓の応答が遅れて届いたときに、職員が選び直した日付を取り消さない）。
    */
   const reload = useCallback((after?: { focus?: boolean }) => {
-    const { shown: now, loading } = latest.current
+    const { shown: now, loading, dateInput: typed } = latest.current
     const focus = after?.focus ?? false
     const origin = document.activeElement
     setLoad({ kind: 'loading' })
     setRequest((r) =>
-      loading ? { ...r, n: r.n + 1, focus: r.focus || focus, origin: r.focus ? r.origin : origin } : { n: r.n + 1, mode: now?.mode ?? r.mode, keep: true, focus, origin },
+      loading ? { ...r, n: r.n + 1, focus: r.focus || focus, origin: r.focus ? r.origin : origin } : { n: r.n + 1, mode: now?.mode ?? r.mode, keep: true, focus, origin, typed },
     )
   }, [])
 
@@ -206,7 +207,8 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
         const wanted = latest.current.selectedId
         const chosen = request.keep && items.some((i) => i.appointmentId === wanted) ? wanted : null
         const active = document.activeElement
-        const free = request.origin === undefined || active === null || active === document.body || active === request.origin || listRef.current?.contains(active) === true
+        const retyped = request.typed !== undefined && latest.current.dateInput !== request.typed
+        const free = !retyped && (request.origin === undefined || active === null || active === document.body || active === request.origin || listRef.current?.contains(active) === true)
         setShown({ list: r.value, mode })
         setLoad({ kind: 'ok' })
         setSelectedId(chosen)
@@ -261,7 +263,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
     clearNotices()
     setDateError(null)
     setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, mode: next, keep: false, focus: true, origin: document.activeElement }))
+    setRequest((r) => ({ n: r.n + 1, mode: next, keep: false, focus: true, origin: document.activeElement, typed: dateInput }))
   }
   const ifIdle = (run: () => void) => () => {
     if (!busy) run()

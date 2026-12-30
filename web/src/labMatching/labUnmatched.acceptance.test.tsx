@@ -211,6 +211,26 @@ describe('REQ-602：受付番号で報告を開く', () => {
     await seen('この受付番号の報告はありません。')
   })
 
+  it('【回帰】#1476 受入条件3：応答を待つ間に受付番号を打ち直したら、前の番号の報告は開かず、フォーカスも打ち直した番号も欄に残る', async () => {
+    const auto = kit.report('r-auto', 'K-20261214-0031', kit.fileOf(p3), { links: [kit.link(p3, { method: 'auto', order: kit.order3 })] })
+    const wait = kit.deferred()
+    const w = world({ on: (c, next) => (c.path === '/api/lab-reports/search' ? wait.promise.then(() => next()) : undefined) })
+    w.reports.push(auto)
+    const { calls } = show(w)
+    await openList()
+    const box = field(/受付番号/)
+    act(() => box.focus())
+    fireEvent.change(box, { target: { value: 'K-20261214-0031' } })
+    fireEvent.submit((box as HTMLInputElement).form!)
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/lab-reports/search')).toBe(true))
+    fireEvent.change(box, { target: { value: 'K-20261214-0032' } })
+    await wait.resolve(json({})) // 待たせていた応答（前の番号の報告が1件）が、ここで届く
+    await settle(60)
+    expect(calls.some((c) => kit.isDetail(c, 'r-auto')), '前の番号の報告を開いた').toBe(false)
+    expect(document.activeElement).toBe(field(/受付番号/))
+    expect((field(/受付番号/) as HTMLInputElement).value).toBe('K-20261214-0032')
+  })
+
   it('探すのに失敗したときは「ありません」と言わない', async () => {
     show(world({ on: (c) => (c.path === '/api/lab-reports/search' ? problem(500, 'x') : undefined) }))
     await openList()
