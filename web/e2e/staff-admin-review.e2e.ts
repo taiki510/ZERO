@@ -154,16 +154,16 @@ test('1366×660・氏名40字・利用者ID64字・同じ氏名の人が1人：�
     const admin = await open('dev-admin')
     await admin.setViewportSize({ width: 1366, height: 660 })
 
-    const lastAdmin = JSON.stringify({ type: 'last-admin', title: '使える管理者がいなくなります', status: 409 })
+    const lastAdmin = JSON.stringify({ type: 'urn:zero:problem:last-admin', title: '使える管理者がいなくなります', status: 409 }) // AdminOperationGuard.cs の Problem と同じ形
     await serveFixed(admin, [me, longStaff(), sameName, other], [], (route) => route.fulfill({ status: 409, contentType: 'application/problem+json', body: lastAdmin }))
     await openStaff(admin, longId)
     await button(card(admin, '利用'), '利用を停止する').click()
     let box = dialog(admin)
     await reason(box).fill('確認のため')
     await button(box, '利用を停止する').click()
-    const refused = box.getByRole('alert')
-    await expect(refused).toContainText('エラー')
-    expect.soft(await unseen(refused, ((await refused.innerText()).replace(/\s/g, ''))), '断られた知らせの全文').toBeNull()
+    const refused = 'エラー利用を停止できませんでした。ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。'
+    await expect(box.getByRole('alert')).toContainText('ログインできる管理者が1人もいなくなるためです。')
+    expect.soft(await unseen(box.getByRole('alert'), refused), '断られた知らせの全文').toBeNull()
     expect.soft(await hiddenBecause(button(box, '利用を停止する')), '［利用を停止する］').toBeNull()
 
     await serveFixed(admin, [me, longStaff(), sameName, other])
