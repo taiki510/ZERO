@@ -148,6 +148,9 @@ function fakeServer(server: Server = {}) {
     if (url.startsWith('/api/appointments')) return (server.daily ?? (() => json(listBody([]))))()
     const pa = /^\/api\/patients\/([^/?]+)\/appointments/.exec(url)
     if (pa) return (server.patientAppointments ?? (() => json({ serverToday: '2026-12-06', items: [] })))(pa[1])
+    // 患者の本日の受付（#1302）。0件
+    const today = /^\/api\/patients\/([^/?]+)\/encounters\/today/.exec(url)
+    if (today) return json({ patientId: today[1], serviceDate: '2026-12-06', items: [] })
     if (url.startsWith('/api/encounters')) return json({ serviceDate: '2026-12-06', serverNow: '2026-12-06T01:42:00Z', items: server.encounters ?? [] })
     const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
     if (m) {
