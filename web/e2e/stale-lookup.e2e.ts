@@ -16,7 +16,9 @@ async function delayed(page: Page, url: string | RegExp): Promise<{ hold: () => 
     await route.fulfill({ response })
   })
   return {
-    hold: () => (held = new Promise<void>((r) => (open = r))) && undefined,
+    hold: () => {
+      held = new Promise<void>((r) => (open = r))
+    },
     release: () => {
       open()
       held = undefined
