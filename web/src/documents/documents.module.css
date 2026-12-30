@@ -644,3 +644,69 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
+
+/* 写しの窓：知らせが長いとき（未確認の結果が多いなど）は、この区画の中だけを送り、ボタンを窓の外へ押し出さない */
+.copyAlerts {
+  flex: none;
+  max-height: 26vh;
+  overflow: auto;
+}
+
+.copyTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-body);
+}
+
+.purposes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.purposes legend {
+  float: left;
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.purposes label {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+/* 変わった欄の1件：どの値の印かが、次の件と混ざらないように分ける */
+.copyChange {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.copyChange + .copyChange,
+.oldVersion + .oldVersion {
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  padding-top: var(--zero-space-1);
+}
+
+.oldVersions {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.oldVersion {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: center;
+}
+
+.oldVersion > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.oldVersion p {
+  flex-basis: 100%;
+}

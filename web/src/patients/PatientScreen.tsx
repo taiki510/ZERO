@@ -3,6 +3,7 @@
 // 器（#820 の画面の設計2・3節）：見出しの行だけを留め、「本日」の札と2列（広い画面は3列）の札を送る。操作の結果の知らせは、押した札の先頭に出す（UI-6-9）。
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Can } from '../auth/Can'
 import type { PatientId } from './patientId'
 import {
@@ -25,6 +26,7 @@ import { useFailureText } from './env'
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
 import { useHasPermission } from '../auth/permissions'
+import { useReveal, useWindowGate } from '../shell/leaving'
 import type { AppointmentRow } from '../appointments/api'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { PatientAppointmentsSection } from '../appointments/PatientAppointments'
@@ -33,23 +35,13 @@ import type { EncounterScreen } from '../reception/openActions'
 import { Choice } from './Choices'
 import { TodayCard } from './TodayCard'
 import { usePatientToday } from './usePatientToday'
-import { takesPress } from './pressGuard'
-import type { BackgroundInput } from '../shell/unsaved'
+import { DECIDE_FIRST, RECORDING_BLOCKED } from './compareStep'
 import frame from './PatientFrame.module.css'
 import styles from './PatientScreen.module.css'
-
-export type CompareUnsaved = {
-  readonly section: string
-  readonly input: BackgroundInput
-  /** 節の一覧を読み直す（記録できたか分からないとき、入っていないかを今の内容で確かめるため）。 */
-  readonly reread: () => void
-}
 
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
   input: Demographics
-  /** 開いた患者の記録の、節ごとの書きかけ（登録に戻ると消えるので、あれば戻らずに知らせる。#1386）。予約の段は、この画面が足す。 */
-  unsaved: readonly CompareUnsaved[]
   onDifferent: () => void
   onSame: () => void
 }
@@ -141,7 +133,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   const [acceptDirty, setAcceptDirty] = useState(false)
   /** 予約を作る段（画面AP3）を開いているか、職員が入れた入力があるか（UI-3-8・appointments.md 13.2。別の患者を開く前に知らせる）。 */
   const [creatingAppointment, setCreatingAppointment] = useState(guideSource !== null)
-  const [createAppointmentInput, setCreateAppointmentInput] = useState<BackgroundInput>('none')
+  const [createAppointmentDirty, setCreateAppointmentDirty] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
   const contactRef = useRef<HTMLButtonElement>(null)
@@ -155,8 +147,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   }, [detail.patientId])
 
   useEffect(() => {
-    onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentInput !== 'none')
-  }, [mode, acceptDirty, createAppointmentInput, onDirtyChange])
+    onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentDirty)
+  }, [mode, acceptDirty, createAppointmentDirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   // ほかの所へ移っていれば奪わない。窓の後片付け（開く前の場所へ戻す）の後に見るため、useEffect に置く。
@@ -166,6 +158,15 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   useEffect(() => {
     rescue.current = false
   }, [settled])
+
+  /** ［同じ人だった：登録をやめる］で段が消えたら、押したボタンも消えるので、フォーカスを画面の見出しへ拾う（UI-7-6。#1499）。 */
+  const comparing = compare !== null
+  const wasComparing = useRef(comparing)
+  useLayoutEffect(() => {
+    const ended = wasComparing.current && !comparing
+    wasComparing.current = comparing
+    if (ended && (document.activeElement === null || document.activeElement === document.body)) headingRef.current?.focus()
+  }, [comparing])
 
   /** D・E1 の［やめる］で閉じた後に、開いたボタンへフォーカスを戻す。 */
   const cancelled = useRef<Mode>('view')
@@ -249,17 +250,15 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                 })}
               </Panel>
             )}
-            {/* 連絡先の変更・訂正と受付の段は、この段の間は開けない（4.3節）。基本情報の入力で残りうるのは予約だけ */}
-            {compare !== null && (
-              <ComparePanel detail={detail} compare={{ ...compare, unsaved: [...compare.unsaved, { section: '予約', input: createAppointmentInput, reread: rereadAppointments }] }} />
-            )}
+            {/* この段の間は、開いた患者の記録・予約・台帳への書き込みを止める（4.3節。#1499）ので、失われる書きかけも残らない */}
+            {compare !== null && <ComparePanel detail={detail} compare={compare} />}
             <TodayCard
               detail={detail}
               today={today}
               canViewAppointments={canViewAppointments}
               // 患者が違う予約は使わない（起きないはずの食い違い）
               acceptFrom={acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null}
-              comparing={compare !== null}
+              comparing={comparing}
               otherFormOpen={mode !== 'view' || creatingAppointment || backgroundFormOpen}
               onDirtyChange={setAcceptDirty}
               onShowEncounter={onShowEncounter}
@@ -272,7 +271,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                 actions={
                   mode === 'view' ? (
                     <Can permission={PERM_REGISTER}>
-                      <Button ref={contactRef} disabled={compare !== null} onClick={() => edit('contact')}>
+                      <Button ref={contactRef} disabled={comparing} onClick={() => edit('contact')}>
                         住所・電話番号を変更する
                       </Button>
                     </Can>
@@ -304,10 +303,10 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                     </dl>
                     <Can permission={PERM_REGISTER}>
                       <div className={styles.actions}>
-                        <Button ref={identityRef} disabled={compare !== null} onClick={() => edit('identity')}>
+                        <Button ref={identityRef} disabled={comparing} onClick={() => edit('identity')}>
                           氏名・生年月日・性別を訂正する
                         </Button>
-                        {compare !== null && <span className={styles.hint}>先に、同じ人かどうかを決めてください。</span>}
+                        {comparing && <span className={styles.hint}>{DECIDE_FIRST}</span>}
                       </div>
                     </Can>
                   </>
@@ -338,9 +337,10 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                   reload={rereadAppointments}
                   onSearch={() => onSearch?.()}
                   onCreatingChange={setCreatingAppointment}
-                  onCreateDirtyChange={setCreateAppointmentInput}
+                  onCreateDirtyChange={setCreateAppointmentDirty}
                   guideSource={guideSource}
                   onGuideSourceClosed={onGuideSourceClosed}
+                  blockedReason={comparing ? RECORDING_BLOCKED : undefined}
                 />
               )}
               <Panel
@@ -387,7 +387,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                 )}
               </Panel>
               <div className={styles.cell}>
-                <EnrollmentCard detail={detail} reloadPatient={() => reload('others')} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
+                <EnrollmentCard detail={detail} reloadPatient={() => reload('others')} blockedReason={comparing ? DECIDE_FIRST : undefined} />
               </div>
               <div className={styles.full}>
                 <History detail={detail} />
@@ -448,51 +448,13 @@ function LinkLine({ link, onOpenOther, removed = false }: { link: IdentityLink; 
   )
 }
 
-/** B2 から候補を開いたときの「開いて確かめる段」（4.3節）。同じ人かを決めるまで、連絡先を変えさせない。 */
+/** B2 から候補を開いたときの「開いて確かめる段」（4.3節）。同じ人かを決めるまで、連絡先を変えさせず、開いた患者の記録・予約・台帳にも書かせない。 */
 function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: CompareRequest }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     headingRef.current?.focus()
   }, [])
   const { input } = compare
-  const unsaved = compare.unsaved.filter((u) => u.input !== 'none')
-  /** 書きかけがあって、登録に戻らなかったか。片付いたら知らせを捨てる（次に書き始めたときに、また出さない）。 */
-  const [held, setHeld] = useState(false)
-  if (held && unsaved.length === 0) setHeld(false)
-  /**
-   * 記録できたか分からないと知らせた節。別人の記録に入ったかもしれないので、段を片付けた後も、記録できたと分かった後も、
-   * 登録に戻るまで「一覧で確かめて」を残す（HZ-110・HZ-005）。
-   */
-  const [told, setTold] = useState<readonly string[]>([])
-  const fresh = held ? unsaved.filter((u) => u.input === 'unclear' && !told.includes(u.section)) : []
-  if (fresh.length > 0) setTold([...told, ...fresh.map((u) => u.section)])
-  const toldAt = useRef<number | null>(null)
-  const rereadDone = useRef<readonly string[]>([])
-  useLayoutEffect(() => {
-    const now = compare.unsaved.filter((u) => told.includes(u.section) && !rereadDone.current.includes(u.section))
-    if (now.length === 0) return
-    rereadDone.current = told
-    toldAt.current = performance.now()
-    for (const u of now) u.reread()
-  }, [told, compare])
-  /** 記録していない入力は、片付けるまで戻らない。分からないものは、確かめ方を知らせた後の、読まずに続けて押したのでない押しで戻る。 */
-  const goBack = (clicks: number) => {
-    if (unsaved.some((u) => u.input === 'input' || !told.includes(u.section))) return setHeld(true)
-    if (told.length === 0 || takesPress(toldAt, Math.max(clicks, 1))) compare.onDifferent()
-  }
-  const whose = `開いている患者（患者ID ${formatPatientNumber(detail.patientNumber)} ${detail.name}さん）の`
-  const look = '開いている患者にはもう一度記録せずに、来院した人から聞いた内容が一覧に入っていないかを確かめ、入っていたら、取り消すか直すかして元に戻してください。'
-  const again = '登録した後に、その人の記録として入れ直してください。'
-  const heldTexts = [
-    ...(held ? unsaved : []).map((u) =>
-      u.input === 'input'
-        ? `${whose}${u.section}に、記録していない入力があります（自動では記録されません）。登録には戻っていません。来院した人から聞いた内容なら、ここでは記録せずに［やめる］を押してから登録に戻り、${again}`
-        : `${whose}${u.section}を記録できたか分かっていません。登録には戻っていません。${look}もう一度［別の人だった：登録に戻る］を押すと、残っている入力を捨てて戻ります。${again}`,
-    ),
-    ...told
-      .filter((section) => !held || !unsaved.some((u) => u.section === section))
-      .map((section) => `${whose}${section}に、送った内容が記録されたかもしれません。${look}${again}`),
-  ]
   const rows: { label: string; mine: string | null; theirs: string | null; same: boolean }[] = [
     { label: '氏名', mine: input.name, theirs: detail.name, same: sameText(input.name, detail.name) },
     { label: '性別', mine: sexLabels[input.sex], theirs: sexLabels[detail.sex], same: input.sex === detail.sex },
@@ -531,13 +493,8 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
           ? '住所・電話番号などが違います。同じ人かどうかを、診察券、以前に来院したことがあるか、資格確認書などで本人に確かめてください。'
           : '入力した内容と、開いた患者の内容は同じです。本人に確かめてから［同じ人だった：登録をやめる］を押してください。'}
       </p>
-      {heldTexts.map((text) => (
-        <Notice key={text} kind="error">
-          {text}
-        </Notice>
-      ))}
       <div className={styles.actions}>
-        <Button onClick={(e) => goBack(e.detail)}>別の人だった：登録に戻る</Button>
+        <Button onClick={compare.onDifferent}>別の人だった：登録に戻る</Button>
         <span className={styles.spacer} />
         <Button variant="heavy" onClick={compare.onSame}>
           同じ人だった：登録をやめる
@@ -571,6 +528,20 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
   /** 結果が分からない要求（同じ内容で送り直す。6節）。 */
   const [unknown, setUnknown] = useState<CorrectionBody | null>(null)
   const [confirm, setConfirm] = useState<{ body: CorrectionBody; same: string | null } | null>(null)
+  /** 確かめの準備（同じ患者を探す検索）を待っているか。 */
+  const [preparing, setPreparing] = useState(false)
+  /**
+   * 続けて、確かめの窓を開かずに終わった回数（ほかの窓が出ている・離れようとした・今の版が替わった。UI-5-11）。
+   * 知らせは窓が開くまで残す（押したときに消すと、下のボタンが動いて、2度押しの2回目がほかの所に当たる）。
+   */
+  const [notOpened, setNotOpened] = useState(0)
+  const notOpenedRef = useRef<HTMLDivElement>(null)
+  useReveal(notOpenedRef, notOpened > 0 ? notOpened : null)
+  const windowGate = useWindowGate()
+  const versionNow = useRef(detail.currentVersionId)
+  useLayoutEffect(() => {
+    versionNow.current = detail.currentVersionId
+  }, [detail.currentVersionId])
   const failure = useFailureText()
   const firstRef = useRef<HTMLInputElement>(null)
 
@@ -691,10 +662,13 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
   }
 
   const toConfirm = async () => {
+    if (preparing) return
+    const mayOpen = windowGate()
     const body = build()
     if (body === null) return
     let same: string | null = null
     if (body.nameKana !== detail.nameKana || body.birthDate !== detail.birthDate) {
+      setPreparing(true)
       try {
         const r = await searchPatients({ nameKanaExact: body.nameKana, birthDate: body.birthDate })
         const others = r.ok ? r.value.results.filter((x) => x.patientId !== detail.patientId) : null
@@ -708,10 +682,17 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
         same = '同じ患者がいるかを確かめられませんでした。'
       }
     }
-    setConfirm({ body, same })
+    const open = mayOpen() && versionNow.current === body.expectedVersionId
+    flushSync(() => {
+      setPreparing(false)
+      setNotOpened((n) => (open ? 0 : n + 1))
+      if (open) setConfirm({ body, same })
+    })
   }
 
   const locked = sending || unknown !== null
+  /** 確かめの準備を待つ間と窓が出ている間は、欄を読むだけにする（書いた変更が、窓にも送る中身にも入らずに消えるため。UI-5-10 の(3)。#1486）。 */
+  const readOnly = preparing || confirm !== null
   const changed = (yes: boolean) => (yes ? <Mark kind="caution">変更あり</Mark> : null)
   /** 1行：項目／いまの内容／入れる欄。欄の名前は、行の見出しと同じ（読み上げに付ける）。 */
   const line = (label: string, now: ReactNode, field: ReactNode, mark?: ReactNode) => (
@@ -731,6 +712,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     className: styles.input,
     value,
     error,
+    readOnly,
     onChange: (e: { target: { value: string } }) => onChange(e.target.value),
   })
 
@@ -784,7 +766,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   <div role="radiogroup" aria-label="訂正後の性別" className={styles.sexes}>
                     {sexOrder.map((s) => (
                       <Choice key={s}>
-                        <input type="radio" name="edit-sex" checked={sex === s} onChange={() => setSex(s)} />
+                        <input type="radio" name="edit-sex" checked={sex === s} disabled={readOnly} onChange={() => setSex(s)} />
                         {sexLabels[s]}
                       </Choice>
                     ))}
@@ -801,11 +783,24 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       {unknown !== null && (
         <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
       )}
+      {notOpened > 0 && (
+        <div ref={notOpenedRef}>
+          <Notice kind="warning">訂正の確かめへ進んでいません。訂正するときは、もう一度［訂正の内容を確かめる］を押してください。</Notice>
+        </div>
+      )}
       <div className={styles.actions}>
         <Button onClick={onCancel} disabled={sending}>
           やめる
         </Button>
-        <span className={styles.spacer} />
+        {/* 待つ間の文は、ボタンの間の空きに収める（段を足すとボタンが動き、2度押しの2回目が外れてフォーカスが失われる） */}
+        <span role="status" className={preparing ? styles.waiting : styles.spacer}>
+          {preparing && (
+            <>
+              <span className={styles.line}>同じ患者を探しています。</span>
+              <span className={styles.line}>終わるまで書き換えられません。</span>
+            </>
+          )}
+        </span>
         {unknown !== null ? (
           <Button variant="primary" disabled={sending} onClick={() => void send(unknown)}>
             保存されたか確かめる
@@ -818,7 +813,8 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
           <>
             {!changedIdentity && <span className={styles.hint}>変えた項目がありません。</span>}
             {changedIdentity && reason.trim() === '' && <span className={styles.hint}>訂正の理由を入れてください。</span>}
-            <Button variant="primary" disabled={!changedIdentity || reason.trim() === '' || sending} onClick={() => void toConfirm()}>
+            {/* 待つ間は disabled にせず、フォーカスを残す（UI-7-9 の(1)）。押しても toConfirm が何もしない */}
+            <Button variant="primary" disabled={!changedIdentity || reason.trim() === '' || sending} aria-disabled={preparing || undefined} onClick={() => void toConfirm()}>
               訂正の内容を確かめる
             </Button>
           </>

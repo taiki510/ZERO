@@ -565,7 +565,13 @@ internal sealed partial class DocumentService(
             return Results.NotFound();
         }
 
-        return await OkAsync(DocumentReader.VersionBody(facts, version), ct);
+        // 写しの窓が見せ、届いた紙と照らす紙（6.8）。fields・notices と同じ1回の読みから作る。渡せない版・印刷を止める版でも返す（止めるのは印刷の口）。
+        // VersionBody に入れない：文書の読み（version）にも出てしまう。
+        var body = DocumentReader.VersionBody(facts, version);
+        body["documentId"] = document.Id;
+        body["patientId"] = document.PatientId;
+        body["copyPaper"] = await reader.PaperAsync(facts, version, DocumentReader.CopyOf(facts, version), ct);
+        return await OkAsync(body, ct);
     }, ct);
 
     public Task<IResult> CandidatesAsync(Guid id, HttpContext http, CancellationToken ct)

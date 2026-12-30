@@ -15,7 +15,6 @@ import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { GuideAndBooked, GuideSourceFrame } from '../nextVisit/GuideSourceParts'
 import { setGuideOf, useGuideSource, type GuideSource } from '../nextVisit/useGuideSource'
-import type { BackgroundInput } from '../shell/unsaved'
 import { createAppointment, type AppointmentKind, type AppointmentRow, type CreateAppointmentBody } from './api'
 import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogOutcome, type DialogTarget, type LateFailure } from './AppointmentDialogs'
 import { actionsOf } from './patientActions'
@@ -37,19 +36,22 @@ type SectionProps = {
   /** 予約を作る段を開いているか（開いている間は、主な操作を［予約する］だけにする。VD-2-1）。 */
   onCreatingChange?: (creating: boolean) => void
   /** 予約を作る段に、職員が入れた入力があるか（UI-3-8・13.2。画面Cが別の患者を開く前の知らせに使う）。 */
-  onCreateDirtyChange: (input: BackgroundInput) => void
+  onCreateDirtyChange: (dirty: boolean) => void
   /** 受付一覧・「次回の目安・予約なし」の一覧の［次の予約を取る］で開いた回の、もとの受付（next-visit-guide.md 14.5）。段を開いた状態で出す。 */
   guideSource?: GuideSource | null
   /** 目安から開いた段を閉じた（やめた・予約した）。枠が、もとの受付を忘れる。 */
   onGuideSourceClosed?: () => void
+  /** 今は記録・変更させない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。予約の操作と操作の注を出さず、書ける職員に理由を出す。 */
+  blockedReason?: string
 }
 
 type Created = { text: string; patient: IdentityRow; mismatch: boolean; booked: { serviceDate: string; startTime: string; kind: AppointmentKind } }
 
-export function PatientAppointmentsSection({ detail, state, reload, onSearch, onCreateDirtyChange, onCreatingChange, guideSource = null, onGuideSourceClosed }: SectionProps) {
+export function PatientAppointmentsSection({ detail, state, reload, onSearch, onCreateDirtyChange, onCreatingChange, guideSource = null, onGuideSourceClosed, blockedReason }: SectionProps) {
   const canManageAll = useHasPermission(APPOINTMENT_PERM.manage)
   const canManageNutrition = useHasPermission(APPOINTMENT_PERM.nutritionManage)
-  const canWrite = canManageAll || canManageNutrition
+  const canManage = canManageAll || canManageNutrition
+  const canWrite = canManage && blockedReason === undefined
   /** もとの受付は、開いている患者のものだけを使い、段を閉じるまで変えない（別の患者の受付なら使わない。サーバーも 409 で止める。HZ-550）。 */
   const [source, setSource] = useState(guideSource !== null && guideSource.patientId === detail.patientId && canManageAll ? guideSource : null)
   const closeSource = () => {
@@ -216,6 +218,7 @@ export function PatientAppointmentsSection({ detail, state, reload, onSearch, on
         ) : undefined
       }
     >
+      {blockedReason !== undefined && canManage && <p className={styles.text}>{blockedReason}</p>}
       {failures.length > 0 && (
         <div ref={failuresRef} className={styles.failures}>
           {failures.map((f, i) => (
@@ -278,7 +281,8 @@ export function PatientAppointmentsSection({ detail, state, reload, onSearch, on
           <p className={styles.bandIdentity}>
             選んだ行：{formatServiceDate(selected.serviceDate)} {timeRange(selected)}　{selected.department.name}　{kindLabels[selected.kind]}　{statusCell(selected).text}
           </p>
-          {band.note !== null && <p className={styles.bandNote}>{band.note}</p>}
+          {/* 注は「来院せずにしてから…」のように操作を頼むので、操作を止めている間は出さない */}
+          {band.note !== null && blockedReason === undefined && <p className={styles.bandNote}>{band.note}</p>}
           {canWrite && (
             <div className={styles.actions}>
               {band.left.map((a) =>
@@ -321,7 +325,7 @@ type CreateProps = {
   onCreated: (created: Created) => void
   /** 次回の目安から開いたときの、もとの受付（なければ null）。 */
   source: GuideSource | null
-  onDirtyChange: (input: BackgroundInput) => void
+  onDirtyChange: (dirty: boolean) => void
 }
 
 type Phase = 'input' | 'sending' | 'unknown'
@@ -392,12 +396,10 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     memo !== '' ||
     acknowledged ||
     phase === 'unknown'
-  // 送っている間と、結果が分からない間は「分からない」（登録の照らし合わせの段が、記録していないと言い切らないように。#1386）
-  const input: BackgroundInput = !dirty ? 'none' : phase === 'input' ? 'input' : 'unclear'
   useEffect(() => {
-    onDirtyChange(input)
-  }, [input, onDirtyChange])
-  useEffect(() => () => onDirtyChange('none'), [onDirtyChange])
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   useEffect(() => {
     let live = true

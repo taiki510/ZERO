@@ -4,6 +4,10 @@
   margin-block: var(--zero-space-3);
 }
 
+.text {
+  margin: 0;
+}
+
 .message:focus {
   outline: var(--zero-focus-width) solid var(--zero-color-focus);
   outline-offset: var(--zero-focus-offset);
