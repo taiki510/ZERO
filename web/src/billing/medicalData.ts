@@ -267,12 +267,12 @@ export function unreadCaution(md: MedicalDataView | null): { readonly about: 'se
 const visitUnsettledEnding = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（取り消す受付に入るおそれがあります）。'
 const mixupEnding = 'レセコンにも入れないで、管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。'
 
-/** visit は取り消す受付に、mixup は別の患者の会計に入れてしまうおそれ（送信・削除の結果が分からないこととは、起きる害が違う）。 */
-export type UnreadCaution = { readonly about: 'send' | 'deletion' | 'visit' | 'mixup'; readonly text: string }
+/** visit は取り消す受付に、mixup は別の患者の会計に入れてしまうおそれ、wait は後で確定した分の漏れ（送信・削除の結果が分からないこととは、起きる害が違う）。 */
+export type UnreadCaution = { readonly about: 'send' | 'deletion' | 'visit' | 'mixup' | 'wait'; readonly text: string }
 
 /**
- * 台帳を読み直せない間に節 3 に残す注意の全体（14.5。#1330）：unreadCaution に、最後に読めたときに出していた「レセコンに入れないで」の2つ
- * （レセコンの受付の取消が結果待ち、患者番号の対応が変わった）を足す。読めている間に知らせを出していなかった受付では残さない（HZ-106・HZ-107）。
+ * 台帳を読み直せない間に節 3 に残す注意の全体（14.5。#1330）：unreadCaution に、最後に読めたときに出していた「レセコンに入れないで」の3つ
+ * （レセコンの受付の取消が結果待ち、患者番号の対応が変わった、手で入れる前に片付くのを待つ理由がある。3つ目は #822）を足す。読めている間に知らせを出していなかった受付では残さない（HZ-106・HZ-107）。
  */
 export function heldCaution(
   md: MedicalDataView | null,
@@ -280,6 +280,8 @@ export function heldCaution(
     readonly visitStop: ReturnType<typeof receiptVisitStop>
     /** 最後に読めた下見に patient-link-changed があった。 */
     readonly linkChanged: boolean
+    /** 最後に読めた下見で、片付くのを待つ理由と、手で入れるしかない理由が重なっていた（waitsBeforeEntering）。 */
+    readonly waiting?: boolean
   },
 ): UnreadCaution | null {
   const pending = unreadCaution(md)
@@ -292,6 +294,9 @@ export function heldCaution(
   if (seen.visitStop === 'unsettled')
     return { about: 'visit', text: `中途データの状態を読み直せていません。最後に読めたときは、レセコンの受付の取消の結果がまだ分かっていませんでした。${visitUnsettledEnding}` }
   if (linkChanged) return { about: 'mixup', text: `中途データの状態を読み直せていません。最後に読めたときは、結び付けの後に、レセコンの患者番号の対応が変わっていました。${mixupEnding}` }
+  // 手で入れるしかない理由は、待つ理由が片付くまで入れさせない（後で確定した分が漏れる。HZ-168・HZ-170）
+  if (seen.waiting === true && seen.visitStop === null && md !== null && sendTurnOf(md) !== null)
+    return { about: 'wait', text: '中途データの状態を読み直せていません。最後に読めたときは、先に片付ける理由が残っていて、中途データを送れませんでした。［状態を読み直す］で片付いたことを確かめるまで、まだレセコンに入れないでください。' }
   return null
 }
 
@@ -473,6 +478,38 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
   else if (onlyEmpty) beside = '送るものがありません（上の理由）。'
 
   return { lead, reasons: sorted.map((b) => reasonText(b, onlyDose)), ending, beside, enterAll, hold, onlyEmpty }
+}
+
+/** 手で入れるしかない理由と、片付くのを待つ理由が重なっているか（「まだレセコンに入れないでください」と出す受付。stopOf の hold のうち、患者番号の対応の変更でないもの）。 */
+export function waitsBeforeEntering(blockers: readonly Blocker[]): boolean {
+  const kinds = new Set(blockers.map((b) => kindOf(b.code)))
+  return !kinds.has('stop') && !kinds.has('empty') && kinds.has('manual') && kinds.has('wait')
+}
+
+// ---- 送る順番（14.3。#822） ----
+
+/** レセコンが、知らない診療科を断ったときの符号。新しい世代も結び付けた受付の診療科コードを送るので、内容が変わっていても同じ拒否になる。 */
+const unknownDepartmentCode = '13'
+
+/**
+ * 送れば受理の見込みがある状態か（未送信・届かなかった・削除の後と、拒否の原因が次の送信で変わりうるとき）。
+ * 送らない検査の枠に「中途データが受理された後に」と書いてよいかの1つ目の条件（14.3）。見込みがないのに書くと、来ない受理を待って入れ忘れる（HZ-168）。
+ * renew は、送った後に内容が変わっていて、次が新しい世代になるか（physicianGuideOf と同じ判定）。
+ */
+export function mayBeAccepted(md: MedicalDataView, renew: boolean): boolean {
+  const turn = sendTurnOf(md)
+  if (turn === null) return false
+  if (turn !== 'retry' || md.status === 'not_submitted') return true
+  if (md.status !== 'rejected') return false
+  switch (md.lastAttempt?.outcome) {
+    case 'auth_failure':
+    case 'other_terminal_in_use':
+      return true
+    case 'rejected':
+      return renew && md.lastAttempt.errorCode !== unknownDepartmentCode
+    default:
+      return false
+  }
 }
 
 // ---- 医師コードの拒否（14.6。#1309） ----

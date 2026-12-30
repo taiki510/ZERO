@@ -119,7 +119,7 @@ scripts/dev-app.sh album --grep 一本の流れ      # 流れを絞る（残り�
 
 ### 置き場（ブランチ screen-album）
 
-CI（`.github/workflows/screen-album.yml`）が、画面に写るものが変わりうる変更（`web/`・`design/`・`src/`・`deploy/` など）が main に入るたびに、4つの組に分けて撮り、1つにまとめて（`scripts/album-merge.sh`）、このリポジトリのブランチ `screen-album` に置く。
+CI（`.github/workflows/screen-album.yml`）が、画面に写るものが変わりうる変更（`web/`・`design/`・`src/`・`deploy/` など）が main に入るたびに、6つの組に分けて撮り、1つにまとめて（`scripts/album-merge.sh`）、このリポジトリのブランチ `screen-album` に置く。
 
 - 入口：https://github.com/taiki510/ZERO/blob/screen-album/README.md （github.com にログインしたブラウザで開くだけで、スマートフォンでも画像が並んで見える。zip を落として展開する形ではない）。週次報告にこのリンクを載せる（`.claude/skills/pm-cycle/reports.md`）。
 - 手で作り直すときは、Actions の「Screen album」を main で動かす（workflow_dispatch。main 以外から動かしても置き場には置かない）。

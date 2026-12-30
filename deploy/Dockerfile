@@ -7,7 +7,7 @@
 # 使わない。BuildKit に組み込みの読み取り部品で足りる（#95）。検査は syntax・escape の指示、ヒアドキュメント、
 # ONBUILD、コメントの外の ASCII 以外の文字を落とす（BuildKit と読み方が分かれうるため。一覧は検査の冒頭）。
 
-FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS web
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 # 外から部品を取る RUN（npm ci・dotnet restore）は、ビルドの秘密 zero_build_ca（証明書の束）があるときだけ、それを信頼する（#785）。
@@ -35,7 +35,7 @@ COPY --from=web /src/web/dist /app/wwwroot
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS dotnet-runtime
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libicu76 libssl3t64 tzdata \
     && rm -rf /var/lib/apt/lists/*

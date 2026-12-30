@@ -1230,3 +1230,134 @@ describe('UI-7-6：ほかの窓を開いている間に届いた照会の結果�
     expect(s.sent).toHaveLength(1)
   })
 })
+
+describe('#822 画面を消した後・内容を読めないとき・待つ理由（#1342・#1330 の申し送り）', () => {
+  it.each(['delete', 'fixed', 'redelete'] as const)('HZ-106_%s の応答を待つ間に画面が消えたら、応答が届いても読み直し・送信を続けない（次の職員のセッションで動かさない）', async (op) => {
+    let release: (r: Reply) => void = () => undefined
+    const answer = new Promise<Reply>((r) => (release = r))
+    const s = serve({ md: ops[op].md, changed: true, replies: [() => answer] })
+    await openBilling()
+    await press(ops[op].open)
+    await confirmIn(ops[op].run)
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    cleanup()
+    const before = vi.mocked(fetch).mock.calls.length
+    release(json({}))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(vi.mocked(fetch).mock.calls.length).toBe(before)
+  })
+
+  /** 下見だけが読めない（台帳は読める）。 */
+  const previewFails = () => {
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes('/medical-data-preview') ? html(500) : base(input, init)))
+  }
+  const openUnreadable = async () => {
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
+    return section()
+  }
+
+  it('中途データの内容を読めないときは、［中途データを削除する］を主の形にせず、開いた直後のフォーカスは節の見出しに置く（Enter で削除の窓を開かせない）', async () => {
+    serve({ md: ops.delete.md, changed: true })
+    previewFails()
+    const el = await openUnreadable()
+    const remove = await within(el).findByRole('button', { name: ops.delete.open })
+    await waitFor(() => expect(document.activeElement).toBe(within(el).getByRole('heading', { name: /中途データ/ })))
+    expect(remove.getAttribute('data-variant')).not.toBe('primary')
+    expect(remove.hasAttribute('data-main')).toBe(false)
+  })
+
+  it('内容を読めれば、送った後に変わった受付の［中途データを削除する］は主の形になる（上の場合だけ外す）', async () => {
+    serve({ md: ops.delete.md, changed: true })
+    await openBilling()
+    await waitFor(() => expect(button(ops.delete.open)?.getAttribute('data-variant')).toBe('primary'))
+  })
+
+  const waiting = [{ code: 'lab-claim-code-missing', lines: [{ testName: '架空血糖' }] }, { code: 'open-nutrition-record-drafts', lines: { count: 1, authors: [{ staffId: 'n-1', displayName: '架空 栄子' }] } }]
+  const problem409 = () => json({ type: 'urn:zero:problem:receipt-visit-not-linked', title: 'x', status: 409 }, 409)
+  const WAITING = '先に片付ける理由が残っていて、中途データを送れませんでした'
+
+  it('HZ-168・HZ-170_手で入れる前に片付くのを待つ受付で台帳を読み直せなくなっても、「まだレセコンに入れないで」を残す。読み直せたら消す', async () => {
+    const s = serve({ md: {}, blockers: waiting, replies: [() => problem409()] })
+    await openBilling()
+    await waitFor(() => expect(page()).toContain('まだレセコンに入れないでください'))
+    expect(page()).not.toContain(WAITING)
+    s.ledger = '500'
+    fireEvent.click(await screen.findByRole('button', { name: '会計の結果を照会する' }))
+    await readFailedOrReload(s)
+    expect(page()).toContain(WAITING)
+    expect(page()).toContain('まだレセコンに入れないでください')
+    s.ledger = 'ok'
+    await reload()
+    await waitFor(() => expect(page()).not.toMatch(READ_FAILED))
+    expect(page()).not.toContain(WAITING)
+  })
+
+  it('片付くのを待つ理由のない受付では、台帳を読み直せなくなってもその注意を出さない', async () => {
+    const s = serve({ md: {}, blockers: [waiting[0]], replies: [() => problem409()] })
+    await openBilling()
+    s.ledger = '500'
+    fireEvent.click(await screen.findByRole('button', { name: '会計の結果を照会する' }))
+    await readFailedOrReload(s)
+    expect(page()).not.toContain(WAITING)
+  })
+
+  /** 会計の結果の照会は 409（受付の状態が変わった）で受付を読み直させる。 */
+  async function readFailedOrReload(s: Server) {
+    await waitFor(() => expect(s.sent.length).toBeGreaterThan(0))
+    await readFailed()
+  }
+})
+
+describe('#822 VD-2-1 塗りの操作は画面に1つ（伝票があるとき・結果が分からない後）', () => {
+  const filled = () => [...document.querySelectorAll('[data-variant="primary"]')].filter((b) => b.closest('[role="dialog"]') === null).map((b) => b.textContent)
+  const found = {
+    ...noSettlement,
+    state: 'found',
+    inquiryId: 'i-1',
+    inquiredAt: '2026-12-18T05:40:00Z',
+    inquiredBy: clerkStaff,
+    invoices: [{ invoiceNumber: '0012345', groupInvoiceNumber: null, billed: { obtained: true, yen: 1250 }, paid: { obtained: true, yen: 0 }, unpaid: { obtained: false, yen: null } }],
+    allowedActions: ['inquire', 'confirm'],
+  }
+
+  it('伝票があり中途データが未送信：塗りは中途データの送る操作だけで、［会計済みにする…］は重い操作の形', async () => {
+    serve({ md: {}, settlement: found })
+    await openBilling()
+    const settle = await screen.findByRole('button', { name: '会計済みにする…' })
+    expect(settle.getAttribute('data-variant')).toBe('heavy')
+    await waitFor(() => expect(filled()).toEqual(['中途データを確かめて送る']))
+  })
+
+  it('中途データの結果が分からない後：塗りは［送られたか確かめる］だけ', async () => {
+    serve({ md: {}, settlement: found, replies: [() => 'network'] })
+    await openBilling()
+    await press('中途データを確かめて送る')
+    await confirmIn('中途データを送る')
+    await waitFor(() => expect(norm(screen.getByRole('dialog'))).toContain('確かめられませんでした'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    await dialogClosed()
+    await waitFor(() => expect(filled()).toEqual(['送られたか確かめる']))
+  })
+
+  it('会計済みの結果が分からない後：中途データに塗りの操作があれば［会計済みになったか確かめる］は塗らず、なければ塗る', async () => {
+    for (const [md, expected] of [
+      [{}, ['中途データを確かめて送る']],
+      [{ status: 'accepted', submissionId: 's-md-1' }, ['会計済みになったか確かめる']],
+    ] as const) {
+      serve({ md, settlement: found, replies: [() => 'network'] })
+      await openBilling()
+      await press('会計済みにする…')
+      await confirmIn('会計済みにする')
+      await waitFor(() => expect(norm(screen.getByRole('dialog'))).toContain('確かめられませんでした'))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+      await dialogClosed()
+      await screen.findByRole('button', { name: '会計済みになったか確かめる' })
+      await waitFor(() => expect(filled()).toEqual(expected))
+      cleanup()
+    }
+  })
+})
