@@ -36,6 +36,22 @@ test('#777・UW-4-7（表示言語 en-US・時間帯 New York）：予診の「�
     await expect(time).toHaveValue(/^([01]\d|2[0-3]):[0-5]\d$/)
     await expect(nurse.getByText('24時間制。例：09:55')).toBeVisible()
 
+    // 誤りが日付だけ・時刻だけ・両方のどれでも、2つの欄は横にも縦にも動かない（VD-5-16）
+    const dateBox = (await date.boundingBox())!
+    const timeBox = (await time.boundingBox())!
+    const now = await time.inputValue()
+    for (const [typedDate, typedTime, message] of [
+      ['12/15', now, '測った日は 2026/12/15 の形で入れてください。'],
+      [today, '955', '時刻は 24時間制の 09:55 の形で入れてください。'],
+      ['12/15', '955', '測った日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。'],
+    ] as const) {
+      await date.fill(typedDate)
+      await time.fill(typedTime)
+      await time.blur()
+      await expect(nurse.getByText(message, { exact: true })).toBeVisible()
+      expect(await date.boundingBox(), `「${message}」で日付の欄が動かない`).toEqual(dateBox)
+      expect(await time.boundingBox(), `「${message}」で時刻の欄が動かない`).toEqual(timeBox)
+    }
     // 読めない字で送る：欄の下に文が出て違う欄へ移り、ボタンは動かず、何も記録しない
     await main(nurse).getByLabel('脈拍').fill('72')
     const record = button(nurse, '予診を記録する')

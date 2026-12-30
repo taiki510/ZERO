@@ -29,6 +29,8 @@
   column-gap: var(--zero-space-4);
   row-gap: var(--zero-space-half);
   align-items: start;
+  /* いちばん長い誤りの文（両方が違う）が1行に入る幅を、初めから組の側で決める（VD-5-16）。下の1行は subgrid なので、そこに書いた幅は効かず、文の長さで組が広がって欄が横へ動く */
+  width: calc(var(--zero-font-size-sub) * 36);
   max-width: 100%;
 }
 
@@ -46,13 +48,11 @@
   min-height: calc(2em * var(--zero-line-height-dense));
 }
 
-/* 1組：いちばん長い誤りの文（両方が違う）が1行に入る幅 */
+/* 1組：2つの欄の列にそろえて例を置く。幅は .pair が決める */
 .pairLine {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  width: 36em;
-  max-width: 100%;
   min-height: calc(1em * var(--zero-line-height-dense));
 }
 
