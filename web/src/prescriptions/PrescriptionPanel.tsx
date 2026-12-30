@@ -1800,11 +1800,10 @@ export function PrescriptionPanel({
               {createOp.phase === 'untellable' ? (
                 <p className={cardStyles.text}>{createUntellable}</p>
               ) : (
-                <>
-                  <p className={cardStyles.text}>{createUnknownText(createOp.source)}</p>
-                  <p className={cardStyles.text}>
-                    ［作れたか確かめる］を押してください。まだできていなければ、ここで作ります（2件にはなりません）。確かめるまで、ほかの処方を作る・写す操作は押せません。{createOp.extra}
-                  </p>
+                // 文とボタンを1つの段に続ける。分けると、1366×660 の面（高さ 121px）に入らず、文かボタンのどちらかが切れる
+                <p className={cardStyles.text}>
+                  {createUnknownText(createOp.source)}
+                  ［作れたか確かめる］を押してください。まだできていなければ、ここで作ります（2件にはなりません）。確かめるまで、ほかの処方を作る・写す操作は押せません。{createOp.extra}{' '}
                   {/* 待つ間も disabled にせず、フォーカスを残す（UI-7-9 の(1)） */}
                   <Button
                     className={cardStyles.small}
@@ -1814,7 +1813,7 @@ export function PrescriptionPanel({
                   >
                     {createOp.phase === 'checking' ? '確かめています…' : '作れたか確かめる'}
                   </Button>
-                </>
+                </p>
               )}
             </Notice>
           </div>
