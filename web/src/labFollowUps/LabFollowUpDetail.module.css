@@ -214,3 +214,14 @@
   composes: pair;
   align-items: flex-start;
 }
+
+.submitRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-3);
+}
+
+.submitRow > .reason {
+  flex: 1;
+  min-width: 0;
+}

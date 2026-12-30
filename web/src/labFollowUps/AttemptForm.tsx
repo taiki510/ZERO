@@ -91,14 +91,26 @@ export function AttemptForm({
       <div className={styles.form}>
         <div className={styles.pair}>
           <div className={styles.fullRow}>
-            <DateTimeField labelsAbove dateLabel="連絡した日" timeLabel="時刻" date={at.date} time={at.time} readOnly={locked} submitted={atTries} onDateChange={(date) => changeAt({ date })} onTimeChange={(time) => changeAt({ time })} />
+            <DateTimeField
+              labelsAbove
+              dateLabel="連絡した日"
+              timeLabel="時刻"
+              date={at.date}
+              time={at.time}
+              readOnly={locked}
+              submitted={atTries}
+              onDateChange={(date) => changeAt({ date })}
+              onTimeChange={(time) => changeAt({ time })}
+              beside={
+              <SelectField label="方法" value={draft.method} disabled={locked} onChange={(e) => change({ method: e.target.value })}>
+                <option value="phone">電話</option>
+                <option value="letter">手紙</option>
+                <option value="in_person">来院時に直接</option>
+                <option value="other">その他</option>
+              </SelectField>
+              }
+            />
           </div>
-          <SelectField label="方法" value={draft.method} disabled={locked} onChange={(e) => change({ method: e.target.value })}>
-            <option value="phone">電話</option>
-            <option value="letter">手紙</option>
-            <option value="in_person">来院時に直接</option>
-            <option value="other">その他</option>
-          </SelectField>
           <SelectField label="結果" value={draft.result} disabled={locked} onChange={(e) => change({ result: e.target.value })}>
             <option value="">選んでください</option>
             {Object.entries(RESULT_TEXT).map(([value, text]) => (
@@ -111,17 +123,18 @@ export function AttemptForm({
             <TextArea label="メモ" value={draft.note} readOnly={locked} onChange={(e) => change({ note: e.target.value })} maxLength={500} rows={1} />
           </div>
         </div>
-        <p className={styles.reason}>{unknown ? heldHint : `メモは任意（「その他」を選んだときは必須）。500字まで（いま ${draft.note.length}字）`}</p>
         {error !== null && (
           <p role="alert" className={styles.formError}>
             {error}
           </p>
         )}
         {notice}
-        <div>
+        {/* 欄の条件はボタンの右に置く。下に積むと、1366×660 で［対応済みにする］の押せない理由が画面の外に出る（V-11）。ボタンは文の長さで動かない */}
+        <div className={styles.submitRow}>
           <Button ref={buttonRef} onClick={() => void submit()} busy={busy} busyText="記録しています…">
             連絡の試みを記録する
           </Button>
+          <p className={styles.reason}>{unknown ? heldHint : `メモは任意（「その他」を選んだときは必須）。500字まで（いま ${draft.note.length}字）`}</p>
         </div>
       </div>
     </Panel>

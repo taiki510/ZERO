@@ -4,7 +4,7 @@
 // - 値は打った文字のまま呼ぶ側が持つ。比べる・送るときは、呼ぶ側が parseDateInput・parseTimeInput で読む。打っている間は文字を動かさない。
 // - 形を直す（2026/1/5 → 2026/01/05）のは、欄を離れたとき。値は推し量らない。
 // - 誤りを出すのは、欄を離れたときと、送ろうとしたとき（呼ぶ側が submitted を1つ進める）。出す場所は初めから空けておき、出ても消えても、下や横の押せるものを動かさない。
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import styles from './DateField.module.css'
 import { formatDate, parseDateInput, parseTimeInput } from './format'
 import { TextField } from './TextField'
@@ -122,10 +122,12 @@ type DateTimeFieldProps = CommonProps & {
   readonly disabled?: boolean
   /** 日付の欄の要素（組の外で分かった誤りのときに、フォーカスを移す）。 */
   readonly dateRef?: (element: HTMLInputElement | null) => void
+  /** 2つの欄の右に並べる欄（狭い書式で段を増やさない。下の1行は組の幅のまま）。 */
+  readonly beside?: ReactNode
 }
 
 /** 日付と時刻の欄を横に並べた1組。誤りの文は2つの欄の下に1つだけ出し、枠を誤りの形にするのは違う欄だけ。 */
-export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, disabled, invalid = false, dateRef, submitted = 0, labelsAbove = false }: DateTimeFieldProps) {
+export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, disabled, invalid = false, dateRef, submitted = 0, labelsAbove = false, beside }: DateTimeFieldProps) {
   const lineId = useId()
   const dateHintId = `${lineId}-date`
   const timeHintId = `${lineId}-time`
@@ -189,6 +191,7 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
           if (next !== time) onTimeChange(next)
         }}
       />
+      {beside}
       {/* ふだんは欄ごとの例、誤りのときは2欄の幅にまたがる1つの文。どちらも同じ場所に出す */}
       <span className={styles.pairLine}>
         {error === null ? (
