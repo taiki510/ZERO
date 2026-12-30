@@ -11,7 +11,7 @@ import type { AccessReason, PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
-import { Button, formatDateTime, fromClinicInputValue, Notice, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
+import { Button, DateTimeField, formatDate, formatDateTime, fromClinicInputValue, Notice, parseDateInput, parseTimeInput, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
@@ -61,9 +61,10 @@ type Props = {
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; rows: readonly PreinterviewRow[] }
 
-/** datetime-local の欄の値（日本時間。端末の時間帯で出さない。UW-4-2、#664）。 */
-function localNow(): string {
-  return toClinicInputValue(new Date()) ?? ''
+/** 「測った日」「時刻」の欄の初めの値（今の日本時間。端末の時間帯で出さない。UW-4-2、#664）。 */
+function localNow(): { readonly date: string; readonly time: string } {
+  const [date = '', time = ''] = (toClinicInputValue(new Date()) ?? '').split('T')
+  return { date: formatDate(date), time }
 }
 
 /** 受付の予診の面。 */
@@ -82,7 +83,10 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   const titleRef = useRef<HTMLHeadingElement>(null)
   const [values, setValues] = useState<Record<string, string>>({})
   const [interview, setInterview] = useState('')
+  /** 「測った日」「時刻」の欄に打った文字のまま。読むのは送るとき（#777）。 */
   const [measuredAt, setMeasuredAt] = useState(localNow)
+  /** 読めない日付・時刻があるまま送ろうとした回数。進むと、欄の下に誤りが出て、違う欄へ移る。 */
+  const [measuredTries, setMeasuredTries] = useState(0)
   /** 範囲の外で確かめを求められた項目（422 の応答。どの入力についての答えかを、送った入力の文字と一緒に持つ。lessons「画面」）。 */
   const [outOfRange, setOutOfRange] = useState<OutOfRangeAnswer[]>([])
   /** 欄の要素（誤りのとき・開いた直後にフォーカスを移す）。 */
@@ -211,6 +215,14 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   }
 
   const save = (confirm: boolean) => {
+    // 読めない日付・時刻は送らない。画面の最初の欄なので、測定値より先に見る（UI-6-5）。誤りの文は欄の下に出し、前の知らせ（「記録しました」など）は消す。
+    const date = parseDateInput(measuredAt.date)
+    const time = parseTimeInput(measuredAt.time)
+    if (date === null || time === null) {
+      flow.dismiss()
+      setMeasuredTries((n) => n + 1)
+      return
+    }
     const filled = items.filter((i) => (values[i.itemId] ?? '').trim() !== '')
     const bad = filled.find((i) => !/^\d{1,6}(\.\d{1,2})?$/.test((values[i.itemId] ?? '').trim()))
     if (bad !== undefined) {
@@ -218,12 +230,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       return
     }
     // 欄の値は日本時間として読む（欄に出した時刻と同じ時間帯。端末の時間帯で読まない）。
-    const tokyoAt = fromClinicInputValue(measuredAt)
-    const at = new Date(tokyoAt ?? '')
-    if (tokyoAt === null || Number.isNaN(at.getTime())) {
-      flow.reject('測った日時が正しくありません。', 'measuredAt')
-      return
-    }
+    const at = new Date(fromClinicInputValue(`${date}T${time}`) ?? '')
     // 送った後は戻せないようにする。応答が届かなくても記録されていることがあり、画面の文だけを消すと「消した」と思い込む（HZ-104 の型）。
     setUndo(null)
     setTemplateStatus('')
@@ -320,20 +327,24 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             </h3>
             {/* 既定の値がそのまま記録されるので、測定値と一緒に見える所に置く（#1362） */}
             {canSubmit && (
-              <label className={styles.measuredAt}>
-                測った日時
-                <input
-                  ref={inputRef('measuredAt')}
-                  type="datetime-local"
-                  value={measuredAt}
-                  readOnly={locked}
-                  aria-invalid={invalid === 'measuredAt' || undefined}
-                  onChange={(e) => {
-                    setMeasuredAt(e.target.value)
-                    flow.edited('measuredAt')
-                  }}
-                />
-              </label>
+              <DateTimeField
+                submitted={measuredTries}
+                dateRef={inputRef('measuredAt')}
+                dateLabel="測った日"
+                timeLabel="時刻"
+                date={measuredAt.date}
+                time={measuredAt.time}
+                readOnly={locked}
+                invalid={invalid === 'measuredAt'}
+                onDateChange={(date) => {
+                  setMeasuredAt((m) => ({ ...m, date }))
+                  flow.edited('measuredAt')
+                }}
+                onTimeChange={(time) => {
+                  setMeasuredAt((m) => ({ ...m, time }))
+                  flow.edited('measuredAt')
+                }}
+              />
             )}
           </div>
           {allItems === 'failed' ? (

@@ -160,17 +160,33 @@ describe.each([
   it('欄を変えずに送ると、欄に出ていた今の日本時間と同じ時点になる', async () => {
     fakeServer()
     await openPanel()
-    expect((screen.getByLabelText('測った日時') as HTMLInputElement).value).toBe('2026-12-12T09:55')
+    expect((screen.getByLabelText('測った日') as HTMLInputElement).value).toBe('2026/12/12')
+    expect((screen.getByLabelText('時刻') as HTMLInputElement).value).toBe('09:55')
     expect(new Date(await sentMeasuredAt()).toISOString()).toBe('2026-12-12T00:55:00.000Z')
   })
 
   it.each([
-    ['2026-12-12T08:10', '2026-12-11T23:10:00.000Z'],
-    ['2026-12-12T00:05', '2026-12-11T15:05:00.000Z'],
+    ['時刻だけを 00:00 に（入れた日付の始まり）', null, '00:00', '2026-12-11T15:00:00.000Z'],
+    ['時刻だけを 23:59 に', null, '23:59', '2026-12-12T14:59:00.000Z'],
+    ['日付だけを前の日に', '2026/12/11', null, '2026-12-11T00:55:00.000Z'],
+    ['全角と区切りなし', '２０２６１２１２', '０８１０', '2026-12-11T23:10:00.000Z'],
+  ])('#777：%s して送ると、今と同じく日本時間の時点になる', async (_, date, time, instant) => {
+    fakeServer()
+    await openPanel()
+    if (date !== null) fireEvent.change(screen.getByLabelText('測った日'), { target: { value: date } })
+    if (time !== null) fireEvent.change(screen.getByLabelText('時刻'), { target: { value: time } })
+    expect(new Date(await sentMeasuredAt()).toISOString()).toBe(instant)
+  })
+
+  it.each([
+    ['2026/12/12 08:10', '2026-12-11T23:10:00.000Z'],
+    ['2026/12/12 00:05', '2026-12-11T15:05:00.000Z'],
   ])('欄に %s と入れて送ると、その日本時間と同じ時点（%s）になる', async (input, instant) => {
     fakeServer()
     await openPanel()
-    fireEvent.change(screen.getByLabelText('測った日時'), { target: { value: input } })
+    const [date, time] = input.split(' ')
+    fireEvent.change(screen.getByLabelText('測った日'), { target: { value: date } })
+    fireEvent.change(screen.getByLabelText('時刻'), { target: { value: time } })
     expect(new Date(await sentMeasuredAt()).toISOString()).toBe(instant)
   })
 })
