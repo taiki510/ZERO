@@ -26,6 +26,15 @@ export function drugsText(lines: readonly { readonly drugName: string }[]): stri
 }
 export const rxName = (lines: readonly { readonly drugName: string }[]): string => `処方（${drugsText(lines)}）`
 
+/** 処方を作る・写す操作の写す元（押したときに見ていた受診の日と薬。#1507）。新しく書くときは null。 */
+export type CreateSource = { readonly versionId: string; readonly serviceDate: string; readonly lines: readonly { readonly drugName: string }[] }
+/** 作れたか分からないときの1つ目の文。何の操作の結果を待っているかを添える（写した行が一覧から消えても分かるように）。 */
+export const createUnknownText = (source: CreateSource | null): string =>
+  `処方を作れたか確かめられませんでした。（${source === null ? '新しい処方を書く操作' : `${formatDate(source.serviceDate)} の受診の、${drugsText(source.lines)}を写す操作`}）`
+export const createUntellable = '処方を作れたか確かめられませんでした。この画面では確かめられません。受付一覧から開き直して、処方の下書きがあるかを確かめてください。'
+/** 結果が分からなくなった後に、作れていた（作れた）下書きを開いたときの知らせ。 */
+export const createdText = (source: CreateSource | null): string => (source === null ? '新しい処方の下書きを開きました。' : `${formatDate(source.serviceDate)} の受診の処方を写した下書きを開きました。`)
+
 /** 「氏名 日時」。 */
 export const whoWhen = (who: StaffRef, at: string): string => `${staffName(who)} ${formatDateOf(at)} ${formatTime(at)}`
 

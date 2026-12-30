@@ -2,13 +2,14 @@
 // その受付の患者 patientId だけを要求に入れる（PU-1）。読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, isUnpicked, Mark, Notice, PatientNumber, PickOptions, StateLabel, TextArea, UnpickedNotice, useShowPick, ZeroLook } from '../ui'
+import { repressMs } from '../ui/holdRepress'
 import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -43,6 +44,7 @@ import {
   type MyRxDraft,
   type PrescriptionSources,
   type ReviewLine,
+  type RxSource,
   type RxLine,
   type RxVersions,
   type SaveLine,
@@ -67,6 +69,9 @@ import {
   changedParts,
   copiedFromText,
   copySourceText,
+  createdText,
+  createUnknownText,
+  createUntellable,
   diffLines,
   dispensingText,
   doseText,
@@ -87,6 +92,7 @@ import {
   rxName,
   viewOfLine,
   whoWhen,
+  type CreateSource,
   type LineView,
 } from './correctionText'
 import styles from './PrescriptionPanel.module.css'
@@ -115,6 +121,8 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void
   /** 薬の欄に、候補から選んでいない文字が残っているか（保存されないので、離れる前に保存の失敗とは別の文で知らせる。#1475）。 */
   onUnpickedChange?: (unpicked: boolean) => void
+  /** 処方を作る・写す操作の結果が、まだ分かっていないか（応答を待つ間を含む）。離れると確かめられなくなるので、離れる前に知らせる（#1507）。 */
+  onCreateUnknownChange?: (unknown: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /**
    * 見出しの［状態を戻す］が押せる形で出ているか（今日の「診察終了」で、会計連携の止めがなく、要る操作を持つとき。14.6・14.8）。
@@ -348,6 +356,17 @@ type Op = 'save' | 'finalize' | 'discard' | 'create'
 const notDone: Record<Op, string> = { save: '保存していません。', finalize: '確定していません。', discard: '破棄していません。', create: '処方は作っていません。' }
 const failed: Record<Op, string> = { save: '保存できませんでした', finalize: '確定できませんでした', discard: '破棄できませんでした', create: '処方を作れませんでした' }
 
+const copySourceNotCurrent = '選んだ処方は、選んでから写すまでの間に訂正・取消されました。一覧を読み直しました。'
+
+/**
+ * サーバーが、同じ requestId の処方を探した後に返す断り（PrescriptionsEndpoints の CreateCoreAsync）。確かめ直しで受けたら、最初の送信でも作られていない。
+ * ここにない断りは、探す前に返ることがあるので、作られていないとは決めない（#1507）。
+ */
+const createRefusedAfterLookup: ReadonlySet<string> = new Set(['encounter-cancelled', 'encounter-examination-finished', 'copy-source-not-found', 'copy-source-mismatch', 'copy-source-not-current'])
+
+/** 「処方は作れています」の知らせの印（PanelMessage の saveOf）。一覧で開けたら消す。 */
+const createMessage = 'create'
+
 /** 取消・確定の送信1つ（open は窓を開いているか。結果が分からないまま閉じたものは、面の上に確かめる道を残す。PU-12）。 */
 type CancelEntry = CancelRxState & { readonly open: boolean }
 type ConfirmEntry = ConfirmRxState & { readonly open: boolean }
@@ -355,8 +374,34 @@ type ConfirmEntry = ConfirmRxState & { readonly open: boolean }
 /** 操作の後の注意（14.7 の2〜4）。同じ受付を開いている間は残す（会計連携の注意だけは、次の操作で消す）。 */
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
-/** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。 */
+/** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。作った処方がまだ一覧に出ていない知らせでは createMessage。 */
 type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string; readonly saveOf?: string }
+
+/**
+ * 処方を作る・写す操作1つ（#1507）。結果が分かるまで持ち、分かるまでは、ほかの処方を作る・写す操作を送らない（同じ薬の下書きを2件にしない。HZ-104）。
+ * - sending：最初の応答を待つ間。checking：確かめ直しの応答を待つ間
+ * - unknown：結果が分からない。同じ requestId・同じ本文でだけ送り直せる（サーバーは、同じ requestId なら前の処方を返す）
+ * - untellable：この画面では確かめられない（送り直しても答えが出ない断り）
+ * - made：作れたと分かった（madeId）。次に読めた一覧から開く。ほかの操作は止めない
+ */
+type CreateOp = {
+  readonly body: { readonly requestId: string; readonly patientId: string; readonly copyFromVersionId?: string }
+  /** 写す元の受診の日と薬（押したときに見ていたもの。行が一覧から消えても、何の結果を待っているかを知らせに出す）。新しく書くときは null。 */
+  readonly source: CreateSource | null
+  /** 最初に送った時点で画面が持っていた一覧の処方。送り直しで取り直さない（前からある下書きを「今作れた」と読まない）。 */
+  readonly known: ReadonlySet<string>
+  readonly phase: 'sending' | 'checking' | 'unknown' | 'untellable' | 'made'
+  readonly madeId: string | null
+  /** 一度でも結果が分からなくなったか（分かった後に、開いたことを知らせる）。 */
+  readonly doubted: boolean
+  /** 知らせに足す文（確かめ直しで権限がないと断られたとき）。 */
+  readonly extra: string | null
+  /** 押したボタン（フォーカスは、ここか body にあるときだけ移す。UI-7-9）。 */
+  readonly from: HTMLElement
+}
+
+/** 結果が分からなくなった後に下書きを開いた知らせ（次の操作まで出す）。sourceGone は、写した元の版が、写す元の一覧にもうないこと。 */
+type CreatedNote = { readonly id: string; readonly text: string; readonly sourceGone: boolean }
 
 /** 確定・取消へ進む操作を、窓を開かずに終えた処方と、その知らせ（HZ-191）。どの処方のことかを取り違えないよう、その処方のカードの中（押したボタンの行のすぐ上）に出す（UI-6-2）。 */
 type Held = { readonly id: string; readonly of: 'finalize' | 'cancel'; readonly text: string }
@@ -366,6 +411,8 @@ type Held = { readonly id: string; readonly of: 'finalize' | 'cancel'; readonly 
  * unsaved は、押した［下書きを保存する］が失敗したとき（理由の欄・行の誤り・知らせの順に、直す所へ移す）。
  */
 type FocusTarget = { kind: 'notice' } | { kind: 'unsaved'; id: string } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
+  /** 処方を作る・写す操作の結果（#1507）。押したボタン（from）か body にフォーカスがあるときだけ移す。 */
+  | { kind: 'create'; at: 'unknown' | 'notice' | 'head'; id: string; from: HTMLElement }
 
 type Current =
   | { kind: 'ok'; rx: FinalizedRx; encounter: EncounterDetail; data: EncounterPrescriptions }
@@ -381,6 +428,7 @@ export function PrescriptionPanel({
   onSummary,
   onDirtyChange,
   onUnpickedChange,
+  onCreateUnknownChange,
   registerFlush,
   revertable = false,
   onOpenSlips,
@@ -442,7 +490,24 @@ export function PrescriptionPanel({
     }
   }, [])
   const savingChains = useRef(new Map<string, Promise<unknown>>())
-  const createRequest = useRef<string | null>(null)
+  /** 結果を待っている・分からない、処方を作る・写す操作（#1507）。 */
+  const createOpRef = useRef<CreateOp | null>(null)
+  const [createOp, setCreateOp] = useState<CreateOp | null>(null)
+  const writeCreateOp = useCallback((op: CreateOp | null) => {
+    createOpRef.current = op
+    setCreateOp(op)
+  }, [])
+  const [created, setCreated] = useState<CreatedNote | null>(null)
+  /** この画面が一覧で見た処方（作る操作の前からあったものを見分ける）。 */
+  const seenRx = useRef(new Set<string>())
+  /** 作る・写す操作の結果が出た時刻（続けての押しの2回目を受けない。UI-5-6）。 */
+  const createEndedAt = useRef(-Infinity)
+  const sourcesRef = useRef(sources)
+  useLayoutEffect(() => {
+    sourcesRef.current = sources
+  }, [sources])
+  const newReasonId = useId()
+  const copyReasonId = useId()
   /** 訂正の作成の要求（処方ごと。結果が分からない間は同じ requestId・同じ本文で送り直す。PU-12）。 */
   const startRequests = useRef(new Map<string, { body: StartCorrectionBody; unknown: boolean }>())
   const busy = useRef<'start' | 'read' | null>(null)
@@ -469,7 +534,12 @@ export function PrescriptionPanel({
   useEffect(() => {
     const target = nextFocus.current
     const root = rootRef.current
-    if (target === null || root === null || windowOpen) return
+    if (target === null || root === null) return
+    if (windowOpen) {
+      // 窓を閉じた後の行き先は、その窓が決める（後から知らせ・下書きへ移さない）
+      if (target.kind === 'create') nextFocus.current = null
+      return
+    }
     // ほかの窓（離れる前の確かめなど）が出ている間は、後ろの面へ移さない。後から移すこともしない（閉じたときの行き先は、その窓が決める）
     if (dialogIsOpen()) {
       nextFocus.current = null
@@ -478,6 +548,17 @@ export function PrescriptionPanel({
     const find = (attribute: string, id: string) => Array.from(root.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === id) ?? null
     const shown = () => (noticeRef.current?.firstElementChild ?? null) as HTMLElement | null
     let el: HTMLElement | null = null
+    if (target.kind === 'create') {
+      el = target.at === 'head' ? find('data-rx-head', target.id) : target.at === 'unknown' ? root.querySelector<HTMLElement>('[data-rx-create-unknown]') : shown()
+      if (el === null) return
+      nextFocus.current = null
+      if (!focusIsLost() && document.activeElement !== target.from) return
+      el.focus()
+      // 開いた下書きは、上の知らせも一緒に見えるように送る（両方は入らないときは、下書きの見出しを優先する）
+      if (target.at === 'head') root.querySelector('[data-rx-created]')?.scrollIntoView?.({ block: 'nearest' })
+      el.scrollIntoView?.({ block: 'nearest' })
+      return
+    }
     if (target.kind === 'notice') el = shown()
     else if (target.kind === 'head') el = find('data-rx-head', target.id)
     else if (target.kind === 'reason') el = find('data-rx-card', target.id)?.querySelector<HTMLElement>('textarea') ?? null
@@ -514,6 +595,7 @@ export function PrescriptionPanel({
     setMessage(null)
     setHeld(null)
     setNotice(null)
+    setCreated(null)
     setAfter((now) => now.filter((a) => a.id !== 'billing'))
   }, [])
   const stop = useCallback((text: string) => {
@@ -556,6 +638,71 @@ export function PrescriptionPanel({
   /** 開いた受付・患者の応答か（PU-3）。 */
   const matches = useCallback((r: { encounterId: string; patientId: string }) => r.encounterId === encounterId && r.patientId === patient.patientId, [encounterId, patient.patientId])
 
+  /** 写した元の版が、写す元の一覧にもうないか（訂正・取消された。写した下書きには、その前の内容が入っている）を読み直して足す。読めなければ何も足さない。 */
+  const checkCopySource = useCallback(
+    async (id: string, versionId: string) => {
+      try {
+        const r = await fetchSources(encounterId, reasonRef.current)
+        if (!alive.current || !r.ok || !matches(r.value) || r.value.items.some((s) => s.versionId === versionId)) return
+        setCreated((now) => (now?.id === id ? { ...now, sourceGone: true } : now))
+      } catch (error) {
+        if (alive.current && error instanceof UnauthorizedError) env.onUnauthorized()
+      }
+    },
+    [encounterId, matches, env],
+  )
+
+  /**
+   * 結果を待っている処方を、読めた一覧と照らす（#1507。一覧を読めるたびに行う）。
+   * 応答で処方のIDが分かっていればそれで、分からなければ、最初に送った時点の一覧になかった・写した元が同じ・自分の版1の下書きが、ちょうど1件のときだけ「作れた」とする。
+   * 0件・2件以上は分からないままにする（要求が遅れて届くことがあるので、「作られていない」とは決めない）。
+   */
+  const settleCreate = useCallback(
+    (data: EncounterPrescriptions) => {
+      const op = createOpRef.current
+      if (op === null || op.phase === 'sending' || op.phase === 'checking') return // 応答が決める
+      const { madeId, source, from } = op
+      const found = data.myDrafts.filter((d) =>
+        madeId !== null ? d.prescriptionId === madeId : d.versionNumber === 1 && !op.known.has(d.prescriptionId) && (d.copiedFrom?.versionId ?? null) === (source?.versionId ?? null),
+      )
+      if (found.length !== 1 && madeId === null) return
+      writeCreateOp(null)
+      createEndedAt.current = performance.now()
+      /** 前に出した「作れています（まだ一覧に出ていない）」を残さない（UI-4-7）。 */
+      setMessage((now) => (now?.saveOf === createMessage ? null : now))
+      if (found.length !== 1) {
+        const text = data.cancelled.some((c) => c.prescriptionId === madeId)
+          ? '作った処方は、取消になっています。'
+          : data.finalized.some((f) => f.prescriptionId === madeId)
+            ? '作った処方は、別の画面で確定されています。'
+            : '作った下書きは、別の画面で破棄されています。'
+        setMessage({ kind: 'info', text })
+        focusSoon({ kind: 'create', at: 'notice', id: '', from })
+        return
+      }
+      const [draft] = found
+      const id = draft.prescriptionId
+      setCards((cs) => (cs.some((c) => isLive(c, id)) ? cs : [...cs, cardFromDraft(draft, usagesRef.current ?? [])]))
+      const held = sourcesRef.current
+      setSources(null)
+      if (!op.doubted) return
+      setCreated({ id, text: createdText(source), sourceGone: source !== null && held?.phase === 'ok' && !held.data.items.some((s) => s.versionId === source.versionId) })
+      focusSoon({ kind: 'create', at: 'head', id, from })
+      if (source !== null) void checkCopySource(id, source.versionId)
+    },
+    [writeCreateOp, focusSoon, checkCopySource],
+  )
+
+  /** 読めた一覧を面に当てる。 */
+  const applyList = useCallback(
+    (data: EncounterPrescriptions) => {
+      setList({ phase: 'ok', data })
+      settleCreate(data)
+      for (const x of [...data.finalized, ...data.cancelled, ...data.myDrafts]) seenRx.current.add(x.prescriptionId)
+    },
+    [settleCreate],
+  )
+
   /** 受付の処方の一覧を読み直す。合わない・失敗なら null（表示は「読み込めませんでした」）。 */
   const loadList = useCallback(async (): Promise<EncounterPrescriptions | null> => {
     const mine = ++listSeq.current
@@ -566,7 +713,7 @@ export function PrescriptionPanel({
         setList({ phase: 'failed' })
         return null
       }
-      setList({ phase: 'ok', data: r.value })
+      applyList(r.value)
       return r.value
     } catch (error) {
       if (!alive.current || mine !== listSeq.current) return null
@@ -575,7 +722,7 @@ export function PrescriptionPanel({
       if (text !== '') setMessage((now) => now ?? { kind: 'error', text })
       return null
     }
-  }, [encounterId, matches, failure, withReason])
+  }, [encounterId, matches, failure, withReason, applyList])
 
   /**
    * 一覧の自分の下書きを、カードに当てる。手元のカードを残すのは、版と試みの番号まで同じ下書きだけ（PU-8）。
@@ -665,6 +812,12 @@ export function PrescriptionPanel({
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
+  /** 作れたかどうかが、まだ分かっていない（離れる前に知らせる。この画面で確かめられなくなった後は、できない操作を頼まないので知らせない）。 */
+  const createPending = createOp !== null && (createOp.phase === 'sending' || createOp.phase === 'checking' || createOp.phase === 'unknown')
+  useEffect(() => {
+    onCreateUnknownChange?.(createPending)
+  }, [createPending, onCreateUnknownChange])
+
   // f は後から（やり直しで2回以上）呼ばれることがある。中で e.target を読むと、欄が前の値に戻った後に読んで入力が消えるので、値は呼ぶ前に取り出す（#1071）
   const updateCard = useCallback((id: string, f: (c: Card) => Card) => {
     setCards((cs) => cs.map((c) => (isLive(c, id) ? f(c) : c)))
@@ -741,7 +894,7 @@ export function PrescriptionPanel({
           setPanelBlock('記録が確定したため、この受付に処方を足せません。')
           return
         case 'copy-source-not-current':
-          say('選んだ処方は、選んでから写すまでの間に訂正・取消されました。一覧を読み直しました。')
+          say(copySourceNotCurrent)
           return
         case 'request-id-reused':
           tell('同じ操作が別の内容で送られています。画面を読み直してください。')
@@ -881,29 +1034,103 @@ export function PrescriptionPanel({
   const finished = encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing' || encounterStatus === 'settled'
   const canCreate = started && panelBlock === null
 
-  const create = async (copyFromVersionId?: string) => {
+  /**
+   * 処方を作る・写す（#1507）。結果が分からない操作が残る間は、同じ操作だけを、同じ requestId・同じ本文の確かめ直しとして受ける。
+   * source は写す元の一覧の行（新しく書くときは null）、from は押したボタン。
+   */
+  const create = async (source: RxSource | null, from: HTMLElement) => {
+    const now = createOpRef.current
+    if (now !== null && now.phase !== 'made') {
+      if ((now.source?.versionId ?? null) === (source?.versionId ?? null)) await recheckCreate(from)
+      return
+    }
     clearNotices()
-    if (createRequest.current === null) createRequest.current = newRequestId()
+    await sendCreate({
+      body: { requestId: newRequestId(), patientId: patient.patientId, ...(source === null ? {} : { copyFromVersionId: source.versionId }) },
+      source: source === null ? null : { versionId: source.versionId, serviceDate: source.serviceDate, lines: source.lines },
+      known: new Set(seenRx.current),
+      phase: 'sending',
+      madeId: null,
+      doubted: false,
+      extra: null,
+      from,
+    })
+  }
+
+  /** ［作れたか確かめる］・同じ操作の押し直し：最初と同じ要求を送る。受付の状態が変わっていても送る（サーバーは受付の状態より先に、同じ requestId の処方を探す）。 */
+  const recheckCreate = async (from: HTMLElement) => {
+    const op = createOpRef.current
+    if (op?.phase !== 'unknown') return
+    clearNotices()
+    await sendCreate({ ...op, phase: 'checking', extra: null, from })
+  }
+
+  const sendCreate = async (op: CreateOp) => {
+    writeCreateOp(op)
+    const again = op.phase === 'checking'
+    /** 作られていないと分かった。 */
+    const notMade = () => {
+      writeCreateOp(null)
+      createEndedAt.current = performance.now()
+      focusSoon({ kind: 'create', at: 'notice', id: '', from: op.from })
+    }
+    /** 作れたか分からない：同じ要求を残し、一覧を読み直して照らす。 */
+    const unclear = async (extra: string | null = null) => {
+      createEndedAt.current = performance.now()
+      writeCreateOp({ ...op, phase: 'unknown', doubted: true, extra })
+      // ［作れたか確かめる］から押して、まだ分からないときは、そのボタンに残す
+      if (!(again && op.from.closest('[data-rx-create-unknown]') !== null)) focusSoon({ kind: 'create', at: 'unknown', id: '', from: op.from })
+      await reload()
+    }
+    let r: Awaited<ReturnType<typeof createPrescription>>
     try {
-      const r = await createPrescription(encounterId, { requestId: createRequest.current, patientId: patient.patientId, ...(copyFromVersionId === undefined ? {} : { copyFromVersionId }) })
-      createRequest.current = null
-      if (!r.ok) {
-        await onProblem(null, r.problem, 'create')
-        if (r.problem.type === 'copy-source-not-current') await openSources()
+      r = await createPrescription(encounterId, op.body)
+    } catch (error) {
+      if (!alive.current) return
+      if (error instanceof UnauthorizedError) {
+        writeCreateOp(again ? { ...op, phase: 'unknown' } : null)
+        env.onUnauthorized()
         return
       }
-      setSources(null)
-      const data = await loadList()
-      if (data === null) return
-      const created = data.myDrafts.find((d) => d.prescriptionId === r.value.prescriptionId)
-      takeDrafts(data)
-      if (created !== undefined && cardsRef.current.every((c) => !isLive(c, created.prescriptionId))) {
-        setCards((cs) => [...cs.filter((c) => !isLive(c, created.prescriptionId)), cardFromDraft(created, usagesRef.current ?? [])])
-      }
-    } catch (error) {
-      const text = failure(error, '処方を作れませんでした')
-      if (text !== '') say(text)
+      if (!(error instanceof ForbiddenError)) return unclear()
+      const text = failure(error, failed.create)
+      // 権限の断りは、同じ requestId の処方を探すより先に返る。確かめ直しで受けても、最初の送信で作られていないとは決まらない
+      if (again) return unclear(error.reasonRequired ? null : text)
+      say(text)
+      notMade()
+      return
     }
+    if (!alive.current) return
+    if (r.ok) {
+      writeCreateOp({ ...op, phase: 'made', madeId: r.value.prescriptionId })
+      const mine = listSeq.current + 1
+      const data = await loadList()
+      if (data !== null) takeDrafts(data)
+      // 後から頼んだ読みに追い越されたときは、その読みの一覧で開く
+      else if (alive.current && listSeq.current === mine) {
+        say('処方は作れています。［読み直す］を押すと、一覧に出ます。', 'info', createMessage)
+        focusSoon({ kind: 'create', at: 'notice', id: '', from: op.from })
+      }
+      return
+    }
+    const p = r.problem
+    if (p.status >= 500) return unclear()
+    if (again && !createRefusedAfterLookup.has(p.type)) {
+      if (p.type !== 'not-found' && p.type !== 'prescription-context-mismatch' && p.type !== 'request-id-reused') return unclear()
+      if (p.type === 'prescription-context-mismatch') {
+        // 患者・受付が合わない：ほかの書き込みも止める（PU-5）。理由は、作れたか確かめられない知らせに書く
+        stoppedRef.current = true
+        setStopped(true)
+      }
+      createEndedAt.current = performance.now()
+      writeCreateOp({ ...op, phase: 'untellable', extra: null })
+      focusSoon({ kind: 'create', at: 'unknown', id: '', from: op.from })
+      return
+    }
+    notMade()
+    if (again && p.type === 'copy-source-not-current') say(`${notDone.create}${copySourceNotCurrent}`)
+    else await onProblem(null, p, 'create')
+    if (p.type === 'copy-source-not-current') await openSources()
   }
 
   const openSources = async () => {
@@ -1219,7 +1446,7 @@ export function PrescriptionPanel({
       if (!matches(l.value) || !matches(e.value)) return { kind: 'mismatch' }
       const data = l.value
       if (alive.current && mine === listSeq.current) {
-        setList({ phase: 'ok', data })
+        applyList(data)
         takeDrafts(data)
       }
       if (e.value.status === 'cancelled') return { kind: 'encounter-cancelled' }
@@ -1557,6 +1784,41 @@ export function PrescriptionPanel({
             <Notice kind="done">{notice}</Notice>
           </div>
         )}
+        {created !== null && (
+          <div tabIndex={-1} data-rx-created="">
+            <Notice kind="done">{created.text}</Notice>
+          </div>
+        )}
+        {created?.sourceGone === true && (
+          <div tabIndex={-1}>
+            <Notice kind="warning">写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。</Notice>
+          </div>
+        )}
+        {createOp !== null && (createOp.phase === 'unknown' || createOp.phase === 'checking' || createOp.phase === 'untellable') && (
+          <div tabIndex={-1} data-rx-create-unknown="">
+            <Notice kind="warning">
+              {createOp.phase === 'untellable' ? (
+                <p className={cardStyles.text}>{createUntellable}</p>
+              ) : (
+                <>
+                  <p className={cardStyles.text}>{createUnknownText(createOp.source)}</p>
+                  <p className={cardStyles.text}>
+                    ［作れたか確かめる］を押してください。まだできていなければ、ここで作ります（2件にはなりません）。確かめるまで、ほかの処方を作る・写す操作は押せません。{createOp.extra}
+                  </p>
+                  {/* 待つ間も disabled にせず、フォーカスを残す（UI-7-9 の(1)） */}
+                  <Button
+                    className={cardStyles.small}
+                    aria-disabled={createOp.phase === 'checking' || undefined}
+                    aria-busy={createOp.phase === 'checking' || undefined}
+                    onClick={(e) => void recheckCreate(e.currentTarget)}
+                  >
+                    {createOp.phase === 'checking' ? '確かめています…' : '作れたか確かめる'}
+                  </Button>
+                </>
+              )}
+            </Notice>
+          </div>
+        )}
         {confirms
           .filter((c) => !c.open)
           .map((c) => (
@@ -1599,9 +1861,17 @@ export function PrescriptionPanel({
     </ZeroLook>
   )
 
+  /** 作る・写す操作の結果が出た直後の、続けての押しの2回目を受けない（同じ所に来た作る・写す・破棄などに当たる。UI-5-6）。 */
+  const skipRepeat = (e: MouseEvent<HTMLElement>) => {
+    if (e.detail < 2 || performance.now() - createEndedAt.current > repressMs) return
+    if (!(e.target instanceof Element) || e.target.closest('button') === null) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
   if (list.phase !== 'ok') {
     return (
-      <div ref={rootRef} className="prescription-panel">
+      <div ref={rootRef} className="prescription-panel" onClickCapture={skipRepeat}>
         {notices}
         {head}
         {list.phase === 'loading' ? (
@@ -1615,7 +1885,7 @@ export function PrescriptionPanel({
                   clearNotices()
                   setList({ phase: 'loading' })
                   await reload()
-                  focusSoon({ kind: 'lost', id: null })
+                  if (nextFocus.current === null) focusSoon({ kind: 'lost', id: null })
                 })()
               }
             >
@@ -1686,8 +1956,26 @@ export function PrescriptionPanel({
     )
   }
 
+  /** 作る・写すボタンの押せない形。結果が出るまで別の操作は押せず、同じ操作は確かめ直しとして押せる（待つ間は、押したボタンにフォーカスを残すため aria-disabled）。 */
+  const creating = createOp === null || createOp.phase === 'made' ? null : createOp
+  /** 押せない理由を出すか（最初の応答を待つ短い間は出さない。文が出入りして、押す所が動くため）。 */
+  const createHeld = creating !== null && creating.phase !== 'sending'
+  const createHeldText = '前の操作で処方を作れたか確かめるまで、押せません。'
+  /** 結果を待っている操作と同じ操作か（同じ操作だけは、確かめ直しとして押せる）。 */
+  const isSameCreate = (versionId: string | null) => creating !== null && creating.phase !== 'untellable' && (creating.source?.versionId ?? null) === versionId
+  const createState = (versionId: string | null, reasonId: string) => {
+    const same = isSameCreate(versionId)
+    const waiting = creating?.phase === 'sending' || creating?.phase === 'checking'
+    return {
+      disabled: !canCreate || (creating !== null && !same),
+      'aria-disabled': (same && waiting) || undefined,
+      'aria-describedby': createHeld && !same ? reasonId : undefined,
+      className: styles.create,
+    }
+  }
+
   return (
-    <div ref={rootRef} className="prescription-panel">
+    <div ref={rootRef} className="prescription-panel" onClickCapture={skipRepeat}>
       {notices}
       {head}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
@@ -1766,9 +2054,14 @@ export function PrescriptionPanel({
           <button type="button" onClick={() => void openSources()} disabled={panelBlock !== null}>
             前回の処方を写す
           </button>
-          <button type="button" disabled={!canCreate} onClick={() => void create()}>
+          <button type="button" {...createState(null, newReasonId)} onClick={(e) => void create(null, e.currentTarget)}>
             新しい処方を書く
           </button>
+          {createHeld && !isSameCreate(null) && (
+            <span id={newReasonId} className="field-hint">
+              {createHeldText}
+            </span>
+          )}
         </p>
       )}
 
@@ -1786,6 +2079,11 @@ export function PrescriptionPanel({
                 <h3 id="rx-sources-title">
                   患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。受診の新しい順）
                 </h3>
+                {createHeld && (
+                  <p id={copyReasonId} className="field-hint">
+                    {createHeldText}
+                  </p>
+                )}
                 <table className={styles.sources}>
                   <thead>
                     <tr>
@@ -1830,7 +2128,7 @@ export function PrescriptionPanel({
                           {s.lines.some((l) => l.availability !== null && l.availability !== 'ok') ? '選び直しが要る行があります' : s.correctionInProgress === null ? 'なし' : ''}
                         </td>
                         <td className={styles.sourceAction}>
-                          <button type="button" disabled={!canCreate} onClick={() => void create(s.versionId)}>
+                          <button type="button" {...createState(s.versionId, copyReasonId)} onClick={(e) => void create(s, e.currentTarget)}>
                             この処方を写す
                           </button>
                         </td>

@@ -6,13 +6,15 @@
  * guide-input・guide-unknown：次回の目安の、保存していない入力・保存できたかどうか分かっていないもの（目安は下書きを持たない。next-visit-guide.md 3.2・14.8）。
  * addendum-input：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
  * prescription-unpicked：処方の薬の欄に、候補から選んでいない文字が残っている（打った文字は保存しない。下書きの薬は選んでいる薬のまま。#1475）。
+ * prescription-unknown：処方を作る・写す操作の結果が、まだ分かっていない（応答を待つ間を含む）。離れると、同じ操作として確かめ直せない（#1507）。
  * kept-input：別の画面で確定・破棄された下書きに保存できなかった入力が、記録の面に残っている（#1183）。
  */
-export type ExamLeft = 'unsaved' | 'prescription-unpicked' | 'kept-input' | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
+export type ExamLeft = 'unsaved' | 'prescription-unpicked' | 'prescription-unknown' | 'kept-input' | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
 
 export const examLeftHeads: Record<ExamLeft, string> = {
   'disease-unknown': '病名を確定できたかどうか分かっていません。',
   'guide-unknown': '次回の目安を保存できたかどうか分かっていません。',
+  'prescription-unknown': '処方を作れたかどうか分かっていません。',
   unsaved: '診察の記録の入力を、下書きとして保存できませんでした。',
   'prescription-unpicked': '処方に、候補から選んでいない薬の文字があります（保存されません。下書きの薬は、選んでいる薬のままです）。',
   'kept-input': '保存できなかった入力が、記録の面に残っています。',
@@ -20,6 +22,9 @@ export const examLeftHeads: Record<ExamLeft, string> = {
   'guide-input': '次回の目安に、保存していない入力があります（目安は自動では保存されません）。',
   'addendum-input': '追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。',
 }
+
+/** 入力ではなく、結果が分からないもの（先に確かめる操作を案内する）。 */
+export const isUnknownLeft = (x: ExamLeft): boolean => x === 'disease-unknown' || x === 'guide-unknown' || x === 'prescription-unknown'
 
 /**
  * 離れる前の窓の文。残っているものを1行ずつ全部並べ、「失われます」は最後に1回だけ書く。
@@ -31,9 +36,11 @@ export function leaveExamLines(left: readonly ExamLeft[], leave: string): readon
       ? `${examLeftHeads[x]}${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
       : x === 'guide-unknown'
         ? `${examLeftHeads[x]}${leave}、確かめるための［保存されたか確かめる］も消えます。先に次回の目安のタブで［保存されたか確かめる］を押してください。`
-        : examLeftHeads[x],
+        : x === 'prescription-unknown'
+          ? `${examLeftHeads[x]}${leave}、確かめられなくなります。先に処方のタブで、作れたかを確かめてください。`
+          : examLeftHeads[x],
   )
-  const inputs = left.filter((x) => x !== 'disease-unknown' && x !== 'guide-unknown')
+  const inputs = left.filter((x) => !isUnknownLeft(x))
   if (inputs.length === 0) return lines
   const lost = `${leave}、${inputs.every((x) => x === 'unsaved') ? '保存していない入力' : '入れた内容'}は失われます。`
   // 1つだけなら、1つの文のまま出す。

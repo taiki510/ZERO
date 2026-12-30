@@ -77,3 +77,9 @@
 .pickField {
   scroll-margin-block: var(--zero-space-2);
 }
+
+/* 処方を作る・写すボタン：応答を待つ間は disabled にせず aria-disabled にして、フォーカスを残す（ui-guidelines.md UI-7-9 の(1)。#1507） */
+.create[aria-disabled='true'] {
+  color: var(--zero-color-disabled-text);
+  cursor: not-allowed;
+}
