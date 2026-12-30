@@ -492,6 +492,26 @@ describe('#84 読む・読み直す（設計6節）', () => {
     await says('完了', done)
     expect(posted(server)).toEqual([{ snapshotHash: server.review.hash }])
   })
+
+  it('［読み直す］を続けて押して読みが重なっても、最後に頼んだ読みの内容だけが残る（前の読みが遅れて届いても戻さない）', async () => {
+    const server = serveReview({ differences: [idleLonger()] })
+    await openReview()
+    const before = { ...server.review }
+    const held = holder()
+    once(server, 'GET', diffPath, held.hold)
+    fireEvent.click(reload())
+    changeBehind(server, (d) => [...d, hanakoPromoted()])
+    fireEvent.click(reload()) // 読んでいる間は押せない作りなら、読みは1つのまま
+    await settle()
+    const overlapped = reads(server) === 3
+    await held.deliver(overlapped ? () => reply({ asOf: jst('08:40'), snapshotHash: before.hash, previous: before.previous, differences: before.differences, unchanged: before.unchanged }) : server.answer)
+    await waitFor(() => expect(shownGroups()).toContain('医師の職種を付けた・外した（1件）'))
+    hasNot(main(), '08:40')
+    checkAll()
+    pressConfirm()
+    await says('完了', done)
+    expect(posted(server)).toEqual([{ snapshotHash: server.review.hash }])
+  })
 })
 
 /** 版ごとに理由の違う変更を持つ、確かめた後も残る差（同じ人が行える決まり）。画面が今の版を見せているかを、理由の文で見分ける。 */
