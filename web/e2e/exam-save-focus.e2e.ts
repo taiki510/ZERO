@@ -68,11 +68,14 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
   await expect(state).toHaveText(saved)
 
   const edit = recordPane.getByRole('button', { name: '直す', exact: true })
-  const clinical = recordPane.getByLabel('診療の日時（日本時間）')
+  const day = recordPane.getByLabel('診療の日', { exact: true })
+  const clinical = recordPane.getByLabel('時刻', { exact: true })
   /** 診療の日時の欄を1分前に書き換え、欄にフォーカスを置いたままにする（決まった時刻を入れると、その時刻より前に流したとき「今より後」と断られる）。 */
   const minuteEarlier = async () => {
-    const now = await clinical.inputValue()
-    await clinical.fill(new Date(Date.parse(`${now.slice(0, 16)}Z`) - 60_000).toISOString().slice(0, 16))
+    const now = Date.parse(`${(await day.inputValue()).replaceAll('/', '-')}T${await clinical.inputValue()}Z`)
+    const [date = '', time = ''] = new Date(now - 60_000).toISOString().slice(0, 16).split('T')
+    await day.fill(date.replaceAll('-', '/'))
+    await clinical.fill(time)
     await expect(clinical).toBeFocused()
   }
 

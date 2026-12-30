@@ -297,3 +297,36 @@ describe('#1362 15.14：実装で決めた細部', () => {
     await waitFor(() => expect(document.activeElement).toBe(entry('血圧（上）')))
   })
 })
+
+describe('#777（PR #1477 のコードレビュー R1）：読めない日付・時刻で押したとき', () => {
+  const day = () => screen.getByLabelText<Field>('測った日')
+
+  it('「予診を記録しました」が出たまま続けて入れ、読めない日付で押す：前の知らせを消し、送らない', async () => {
+    await open()
+    fireEvent.change(entry('脈拍'), { target: { value: '68' } })
+    answers.push(record)
+    press(recordName)
+    await expectSays(recorded)
+    await settle()
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5_000) // 答えの後1秒の守りを越える
+    try {
+      fireEvent.change(entry('脈拍'), { target: { value: '70' } })
+      fireEvent.change(day(), { target: { value: '12/17' } })
+      press(recordName)
+      await settle()
+      expect(posts()).toHaveLength(1)
+      expect(screenSays(recorded)).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('日付と測定値の両方が違うときは、画面の最初の欄の日付を先に指す（UI-6-5）', async () => {
+    await open()
+    fireEvent.change(entry('脈拍'), { target: { value: '七十' } })
+    fireEvent.change(day(), { target: { value: '12/17' } })
+    press(recordName)
+    await waitFor(() => expect(document.activeElement).toBe(day()))
+    expect(posts()).toHaveLength(0)
+  })
+})

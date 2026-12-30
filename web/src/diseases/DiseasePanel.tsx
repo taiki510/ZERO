@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, Mark, Notice, PatientNumber, PickOptions, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, useShowPick } from '../ui'
+import { Button, DateField, Dialog, Mark, Notice, PatientNumber, PickOptions, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -158,11 +158,11 @@ function formFor(mode: Mode, target: DiseaseVersion | null, serviceDate: string)
     name: target === null ? null : nameFromRow(target),
     typed: null,
     modifiers: target === null ? [] : target.modifiers.map((m) => ({ ...m })),
-    startedOn: target?.startedOn ?? serviceDate,
+    startedOn: formatDay(target?.startedOn ?? serviceDate),
     suspected: target?.suspected ?? false,
     primary: target?.primary ?? false,
     outcome: target?.outcome ?? 'none',
-    outcomeOn: target?.outcomeOn ?? serviceDate,
+    outcomeOn: formatDay(target?.outcomeOn ?? serviceDate),
     reason: '',
     nameError: null,
     modifierErrors: [],
@@ -170,6 +170,9 @@ function formFor(mode: Mode, target: DiseaseVersion | null, serviceDate: string)
     conflict: null,
   }
 }
+
+/** 開始日・転帰日の欄の文字を YYYY-MM-DD にする（比べる・送るときに使う）。読めなければ打ったまま（確定できない理由で止まる）。 */
+const dayOf = (text: string): string => parseDateInput(text) ?? text
 
 /** 選んだ病名の文字（まだ選んでいなければ空）。 */
 const nameText = (n: PickedName | null) => (n === null ? '' : n.kind === 'coded' ? n.name : n.text)
@@ -183,10 +186,10 @@ function bodyOf(f: Form): DiseaseBody | null {
   return {
     name: f.name.kind === 'coded' ? { coded: true, releaseId: f.name.releaseId, code: f.name.code } : { coded: false, text: trimName(f.name.text) },
     modifiers: f.modifiers.map((m) => ({ releaseId: m.releaseId, code: m.code })),
-    startedOn: f.startedOn,
+    startedOn: dayOf(f.startedOn),
     suspected: f.suspected,
     primary: f.primary,
-    outcome: f.outcome === 'none' ? { kind: 'none' } : { kind: f.outcome, on: f.outcomeOn },
+    outcome: f.outcome === 'none' ? { kind: 'none' } : { kind: f.outcome, on: dayOf(f.outcomeOn) },
   }
 }
 
@@ -198,14 +201,12 @@ function changedFields(f: Form): Set<string> {
   const rowName = nameFromRow(t)
   if (nameKey(f.name) !== nameKey(rowName) && !(f.name?.kind === 'uncoded' && rowName.kind === 'uncoded' && trimName(f.name.text) === trimName(rowName.text))) set.add('name')
   if (f.modifiers.map((m, i) => modifierKey(m, i)).join('|') !== t.modifiers.map((m, i) => modifierKey({ ...m }, i)).join('|')) set.add('modifiers')
-  if (f.startedOn !== t.startedOn) set.add('startedOn')
+  if (dayOf(f.startedOn) !== t.startedOn) set.add('startedOn')
   if (f.suspected !== t.suspected) set.add('suspected')
   if (f.primary !== t.primary) set.add('primary')
-  if (f.outcome !== t.outcome || (f.outcome !== 'none' && f.outcomeOn !== t.outcomeOn)) set.add('outcome')
+  if (f.outcome !== t.outcome || (f.outcome !== 'none' && dayOf(f.outcomeOn) !== t.outcomeOn)) set.add('outcome')
   return set
 }
-
-const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 /** 確定を押せない理由（画面で前もって止める。最後はサーバー）。 */
 function blockersOf(f: Form, serviceDate: string): string[] {
@@ -213,12 +214,16 @@ function blockersOf(f: Form, serviceDate: string): string[] {
   if (unpickedName(f)) reasons.push('病名を候補から選んでいません')
   else if (f.name === null) reasons.push('病名を選んでください')
   else if (f.name.kind === 'uncoded' && (trimName(f.name.text) === '' || trimName(f.name.text).length > 200)) reasons.push('マスタにない病名は1〜200文字にしてください')
-  if (!datePattern.test(f.startedOn)) reasons.push('開始日を入れてください')
-  else if (f.startedOn > serviceDate) reasons.push(`開始日は受付の診療日（${formatDay(serviceDate)}）以前にしてください`)
+  const startedOn = parseDateInput(f.startedOn)
+  if (f.startedOn.trim() === '') reasons.push('開始日を入れてください')
+  else if (startedOn === null) reasons.push('開始日は 2026/12/15 の形で入れてください')
+  else if (startedOn > serviceDate) reasons.push(`開始日は受付の診療日（${formatDay(serviceDate)}）以前にしてください`)
   if (f.outcome !== 'none') {
-    if (!datePattern.test(f.outcomeOn)) reasons.push('転帰日を入れてください')
-    else if (f.outcomeOn > serviceDate) reasons.push(`転帰日は受付の診療日（${formatDay(serviceDate)}）以前にしてください`)
-    else if (datePattern.test(f.startedOn) && f.outcomeOn < f.startedOn) reasons.push('転帰日は開始日以降にしてください')
+    const outcomeOn = parseDateInput(f.outcomeOn)
+    if (f.outcomeOn.trim() === '') reasons.push('転帰日を入れてください')
+    else if (outcomeOn === null) reasons.push('転帰日は 2026/12/15 の形で入れてください')
+    else if (outcomeOn > serviceDate) reasons.push(`転帰日は受付の診療日（${formatDay(serviceDate)}）以前にしてください`)
+    else if (startedOn !== null && outcomeOn < startedOn) reasons.push('転帰日は開始日以降にしてください')
   }
   if (f.mode === 'corrected') {
     const r = trimName(f.reason)
@@ -493,8 +498,10 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     if (pending !== null) return
     const body = bodyOf(f)
     if (body === null || blockersOf(f, serviceDate).length > 0) return
+    // 確かめの画面と送る本文は、同じ日付にする（全角や区切りなしで打ったものも、決まった形で見せる）
+    const shown: Form = { ...f, startedOn: formatDay(dayOf(f.startedOn)), outcomeOn: formatDay(dayOf(f.outcomeOn)) }
     setMessage(null)
-    setConfirm({ form: f, body, requestId: newRequestId(), duplicates: overlapsOf(f, rows).map((r) => r.diseaseId), acks: [], phase: 'confirm' })
+    setConfirm({ form: shown, body, requestId: newRequestId(), duplicates: overlapsOf(shown, rows).map((r) => r.diseaseId), acks: [], phase: 'confirm' })
   }
 
   /** 確定の要求（送り直しは同じ requestId・同じ本文。7.1節）。 */
@@ -610,12 +617,12 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       case 'date-after-service-date':
         setConfirm(null)
         setForm({ ...f, errors: { startedOn: `開始日・転帰日は受付の診療日（${formatDay(serviceDate)}）以前にしてください` } })
-        window.setTimeout(() => document.getElementById(`${formHeadingId}-started`)?.focus(), 0)
+        window.setTimeout(() => document.getElementById(`${formHeadingId}-started`)?.querySelector('input')?.focus(), 0)
         return
       case 'outcome-before-start':
         setConfirm(null)
         setForm({ ...f, errors: { outcomeOn: '転帰日は開始日以降にしてください' } })
-        window.setTimeout(() => document.getElementById(`${formHeadingId}-outcomeOn`)?.focus(), 0)
+        window.setTimeout(() => document.getElementById(`${formHeadingId}-outcomeOn`)?.querySelector('input')?.focus(), 0)
         return
       case 'correction-reason-required':
         setConfirm(null)
@@ -1508,13 +1515,16 @@ function FormSection({
       )}
 
       {editName ? (
-        <p>
-          <label htmlFor={`${headingId}-started`}>開始日</label>{' '}
-          <input id={`${headingId}-started`} type="date" value={f.startedOn} max={serviceDate} readOnly={readOnly} onChange={(e) => set({ startedOn: e.target.value })} />
-          {f.mode === 'add' && f.startedOn === serviceDate && '（受付の診療日を入れてあります）'}
-          {changeMark('startedOn')}
-          {f.errors.startedOn !== undefined && <Notice kind="error">{f.errors.startedOn}</Notice>}
-        </p>
+        <div className={styles.dateRow}>
+          <div id={`${headingId}-started`}>
+            <DateField label="開始日" required value={f.startedOn} readOnly={readOnly} onChange={(startedOn) => set({ startedOn })} />
+          </div>
+          <div className={styles.dateNote}>
+            {f.mode === 'add' && parseDateInput(f.startedOn) === serviceDate && '（受付の診療日を入れてあります）'}
+            {changeMark('startedOn')}
+            {f.errors.startedOn !== undefined && <Notice kind="error">{f.errors.startedOn}</Notice>}
+          </div>
+        </div>
       ) : (
         <p>開始日：{formatDay(t?.startedOn ?? null)}</p>
       )}
@@ -1539,25 +1549,28 @@ function FormSection({
       )}
 
       {editOutcome && (
-        <p>
-          <label htmlFor={`${headingId}-outcome`}>転帰</label>{' '}
-          <select id={`${headingId}-outcome`} value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
-            {outcomeOrder.map((o) => (
-              <option key={o} value={o}>
-                {outcomeLabels[o]}
-              </option>
-            ))}
-          </select>{' '}
+        <div className={styles.dateRow}>
+          <div className={styles.dateNote}>
+            <label htmlFor={`${headingId}-outcome`}>転帰</label>{' '}
+            <select id={`${headingId}-outcome`} value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
+              {outcomeOrder.map((o) => (
+                <option key={o} value={o}>
+                  {outcomeLabels[o]}
+                </option>
+              ))}
+            </select>
+          </div>
           {f.outcome !== 'none' && (
-            <>
-              <label htmlFor={`${headingId}-outcomeOn`}>転帰日</label>{' '}
-              <input id={`${headingId}-outcomeOn`} type="date" value={f.outcomeOn} max={serviceDate} readOnly={readOnly} onChange={(e) => set({ outcomeOn: e.target.value })} />
-            </>
+            <div id={`${headingId}-outcomeOn`}>
+              <DateField label="転帰日" required value={f.outcomeOn} readOnly={readOnly} onChange={(outcomeOn) => set({ outcomeOn })} />
+            </div>
           )}
-          {changeMark('outcome')}
-          {f.errors.outcomeOn !== undefined && <Notice kind="error">{f.errors.outcomeOn}</Notice>}
-          {reopening && overlapNotice}
-        </p>
+          <div className={styles.dateNote}>
+            {changeMark('outcome')}
+            {f.errors.outcomeOn !== undefined && <Notice kind="error">{f.errors.outcomeOn}</Notice>}
+            {reopening && overlapNotice}
+          </div>
+        </div>
       )}
       <p>
         <small>開始日・転帰日は受付の診療日（{formatDay(serviceDate)}）以前。転帰日は開始日以降。</small>

@@ -54,7 +54,7 @@ const described = (el: HTMLElement) =>
     .join('')
 const dateError = '測った日は 2026/12/15 の形で入れてください。'
 const timeError = '時刻は 24時間制の 09:55 の形で入れてください。'
-const bothError = '測った日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。'
+const bothError = '測った日は 2026/12/15、時刻は 09:55 の形で入れてください。'
 
 describe('#777 DateTimeField：欄の下の1行と、誤りを出す時', () => {
   it('ふだんは欄ごとの例を出し、ブラウザの日付の部品を使わない', () => {

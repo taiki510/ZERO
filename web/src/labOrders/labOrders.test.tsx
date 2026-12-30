@@ -517,3 +517,31 @@ describe('#545 14.8・PR #924 の臨床安全の S1：記録を確定した後�
     expect(document.body.textContent).not.toContain('［状態を戻す］')
   })
 })
+
+describe('#777：検査の日付は文字の欄（UW-4-7）', () => {
+  it('読めない日付は保存を送らず、保存した日付を消さない。「確定できない理由」に出し、読める形に直すと YYYY-MM-DD で送る', async () => {
+    const calls = serve((url, method) => {
+      if (url === '/api/encounters/e-1/lab-orders' && method === 'GET') return list({ myDrafts: [draft({ items: [item(1, hba1c)], timing: 'date', scheduledOn: '2026-12-20', destination: 'outside', complete: true })] })
+      if (url === '/api/lab-orders/lo-2/draft' && method === 'PUT') return json({ revision: 2, lastDraftedAt: '2026-12-04T01:31:00Z', complete: true, availability: [] })
+      return undefined
+    })
+    show()
+    const day = await screen.findByLabelText<HTMLInputElement>('検査の日付')
+    expect([day.type, day.value]).toEqual(['text', '2026/12/20'])
+    fireEvent.change(day, { target: { value: '2026/12' } })
+    fireEvent.blur(day)
+    expect(screen.getByText('検査の日付は 2026/12/15 の形で入れてください。')).toBeTruthy()
+    expect(screen.getByText(/確定できない理由：検査の日付は 2026\/12\/15 の形で入れてください/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '内容を確かめて確定する' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByText('保存していない変更があります')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    fireEvent.keyDown(day, { key: 'Enter' })
+    await wait(3500) // 自動の保存の間も送らない
+    expect(calls.filter((c) => c.method === 'PUT')).toEqual([])
+    fireEvent.change(day, { target: { value: '２０２６１２２４' } })
+    fireEvent.blur(day)
+    await wait(50)
+    expect(day.value).toBe('2026/12/24')
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body?.scheduledOn)).toEqual(['2026-12-24'])
+  }, 10_000)
+})
