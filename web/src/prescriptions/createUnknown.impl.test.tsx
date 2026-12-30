@@ -1,0 +1,483 @@
+// #1507 の実装の試験：処方を作る・写す操作の結果が分からないときの、確かめ直しの道・知らせ・フォーカス・離れる前の知らせ（#1507 の【画面の設計】の1〜4節）。
+// 受入テスト（createUnknown.acceptance.test.tsx）が決めなかった細部を見る。偽のサーバーは correctionKit。架空の患者・職員・薬だけを使う。
+import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  buttonIn, cancellation, card, disabled, draft, drugX, drugY, drugZ, expectIn, focused, hold, isCreate, isRxList, isSave, isSources, json, line, lost, nav, NOW, openRx, p1, p1b, panel, patientBand, problem, rx, screenText, seen, serve, settle, show, squeeze, textOf, ver, visit, world, numberOf,
+  type Call, type Rx, type World, YESTERDAY,
+} from './correctionKit.test'
+
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 20000 })
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+const UNKNOWN = '処方を作れたか確かめられませんでした。'
+const COPYING = `${UNKNOWN}（${YESTERDAY.replaceAll('-', '/')} の受診の、${drugX} ほか1剤を写す操作）`
+const HELD = '前の操作で処方を作れたか確かめるまで、押せません。'
+const GONE = '写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。'
+const CHECK = '作れたか確かめる'
+const NEW = '新しい処方を書く'
+const COPY = 'この処方を写す'
+type Op = '写す' | '新しく書く'
+const ops: Op[] = ['写す', '新しく書く']
+const OPENED: Record<Op, string> = { 写す: `${YESTERDAY.replaceAll('-', '/')} の受診の処方を写した下書きを開きました。`, 新しく書く: '新しい処方の下書きを開きました。' }
+
+const scene = (over: Partial<World> = {}): World =>
+  world({
+    visits: [visit(p1), visit(p1, { encounterId: 'e-old-a', serviceDate: YESTERDAY, status: 'settled' }), visit(p1b)],
+    rxs: [rx(p1, 'rx-a', { encounterId: 'e-old-a' }), rx(p1, 'rx-b', { encounterId: 'e-old-a', versions: [ver('rx-b', 1, { lines: [line(1, 'ZX0020', drugZ)] })] })],
+    ...over,
+  })
+/** 前から面に開いている、同じ操作で作った自分の下書き。 */
+const before = (op: Op): Rx =>
+  rx(p1, 'rx-before', { versions: [], copiedFrom: op === '写す' ? 'rx-a-v1' : null, draft: draft(1, { lines: [line(1, 'ZX0014', drugY)], requestId: 'req-before' }) })
+
+const button = (name: string) => buttonIn(panel(), name)
+const copyRows = (drug: string) => within(panel()).queryAllByRole('row').filter((r) => textOf(r).includes(squeeze(drug)) && within(r).queryByRole('button', { name: COPY }) !== null)
+const copyButton = (drug: string) => buttonIn(copyRows(drug)[0], COPY)
+const press = (b: HTMLElement, detail = 1) => {
+  b.focus()
+  fireEvent.click(b, { detail })
+}
+async function openSources() {
+  press(button('前回の処方を写す'))
+  await waitFor(() => copyButton(drugZ))
+}
+const same = (op: Op) => (op === '写す' ? copyButton(drugX) : button(NEW))
+const creates = (calls: Call[]) => calls.filter(isCreate(p1))
+const drafts = (w: World) => w.rxs.filter((r) => r.draft !== null)
+/** 結果が分からない知らせ（なければ null）。 */
+const unknownNotice = () => panel().querySelector<HTMLElement>('[data-rx-create-unknown]')
+const head = (id: string) => panel().querySelector(`[data-rx-head="${id}"]`)
+const focusIsIn = (el: () => Element | null) =>
+  waitFor(() => {
+    expect(el()).not.toBeNull()
+    expect(focused()).toBe(el())
+  })
+
+async function start(w: World) {
+  const calls = serve(w)
+  show()
+  await openRx()
+  await openSources()
+  return calls
+}
+/** 作る操作の応答を失う。作られていないまま、結果が分からない所まで進める。返す関数で、最初の要求を遅れてサーバーに届ける。 */
+async function doubt(w: World, op: Op): Promise<() => void> {
+  let late = () => undefined as unknown
+  w.hooks.push({ when: isCreate(p1), reply: (go) => { late = go; return lost() } })
+  press(same(op))
+  await seen(UNKNOWN)
+  await settle()
+  return () => void late()
+}
+
+describe('HZ-104 #1507 知らせと、行に頼らない確かめ直し', () => {
+  it('知らせに何の操作かを出し、フォーカスは知らせへ。押せない理由は［新しい処方を書く］の行と表の上に出て、ボタンと結び付く', async () => {
+    const w = scene()
+    await start(w)
+    await doubt(w, '写す')
+    expectIn(unknownNotice()!, COPYING)
+    expectIn(unknownNotice()!, '［作れたか確かめる］を押してください。まだできていなければ、ここで作ります（2件にはなりません）。確かめるまで、ほかの処方を作る・写す操作は押せません。')
+    await focusIsIn(unknownNotice)
+    for (const b of [button(NEW), copyButton(drugZ)]) {
+      expect(disabled(b)).toBe(true)
+      expect(document.getElementById(b.getAttribute('aria-describedby')!)!.textContent).toBe(HELD)
+    }
+    expect(button(NEW).getAttribute('aria-describedby')).not.toBe(copyButton(drugZ).getAttribute('aria-describedby'))
+    expect(copyButton(drugX).getAttribute('aria-describedby')).toBeNull()
+  })
+
+  it('新しく書くときは「（新しい処方を書く操作）」と書き、［新しい処方を書く］の行には押せない理由を出さない', async () => {
+    const w = scene()
+    await start(w)
+    await doubt(w, '新しく書く')
+    expectIn(unknownNotice()!, `${UNKNOWN}（新しい処方を書く操作）`)
+    expect(textOf(panel()).split(squeeze(HELD))).toHaveLength(2) // 表の上の1か所
+    press(button('やめる'))
+    expect(textOf(panel())).not.toContain(squeeze(HELD))
+  })
+
+  it.each([
+    ['作られていた', true],
+    ['作られていない', false],
+  ])('写す元が訂正され、一覧を開き直して行が消えた（最初の要求では%s）：［作れたか確かめる］から同じ要求で確かめ直せる', async (_, made) => {
+    const w = scene()
+    const calls = await start(w)
+    const arrive = await doubt(w, '写す')
+    if (made) arrive()
+    w.rxs[0].versions.push(ver('rx-a', 2, { lines: [line(1, 'ZX0014', drugY)] }))
+    press(button('やめる'))
+    await openSources()
+    expect(copyRows(drugX)).toHaveLength(0)
+    expect(disabled(copyButton(drugY))).toBe(true) // 訂正後の版の行は、別の操作
+
+    const check = button(CHECK)
+    press(check)
+    await waitFor(() => expect(creates(calls)).toHaveLength(2))
+    expect(creates(calls)[1].body).toEqual(creates(calls)[0].body)
+    if (made) {
+      await card(drugX)
+      await seen(OPENED['写す'])
+      await seen(GONE)
+      expect(drafts(w)).toHaveLength(1)
+      await focusIsIn(() => head('rx-made-1'))
+    } else {
+      await seen('処方は作っていません。選んだ処方は、選んでから写すまでの間に訂正・取消されました。一覧を読み直しました。')
+      expect(drafts(w)).toHaveLength(0)
+      expect(focused()).not.toBe(document.body)
+      expectIn(focused(), '処方は作っていません')
+    }
+    await waitFor(() => expect(disabled(button(NEW))).toBe(false))
+    expect(unknownNotice()).toBeNull()
+  })
+
+  it.each([
+    ['［状態を戻す］の後', (w: World) => void (w.visits[0].status = 'accepted')],
+    ['記録の確定の後', (w: World) => void (w.visits[0].status = 'examination_finished')],
+  ])('受付の状態が変わっても（%s）、作られていれば確かめ直せて、下書きは1件だけ', async (_, change) => {
+    const w = scene()
+    await start(w)
+    const arrive = await doubt(w, '新しく書く')
+    arrive()
+    change(w)
+    press(button(CHECK))
+    await seen(OPENED['新しく書く'])
+    expect(drafts(w)).toHaveLength(1)
+  })
+
+  it('確かめている間は「確かめています…」と出し、フォーカスを残す。続けて押しても送らない。まだ分からなければ［作れたか確かめる］に残る', async () => {
+    const w = scene()
+    const calls = await start(w)
+    await doubt(w, '写す')
+    const h = hold(isCreate(p1))
+    w.hooks.push({ when: h.when, reply: async () => { await h.reply(() => json({}), {} as Call); return lost() } })
+    const check = button(CHECK)
+    press(check)
+    await waitFor(() => expect(check.textContent).toBe('確かめています…'))
+    expect(disabled(check)).toBe(true)
+    expect(focused()).toBe(check)
+    press(check)
+    press(copyButton(drugX))
+    check.focus()
+    await settle()
+    expect(creates(calls)).toHaveLength(2)
+    h.release()
+    await waitFor(() => expect(check.textContent).toBe(CHECK))
+    await settle()
+    expect(focused()).toBe(check)
+    expect(disabled(copyButton(drugZ))).toBe(true)
+  })
+
+  it('同じ行から確かめ直して、まだ分からないときは、上の知らせへフォーカスを移す', async () => {
+    const w = scene()
+    await start(w)
+    await doubt(w, '写す')
+    w.hooks.push({ when: isCreate(p1), reply: lost })
+    press(copyButton(drugX))
+    await focusIsIn(unknownNotice)
+  })
+
+  it('止めるのは処方を作る操作だけ。前からある下書きの保存は続けられる', async () => {
+    const w = scene()
+    w.rxs.push(before('写す'))
+    const calls = await start(w)
+    await doubt(w, '写す')
+    fireEvent.change(within(panel()).getByRole('textbox', { name: '日数' }), { target: { value: '14' } })
+    press(button('下書きを保存する'))
+    await waitFor(() => expect(calls.filter(isSave)).toHaveLength(1))
+    await seen('保存しました')
+    expect(unknownNotice()).not.toBeNull()
+    expect(disabled(button('内容を確かめて確定する'))).toBe(false)
+    expect(disabled(button('下書きを破棄する'))).toBe(false)
+  })
+})
+
+describe('HZ-104 #1507 どれを「作れた」と読むか', () => {
+  it.each(ops)('%s：前からある下書きの横に開く。知らせは「開きました」に替わり、「分からない」と読む文と理由は消え、フォーカスは新しい下書きの見出しへ', async (op) => {
+    const w = scene()
+    w.rxs.push(before(op))
+    await start(w)
+    w.hooks.push({ when: isCreate(p1), reply: (go) => { go(); return lost() } })
+    press(same(op))
+    await seen(OPENED[op])
+    expect(screenText()).not.toContain('確かめられませんでした')
+    expect(textOf(panel())).not.toContain(squeeze(HELD))
+    expect(textOf(panel())).not.toContain(squeeze(GONE))
+    await focusIsIn(() => head('rx-made-1'))
+    expect(head('rx-before')).not.toBeNull()
+    // 次の操作で消える
+    await openSources()
+    press(copyButton(drugZ))
+    await card(drugZ)
+    expect(textOf(panel())).not.toContain(squeeze(OPENED[op]))
+  })
+
+  it('最初から応答が届いたときは、今までどおり知らせを足さずに開く', async () => {
+    const w = scene()
+    const calls = await start(w)
+    press(copyButton(drugX))
+    await card(drugX)
+    await settle()
+    expect(screenText()).not.toContain('開きました')
+    expect(creates(calls)).toHaveLength(1)
+    expect(calls.filter(isSources)).toHaveLength(1)
+  })
+
+  it('同じ操作の下書きが、見ていない間に2件増えていたら、どちらとも決めずに止めを続ける。確かめ直した応答の処方で開く', async () => {
+    const w = scene()
+    const calls = await start(w)
+    w.rxs.push({ ...before('写す'), id: 'rx-tab2' })
+    w.hooks.push({ when: isCreate(p1), reply: (go) => { go(); return lost() } })
+    press(copyButton(drugX))
+    await waitFor(() => expect(head('rx-made-1')).not.toBeNull())
+    await settle()
+    expect(unknownNotice()).not.toBeNull()
+    expect(disabled(button(NEW))).toBe(true)
+    press(button(CHECK))
+    await seen(OPENED['写す'])
+    await focusIsIn(() => head('rx-made-1'))
+    expect(creates(calls)[1].body).toEqual(creates(calls)[0].body)
+    expect(drafts(w)).toHaveLength(2)
+  })
+
+  it('写した元が、面に出ている一覧より後に訂正されていても、読み直して気づき、薬と量を確かめるよう知らせる', async () => {
+    const w = scene()
+    await start(w)
+    w.hooks.push({ when: isCreate(p1), reply: (go) => { go(); w.rxs[0].versions.push(ver('rx-a', 2)); return lost() } })
+    press(copyButton(drugX))
+    await seen(OPENED['写す'])
+    await seen(GONE)
+  })
+
+  it('写す元の一覧を読めなければ、元があるともないとも書かない', async () => {
+    const w = scene()
+    await start(w)
+    w.hooks.push({ when: isCreate(p1), reply: (go) => { go(); return lost() } }, { when: isSources, reply: lost })
+    press(copyButton(drugX))
+    await seen(OPENED['写す'])
+    await settle()
+    expect(textOf(panel())).not.toContain('写した元の処方は')
+    expect(textOf(panel())).not.toContain('写す元を読み込めませんでした')
+  })
+})
+
+describe('HZ-104・UI-6-2 #1507 確かめ直しの答えごとの表示', () => {
+  it.each<[string, (r: Rx) => void, string]>([
+    ['破棄', () => undefined, '作った下書きは、別の画面で破棄されています。'],
+    ['確定', (r) => void r.versions.push(ver(r.id, 1, { lines: [line(1, 'ZX0014', drugY)] })), '作った処方は、別の画面で確定されています。'],
+    ['取消', (r) => { r.versions.push(ver(r.id, 1, { lines: [line(1, 'ZX0014', drugY)] })); r.cancellation = cancellation() }, '作った処方は、取消になっています。'],
+  ])('作られた後に別の画面で%sされていた：止めを外し、一覧で確かめた今の状態を書く', async (_, change, text) => {
+    const w = scene()
+    await start(w)
+    const arrive = await doubt(w, '写す')
+    arrive()
+    const made = w.rxs.find((r) => r.id === 'rx-made-1')!
+    made.draft = null
+    change(made)
+    press(button(CHECK))
+    await seen(text)
+    expect(unknownNotice()).toBeNull()
+    expect(screenText()).not.toContain('開きました')
+    expect(disabled(button(NEW))).toBe(false)
+    await waitFor(() => expectIn(focused(), text))
+  })
+
+  it('作れていたが、一覧を読めない：「処方は作れています」と出して止めを外す。［読み直す］で開き、その文は消える', async () => {
+    const w = scene()
+    const calls = await start(w)
+    await doubt(w, '写す')
+    w.hooks.push({ when: isRxList(p1), reply: lost })
+    press(button(CHECK))
+    await seen('処方は作れています。［読み直す］を押すと、一覧に出ます。')
+    expect(unknownNotice()).toBeNull()
+    press(button('読み直す'))
+    await seen(OPENED['写す'])
+    expect(screenText()).not.toContain('処方は作れています')
+    expect(creates(calls)).toHaveLength(2)
+    expect(drafts(w)).toHaveLength(1)
+  })
+
+  it('403：権限がないことも知らせに出し、知らせとボタンを残す', async () => {
+    const w = scene()
+    await start(w)
+    await doubt(w, '写す')
+    w.hooks.push({ when: isCreate(p1), reply: () => problem(403, 'forbidden') })
+    press(button(CHECK))
+    await seen('処方を書く権限がありません。')
+    expectIn(unknownNotice()!, COPYING)
+    await waitFor(() => expect(disabled(button(CHECK))).toBe(false))
+  })
+
+  it.each([
+    [404, 'not-found'],
+    [409, 'prescription-context-mismatch'],
+    [409, 'request-id-reused'],
+  ])('%i %s：ボタンのない文に替え、同じ操作も含めて止める。離れる前の知らせは出さない', async (status, type) => {
+    const w = scene()
+    const calls = await start(w)
+    await doubt(w, '写す')
+    w.hooks.push({ when: isCreate(p1), reply: () => problem(status, type) })
+    press(button(CHECK))
+    await seen('この画面では確かめられません。受付一覧から開き直して、処方の下書きがあるかを確かめてください。')
+    expect(within(unknownNotice()!).queryByRole('button')).toBeNull()
+    await focusIsIn(unknownNotice)
+    for (const b of [button(NEW), copyButton(drugX), copyButton(drugZ)]) {
+      expect(disabled(b)).toBe(true)
+      expect(b.getAttribute('aria-describedby')).not.toBeNull()
+      press(b)
+    }
+    await settle()
+    expect(creates(calls)).toHaveLength(2)
+    press(within(nav()).getByRole('button', { name: '受付一覧' }))
+    await screen.findByText(/時点の内容/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('UI-5-6・UI-7-9 #1507 続けての押しと、待つ間に移ったフォーカス', () => {
+  it.each(['下書きを破棄する', '前回の処方を写す', NEW])('下書きが開いた直後に、2度押しの2回目が［%s］に当たっても受けない。間を置いた押しは受ける', async (name) => {
+    const w = scene()
+    const calls = await start(w)
+    await doubt(w, '新しく書く')
+    press(button(CHECK))
+    await seen(OPENED['新しく書く'])
+    press(button(name), 2)
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(panel()).queryAllByRole('button', { name: COPY })).toHaveLength(0)
+    expect(creates(calls)).toHaveLength(2)
+    if (name !== '下書きを破棄する') return
+    press(button(name))
+    await screen.findByRole('dialog', { name: '処方の下書きを破棄する' })
+  })
+
+  it('待つ間に別の欄へ移っていたら、結果が分からなくなっても、下書きが開いても、フォーカスを奪わない', async () => {
+    const w = scene()
+    w.rxs.push(before('写す'))
+    await start(w)
+    const h = hold(isCreate(p1))
+    const list = hold(isRxList(p1))
+    w.hooks.push({ when: h.when, reply: async (go) => { await h.reply(go, {} as Call); return lost() } }, list)
+    press(copyButton(drugX))
+    const days = within(panel()).getByRole('textbox', { name: '日数' })
+    days.focus()
+    h.release()
+    await seen(UNKNOWN)
+    expect(focused()).toBe(days)
+    list.release()
+    await seen(OPENED['写す'])
+    await settle()
+    expect(focused()).toBe(days)
+  })
+})
+
+describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
+  const LEFT = '処方を作れたかどうか分かっていません。'
+  const LEAVE = `${LEFT}離れると、確かめられなくなります。先に処方のタブで、作れたかを確かめてください。`
+  const goList = () => press(within(nav()).getByRole('button', { name: '受付一覧' }))
+  const leaveDialog = (name = '画面を移る前に確かめてください') => screen.findByRole('dialog', { name })
+
+  it.each(['分からない間', '最初の応答を待つ間'])('%s：画面を移る前・ログアウトの前に窓を出す。残れば、知らせと確かめ直しの道がそのまま使える', async (when) => {
+    const w = scene()
+    await start(w)
+    const h = hold(isCreate(p1))
+    if (when === '分からない間') await doubt(w, '写す')
+    else {
+      w.hooks.push({ when: h.when, reply: async (go) => { await h.reply(go, {} as Call); return lost() } })
+      press(copyButton(drugX))
+      await settle()
+    }
+    goList()
+    const d = await leaveDialog()
+    expect(within(d).getAllByRole('paragraph').map(textOf)).toEqual([squeeze(LEAVE)])
+    fireEvent.click(buttonIn(d, 'この画面に残る'))
+    press(screen.getByRole('button', { name: 'ログアウト' }))
+    const out = await leaveDialog('ログアウトする前に確かめてください')
+    expectIn(out, `${LEFT}ログアウトすると、確かめられなくなります。先に処方のタブで、作れたかを確かめてください。`)
+    fireEvent.click(buttonIn(out, 'この画面に残る'))
+    if (when !== '分からない間') {
+      h.release()
+      await seen(OPENED['写す'])
+    } else {
+      expectIn(unknownNotice()!, COPYING)
+      press(button(CHECK))
+      await seen(OPENED['写す'])
+    }
+    // 分かった後は、知らせずに移る
+    goList()
+    await screen.findByText(/時点の内容/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each([
+    ['応答が失われた', true],
+    ['作れた', false],
+  ])("最初の応答を待つ間に窓で移って、同じ読みの別の患者 P1' を開いた。%s応答が届いても P1' の面は変わらず、P1 の読み直しも送らず、P1' の処方は新しい requestId・P1' の患者IDで作れる", async (_, isLost) => {
+    const w = scene()
+    const calls = await start(w)
+    const h = hold(isCreate(p1))
+    w.hooks.push({ when: h.when, reply: async (go) => { const r = await h.reply(go, {} as Call); return isLost ? lost() : r } })
+    press(copyButton(drugX))
+    await settle()
+    goList()
+    fireEvent.click(buttonIn(await leaveDialog(), '入力を捨てて移る'))
+    await openRx(p1b)
+    const sent = calls.length
+    h.release()
+    await settle(100)
+    expect(calls.slice(sent).filter((c) => c.path.includes('/e-p-1/'))).toEqual([])
+    expect(patientBand().textContent).toContain(numberOf(p1b))
+    expect(unknownNotice()).toBeNull()
+    expect(textOf(panel())).not.toContain(squeeze(drugX))
+    expect(disabled(button(NEW))).toBe(false)
+    press(button(NEW))
+    await waitFor(() => expect(w.rxs.filter((r) => r.encounterId === 'e-p-2' && r.draft !== null)).toHaveLength(1))
+    const second = calls.filter(isCreate(p1b))[0]
+    expect(second.body.patientId).toBe('p-2')
+    expect(second.body.requestId).not.toBe(creates(calls)[0].body.requestId)
+  })
+
+  it('分からないまま移って戻ると、止めは続けず、できていた下書きをふつうのカードとして1件だけ出す', async () => {
+    const w = scene()
+    const calls = await start(w)
+    const arrive = await doubt(w, '写す')
+    arrive()
+    goList()
+    fireEvent.click(buttonIn(await leaveDialog(), '入力を捨てて移る'))
+    await openRx(p1b)
+    expect(unknownNotice()).toBeNull()
+    await openRx(p1)
+    await card(drugX)
+    expect(drafts(w)).toHaveLength(1)
+    expect(creates(calls)).toHaveLength(1)
+    expect(unknownNotice()).toBeNull()
+    expect(screenText()).not.toContain('開きました')
+    expect(disabled(button(NEW))).toBe(false)
+  })
+
+  it.each([
+    ['処方のことだけ', false, `${LEFT}状態を戻していません。処方のタブで、作れたかを確かめてください。`],
+    ['保存できなかった下書きもある', true, `${LEFT}状態を戻していません。処方のタブで、作れたかを確かめてください。保存できなかった入力もあります。保存するか破棄してから、もう一度［状態を戻す］を押してください。`],
+  ])('［状態を戻す］（%s）：窓を開かず、作れたかを確かめるよう案内する', async (_, unsaved, text) => {
+    const w = scene({ visits: [visit(p1, { revert: { to: 'accepted', operation: 'record.physician.write', blockedBy: null } }), visit(p1, { encounterId: 'e-old-a', serviceDate: YESTERDAY, status: 'settled' })] })
+    w.rxs.push(before('写す'))
+    await start(w)
+    await doubt(w, '写す')
+    if (unsaved) {
+      w.hooks.push({ when: isSave, reply: lost })
+      fireEvent.change(within(panel()).getByRole('textbox', { name: '日数' }), { target: { value: '14' } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
+    await seen(text)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
