@@ -37,6 +37,9 @@ export type InputMarks = {
   readonly insurance: boolean
 }
 
+/** 節K1・K2 の段の入力。unclear は、送ったが記録できたか分からない（送っている間を含む）。 */
+export type BackgroundInput = 'none' | 'input' | 'unclear'
+
 export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'careContact' | 'preinterview' | 'patient' | 'background' | 'insurance'
 
 /** 職員の管理の、入力のある画面。 */

@@ -48,7 +48,7 @@ import { StatusLabelsProvider } from '../reception/StatusLabelsProvider'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, ZeroLook } from '../ui'
+import { Button, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, ZeroLook } from '../ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
@@ -62,7 +62,8 @@ import { dialogIsOpen, LeavingContext, type Leaving } from './leaving'
 import { useNavScroll } from './navScroll'
 import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
-import { UnsavedContext, unsavedInputs, useBrowserLeavePrompt, type HoldUnsaved } from './unsaved'
+import { LeaveDialog } from './LeaveDialog'
+import { UnsavedContext, unsavedInputs, useBrowserLeavePrompt, type BackgroundInput, type HoldUnsaved } from './unsaved'
 import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
@@ -223,6 +224,8 @@ type LeavePrompt = {
   readonly addenda?: LeftAddenda & { readonly of: AddendaPlace }
   readonly proceed: () => void
 }
+/** 出している確かめ。n は確かめごとに変わり、窓を作り直す。follows：前の確かめに替わって出た（続けての押しを受けない。LeaveDialog）。 */
+type ShownLeavePrompt = LeavePrompt & { readonly n: number; readonly follows: boolean }
 const addendumSavedText = '追記の下書きは保存できました。保存していない入力はもうありません。'
 /**
  * 確かめの文。出ている間に追記の書きかけがすべて保存できたら（保存の成功の応答を受け取ったときだけ）、残っているものだけにする。
@@ -467,8 +470,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [allergyEditing, setAllergyEditing] = useState(false)
   const [medicalEditing, setMedicalEditing] = useState(false)
   /** アレルギー・既往歴の節（診察画面では既往歴だけ）の段に、記録していない入力があるか（#1386）。 */
-  const [allergyInput, setAllergyInput] = useState(false)
-  const [medicalInput, setMedicalInput] = useState(false)
+  const [allergyInput, setAllergyInput] = useState<BackgroundInput>('none')
+  const [medicalInput, setMedicalInput] = useState<BackgroundInput>('none')
   /** 継続管理の作業の、連絡の記録の入力（#1386）。 */
   const [careContact, setCareContact] = useState<ContactInput | null>(null)
   /** 会計連携・受付の状態の名前・医療機関の情報の設定の、保存していない入力（#1386）。 */
@@ -613,7 +616,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
     examFlush.current = flush
   }, [])
-  const [leavePrompt, setLeavePrompt] = useState<LeavePrompt | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<ShownLeavePrompt | null>(null)
+  const leavePromptSeq = useRef(0)
   /** 画面ごとの、追記の下書きの書きかけの鍵。離れる前の確かめを出すときに写し、出ている間は保存できたものだけを外す。 */
   const addendaNow = useRef<Record<AddendaPlace, ReadonlySet<string>>>({ exam: new Set(), history: new Set() })
   const addendaChanged = useCallback((of: AddendaPlace, keys: ReadonlySet<string>, saved: string | null) => {
@@ -622,7 +626,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }, [])
   const examAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('exam', keys, saved), [addendaChanged])
   const historyAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('history', keys, saved), [addendaChanged])
-  const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
   const [loggingOut, setLoggingOut] = useState(false)
   const logoutInFlight = useRef(false)
@@ -1129,16 +1132,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         careContact: careContact !== null,
         preinterview: preinterviewDirty,
         patient: patientDirty,
-        background: allergyInput || medicalInput,
+        background: allergyInput !== 'none' || medicalInput !== 'none',
         insurance: insuranceDirty,
       }),
     [view, hasPatient, examDirty, documentDirty, nutritionDirty, register, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, documentSettingsDirty, staffHolds, settingFormDirty, careContact, preinterviewDirty, patientDirty, allergyInput, medicalInput, insuranceDirty],
   )
   /** 離れる前の保存・先の確かめの後にも、今の印で決める（待つ間に書いた入力を落とさない）。 */
   const unsavedNow = useRef(unsaved)
+  /** 節K1・K2 の書きかけ（確かめの文で名指しする）。 */
+  const backgroundInputs = useRef<readonly (readonly [string, BackgroundInput])[]>([])
   useLayoutEffect(() => {
     unsavedNow.current = unsaved
-  }, [unsaved])
+    backgroundInputs.current = [['アレルギー', allergyInput], ['既往歴・他院の処方薬', medicalInput]]
+  }, [unsaved, allergyInput, medicalInput])
   /** 閉じる前に確かめる入力がある窓の数（予診の訂正・テンプレート）。 */
   const [unsavedWindows, setUnsavedWindows] = useState(0)
   const holdUnsaved = useCallback<HoldUnsaved>(() => {
@@ -1157,8 +1163,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
       // 離れる前の保存を待った後に出す確かめ。待つ間にほかの窓（破棄・開く理由など）が開いていたら、重ねずに今の画面に残る（UI-5-11。#1322）。
       // 前の離れる操作の確かめが出ているときは、後に押した操作の確かめに替える。
-      const askAfterWait = (next: LeavePrompt) =>
-        flushSync(() => setLeavePrompt((now) => (now !== null || !dialogIsOpen() ? next : null)))
+      const askAfterWait = (next: LeavePrompt) => {
+        const n = ++leavePromptSeq.current
+        flushSync(() => setLeavePrompt((now) => (now !== null || !dialogIsOpen() ? { ...next, n, follows: now !== null } : null)))
+      }
+      /** 押した操作への、最初の確かめ。 */
+      const askFirst = (next: LeavePrompt) => setLeavePrompt({ ...next, n: ++leavePromptSeq.current, follows: false })
+      /** 前の確かめに答えた後の、続きの確かめ。 */
+      const askNext = (next: LeavePrompt) => setLeavePrompt({ ...next, n: ++leavePromptSeq.current, follows: true })
       const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       /**
        * 患者の記録の、残りの入力（基本情報・受付・予約の段、アレルギー・既往歴などの段、保険・資格確認）を確かめてから進む。
@@ -1171,12 +1183,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 節I（保険・資格確認）の入力の段は、開いた回の間このタブが持つので、同じ患者のまま別の画面へ移るだけなら捨てない（知らせない）。
         // 別の患者を開く・患者を閉じる・ログアウトするときは知らせ、切り替えたら捨てて新しい患者に引き継がない（insurance.md 13.6節。UI-3-8）。
         if (!written && !insuranceDialogDirty && keepsPatient && target === undefined && action === 'move') return next()
+        const { name } = opened.detail
+        const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
+        // 何を失うかを書く。診察の記録は自動で保存されるので、「保存していない入力」だけでは保存済みと読んで捨てうる（#1386、HZ-110）
+        const background = backgroundInputs.current
+          .filter(([, input]) => input !== 'none')
+          .map(([section, input]) =>
+            input === 'unclear'
+              ? `${name}さんの${section}を記録できたか分かっていません。${leave}、入れた内容は失われます。先に、もう一度同じ操作をして確かめてください（二重には記録されません）。`
+              : `${name}さんの${section}に、記録していない入力があります（自動では記録されません）。${leave}、入れた内容は失われます。`,
+          )
+        const others = now.has('patient') || now.has('insurance')
+        const close = `${name}さんの画面を閉じて${target === undefined ? verb : `${target}を開きますか`}。`
         ask({
           action,
-          message:
-            target === undefined
-              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${verb}。`
-              : `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${target}を開きますか。`,
+          message: [...background, ...(others ? [`保存していない入力があります。${close}`] : target !== undefined ? [close] : [])],
           proceed: () => {
             // 別の患者を開くときは、開けた後に openPatient が捨てる。ログアウトは、終えられなければこの画面に残る
             if (target === undefined && action === 'move') discardInsuranceInput()
@@ -1185,7 +1206,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
       }
       /** 確かめの窓で［入力を捨てて移る］を選んだ後。 */
-      const onward = () => askRest(setLeavePrompt, proceed)
+      const onward = () => askRest(askNext, proceed)
+      /** 残りを確かめてから、患者の登録の途中のもの（あれば）も捨てて進む。 */
+      const leaveRest = (ask: (next: LeavePrompt) => void) =>
+        askRest(ask, () => {
+          if (action !== 'logout') {
+            setReg(null)
+            setCompare(false)
+          }
+          proceed()
+        })
       leaveMark.current++
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
       if (unsaved.has('exam') && examFlush.current !== null) {
@@ -1229,14 +1259,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (unsaved.has('registerUnknown') && reg !== null) {
         const { body } = validateForm(reg.form)
-        setLeavePrompt({
+        askFirst({
           action,
           message:
             action === 'logout'
               ? '登録できたかどうか、まだ分かっていません。ログアウトすると、登録を確かめるための案内も消えます。先に［登録されたか確かめる］を押してください。'
               : '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
           // ログアウトは、終えられなければこの画面に残るので、入力も［登録されたか確かめる］も残す（下の登録の途中も同じ）
-          proceed: action === 'logout' ? proceed : () => {
+          proceed: action === 'logout' ? onward : () => {
             setReg(null)
             setCompare(false)
             setSearchNotice(
@@ -1248,21 +1278,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         return
       }
       if (unsaved.has('register')) {
-        setLeavePrompt({
+        askFirst({
           action,
           message: compare ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
-          proceed: action === 'logout' ? proceed : () => {
-            setReg(null)
-            setCompare(false)
-            proceed()
-          },
+          // 照らし合わせのために開いた患者の記録に書きかけがあれば、続けて確かめる。登録の入力は、すべての確かめに答えてから捨てる
+          proceed: () => leaveRest(askNext),
         })
         return
       }
       // 過去の記録（画面H）の追記の下書きの書きかけ（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
       if (unsaved.has('history') && opened !== null) {
         const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
-        setLeavePrompt({
+        askFirst({
           action,
           addenda: { of: 'history', unsaved: addendaNow.current.history, allSaved: false },
           message:
@@ -1276,7 +1303,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 画面Q（問診）の書き写しの書きかけ（自動では保存しない。questionnaire-intake.md 17.11、UI-3-8）。
       if (unsaved.has('questionnaire') && opened !== null) {
         const input = `${opened.detail.name}さんの問診に、保存していない入力があります。`
-        setLeavePrompt({
+        askFirst({
           action,
           message:
             action === 'logout' ? `${input}入力を捨ててログアウトしますか。` : target === undefined ? `${input}入力を捨てて別の画面に移りますか。` : `${input}入力を捨てて${opened.detail.name}さんの画面を閉じ、${target}を開きますか。`,
@@ -1287,7 +1314,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 結果への対応（LF2）の連絡の試みの書きかけ（自動では保存しない。PR #1047 の臨床安全 E2）。
       if (unsaved.has('followUp') && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
-        setLeavePrompt({
+        askFirst({
           action,
           message:
             followUpDirty === 'unknown'
@@ -1300,7 +1327,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 継続管理の作業（K2）の連絡の記録。作業の患者の入力で、本体の患者は閉じてある（care-followup.md 12.2。#1386）。
       if (unsaved.has('careContact') && careContact !== null) {
         const leave = action === 'logout' ? 'ログアウトすると' : target === undefined ? '離れると' : `この作業を閉じて${target}を開くと`
-        setLeavePrompt({
+        askFirst({
           action,
           message: careContact.unclear
             ? `${careContact.who}への連絡を記録できたか分かっていません。${leave}、同じ操作として送り直せなくなります。先に［記録する］をもう一度押してください。`
@@ -1312,39 +1339,31 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 画面 TP の自分・医療機関のテンプレート、問診の項目の設定（画面QS）などの設定の、保存していない入力（患者に結び付かない入力。#547・#992・#546、UI-3-8）。
       if (unsaved.has('settings')) {
         const where = target === undefined ? '別の画面' : target
-        setLeavePrompt({
+        askFirst({
           action,
           message: action === 'logout' ? '保存していない入力があります。入力を捨ててログアウトしますか。' : `保存していない入力があります。入力を捨てて${where}を開きますか。`,
-          proceed,
+          proceed: onward,
         })
         return
       }
       // 測定の項目の設定（画面MS）の書きかけ。どの項目かを文に出す（患者に結び付かない入力。preinterview.md 15.9）。印は、画面が消えたときに画面が消す。
       if (unsaved.has('measurementItems')) {
-        setLeavePrompt({ action, message: `${measurementItemsDirty}入力を捨てて${action === 'logout' ? 'ログアウトしますか' : `${target ?? '別の画面'}を開きますか`}。`, proceed })
+        askFirst({ action, message: `${measurementItemsDirty}入力を捨てて${action === 'logout' ? 'ログアウトしますか' : `${target ?? '別の画面'}を開きますか`}。`, proceed: onward })
         return
       }
-      const leaveRest = () =>
-        askRest(setLeavePrompt, () => {
-          if (action !== 'logout') {
-            setReg(null)
-            setCompare(false)
-          }
-          proceed()
-        })
       // 予診の書きかけ（予診は自動では保存しない。#993）。残りの入力（基本情報・保険）の確かめは、この後に続ける。
       if (unsaved.has('preinterview') && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
-        setLeavePrompt({
+        askFirst({
           action,
           message: preinterviewUnclear
             ? `${opened.detail.name}さんの予診を記録できたか分かっていません。${leave}、同じ内容として送り直せなくなります。先に［もう一度送って確かめる］を押してください。`
             : `${opened.detail.name}さんの予診に、記録していない入力があります（予診は自動では保存されません）。${leave}、入れた内容は失われます。`,
-          proceed: leaveRest,
+          proceed: () => leaveRest(askNext),
         })
         return
       }
-      leaveRest()
+      leaveRest(askFirst)
     },
     [unsaved, reg, compare, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, careContact, measurementItemsDirty, preinterviewUnclear, leaving],
   )
@@ -2038,6 +2057,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           const candidate = opened.detail
           return {
             input: body,
+            // 登録に戻ると開いた患者を閉じるので、その患者の書きかけが消える。登録の入力は残すので、捨てる確かめ（guard）は通さず、進まずに知らせる（#1386）
+            unsaved: [
+              ...(allergyInput !== 'none' ? ['アレルギー'] : []),
+              ...(medicalInput !== 'none' ? ['既往歴・他院の処方薬'] : []),
+              ...(insuranceDirty ? ['保険・資格確認'] : []),
+              ...(patientDirty ? ['受付・予約'] : []),
+            ],
             onDifferent: () => {
               setReg((s) => (s === null ? s : { ...s, phase: 'candidates', checkedDifferent: [...s.checkedDifferent, candidate.patientId] }))
               setCompare(false)
@@ -3003,7 +3029,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       }
                     : undefined
                 }
-                backgroundInput={medicalInput}
+                backgroundInput={medicalInput !== 'none'}
                 background={
                   <MedicalSectionView
                     who={backgroundWho(opened)}
@@ -3256,33 +3282,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         </div>
         {reasonPrompt !== null && <ReasonDialog key={reasonPrompt.id} identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
-          <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
-            {/* 出ている間に追記の保存が終わると文が変わるので、読み上げにも届ける */}
-            <div aria-live="polite">
-              {(leaveLines.length === 0 ? [addendumSavedText] : leaveLines).map((line) => (
-                <p key={line}>{line}</p>
-              ))}
-            </div>
-            <div className="dialog-actions">
-              <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
-                この画面に残る
-              </button>
-              <span className="spacer" />
-              <button
-                type="button"
-                className={leaveLines.length === 0 ? undefined : 'danger'}
-                onClick={() => {
-                  const next = leavePrompt.proceed
-                  setLeavePrompt(null)
-                  next()
-                }}
-              >
-                {leaveLines.length === 0
-                  ? leavePrompt.action === 'logout' ? 'ログアウトする' : '移る'
-                  : leavePrompt.action === 'logout' ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
-              </button>
-            </div>
-          </Dialog>
+          <LeaveDialog
+            key={leavePrompt.n}
+            action={leavePrompt.action}
+            lines={leaveLines.length === 0 ? [addendumSavedText] : leaveLines}
+            empty={leaveLines.length === 0}
+            follows={leavePrompt.follows}
+            onStay={() => setLeavePrompt(null)}
+            onLeave={() => {
+              const next = leavePrompt.proceed
+              setLeavePrompt(null)
+              next()
+            }}
+          />
         )}
       </PatientsEnvContext.Provider>
       </UnsavedContext.Provider>

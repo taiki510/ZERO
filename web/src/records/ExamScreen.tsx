@@ -271,7 +271,7 @@ function sameSoap(a: Soap, b: Soap): boolean {
 }
 
 /** 節K2 の書きかけがある間は、画面を開き直す操作（状態を戻す）・別の画面へ移る操作へ進まない（#1386、HZ-110）。 */
-const BACKGROUND_INPUT = '既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
+const BACKGROUND_INPUT = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
 const notRevertedForBackground = `${BACKGROUND_INPUT}状態を戻していません。記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
 
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
@@ -1199,6 +1199,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     return () => registerFlush(null)
   }, [registerFlush, saveBoth])
 
+  // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
+  if (message === notRevertedForBackground && !backgroundInput) setMessage(null)
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput

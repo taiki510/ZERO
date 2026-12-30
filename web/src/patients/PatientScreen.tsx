@@ -39,6 +39,8 @@ import styles from './PatientScreen.module.css'
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
   input: Demographics
+  /** 開いた患者の記録の、書きかけのある節（登録に戻ると消えるので、あれば戻らずに知らせる。#1386）。 */
+  unsaved: readonly string[]
   onDifferent: () => void
   onSame: () => void
 }
@@ -440,7 +442,10 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
   useEffect(() => {
     headingRef.current?.focus()
   }, [])
-  const { input } = compare
+  const { input, unsaved } = compare
+  /** 書きかけがあって、登録に戻らなかったか。片付いたら知らせを捨てる（次に書き始めたときに、また出さない）。 */
+  const [held, setHeld] = useState(false)
+  if (held && unsaved.length === 0) setHeld(false)
   const rows: { label: string; mine: string | null; theirs: string | null; same: boolean }[] = [
     { label: '氏名', mine: input.name, theirs: detail.name, same: sameText(input.name, detail.name) },
     { label: '性別', mine: sexLabels[input.sex], theirs: sexLabels[detail.sex], same: input.sex === detail.sex },
@@ -479,8 +484,13 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
           ? '住所・電話番号などが違います。同じ人かどうかを、診察券、以前に来院したことがあるか、資格確認書などで本人に確かめてください。'
           : '入力した内容と、開いた患者の内容は同じです。本人に確かめてから［同じ人だった：登録をやめる］を押してください。'}
       </p>
+      {held && unsaved.length > 0 && (
+        <Notice kind="error">
+          {detail.name}さんの{unsaved.join('、')}に、記録していない入力があります（自動では記録されません）。登録には戻っていません。記録するか入力をやめてから、もう一度［別の人だった：登録に戻る］を押してください。
+        </Notice>
+      )}
       <div className={styles.actions}>
-        <Button onClick={compare.onDifferent}>別の人だった：登録に戻る</Button>
+        <Button onClick={() => (unsaved.length > 0 ? setHeld(true) : compare.onDifferent())}>別の人だった：登録に戻る</Button>
         <span className={styles.spacer} />
         <Button variant="heavy" onClick={compare.onSame}>
           同じ人だった：登録をやめる

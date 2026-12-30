@@ -1,12 +1,12 @@
 // #1386 の実装で足した振る舞いの試験（受入条件1〜3・HZ-110）。受入テスト（unsavedRecords・unsavedStayed）が見ていない道だけを置く：
-// 同じ段の置き換え、診察画面を開き直す操作、続けての確かめ、記録できたか分からないときの文、登録の途中のログアウトの失敗。
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+// 同じ段の置き換え、診察画面を開き直す操作、続けての確かめ（続けての押しを含む）、登録の照らし合わせの途中、記録できたか分からないときの文、登録の途中のログアウトの失敗。
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
-import { jst, openFromReception, openQuestionnaire, problem, questionnaire, reply, type Json, type Server } from '../questionnaires/testkit.test'
+import { jst, openFromReception, openQuestionnaire, people, problem, questionnaire, reply, type Json, type Server } from '../questionnaires/testkit.test'
 import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import {
-  before, change, click, clinicDoctor, clinicNurse, currentNav, discard, expectLeaveDialog, logoutTitle, navButton, openBasics, openContactForm, openHistoryInExam, sectionOf, serveClinic, settle, stay, writes,
+  asAdmin, banner, before, change, click, clinicDoctor, clinicNurse, currentNav, discard, expectLeaveDialog, leaveDialog, logoutTitle, navButton, openBasics, openContactForm, openHistoryInExam, sectionOf, serveClinic, settle, stay, writes,
 } from './unsavedKit.test'
 import { Workspace } from './Workspace'
 
@@ -61,8 +61,27 @@ describe('#1386・HZ-110：アレルギー・既往歴の段に書きかけが�
     await expectNoAsk('やめた後')
     other()
     expect(within(section()).queryByText(held)).toBeNull()
-    expect(within(section()).getAllByRole('textbox').length).toBeGreaterThan(0)
+    // 前の知らせは隠れているのでなく、捨ててある：次の段に書き始めても戻らない
+    change(within(section()).getAllByRole('textbox')[0]!, '架空の次の入力')
+    expect(within(section()).queryByText(held)).toBeNull()
     expect(writes(server)).toEqual([])
+  })
+
+  it('記録の段の知らせは、直す段に書きかけがあっても、記録の段をやめれば消える', async () => {
+    await withTwoEach()
+    show(clinicNurse)
+    await openBasics('e-1')
+    click('＋薬のアレルギーを記録する')
+    change(text(/^原因/, allergy()), typed)
+    click('直す', entryRow(allergy(), '架空抗菌薬K'))
+    const symptom = within(allergy()).getAllByRole<HTMLInputElement>('textbox', { name: /^症状/ }).find((b) => b.value === '発疹')!
+    change(symptom, '架空の発疹')
+    click('＋食物のアレルギーを記録する')
+    expect(within(allergy()).getByText(held).textContent).toContain('薬のアレルギーを記録する途中の入力')
+    const adding = within(allergy()).getByRole('heading', { name: /^薬のアレルギーを記録する/ }).parentElement!
+    click('やめる', adding)
+    expect(symptom.value).toBe('架空の発疹')
+    expect(within(allergy()).queryByText(held)).toBeNull()
   })
 
   it('開いただけで何も書いていなければ、そのまま別の段に替わる（UI-5-8）', async () => {
@@ -125,6 +144,12 @@ describe('#1386・HZ-110：診察画面を開き直す［状態を戻す］は�
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(text(/^病名/, medical()).value).toBe(typed)
     click('やめる', medical())
+    // 片付いたら知らせを消す。次に書き始めても戻らない
+    expect(screen.queryByText(/状態を戻していません/)).toBeNull()
+    click('＋既往を記録する')
+    change(text(/^病名/, medical()), typed)
+    expect(screen.queryByText(/状態を戻していません/)).toBeNull()
+    click('やめる', medical())
     click('状態を戻す')
     expect(await screen.findByRole('dialog')).toBeTruthy()
   })
@@ -162,7 +187,7 @@ describe('#1386・HZ-110：1つの確かめに答えた後、患者の残りの�
     discard()
     const second = await expectLeaveDialog('2つ目（既往歴の書きかけ）')
     expect(second.textContent).not.toBe(first)
-    expect(second.textContent).toContain('架空　春子')
+    expect(second.textContent).toContain('架空　春子さんの既往歴・他院の処方薬に、記録していない入力があります')
     await stay()
     expect([text(/^S（患者の訴え）/).value, text(/^病名/, medical()).value]).toEqual(['架空の訴え', typed])
     expect(currentNav()).toEqual(at)
@@ -190,6 +215,177 @@ describe('#1386・HZ-110：1つの確かめに答えた後、患者の残りの�
     expect(onLogout).not.toHaveBeenCalled()
     discard('入力を捨ててログアウトする')
     await waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1))
+  })
+})
+
+/** 本物のブラウザの押し方を写す：Enter はフォーカスのある所に届き、止められなければ押したことになる（detail は 0）。 */
+const pressEnter = () => {
+  const at = document.activeElement!
+  if (fireEvent.keyDown(at, { key: 'Enter' })) fireEvent.click(at, { detail: 0 })
+}
+const pause = (ms: number) => act(async () => new Promise((r) => setTimeout(r, ms)))
+const leaveButton = (name = '入力を捨てて移る') => within(screen.getByRole('dialog')).getByRole('button', { name })
+
+describe('#1386 受入条件1・HZ-110（UI-5-4・UI-5-6）：続けて出る2つ目の確かめを、1つ目への続けての押しで読まずに抜けない', () => {
+  const openTwo = async () => {
+    const { server } = serveClinic()
+    before(server, (c) => (c.method === 'POST' && c.path === '/api/encounters/e-1/records' ? problem(500, 'internal-error') : undefined))
+    show(clinicDoctor)
+    await openFromReception('e-1', '診察画面を開く')
+    await openHistoryInExam()
+    click('＋既往を記録する')
+    change(text(/^病名/, medical()), typed)
+    change(text(/^S（患者の訴え）/), '架空の訴え')
+    await settle()
+    fireEvent.click(navButton('受付一覧'))
+    return expectLeaveDialog('1つ目（診察の下書き）')
+  }
+
+  it.each<[string, () => Promise<void>]>([
+    ['ダブルクリックの2回目', async () => { fireEvent.click(leaveButton(), { detail: 1 }); fireEvent.click(leaveButton(), { detail: 2 }) }],
+    ['150ミリ秒の間を置いた2回目', async () => { fireEvent.click(leaveButton(), { detail: 1 }); await pause(150); fireEvent.click(leaveButton(), { detail: 1 }) }],
+    ['続けた3回', async () => { fireEvent.click(leaveButton(), { detail: 1 }); fireEvent.click(leaveButton(), { detail: 2 }); await pause(150); fireEvent.click(leaveButton(), { detail: 3 }) }],
+    ['Enter の2回押し', async () => { leaveButton().focus(); pressEnter(); await pause(300); pressEnter() }],
+    ['マウスの2回目の後の Enter', async () => { fireEvent.click(leaveButton(), { detail: 1 }); leaveButton().focus(); fireEvent.click(leaveButton(), { detail: 2 }); pressEnter() }],
+  ])('%s：2つ目の窓が［この画面に残る］にフォーカスを置いて残り、入力も残る', async (_name, twice) => {
+    const first = await openTwo()
+    const at = currentNav()
+    await twice()
+    const second = await expectLeaveDialog('2つ目（既往歴の書きかけ）')
+    expect(second).not.toBe(first)
+    expect(second.textContent).toContain('既往歴・他院の処方薬に、記録していない入力があります')
+    expect(document.activeElement).toBe(within(second).getByRole('button', { name: 'この画面に残る' }))
+    expect([text(/^S（患者の訴え）/).value, text(/^病名/, medical()).value]).toEqual(['架空の訴え', typed])
+    expect(currentNav()).toEqual(at)
+  })
+
+  it('間を置いて押し直せば、2つ目にも答えて移れる', async () => {
+    await openTwo()
+    fireEvent.click(leaveButton(), { detail: 1 })
+    await pause(1100)
+    fireEvent.click(leaveButton(), { detail: 1 })
+    await waitFor(() => expect(currentNav()).toEqual(['受付一覧']))
+    expect(leaveDialog()).toBeNull()
+  })
+})
+
+describe('#1386・HZ-110：設定の書きかけに答えた後も、開いている患者の保険の入力を続けて確かめる', () => {
+  it('医療機関の情報の設定の書きかけと、保険の入力の段がある：ログアウトの前に2つ続けて確かめ、2度押しでは抜けない', async () => {
+    const { server } = serveClinic()
+    before(server, (c) => (c.method === 'GET' && c.path === '/api/patients/p-1/insurances' ? reply({ patientId: 'p-1', insurances: [] }) : undefined))
+    const onLogout = vi.fn(async () => undefined)
+    show({ ...clinicNurse, permissions: [...new Set([...clinicNurse.permissions, ...asAdmin.permissions, 'insurance.record', 'insurance.record.view'])] }, onLogout)
+    await openBasics('e-1')
+    click('主保険を記録する')
+    change(text(/^保険者番号/), '06000003')
+    fireEvent.click(navButton('医療機関の情報の設定'))
+    const name = await screen.findByRole('textbox', { name: /^名称/ })
+    change(name, typed)
+    click('ログアウト')
+    const first = await expectLeaveDialog('1つ目（設定）', logoutTitle)
+    expect(first.textContent).not.toContain('架空　春子')
+    const label = '入力を捨ててログアウトする'
+    fireEvent.click(leaveButton(label), { detail: 1 })
+    fireEvent.click(leaveButton(label), { detail: 2 })
+    expect((await expectLeaveDialog('2つ目（保険）', logoutTitle)).textContent).toContain('架空　春子')
+    expect(onLogout).not.toHaveBeenCalled()
+    await stay()
+    expect(text(/^名称/).value).toBe(typed)
+  })
+})
+
+describe('#1386 受入条件1・HZ-110：登録の照らし合わせで開いた患者の書きかけ', () => {
+  const candidate = '患者ID 0000101 を開いて確かめる（まだ登録しません）'
+  /** 登録の候補から P1 を開き、薬のアレルギーを書きかける。 */
+  const compareAndWrite = async (): Promise<Server> => {
+    const { server } = serveClinic()
+    before(server, (c) =>
+      c.method === 'POST' && c.path === '/api/patients'
+        ? problem(409, 'duplicate-candidates', { candidates: [{ ...people['p-1'], hasActiveIdentityLink: false, lastVisitDate: null }], truncated: false, visitInfoAvailable: false })
+        : undefined)
+    show(clinicNurse)
+    fireEvent.click(navButton(/患者を登録/))
+    change(await screen.findByLabelText('氏名（漢字またはアルファベット）*'), '架空　春子')
+    change(screen.getByLabelText('氏名（カナ）*'), 'カクウ　ハルコ')
+    fireEvent.blur(screen.getByLabelText('氏名（カナ）*'))
+    change(screen.getByLabelText('生年月日*'), '19580314')
+    fireEvent.click(screen.getByRole('radio', { name: '女' }))
+    click('登録する')
+    fireEvent.click(await screen.findByRole('button', { name: candidate }))
+    await screen.findByRole('region', { name: /登録の途中です/ })
+    fireEvent.click(await screen.findByRole('button', { name: '＋薬のアレルギーを記録する' }))
+    change(text(/^原因/, allergy()), typed)
+    return server
+  }
+  const comparing = () => screen.getByRole('region', { name: /登録の途中です/ })
+  const stopped = /架空\s春子さんのアレルギーに、記録していない入力があります.*登録には戻っていません/
+
+  it('［別の人だった：登録に戻る］：戻らずに知らせ、入力が残る。やめれば知らせは消え、登録に戻れる', async () => {
+    await compareAndWrite()
+    click('別の人だった：登録に戻る')
+    expect(within(comparing()).getByText(stopped)).toBeTruthy()
+    expect(text(/^原因/, allergy()).value).toBe(typed)
+    expect(banner().textContent).toContain('0000101')
+    click('やめる', allergy())
+    expect(within(comparing()).queryByText(stopped)).toBeNull()
+    // 次に書き始めても、前の知らせは戻らない
+    click('＋薬のアレルギーを記録する')
+    change(text(/^原因/, allergy()), typed)
+    expect(within(comparing()).queryByText(stopped)).toBeNull()
+    click('やめる', allergy())
+    click('別の人だった：登録に戻る')
+    await screen.findByRole('heading', { name: /まだ登録していません/ })
+  })
+
+  it('左の列で移る：登録の後に、患者の氏名つきでアレルギーの書きかけを確かめる。2度押しでは抜けず、残れば登録の途中も入力も残る。どちらにも答えれば移る', async () => {
+    await compareAndWrite()
+    fireEvent.click(navButton('受付一覧'))
+    expect((await expectLeaveDialog('1つ目（登録の途中）')).textContent).toContain('登録の途中です')
+    fireEvent.click(leaveButton(), { detail: 1 })
+    fireEvent.click(leaveButton(), { detail: 2 })
+    expect((await expectLeaveDialog('2つ目（アレルギー）')).textContent).toContain('架空　春子さんのアレルギーに、記録していない入力があります')
+    await stay()
+    expect(text(/^原因/, allergy()).value).toBe(typed)
+    expect(comparing()).toBeTruthy()
+    fireEvent.click(navButton('受付一覧'))
+    await expectLeaveDialog('もう一度')
+    discard()
+    await expectLeaveDialog('もう一度の2つ目')
+    discard()
+    await waitFor(() => expect(currentNav()).toEqual(['受付一覧']))
+    expect(leaveDialog()).toBeNull()
+    await expectNoAsk('移った後')
+  })
+})
+
+describe('#1386・HZ-110：アレルギー・既往歴を記録できたか分からないとき、確かめで「記録していない」と言い切らない', () => {
+  it.each<[string, () => Response, string]>([
+    ['通信が切れた', () => { throw new TypeError('offline') }, '架空　春子さんのアレルギーを記録できたか分かっていません'],
+    ['500', () => problem(500, 'internal-error'), '架空　春子さんのアレルギーを記録できたか分かっていません'],
+    ['断られた（400）', () => problem(400, 'validation'), '架空　春子さんのアレルギーに、記録していない入力があります'],
+  ])('%s', async (_name, answer, expected) => {
+    const { server } = serveClinic()
+    before(server, (c) => (c.method === 'POST' && c.path === '/api/patients/p-1/allergies/entries' ? answer() : undefined))
+    show(clinicNurse)
+    await openBasics('e-1')
+    click('＋薬のアレルギーを記録する')
+    change(text(/^原因/, allergy()), typed)
+    const ask = async (where: string) => {
+      fireEvent.click(navButton('受付一覧'))
+      const said = (await expectLeaveDialog(where)).textContent
+      await stay()
+      return said
+    }
+    expect(await ask('送る前')).toContain('架空　春子さんのアレルギーに、記録していない入力があります')
+    click('記録する', allergy())
+    await waitFor(() => expect(writes(server)).toHaveLength(1))
+    await settle()
+    expect(await ask('失敗の後')).toContain(expected)
+    // 片付けて書き直した段は、前の送信の結果を引き継がない
+    click('やめる', allergy())
+    click('＋薬のアレルギーを記録する')
+    change(text(/^原因/, allergy()), typed)
+    expect(await ask('書き直した後')).toContain('架空　春子さんのアレルギーに、記録していない入力があります')
   })
 })
 

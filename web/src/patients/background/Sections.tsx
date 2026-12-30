@@ -10,7 +10,7 @@ import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } fro
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, SelectField, TextArea, TextField, ZeroLook } from '../../ui'
 import { Choice, Choices } from '../Choices'
 import { takesPress } from '../pressGuard'
-import { useReportUnsaved } from '../../shell/unsaved'
+import { useReportUnsaved, type BackgroundInput } from '../../shell/unsaved'
 import {
   allergySources,
   categoryLabels,
@@ -90,7 +90,8 @@ function conflictText(type: string, status: number): string {
   }
 }
 
-type Outcome = { ok: true } | { ok: false; message: string; errors: Record<string, string>; conflict: boolean }
+/** unclear：記録できたか分からない（通信の失敗・サーバーの失敗）。 */
+type Outcome = { ok: true } | { ok: false; message: string; errors: Record<string, string>; conflict: boolean; unclear: boolean }
 
 /** 確かめのダイアログの入力（取り消しの理由・服用終了の時期・「なし」の出どころ）。409 でダイアログを閉じても残す（13.7節）。 */
 export type DialogInputs = { readonly reason: string; readonly ended: string; readonly source: string }
@@ -99,11 +100,28 @@ const noInputs: DialogInputs = { reason: '', ended: '', source: '' }
 /** 409 で閉じたダイアログの入力を、同じ操作の対象（件・分類）のダイアログを開き直したときに戻すための鍵。 */
 type Kept = { readonly key: string; readonly inputs: DialogInputs }
 
-/** whileInput：書きかけがある間だけ出す（記録する・やめるで片付いたら、事実と合わなくなる。UI-4-7）。 */
-type SectionMessage = { kind: 'done' | 'error'; text: string; focus?: boolean; whileInput?: boolean }
+/** 節の段：新しく記録する段（adding）と、1件を直す段（editing）。 */
+type FormKind = 'adding' | 'editing'
+
+/** held：書きかけが残っている段。その段が片付いたら（記録した・やめた・入力を消した）、事実と合わなくなるので捨てる（UI-4-7）。 */
+type SectionMessage = { kind: 'done' | 'error'; text: string; focus?: boolean; held?: FormKind }
 
 /** 書きかけの段があるのに、同じ種類の別の段を開こうとした。段は1つなので、開くと書きかけが消える（#1386、HZ-110）。 */
-const heldInput = (what: string): SectionMessage => ({ kind: 'error', text: `${what}途中の入力が残っているので、開いていません。記録するか［やめる］を押してから、もう一度押してください。`, whileInput: true })
+const heldInput = (held: FormKind, what: string): SectionMessage => ({ kind: 'error', text: `${what}途中の入力が残っているので、開いていません。記録するか［やめる］を押してから、もう一度押してください。`, held })
+
+/**
+ * 送ったが、記録できたか分からない段（送っている間を含む）。段を片付けるか、受け付けられた・断られた（409）と分かるまで残す。
+ * 400 などで断られても、その前の送信の結果が分からないままなら残す（呼ぶ側が前の値に戻す）。
+ */
+function useUnclearForms(open: Readonly<Record<FormKind, boolean>>) {
+  const [unclear, setUnclear] = useState<Readonly<Record<FormKind, boolean>>>({ adding: false, editing: false })
+  if ((unclear.adding && !open.adding) || (unclear.editing && !open.editing)) setUnclear({ adding: unclear.adding && open.adding, editing: unclear.editing && open.editing })
+  const markUnclear = (form: FormKind, value: boolean) => setUnclear((u) => (u[form] === value ? u : { ...u, [form]: value }))
+  /** 段の書きかけの印（枠の、離れる前の確かめの文に使う）。 */
+  const inputOf = (input: Readonly<Record<FormKind, boolean>>): BackgroundInput =>
+    (unclear.adding && input.adding) || (unclear.editing && input.editing) ? 'unclear' : input.adding || input.editing ? 'input' : 'none'
+  return { unclear, markUnclear, inputOf }
+}
 
 /** 続けての押しを受けない範囲：この節の2枚の札。片方の結果で段や窓が閉じると、もう片方のボタンが押した場所に来ることがある。 */
 const guardedCards = ['allergy-title', 'medical-title'].map((id) => `section[aria-labelledby~="${id}"]`).join(', ')
@@ -191,15 +209,15 @@ async function send(run: () => Promise<ApiResult<WriteMeta>>, onUnauthorized: ()
   try {
     const r = await run()
     if (r.ok) return { ok: true }
-    return { ok: false, message: conflictText(r.problem.type, r.problem.status), errors: r.problem.errors, conflict: r.problem.status === 409 }
+    return { ok: false, message: conflictText(r.problem.type, r.problem.status), errors: r.problem.errors, conflict: r.problem.status === 409, unclear: r.problem.status >= 500 }
   } catch (e) {
     if (e instanceof UnauthorizedError) {
       onUnauthorized()
-      return { ok: false, message: '', errors: {}, conflict: false }
+      return { ok: false, message: '', errors: {}, conflict: false, unclear: false }
     }
-    if (e instanceof ForbiddenError) return { ok: false, message: 'この操作をする権限がありません。', errors: {}, conflict: false }
-    if (e instanceof NetworkError) return { ok: false, message: '記録できたかどうか分かりません。通信を確かめて、もう一度同じ操作をしてください（二重には記録されません）。', errors: {}, conflict: false }
-    return { ok: false, message: '記録できませんでした。時間をおいてもう一度操作してください。', errors: {}, conflict: false }
+    if (e instanceof ForbiddenError) return { ok: false, message: 'この操作をする権限がありません。', errors: {}, conflict: false, unclear: false }
+    if (e instanceof NetworkError) return { ok: false, message: '記録できたかどうか分かりません。通信を確かめて、もう一度同じ操作をしてください（二重には記録されません）。', errors: {}, conflict: false, unclear: true }
+    return { ok: false, message: '記録できませんでした。時間をおいてもう一度操作してください。', errors: {}, conflict: false, unclear: true }
   }
 }
 
@@ -310,7 +328,7 @@ export function AllergySection({
   /** 記録・訂正の段を開いているか（開いている間は、画面の主な操作をその段の1つだけにする。VD-2-1）。 */
   onEditingChange?: (editing: boolean) => void
   /** 段に、記録していない入力があるか（離れる前の確かめに使う。UI-3-8。#1386）。 */
-  onInputChange?: (has: boolean) => void
+  onInputChange?: (input: BackgroundInput) => void
 }) {
   /** 帯2のアレルギーの印から、この見出しへフォーカスを移す（見出しにフォーカスを置けるようにする）。 */
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -327,21 +345,25 @@ export function AllergySection({
     editing !== null &&
     (editing.cause !== editing.entry.cause || editing.symptom !== (editing.entry.symptom ?? '')) &&
     (view.phase !== 'ok' || view.data.categories.some((c) => c.entries.some((e) => e.entryId === editing.entry.entryId)))
-  useReportUnsaved(onInputChange, addingInput || editingInput, false)
-  const [lastMessage, setMessage] = useState<SectionMessage | null>(null)
-  const message = lastMessage?.whileInput === true && !addingInput && !editingInput ? null : lastMessage
+  const { unclear, markUnclear, inputOf } = useUnclearForms({ adding: adding !== null, editing: editing !== null })
+  useReportUnsaved(onInputChange, inputOf({ adding: addingInput, editing: editingInput }), 'none')
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  if (message?.held !== undefined && !(message.held === 'adding' ? addingInput : editingInput)) setMessage(null)
   const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
-  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。 */
-  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
+  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。form：その段の入力を送るとき。 */
+  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept, form?: FormKind) => {
     if (busy) return
     if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
+    const before = form !== undefined && unclear[form]
+    if (form !== undefined) markUnclear(form, true)
     const r = await send(op, onUnauthorized)
+    if (form !== undefined) markUnclear(form, !r.ok && !r.conflict && (r.unclear || before))
     markResult()
     setBusy(false)
     onWritten()
@@ -373,10 +395,13 @@ export function AllergySection({
   }, [formOpen, onEditingChange])
 
   /** 記録・訂正の段を開く。書きかけの段が消えるなら、開かずに知らせる。 */
-  const openForm = (held: string | null, open: () => void) => {
-    if (held === null) return open()
+  const openForm = (kind: FormKind, held: string | null, open: () => void) => {
+    if (held === null) {
+      markUnclear(kind, false)
+      return open()
+    }
     markOrigin()
-    setMessage(heldInput(held))
+    setMessage(heldInput(kind, held))
   }
   const openDialog = (d: AllergyDialog) => {
     markOrigin()
@@ -457,7 +482,7 @@ export function AllergySection({
                               </span>
                               {writable && (
                                 <EntryActions onRetract={() => openDialog({ kind: 'retract', category, entry: e })}>
-                                  <Button onClick={() => openForm(editingInput && editing !== null ? `「${editing.entry.cause}」を直している` : null, () => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' }))}>直す</Button>
+                                  <Button onClick={() => openForm('editing', editingInput && editing !== null ? `「${editing.entry.cause}」を直している` : null, () => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' }))}>直す</Button>
                                 </EntryActions>
                               )}
                             </div>
@@ -481,6 +506,8 @@ export function AllergySection({
                                     () => createAllergy(who.patientId, adding.requestId, { category, cause: adding.cause, symptom: adding.symptom.trim() === '' ? null : adding.symptom }),
                                     `${categoryLabels[category]}のアレルギーを記録しました。`,
                                     () => setAdding(null),
+                                    undefined,
+                                    'adding',
                                   )
                                 }
                               >
@@ -492,7 +519,7 @@ export function AllergySection({
                         )}
                         {writable && (
                           <div className={styles.apart}>
-                            <Button onClick={() => openForm(addingInput && adding !== null ? `${categoryLabels[adding.category]}のアレルギーを記録する` : null, () => setAdding({ category, cause: '', symptom: '', requestId: newRequestId() }))}>＋{categoryLabels[category]}のアレルギーを記録する</Button>
+                            <Button onClick={() => openForm('adding', addingInput && adding !== null ? `${categoryLabels[adding.category]}のアレルギーを記録する` : null, () => setAdding({ category, cause: '', symptom: '', requestId: newRequestId() }))}>＋{categoryLabels[category]}のアレルギーを記録する</Button>
                             {c.entries.length === 0 && (
                               <Button onClick={() => openDialog({ kind: 'none', category, stateEventId: c.stateEventId })}>{c.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}</Button>
                             )}
@@ -532,6 +559,7 @@ export function AllergySection({
                   setEditing((cur) => (cur !== null && dialog.kind !== 'none' && cur.entry.entryId === dialog.entry.entryId ? null : cur))
                 },
                 { key: allergyDialogKey(dialog), inputs },
+                dialog.kind === 'correct' ? 'editing' : undefined,
               )
             }
           />
@@ -748,7 +776,7 @@ export function MedicalSectionView({
   /** 記録・訂正の段を開いているか（節K1 と同じ）。 */
   onEditingChange?: (editing: boolean) => void
   /** 段に、記録していない入力があるか（節K1 と同じ）。 */
-  onInputChange?: (has: boolean) => void
+  onInputChange?: (input: BackgroundInput) => void
 }) {
   const writable = useHasPermission('allergy.record')
   const [collapsed, setCollapsed] = useState(false)
@@ -762,9 +790,10 @@ export function MedicalSectionView({
     editing !== null &&
     !sameForm(editing.form, formOf(editing.entry)) &&
     (view.phase !== 'ok' || [...view.data.medicalHistory.entries, ...view.data.outsideMedications.entries, ...view.data.outsideMedications.discontinuedEntries].some((e) => e.entryId === editing.entry.entryId))
-  useReportUnsaved(onInputChange, addingInput || editingInput, false)
-  const [lastMessage, setMessage] = useState<SectionMessage | null>(null)
-  const message = lastMessage?.whileInput === true && !addingInput && !editingInput ? null : lastMessage
+  const { unclear, markUnclear, inputOf } = useUnclearForms({ adding: adding !== null, editing: editing !== null })
+  useReportUnsaved(onInputChange, inputOf({ adding: addingInput, editing: editingInput }), 'none')
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  if (message?.held !== undefined && !(message.held === 'adding' ? addingInput : editingInput)) setMessage(null)
   const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
@@ -780,13 +809,16 @@ export function MedicalSectionView({
     }
   }
 
-  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節。節K1 と同じ）。 */
-  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
+  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。form：その段の入力を送るとき（節K1 と同じ）。 */
+  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept, form?: FormKind) => {
     if (busy) return
     if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
+    const before = form !== undefined && unclear[form]
+    if (form !== undefined) markUnclear(form, true)
     const r = await send(op, onUnauthorized)
+    if (form !== undefined) markUnclear(form, !r.ok && !r.conflict && (r.unclear || before))
     markResult()
     setBusy(false)
     onWritten()
@@ -813,10 +845,13 @@ export function MedicalSectionView({
     return () => onEditingChange?.(false)
   }, [formOpen, onEditingChange])
 
-  const openForm = (held: string | null, open: () => void) => {
-    if (held === null) return open()
+  const openForm = (kind: FormKind, held: string | null, open: () => void) => {
+    if (held === null) {
+      markUnclear(kind, false)
+      return open()
+    }
     markOrigin()
-    setMessage(heldInput(held))
+    setMessage(heldInput(kind, held))
   }
   const openDialog = (d: MedDialog) => {
     markOrigin()
@@ -868,7 +903,7 @@ export function MedicalSectionView({
                   変わりない
                 </Button>
               )}
-              <Button onClick={() => openForm(editingInput && editing !== null ? `「${editing.entry.conditionName ?? editing.entry.drugName ?? ''}」を直している` : null, () => setEditing({ section, entry: e, form: formOf(e) }))}>
+              <Button onClick={() => openForm('editing', editingInput && editing !== null ? `「${editing.entry.conditionName ?? editing.entry.drugName ?? ''}」を直している` : null, () => setEditing({ section, entry: e, form: formOf(e) }))}>
                 直す
               </Button>
               {outside && !discontinued && (
@@ -920,6 +955,8 @@ export function MedicalSectionView({
                   () => createMedical(who.patientId, section, adding.requestId, bodyOf(section, adding.form) as never),
                   `${sectionLabels[section]}を記録しました。`,
                   () => setAdding(null),
+                  undefined,
+                  'adding',
                 )
               }
             >
@@ -932,7 +969,7 @@ export function MedicalSectionView({
         )}
         {writable && (
           <div className={styles.apart}>
-            <Button onClick={() => openForm(addingInput && adding !== null ? `${adding.section === 'outside_medication' ? '他院の薬' : '既往'}を記録する` : null, () => setAdding({ section, form: emptyForm, requestId: newRequestId() }))}>
+            <Button onClick={() => openForm('adding', addingInput && adding !== null ? `${adding.section === 'outside_medication' ? '他院の薬' : '既往'}を記録する` : null, () => setAdding({ section, form: emptyForm, requestId: newRequestId() }))}>
               {outside ? '＋他院の薬を記録する' : '＋既往を記録する'}
             </Button>
             {s.entries.length === 0 && (
@@ -1002,6 +1039,7 @@ export function MedicalSectionView({
                   setEditing((cur) => (cur !== null && dialog.kind !== 'none' && cur.entry.entryId === dialog.entry.entryId ? null : cur))
                 },
                 { key: medDialogKey(dialog), inputs },
+                dialog.kind === 'correct' ? 'editing' : undefined,
               )
             }
           />

@@ -1,4 +1,4 @@
-// #1386・HZ-110：診察画面の［療養計画書を作る］は、確かめの窓を通らずに文書を書く画面へ移る。既往歴・他院の処方薬の書きかけがある間は移らない。
+// #1386・HZ-110：診察画面の［療養計画書を作る］は、文書を作ってから文書を書く画面へ移る。作ってしまった後に離れる前の確かめが出ないよう、既往歴・他院の処方薬の書きかけがある間は、作る前に止める。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { createPost, docPane, doctorSession, json, openDocTab, openExam, pause, press, recordSave, start, type, waitPage, writing, type Desk } from './documentKit.test'
@@ -19,7 +19,7 @@ const open = async (): Promise<Desk> => {
   return desk
 }
 const name = () => within(screen.getByRole('region', { name: /^既往歴・他院の処方薬/ })).getByRole<HTMLInputElement>('textbox', { name: /^病名/ })
-const stopped = '既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。文書を書く画面へは移っていません。'
+const stopped = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。文書を書く画面へは移っていません。'
 
 it('書きかけがあれば、作らず、移らず、理由を出して入力を残す。入力を消せば移る', async () => {
   const desk = await open()
