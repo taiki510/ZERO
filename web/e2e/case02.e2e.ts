@@ -194,6 +194,12 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   const nav = page.getByRole('navigation', { name: '業務の行き先' })
   const careNav = nav.getByRole('button', { name: '継続管理（対応候補）' })
   const patientHeader = page.getByRole('region', { name: 'この作業の患者' })
+  // 「予定の経過」の、取り消した予約の行。時刻だけで選ぶと、本日の受付用の予約（時刻は流した時刻で決まる）が同じ時刻のとき2行に当たるので、予約の日と組で絞る（#1430）。
+  const cancelledHistoryRow = (fixed: Fixed) =>
+    page
+      .getByRole('region', { name: '連絡先と予定の経過' })
+      .getByRole('row')
+      .filter({ hasText: new RegExp(`${slash(fixed.cancelDate)}（.） ${fixed.cancelTime}`) })
 
   // ---- 準備（数えない） ----
   await page.goto('/')
@@ -262,7 +268,7 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   await expect(patientHeader).toContainText(p2.number)
   await expect(patientHeader).toContainText('架空 夏男')
   await expect(patientHeader).toContainText('1974/05/12')
-  await expect(page.getByRole('row').filter({ hasText: fixed.cancelTime })).toContainText('患者の都合') // 場面3の「予約の履歴」
+  await expect(cancelledHistoryRow(fixed)).toContainText('患者の都合') // 場面3の「予約の履歴」
   await meter.click(assignSelf)
   await meter.ready(page.getByText('自分に割り当てました。'))
   const [assigned] = await openTasksOf(page, p2)
@@ -442,7 +448,7 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   await meter.click(taskRow.getByRole('button', { name: '架空 夏男' }))
   await meter.ready(page.getByRole('heading', { level: 1, name: /状態：対応済み/ }))
   await expect(page.getByRole('region', { name: /^連絡の記録/ })).toContainText('つながった')
-  await expect(page.getByRole('row').filter({ hasText: fixed.cancelTime })).toContainText('患者の都合')
+  await expect(cancelledHistoryRow(fixed)).toContainText('患者の都合')
 
   await meter.scene('場面8 診察し、記録を確定する', '医師A')
   await meter.click(nav.getByRole('button', { name: '受付一覧' }))

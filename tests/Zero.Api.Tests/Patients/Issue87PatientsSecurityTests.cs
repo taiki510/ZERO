@@ -235,6 +235,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 患者ごとの予約（#345、appointments.md 7.1）。Reception のモジュールが足す。患者の識別情報は返さない（8.1 の表に載せない口）。
             // 試験は Reception/Issue345AppointmentAcceptanceTests.cs（AUDIT_patients_appointments_…）。
             "GET api/patients/{}/appointments",
+            // 患者ごとの今日の受付（#1302、patient-today-encounters.md 4・5節）。Reception のモジュールが足す。患者の識別情報は返さず、閲覧の記録（OpenAsync）を通す。
+            // 試験は Reception/Issue1302TodayEncountersAcceptanceTests.cs と TenantIsolation/ReceptionCases.cs。
+            "GET api/patients/{}/encounters/today",
             // アレルギー・既往歴・他院の処方薬（#89、patient-background.md 6・7節）。読む口は閲覧の記録（OpenAsync）を通す。
             // 試験は Patients/Background/（REQ205_*・REQ206_*・HZ402_*・HZ403_*・HZ408_*・ISO_*）。
             "GET api/patients/{}/allergies",

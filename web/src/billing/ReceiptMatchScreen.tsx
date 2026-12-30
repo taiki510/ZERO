@@ -395,7 +395,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <p>注意：この患者には、本日すでに同じ診療科の ZERO の受付{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付）`}があり、レセコンの別の受付に結び付いています。</p>
                   <p>このレセコンの受付が同じ日の2回目の来院なら、次の2つの操作で受け付けてください：</p>
                   <ol>
-                    <li>患者の画面の［受付する］で、理由を付けて2つ目の ZERO の受付を作る</li>
+                    <li>患者の画面の［受付をもう1つ作る］で、理由を付けて2つ目の ZERO の受付を作る</li>
                     <li>この一覧に戻り、このレセコンの受付を、作った受付に結び付ける</li>
                   </ol>
                   <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
