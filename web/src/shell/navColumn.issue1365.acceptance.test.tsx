@@ -4,7 +4,8 @@
 // 根拠：docs/specs/experience-design.md 3.3.1 の「業務の項目の順」「区画の決まり」の3・5・6 と、確かめの表の
 //       「出る項目と順が、職種ごとに決めたとおり（抜けも、権限のない余分な項目もない）」の行。#1365 のコメント（PR #1393 のセキュリティ R1）。
 // 確かめないこと：見えるか・送る位置（jsdom は配置を計算しない。web/e2e/nav-columns.e2e.ts）、受付の画面（予診・診察など）の項目（同じ通し試験）、
-//       職員が送った位置を戻さないこと（設計の表で実装者の担当）。見本 nl-roles.html の管理者にある［職員の管理］から後の4項目は、まだ画面がないので並びに入れない。
+//       職員が送った位置を戻さないこと（設計の表で実装者の担当）。見本 nl-roles.html の管理者にある［安全設定の確かめ］は、まだ画面がないので並びに入れない
+//       （［職員の管理］［申請］［管理者権限の一覧］は、#84 の実装G1 で画面ができたので足した。staff-administration.md 20.2）。
 //
 // 権限は REQ-701 の表（src/Modules/Zero.Modules.Access/PermissionTable.cs）の行を全部写し、サーバーがセッションに入れるもの
 // （OperationPolicy.StaticPermissions：書く操作は○、見る操作は○と閲）を職種ごとに組み立てる。左の列に関わる権限だけを選んで渡すと、
@@ -95,6 +96,7 @@ function fakeServer({ owner = 'zero', countsFail = false }: Server): void {
     '/api/nutrition-records/unread/count': { count: 8 },
     '/api/prescription-slips/attention/count': { count: 9 },
     '/api/patients/correction-reviews/count': { count: 10 },
+    '/api/auth/notices/count': { pendingApprovals: 11 },
   }
   vi.stubGlobal(
     'fetch',
@@ -182,9 +184,9 @@ describe('#1365 3.3.1：左の列に出る項目と順が、職種ごとに決�
     fakeServer({})
     open(session('admin'), null)
     await waitFor(() =>
-      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定', '文書の設定']),
+      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定', '文書の設定', '職員の管理', '申請（承認待ち 11件）', '管理者権限の一覧']),
     )
-    expect(itemsIn(nav())).toHaveLength(9)
+    expect(itemsIn(nav())).toHaveLength(12)
     expect(within(nav()).queryByRole('group', { name: /開いている患者/ })).toBeNull()
   })
 
