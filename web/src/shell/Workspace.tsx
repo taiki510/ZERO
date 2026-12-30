@@ -25,6 +25,7 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
+import { afterAddendaChange, type AddendaChanged, type LeftAddenda } from '../records/addendaDirty'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { leaveExamLines, type ExamLeft } from '../records/leaveExam'
 import { PreinterviewScreen } from '../records/PreinterviewScreen'
@@ -184,19 +185,25 @@ const labMatchingViews: readonly View[] = ['labUnmatched', 'labLink', 'labReport
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
-/** 離れる前の確かめ。left：診察画面に保存できずに残っているもの（文は出すときに作る）。ofHistory：過去の記録の追記の下書きの確かめ。 */
+/** 追記の下書きの書きかけがある画面。 */
+type AddendaPlace = 'exam' | 'history'
+/** 離れる前の確かめ。left：診察画面に保存できずに残っているもの（文は出すときに作る）。addenda：この確かめが名指す、追記の下書きの書きかけ。 */
 type LeavePrompt = {
   readonly action: LeaveAction
   readonly message: string | readonly string[] | { readonly left: readonly ExamLeft[] }
-  readonly ofHistory?: true
+  readonly addenda?: LeftAddenda & { readonly of: AddendaPlace }
   readonly proceed: () => void
 }
 const addendumSavedText = '追記の下書きは保存できました。保存していない入力はもうありません。'
-/** 確かめの文。出ている間に追記の保存が終わったら、残っているものだけにする（1つも残らなければ空。保存できた入力を「失われます」と書き続けない。UI-4-7）。 */
-function linesOf(p: LeavePrompt, historyDirty: boolean, examAddendumDirty: boolean): readonly string[] {
-  if (typeof p.message === 'string') return p.ofHistory === true && !historyDirty ? [] : [p.message]
+/**
+ * 確かめの文。出ている間に追記の書きかけがすべて保存できたら（保存の成功の応答を受け取ったときだけ）、残っているものだけにする。
+ * 1つも残らなければ空。保存できた入力を「失われます」と書き続けない（UI-4-7）。欄が消えただけの入力は失われているので、文を変えない（HZ-185）。
+ */
+function linesOf(p: LeavePrompt): readonly string[] {
+  const allSaved = p.addenda?.allSaved === true
+  if (typeof p.message === 'string') return allSaved ? [] : [p.message]
   if (!('left' in p.message)) return p.message
-  const left = p.message.left.filter((x) => x !== 'addendum-input' || examAddendumDirty)
+  const left = p.message.left.filter((x) => x !== 'addendum-input' || !allSaved)
   return left.length === 0 ? [] : leaveExamLines(left, p.action === 'logout' ? 'ログアウトすると' : '離れると')
 }
 
@@ -435,7 +442,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
   /** 診察画面の追記の下書きに、保存していない入力があるか（離れる前の確かめの文を、出ている間に終わった保存に合わせる。UI-4-7）。 */
-  const [examAddendumDirty, setExamAddendumDirty] = useState(false)
   /**
    * 診察画面で状態を戻した後の開き直し（reception-list-remaining.md 14.8）。n を進めて診察画面を作り直し、notice を開き直した画面に出す。
    * at はどの受付・どの開いた回の画面で戻したか（別の受付・別の回の画面に知らせを持ち込まない）。
@@ -555,6 +561,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     examFlush.current = flush
   }, [])
   const [leavePrompt, setLeavePrompt] = useState<LeavePrompt | null>(null)
+  /** 画面ごとの、追記の下書きの書きかけの鍵。離れる前の確かめを出すときに写し、出ている間は保存できたものだけを外す。 */
+  const addendaNow = useRef<Record<AddendaPlace, ReadonlySet<string>>>({ exam: new Set(), history: new Set() })
+  const addendaChanged = useCallback((of: AddendaPlace, keys: ReadonlySet<string>, saved: string | null) => {
+    addendaNow.current[of] = keys
+    setLeavePrompt((p) => (p?.addenda?.of === of ? { ...p, addenda: { of, ...afterAddendaChange(p.addenda, keys, saved) } } : p))
+  }, [])
+  const examAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('exam', keys, saved), [addendaChanged])
+  const historyAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('history', keys, saved), [addendaChanged])
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
   const [loggingOut, setLoggingOut] = useState(false)
@@ -1075,6 +1089,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           askAfterWait({
             action,
             message: { left },
+            addenda: { of: 'exam', unsaved: addendaNow.current.exam, allSaved: false },
             proceed: () => {
               setExamDirty(false)
               proceed()
@@ -1152,7 +1167,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
         setLeavePrompt({
           action,
-          ofHistory: true,
+          addenda: { of: 'history', unsaved: addendaNow.current.history, allSaved: false },
           message:
             target === undefined
               ? `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
@@ -2065,7 +2080,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           linkedPatients: opened.detail.identityLinks.flatMap((l) => (l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber }])),
         }
 
-  const leaveLines = leavePrompt === null ? [] : linesOf(leavePrompt, historyDirty, examAddendumDirty)
+  const leaveLines = leavePrompt === null ? [] : linesOf(leavePrompt)
 
   return (
     <PermissionProvider permissions={session.permissions}>
@@ -2773,7 +2788,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 }}
                 reopenNotice={examReopen.at === `${exam.encounterId}:${opened.token}` ? examReopen.notice : null}
                 onDirtyChange={setExamDirty}
-                onAddendumDirtyChange={setExamAddendumDirty}
+                onAddendaChange={examAddendaChanged}
                 onOpenLabReport={can(PERM.history) ? (reportId) => openLabResults(reportId) : undefined}
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
@@ -2908,6 +2923,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   }}
                   canWriteAddendum={can(PERM.recordWrite)}
                   onDirtyChange={setHistoryDirty}
+                  onAddendaChange={historyAddendaChanged}
                   onOpenLabReport={(reportId) => openLabResults(reportId)}
                   onLatePrint={can(PERM.recordWrite) ? (result) => setPrintLate({ token: opened.token, result }) : undefined}
                 />

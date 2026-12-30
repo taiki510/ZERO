@@ -51,12 +51,22 @@ export function useWindowGate(place?: RefObject<HTMLElement | null>): () => () =
   }, [leaving, place])
 }
 
+/** 要素を縦にスクロールする、いちばん近い区画。 */
+export function scrollPane(el: Element): HTMLElement | null {
+  for (let p = el.parentElement; p !== null; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY
+    if (y === 'auto' || y === 'scroll') return p
+  }
+  return null
+}
+
 /**
  * 確定の窓を開かずに終わった知らせ（el）が、面の外に隠れたままにならないようにする（UI-6-9）。知らせが見えるようになった時点で、面を1回だけそこまで送る。
+ * 知らせが頼むボタンの行（actions。なければ、知らせのすぐ次の要素）も一緒に見せる（UI-6-2）。両方は入らない低い面では、知らせの1行目を優先する。
  * タブを移っている間に出た知らせは、その面に戻って見えたときに送る。フォーカスは移さない。同じ面の欄を書いている間は送らない。
  * shown は出している知らせ（出していなければ null）。
  */
-export function useReveal(el: RefObject<HTMLElement | null>, shown: unknown): void {
+export function useReveal(el: RefObject<HTMLElement | null>, shown: unknown, actions?: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const at = el.current
     if (shown === null || at === null || typeof ResizeObserver === 'undefined') return
@@ -64,10 +74,13 @@ export function useReveal(el: RefObject<HTMLElement | null>, shown: unknown): vo
       if (at.offsetHeight === 0) return // まだ隠れた面にある
       seen.disconnect()
       const active = document.activeElement
-      if (active?.matches('input, textarea, select') === true && at.closest('[role="tabpanel"]')?.contains(active) === true) return
-      at.scrollIntoView({ block: 'nearest' })
+      const pane = scrollPane(at)
+      if (active?.matches('input, textarea, select') === true && (at.closest('[role="tabpanel"]') ?? pane)?.contains(active) === true) return
+      ;(actions?.current ?? at.nextElementSibling)?.scrollIntoView({ block: 'nearest' })
+      // 後に送る知らせを優先する。面より高い知らせは、nearest だと下の端に合って1行目が隠れるので、上の端に合わせる
+      at.scrollIntoView({ block: pane !== null && at.offsetHeight > pane.clientHeight ? 'start' : 'nearest' })
     })
     seen.observe(at)
     return () => seen.disconnect()
-  }, [el, shown])
+  }, [el, shown, actions])
 }

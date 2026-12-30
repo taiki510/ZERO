@@ -69,7 +69,7 @@ import { ReasonDialogFrame, ReasonField, RewritePanel, VersionsPanel, VoidedCont
 import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
-import { useAddendaDirty } from './addendaDirty'
+import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
 import { examLeftHeads, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
@@ -118,8 +118,8 @@ type Props = {
   onBack: () => void
   /** 保存していない入力があるか（Workspace が画面を離れる前の確かめに使う）。 */
   onDirtyChange: (dirty: boolean) => void
-  /** 追記の下書きに保存していない入力があるか（追記は自動では保存しない）。離れる前の確かめの文を、終わった保存に合わせるため。 */
-  onAddendumDirtyChange?: (dirty: boolean) => void
+  /** 追記の下書きの書きかけの鍵が変わった（追記は自動では保存しない。離れる前の確かめの文を、終わった保存に合わせるため）。 */
+  onAddendaChange?: AddendaChanged
   /** 画面を離れる前に呼ぶ保存（保存できた・保存するものがなければ true）。 */
   registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
@@ -366,7 +366,7 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendumDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -526,7 +526,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const guideDirtyRef = useRef<GuideDirty>(false)
   const [guideReload, setGuideReload] = useState(0)
   // 追記の下書きの書きかけ（下書きごと。#548・#658）。画面を離れる前の確かめに足す。
-  const { keys: addendaDirty, current: addendaDirtyNow, report: reportAddendumDirty } = useAddendaDirty()
+  const { keys: addendaDirty, current: addendaDirtyNow, report: reportAddendumDirty } = useAddendaDirty(onAddendaChange)
   // AD-5：有効な追記がある元の記録の［取消にする］を止めた知らせ。押した元の記録のカードの中に出し、そこへ画面を動かす（UI-6-2。#548 の画面の確認の必須1）。
   const [addendaBlock, setAddendaBlock] = useState<{ readonly recordId: string; readonly text: string } | null>(null)
   const addendaBlockRef = useRef<HTMLDivElement>(null)
@@ -848,8 +848,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     guideDirtyRef.current = guideDirty
     onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0)
   }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, kept, onDirtyChange])
-  const addendumDirty = addendaDirty.size > 0
-  useEffect(() => onAddendumDirtyChange?.(addendumDirty), [addendumDirty, onAddendumDirtyChange])
 
   const changeKept = useCallback((next: readonly KeptInput[]) => {
     keptRef.current = next

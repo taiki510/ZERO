@@ -6,9 +6,10 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { dialogIsOpen, focusIsLost, notProceeded, useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { Button, Dialog, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
+import type { ReportAddendum } from './addendaDirty'
 import { AddendumSoap } from './AddendumContent'
 import { addendumBillingNote, cannotFinalizeQuotation, draftKey, outcomeUnknown, staleVersionNote } from './addendumFormat'
 import { blankReason, correctionReasonCaution } from './correctionFormat'
@@ -56,7 +57,7 @@ type Props = {
   patient: PatientDetail
   encounterId: string
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   /** 確定・破棄できた。このカードを消し、知らせを追記の節に出して読み直す。 */
   onFinished: (key: string, text: string) => void
   /** 読み直したら、この下書きがもうなかった（知らせだけを追記の節に出す）。 */
@@ -132,6 +133,8 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     revealBelowHeader(messageRef.current)
     messageRef.current?.focus({ preventScroll: true })
   }, [message])
+  const actionsRef = useRef<HTMLDivElement>(null)
+  useReveal(messageRef, message?.quiet === true ? message : null, actionsRef)
   useEffect(() => {
     if (reasonMissing) reasonRef.current?.focus()
   }, [reasonMissing])
@@ -152,8 +155,11 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   useEffect(() => {
     dirtyChange.current = onDirtyChange
   })
+  /** 今の中身は、保存の成功の応答を受け取ったものか（書き足すと偽に戻る）。欄が消えて書きかけでなくなったことと分ける（HZ-185）。 */
+  const savedHere = useRef(false)
   useEffect(() => {
-    dirtyChange.current(key, dirty)
+    if (dirty) savedHere.current = false
+    dirtyChange.current(key, dirty, savedHere.current)
   }, [key, dirty])
   const mounted = useRef(true)
   useEffect(() => {
@@ -223,6 +229,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         return null
       }
       saveUnknown.current = false
+      savedHere.current = true
       setRevision(r.value.revision)
       setSaved(sent.form)
       setSavedReason(sent.reason)
@@ -499,7 +506,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         {status}
       </p>
       {locked === null && (
-        <div className={`form-actions ${styles.actions}`}>
+        <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
           <Button disabled={busy || !dirty} onClick={() => void save(false)}>
             下書きを保存する
           </Button>

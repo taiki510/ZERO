@@ -9,7 +9,7 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
-import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
@@ -341,20 +341,14 @@ const failed: Record<Op, string> = { save: '保存できませんでした', fin
 type CancelEntry = CancelRxState & { readonly open: boolean }
 type ConfirmEntry = ConfirmRxState & { readonly open: boolean }
 
-/** 要素を縦にスクロールする、いちばん近い区画。 */
-function scrollPane(el: Element): HTMLElement | null {
-  for (let p = el.parentElement; p !== null; p = p.parentElement) {
-    const y = getComputedStyle(p).overflowY
-    if (y === 'auto' || y === 'scroll') return p
-  }
-  return null
-}
-
 /** 操作の後の注意（14.7 の2〜4）。同じ受付を開いている間は残す（会計連携の注意だけは、次の操作で消す）。 */
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
 /** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。 */
-type PanelMessage = { readonly kind: 'error' | 'warning' | 'info'; readonly text: string; readonly saveOf?: string }
+type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string; readonly saveOf?: string }
+
+/** 確定・取消へ進む操作を、窓を開かずに終えた処方と、その知らせ（HZ-191）。どの処方のことかを取り違えないよう、その処方のカードの中（押したボタンの行のすぐ上）に出す（UI-6-2）。 */
+type Held = { readonly id: string; readonly of: 'finalize' | 'cancel'; readonly text: string }
 
 /**
  * 次の描画の後に移すフォーカスの行き先（UI-7-6）。lost は、押した所が消えたり押せなくなったりしたときだけ移す。
@@ -404,6 +398,8 @@ export function PrescriptionPanel({
   const [notice, setNotice] = useState<string | null>(null)
   const [after, setAfter] = useState<readonly AfterNote[]>([])
   const [message, setMessage] = useState<PanelMessage | null>(null)
+  const [held, setHeld] = useState<Held | null>(null)
+  const heldRef = useRef<HTMLDivElement>(null)
   const [panelBlock, setPanelBlock] = useState<string | null>(null)
   /** 開いている患者・受付と合わない、受付が取り消されている：この画面からの書き込みをすべて止める（PU-5・PU-11）。 */
   const [stopped, setStopped] = useState(false)
@@ -486,7 +482,7 @@ export function PrescriptionPanel({
     else {
       nextFocus.current = null
       if (!focusIsLost()) return
-      el = shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
+      el = heldRef.current ?? shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
     }
     if (el === null) return
     nextFocus.current = null
@@ -494,16 +490,17 @@ export function PrescriptionPanel({
     // 知らせ・見出しが面の外に隠れたままにしない（14.10）
     el.scrollIntoView?.({ block: 'nearest' })
     // 処方のカードへ移ったときは、カードの頭を面の上にそろえる（訂正の下書きの理由と1行目の量が、開いた直後に見えるように。14.17 の PC-V15）
-    const card = target.kind === 'cancel' || target.kind === 'unsaved' ? null : el.closest('[data-rx-card]')
+    const card = target.kind === 'cancel' || target.kind === 'unsaved' || el === heldRef.current ? null : el.closest('[data-rx-card]')
     const pane = card === null ? null : scrollPane(card)
     if (card !== null && pane !== null) pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top
   })
 
-  useReveal(noticeRef, message?.kind === 'warning' ? message : null)
+  useReveal(heldRef, held)
 
   const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error', saveOf?: string) => setMessage({ kind, text, saveOf }), [])
   const clearNotices = useCallback(() => {
     setMessage(null)
+    setHeld(null)
     setNotice(null)
     setAfter((now) => now.filter((a) => a.id !== 'billing'))
   }, [])
@@ -962,7 +959,7 @@ export function PrescriptionPanel({
       if (reasons.length > 0) return
       // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1322）
       if (!mayOpen()) {
-        say(notProceeded(draft.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'), 'warning')
+        setHeld({ id, of: 'finalize', text: notProceeded(draft.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する') })
         return
       }
       onRereadAllergy()
@@ -1231,7 +1228,7 @@ export function PrescriptionPanel({
     if (now.kind === 'ok') {
       // 確定の窓と同じ：読み直しを待つ間に離れようとした・ほかの窓が出たなら、取消の窓を開かない（UI-5-11。#1322）
       if (!mayOpen()) {
-        say('取消へ進んでいません。取消すときは、もう一度［取消にする］を押してください。', 'warning')
+        setHeld({ id, of: 'cancel', text: '取消へ進んでいません。取消すときは、もう一度［取消にする］を押してください。' })
         focusSoon({ kind: 'lost', id })
         return
       }
@@ -1637,9 +1634,16 @@ export function PrescriptionPanel({
   /** もう保存できない下書き。その処方の今のカードのすぐ下に置く（処方がもうないものは、書きかけの下書きの後）。 */
   const closedOf = (id: string) => cards.filter((c) => c.closed && c.prescriptionId === id).map(closedCard)
 
+  const heldNote = (id: string, of: Held['of']) =>
+    held?.id !== id || held.of !== of ? null : (
+      <div ref={heldRef} tabIndex={-1}>
+        <Notice kind="warning">{held.text}</Notice>
+      </div>
+    )
+
   const draftCard = (card: Card, index: number) => {
     const correction = card.versionNumber > 1
-    const held = card.block !== null || stopped || opening !== null || confirmOpen !== undefined || lockedIds.has(card.prescriptionId)
+    const stuck = card.block !== null || stopped || opening !== null || confirmOpen !== undefined || lockedIds.has(card.prescriptionId)
     return (
       <DraftCard
         key={`draft:${card.prescriptionId}`}
@@ -1647,9 +1651,10 @@ export function PrescriptionPanel({
         card={card}
         usages={usages ?? []}
         // 訂正の下書きは「診察終了」以後も書ける。版1の下書きは診察中だけ（14.4）
-        readOnly={held || !(started || (correction && finished))}
-        canDiscard={!held && encounterStatus !== 'cancelled'}
+        readOnly={stuck || !(started || (correction && finished))}
+        canDiscard={!stuck && encounterStatus !== 'cancelled'}
         blockers={blockers[draftKey(card)] ?? null}
+        heldNote={heldNote(card.prescriptionId, 'finalize')}
         onChange={(f) => updateCard(card.prescriptionId, f)}
         onSave={() => void saveCard(card.prescriptionId)}
         onSaveClick={() => void saveCard(card.prescriptionId).then((saved) => focusSoon({ kind: saved === null ? 'unsaved' : 'lost', id: card.prescriptionId }))}
@@ -1708,6 +1713,7 @@ export function PrescriptionPanel({
                   viewerStaffId={data.viewerStaffId}
                   locked={stopped || starting || (reading !== null && reading !== f.prescriptionId) || lockedIds.has(f.prescriptionId)}
                   reading={reading === f.prescriptionId}
+                  heldNote={heldNote(f.prescriptionId, 'cancel')}
                   readVersions={readVersions}
                   onStart={() => void startCorrection(f)}
                   onCancel={() => void openCancel(f)}
@@ -1887,6 +1893,7 @@ function DraftCard({
   readOnly,
   canDiscard,
   blockers,
+  heldNote = null,
   onChange,
   onSave,
   onSaveClick,
@@ -1903,6 +1910,8 @@ function DraftCard({
   /** 破棄だけは、受付済み・予診済みに戻した受付でもできる（14.3。残った下書きを片付けるために診察を始めさせない）。 */
   canDiscard: boolean
   blockers: string[] | null
+  /** 確定の窓を開かずに終わった知らせ（なければ null）。［内容を確かめて確定する］の行のすぐ上に出す。 */
+  heldNote?: ReactNode
   onChange: (f: (c: Card) => Card) => void
   /** 欄を離れたとき・行の操作の保存。 */
   onSave: () => void
@@ -2087,6 +2096,7 @@ function DraftCard({
         </p>
       )}
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
+      {!correction && heldNote}
       {!closed && (
         <div className={correction ? cardStyles.ops : 'form-actions'}>
           {correction && (
@@ -2117,6 +2127,7 @@ function DraftCard({
           )}
         </div>
       )}
+      {correction && heldNote}
       {correction && !closed && (
         <div className={cardStyles.ops}>
           <p className={cardStyles.text}>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>

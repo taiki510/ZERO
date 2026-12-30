@@ -476,7 +476,8 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
 
   const windowGate = useWindowGate(paneRef)
   const [heldNote, setHeldNote] = useState<number | null>(null)
-  useReveal(noticesRef, heldNote)
+  const heldRef = useRef<HTMLDivElement>(null)
+  useReveal(heldRef, heldNote, actsRef)
   const openConfirm = async () => {
     if (preparingRef.current) return // もう進んでいる（窓は1つだけ開く）
     preparingRef.current = true
@@ -780,16 +781,18 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
       <div className={styles.pane} ref={paneRef}>
         <div ref={noticesRef} tabIndex={-1} className={styles.notices}>
           {told.map((t) => (
-            <Notice key={t.id} kind={t.kind}>
-              {t.lines.map((l) => (
-                <p key={l} className={styles.line}>
-                  {l}
-                </p>
-              ))}
-              <Button variant="quiet" onClick={() => setTold((all) => all.filter((x) => x.id !== t.id))}>
-                閉じる
-              </Button>
-            </Notice>
+            <div key={t.id} ref={t.id === heldNote ? heldRef : undefined}>
+              <Notice kind={t.kind}>
+                {t.lines.map((l) => (
+                  <p key={l} className={styles.line}>
+                    {l}
+                  </p>
+                ))}
+                <Button variant="quiet" onClick={() => setTold((all) => all.filter((x) => x.id !== t.id))}>
+                  閉じる
+                </Button>
+              </Notice>
+            </div>
           ))}
           {stop !== null && <Notice kind="error">{stop}</Notice>}
           {message !== null && <Notice kind="error">{message.text}</Notice>}
