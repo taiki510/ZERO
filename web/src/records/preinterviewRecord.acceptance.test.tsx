@@ -101,7 +101,14 @@ const listReads = (e: EncounterKey = 'e-1') => callsTo(kit.server, 'GET', new Re
 const form = () => screen.getByRole('form', { name: recordName })
 const entry = (name: string) => within(form()).getByLabelText<Field>(new RegExp(`^${name}`))
 const entries = () => [...form().querySelectorAll<Field>('input, textarea')]
-const measuredField = () => screen.getByLabelText<HTMLInputElement>('測った日時')
+const measuredField = () => screen.getByLabelText<HTMLInputElement>('測った日')
+const timeField = () => screen.getByLabelText<HTMLInputElement>('時刻')
+/** 「2026-12-17T10:40」の形の日時を、「測った日」と「時刻」の2つの欄に入れる（#777）。空は両方を空にする。 */
+function setMeasured(value: string): void {
+  const [date = '', time = ''] = value.split('T')
+  fireEvent.change(measuredField(), { target: { value: date.replaceAll('-', '/') } })
+  fireEvent.change(timeField(), { target: { value: time } })
+}
 const theButton = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const noButton = (name: string) => expect(screen.queryByRole('button', { name }), `［${name}］が出ている`).toBeNull()
 const fill = (name: string, value: string) => fireEvent.change(entry(name), { target: { value } })
@@ -182,7 +189,7 @@ describe('#1362 受入条件1（UI-7-5・HZ-192）：予診の欄で Enter を�
     fill('脈拍', '68')
     fill('体重', '58.4')
     const fields = entries().filter((f) => f instanceof HTMLInputElement)
-    expect(fields).toHaveLength(8)
+    expect(fields).toHaveLength(9)
     for (const f of fields) {
       f.focus()
       enter(f)
@@ -293,14 +300,14 @@ describe('#1362 受入条件3（UI-7-6・UI-7-9）：記録の成功・失敗の
     expect(screenSays(recorded)).toBe(true)
   })
 
-  const at = (value: string) => () => void fireEvent.change(measuredField(), { target: { value } })
+  const at = (value: string) => () => setMeasured(value)
   /** 欄の誤り：入れ方、知らせの文、フォーカスの行き先の欄。 */
   const wrong: [string, () => void, string, string][] = [
     ['測定値が数字でない', () => fill('体重', '58.4kg'), '体重の値が正しくありません', '体重'],
     ['小数の桁が多い（サーバーの 400。項目つき）', () => fill('脈拍', '68.5'), '測定値が正しくありません', '脈拍'],
     ['測った日時が今より先', at('2026-12-17T10:40'), '測った日時が今より先です。', '測った日時'],
     ['測った日時が受付の日と違う', at('2026-12-16T10:00'), '測った日時が受付の日と違います。', '測った日時'],
-    ['測った日時が空', at(''), '測った日時が正しくありません。', '測った日時'],
+    ['測った日時が空', at(''), '測った日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。', '測った日時'],
     ['聞き取りに使えない文字', () => create.next.push(() => reply({ title: 'x', status: 400, errors: { interview: ['使えない文字が含まれています'] } }, 400)), '使えない文字が含まれています', '聞き取り'],
   ]
   it.each(wrong)('%s：その欄へ移り、aria-invalid が付き、入力は残る。その欄を直すと知らせと印が消える', async (_, prepare, text, name) => {
@@ -317,7 +324,8 @@ describe('#1362 受入条件3（UI-7-6・UI-7-9）：記録の成功・失敗の
     expect([entry('身長').value, entry('聞き取り').value, target().value]).toEqual(['158.2', '架空の聞き取り', kept])
     expect(kit.pis).toHaveLength(0)
     expectWritable()
-    fireEvent.change(target(), { target: { value: name === '測った日時' ? '2026-12-17T10:10' : name === '聞き取り' ? '直した文' : '60' } })
+    if (name === '測った日時') setMeasured('2026-12-17T10:10')
+    else fireEvent.change(target(), { target: { value: name === '聞き取り' ? '直した文' : '60' } })
     await waitFor(() => expect(screenSays(text), '直した後も、誤りの知らせが残っている').toBe(false))
     expect(target().getAttribute('aria-invalid')).not.toBe('true')
   })
@@ -341,7 +349,7 @@ describe('#1362 受入条件3（UI-7-6・UI-7-9）：記録の成功・失敗の
     fill('血圧（上）', '138')
     fill('脈拍', '720')
     fill('体重', '584')
-    const edits = [() => fill('体重', '585'), () => fill('聞き取り', '確かめた'), () => fireEvent.change(measuredField(), { target: { value: '2026-12-17T10:15' } })]
+    const edits = [() => fill('体重', '585'), () => fill('聞き取り', '確かめた'), () => setMeasured('2026-12-17T10:15')]
     for (const [i, edit] of edits.entries()) {
       press(recordName)
       await waitFor(() => theButton(confirmName))
@@ -487,7 +495,7 @@ describe('#1362 受入条件4（HZ-104）：応答だけが届かなかった後
     await toUnknown(how)
     await focusOnNotice(unknown)
     expect(wholeText()).not.toMatch(denies)
-    expect([entry('脈拍').value, entry('体重').value, entry('聞き取り').value, measuredField().value]).toEqual(['68', '58.4', '架空の聞き取り', '2026-12-17T10:20'])
+    expect([entry('脈拍').value, entry('体重').value, entry('聞き取り').value, measuredField().value, timeField().value]).toEqual(['68', '58.4', '架空の聞き取り', '2026/12/17', '10:20'])
     await waitFor(() => expect(listReads(), '並びを読み直していない').toBeGreaterThan(reads))
     clockAt('2026-12-17T10:27:00') // 送り直しまでに時がたっても、測った日時は1回目のまま
     press(resendName)

@@ -77,6 +77,34 @@ export function formatPatientNumber(patientNumber: string): string {
   return patientNumber.padStart(7, '0')
 }
 
+/**
+ * 日付の入力（8桁の数字か YYYY/MM/DD・YYYY-MM-DD。全角も受ける）を YYYY-MM-DD にする。読めなければ null。
+ * 値は推し量らない（年を省いた「12/15」、和暦、存在しない日は読まない。VD-5-9・UW-4-7、#777）。
+ */
+export function parseDateInput(value: string): string | null {
+  const text = value.normalize('NFKC').trim()
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(text) ?? /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text)
+  if (m === null) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const date = new Date(Date.UTC(y, mo - 1, d))
+  if (y < 1900 || mo < 1 || mo > 12 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${y}-${p(mo)}-${p(d)}`
+}
+
+/** 24時間制の時刻の入力（HH:MM か 4桁の数字。全角も受ける）を HH:MM にする。読めなければ null。 */
+export function parseTimeInput(value: string): string | null {
+  const text = value.normalize('NFKC').trim()
+  const m = /^(\d{1,2}):(\d{2})$/.exec(text) ?? /^(\d{2})(\d{2})$/.exec(text)
+  if (m === null) return null
+  const h = Number(m[1])
+  const mi = Number(m[2])
+  if (h > 23 || mi > 59) return null
+  return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`
+}
+
 /** datetime-local の欄に入れる値（日本時間の「2026-12-12T09:55」）。読めなければ null。 */
 export function toClinicInputValue(at: string | number | Date): string | null {
   const f = clinicFields(at)
