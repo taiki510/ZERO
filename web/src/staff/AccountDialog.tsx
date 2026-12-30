@@ -89,6 +89,7 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
   const [failed, setFailed] = useState(false)
   const [sending, setSending] = useState<string | null>(null)
   const [sent, setSent] = useState<Sent | null>(null)
+  const [resultsPinned, setResultsPinned] = useState(true)
   const [shield, setShield] = useState(0)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [passwordBusy, setPasswordBusy] = useState(false)
@@ -148,6 +149,7 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
     const origin = document.activeElement
     setSending(`${section}/${day.date}`)
     setSent(null)
+    setResultsPinned(true)
     let outcome: Sent['outcome'] = 'done'
     for (let from = 0; from < day.items.length && outcome === 'done'; from += noticesPerRequest) {
       const got = await attempt(() => postNoticesSeen(day.items.slice(from, from + noticesPerRequest)))
@@ -214,6 +216,25 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
   const seenDays = read === null ? [] : groupByDay(read.items.filter((n) => n.acknowledged))
   const readAt = failed && read !== null ? `下は ${read.at} に読んだ内容です。` : ''
 
+  /** 記録の結果と、読めないこと。どの日を押しても見えるように、送る面の上に留める。パスワードの節を開いたら、注意から［変える］までが同時に見えるように、送る面の中（見出しの上）へ移す。 */
+  const results = (result !== null || failed) && (
+    <div className={styles.results}>
+      {result !== null && (
+        <div id={at('result')} tabIndex={-1} className={styles.result}>
+          <Notice kind={result.kind}>{result.text}</Notice>
+        </div>
+      )}
+      {failed && (
+        <div className={styles.line}>
+          {result?.asksReread === true ? <p>{readAt}</p> : <Notice kind="error">{`知らせを読み込めませんでした。［知らせを読み直す］を押してください。${readAt}`}</Notice>}
+          <Button id={at('reread')} busy={reading} busyText="読み込んでいます…" onClick={() => void reread()}>
+            知らせを読み直す
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <ZeroLook>
       <Dialog title="自分のアカウント" onCancel={passwordBusy ? undefined : onClose} initialFocus={closeButton}>
@@ -229,26 +250,10 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
           <strong>覚えのないものがあれば、［確かめたと記録する］を押さずに、行った人でない管理者にすぐ伝えてください。</strong>
           伝える管理者がいなければ、ZERO を動かしている運用者に伝えてください。
         </p>
-        {/* 記録の結果と、読めないことは、どの日を押しても見えるように、送る面の上に留める */}
-        {(result !== null || failed) && (
-          <div className={styles.results}>
-            {result !== null && (
-              <div id={at('result')} tabIndex={-1} className={styles.result}>
-                <Notice kind={result.kind}>{result.text}</Notice>
-              </div>
-            )}
-            {failed && (
-              <div className={styles.line}>
-                {result?.asksReread === true ? <p>{readAt}</p> : <Notice kind="error">{`知らせを読み込めませんでした。［知らせを読み直す］を押してください。${readAt}`}</Notice>}
-                <Button id={at('reread')} busy={reading} busyText="読み込んでいます…" onClick={() => void reread()}>
-                  知らせを読み直す
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+        {resultsPinned && results}
         <DialogBody label="知らせとパスワード">
           <div className={styles.content}>
+            {!resultsPinned && results}
             {read === null && reading && !failed && <p role="status">知らせを読み込んでいます…</p>}
             {read !== null && (
               <>
@@ -307,6 +312,7 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
                 id={at('password-open')}
                 onClick={() => {
                   setPasswordChangedAt(null)
+                  setResultsPinned(false)
                   setPasswordOpen(true)
                 }}
               >

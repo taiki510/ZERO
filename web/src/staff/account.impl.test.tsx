@@ -71,6 +71,22 @@ describe('確かめたと記録する：受入テストの場面の続き', () =
     await focusOnNotice('確かめていない知らせ（1件）')
   })
 
+  it('記録の結果は送る面の外に留まる。パスワードの節を開くと送る面の中へ移り（低い画面で節を隠さない）、消えない。次の記録でまた留まる', async () => {
+    const list = [reset('18:24'), reset('09:00', '2026-12-24')]
+    serveAccount(list)
+    await showAccount()
+    const inScroll = () => within(account()).getByRole('region', { name: '知らせとパスワード' }).contains(within(account()).getByText(/を確かめたと記録しました（/))
+    record('self', d25)
+    await says('完了', `${d25}の1件を確かめたと記録しました（08:53）。`)
+    expect(inScroll()).toBe(false)
+    await openPassword()
+    expect(inScroll()).toBe(true)
+    await settle(700)
+    record('self', d24)
+    await says('完了', `${d24}の1件を確かめたと記録しました（08:53）。`)
+    expect(inScroll()).toBe(false)
+  })
+
   it('画面の権限にほかの管理者あてがなくても、サーバーが返した知らせは隠さない（帯1の件数と合う）', async () => {
     const server = serveAccount([reset('18:24', undefined, { target: kanriko }), stoppedAdmin('18:20')], 'kanriko')
     await showAccount({ ...asKanriko, permissions: [] })
