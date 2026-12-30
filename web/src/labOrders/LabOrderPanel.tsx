@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -54,6 +54,7 @@ import {
   timingText,
   whereShownText,
 } from './format'
+import styles from './LabOrderPanel.module.css'
 
 /** タブの名前と記録の確定の止め方に使う件数（2.1・4.8節）。 */
 export type LabSummary =
@@ -173,6 +174,9 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
   return reasons
 }
 
+/** 確定の確かめ直しでも、最初の確定がなかったと決まる答え（サーバーが、同じ requestId の確定がないことを見た後に返すもの。検査メモ 6.3）。 */
+const firstNotDone: ReadonlySet<string> = new Set(['draft-discarded', 'draft-already-finalized', 'draft-revision-conflict', 'lab-order-incomplete', 'master-entry-unavailable'])
+
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
 // 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
@@ -199,6 +203,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const heldRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const openingRef = useRef(false)
+  /** 確定へ進む準備（保存と読み直し）を待つ間。どの下書きも読むだけにする（UI-5-10 の(3)。#1460）。 */
+  const [preparing, setPreparing] = useState(false)
+  /** 確定できた指示。一覧を読み直してカードがなくなるまで、読むだけのままにする（書くと、読み直しで知らせなく消える）。 */
+  const [settled, setSettled] = useState<readonly string[]>([])
+  /** 確定できたか分からないまま窓を閉じた指示。読むだけのままにし、カードの中に確かめる操作を残す（UI-5-10 の(3)、lab-orders-ui.md 7節）。 */
+  const [unsure, setUnsure] = useState<readonly Confirm[]>([])
   const [panelBlock, setPanelBlock] = useState<string | null>(null)
   const [openCancelled, setOpenCancelled] = useState<readonly string[]>([])
   /** 破棄の確かめの既定のフォーカス（［やめる］。4.9）。 */
@@ -551,10 +561,16 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const openConfirm = async (id: string, index: number) => {
     if (openingRef.current) return // もう進んでいる（窓は1つだけ開く）
     openingRef.current = true
+    setPreparing(true)
     try {
       await prepareConfirm(id, index, windowGate())
     } finally {
       openingRef.current = false
+      if (alive.current) {
+        flushSync(() => setPreparing(false))
+        // 確定できない理由が見つかって、押したボタンが押せなくなった：その下書きの見出しへ（UI-7-6）
+        if (focusIsLost() && !dialogIsOpen()) document.getElementById(`lab-card-title-${id}`)?.focus()
+      }
     }
   }
   const prepareConfirm = async (id: string, index: number, mayOpen: () => boolean) => {
@@ -591,12 +607,18 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   }
 
   const sendFinalize = async (c: Confirm) => {
+    /** 結果が分からない後の確かめ直し。最初の確定がなかったと決まる答えのほかは、分からないままにする（また書けるようにしない）。 */
+    const again = c.phase === 'unknown'
+    const stillUnknown = () => setConfirm({ ...c, phase: 'unknown' })
+    setUnsure((now) => now.filter((x) => x.labOrderId !== c.labOrderId))
     setConfirm({ ...c, phase: 'sending' })
     try {
       const r = await finalizeLabOrder(c.labOrderId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.revision })
       if (!alive.current) return
       if (r.ok) {
+        setSettled((now) => [...now, c.labOrderId])
         setConfirm(null)
+        setMessage(null)
         setNotice([
           `検査の指示を確定しました（${formatTime(r.value.finalizedAt)}）。${shownAfterFinalizeText(c.draft.timing, serviceDate, c.draft.scheduledOn)}受付の状態は変わりません（記録を確定すると「診察終了」になります）。`,
         ])
@@ -609,8 +631,15 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         }, 0)
         return
       }
-      if (r.problem.status === 503 || r.problem.type === 'commit-outcome-unknown') {
-        setConfirm({ ...c, phase: 'unknown' })
+      // 5xx は、サーバーで終わっていないと言い切れない
+      if (r.problem.status >= 500 || r.problem.type === 'commit-outcome-unknown') {
+        stillUnknown()
+        return
+      }
+      // 合わない受付（LU-4）は、確かめ直しでも送り直す操作を残さない（カードは読むだけになる）
+      if (again && r.problem.type !== 'lab-order-context-mismatch' && !firstNotDone.has(r.problem.type)) {
+        stillUnknown()
+        if (r.problem.type === 'encounter-cancelled') await onProblem(null, r.problem, '確定できませんでした')
         return
       }
       setConfirm(null)
@@ -634,14 +663,22 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       }
       await onProblem(c.labOrderId, r.problem, '確定できませんでした')
     } catch (error) {
-      if (error instanceof NetworkError) {
-        setConfirm({ ...c, phase: 'unknown' })
-        return
-      }
-      setConfirm(null)
+      if (!alive.current) return
+      const refused = error instanceof UnauthorizedError || error instanceof ForbiddenError
+      // 応答がない・応答の形が違うときも、確定できていることがある
+      if (!refused || again) stillUnknown()
+      else setConfirm(null)
+      if (!refused) return
       const text = failure(error, '確定できませんでした')
       if (text !== '') setMessage(text)
     }
+  }
+
+  const closeConfirm = (c: Confirm) => {
+    setConfirm(null)
+    const unknown = c.phase === 'unknown'
+    if (unknown) setUnsure((now) => [...now.filter((x) => x.labOrderId !== c.labOrderId), c])
+    window.setTimeout(() => document.getElementById(`${unknown ? 'lab-unsure' : 'lab-finalize'}-${c.labOrderId}`)?.focus(), 0)
   }
 
   const doDiscard = async (card: Card, index: number) => {
@@ -844,27 +881,32 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         </Notice>
       ))}
 
-      {cards.map((card, i) => (
-        <DraftCard
-          key={card.labOrderId}
-          index={i + 1}
-          card={card}
-          serviceDate={serviceDate}
-          masterText={masterText}
-          sets={sets}
-          readOnly={card.block !== null || confirm !== null || !started}
-          heldRef={card.labOrderId === held ? heldRef : null}
-          onChange={(f) => updateCard(card.labOrderId, f)}
-          onSave={() => void saveCard(card.labOrderId)}
-          onFinalize={() => void openConfirm(card.labOrderId, i + 1)}
-          onDiscard={() => setDiscard({ card, index: i + 1 })}
-          onReload={() => void reloadCard(card.labOrderId)}
-          onReloadSets={() => {
-            setSets({ phase: 'loading' })
-            void loadSets()
-          }}
-        />
-      ))}
+      {cards.map((card, i) => {
+        const pending = unsure.find((c) => c.labOrderId === card.labOrderId)
+        return (
+          <DraftCard
+            key={card.labOrderId}
+            index={i + 1}
+            card={card}
+            serviceDate={serviceDate}
+            masterText={masterText}
+            sets={sets}
+            locked={card.block !== null || confirm !== null || pending !== undefined || !started}
+            waiting={preparing || settled.includes(card.labOrderId)}
+            heldRef={card.labOrderId === held ? heldRef : null}
+            onChange={(f) => updateCard(card.labOrderId, f)}
+            onSave={() => void saveCard(card.labOrderId)}
+            onFinalize={() => void openConfirm(card.labOrderId, i + 1)}
+            onDiscard={() => setDiscard({ card, index: i + 1 })}
+            onReload={() => void reloadCard(card.labOrderId)}
+            onReloadSets={() => {
+              setSets({ phase: 'loading' })
+              void loadSets()
+            }}
+            onCheck={pending === undefined || card.block !== null ? null : () => void sendFinalize(pending)}
+          />
+        )
+      })}
 
       <section aria-labelledby="lab-finalized-title" className="lab-finalized">
         <h3 id="lab-finalized-title">この受付の確定した検査の指示（{data.finalized.length}件）</h3>
@@ -932,10 +974,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           otherDrafts={cards.length - 1}
           due={due}
           onToggleOthers={() => setConfirm({ ...confirm, showOthers: !confirm.showOthers })}
-          onCancel={() => {
-            setConfirm(null)
-            window.setTimeout(() => document.getElementById(`lab-finalize-${confirm.labOrderId}`)?.focus(), 0)
-          }}
+          onCancel={() => closeConfirm(confirm)}
           onSend={() => void sendFinalize(confirm)}
         />
       )}
@@ -997,7 +1036,8 @@ function DraftCard({
   serviceDate,
   masterText,
   sets,
-  readOnly,
+  locked,
+  waiting,
   heldRef,
   onChange,
   onSave,
@@ -1005,13 +1045,17 @@ function DraftCard({
   onDiscard,
   onReload,
   onReloadSets,
+  onCheck,
 }: {
   index: number
   card: Card
   serviceDate: string
   masterText: string
   sets: SetsView
-  readOnly: boolean
+  /** 読むだけにする（確定の窓が開いている、確定できたか分からない、診察中でない、など）。 */
+  locked: boolean
+  /** 応答を待つ間だけ読むだけにする（確定へ進む準備、確定の後の読み直し）。押したボタンのフォーカスは残す（UI-7-9 の(1)）。 */
+  waiting: boolean
   /** この下書きの確定の窓を開かずに終わったときの、知らせの置き場（終わっていなければ null）。 */
   heldRef: RefObject<HTMLDivElement | null> | null
   onChange: (f: (c: Card) => Card) => void
@@ -1020,7 +1064,13 @@ function DraftCard({
   onDiscard: () => void
   onReload: () => void
   onReloadSets: () => void
+  /** 確定できたか分からないまま窓を閉じた指示の、［確定されたか確かめる］（ほかの指示では null）。 */
+  onCheck: (() => void) | null
 }) {
+  const readOnly = locked || waiting
+  const checkRef = useRef<HTMLDivElement>(null)
+  // 窓を閉じた後、知らせの文と［確定されたか確かめる］を一緒に見せる（UI-6-2）
+  useReveal(checkRef, onCheck === null ? null : card.labOrderId)
   const dirty = keyOf(card) !== card.savedKey
   const reasons = blockingReasons(card)
   const [pickNote, setPickNote] = useState<string | null>(null)
@@ -1237,6 +1287,16 @@ function DraftCard({
           <Notice kind="warning">{notProceeded('内容を確かめて確定する')}</Notice>
         </div>
       )}
+      {onCheck !== null && (
+        <div ref={checkRef}>
+          <Notice kind="warning">
+            <p>この検査の指示を確定できたかどうか、まだ確かめていません。確かめるまで書けません。</p>
+            <Button id={`lab-unsure-${card.labOrderId}`} disabled={waiting} onClick={onCheck}>
+              確定されたか確かめる
+            </Button>
+          </Notice>
+        </div>
+      )}
       <div className="form-actions">
         <button type="button" disabled={readOnly || !dirty} onClick={onSave}>
           下書きを保存する
@@ -1251,7 +1311,14 @@ function DraftCard({
           下書きを破棄する
         </button>
         <span className="spacer" />
-        <button type="button" id={`lab-finalize-${card.labOrderId}`} className="primary" disabled={readOnly || reasons.length > 0} onClick={onFinalize}>
+        <button
+          type="button"
+          id={`lab-finalize-${card.labOrderId}`}
+          className={`primary ${styles.finalize}`}
+          disabled={locked || reasons.length > 0}
+          aria-disabled={waiting || undefined}
+          onClick={waiting ? undefined : onFinalize}
+        >
           内容を確かめて確定する
         </button>
       </div>
@@ -1294,6 +1361,8 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
   // 欄が空なら候補を出さない（前の候補を残さない）。
   const shown = typed.trim() === '' ? null : options
   const pick = (t: LabTest) => {
+    // 候補を出したまま読むだけになった（確定へ進む準備を待つ間など）。候補は消さず（下の操作の位置を動かさない）、選べなくする（#1460）
+    if (readOnly) return
     onPick(t)
     seq.current += 1
     setTyped('')
@@ -1329,10 +1398,10 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
         }}
       />
       {shown !== null && (
-        <ul role="listbox" id={listId} className="drug-options">
+        <ul role="listbox" id={listId} className={`drug-options ${styles.options}`}>
           {shown.length === 0 && <li>{failed ? '検査を探せませんでした。もう一度打ち直してください' : `該当する検査はありません（今の一覧：${masterText}）`}</li>}
           {shown.map((t, i) => (
-            <li key={`${t.releaseId}:${t.code}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(t)}>
+            <li key={`${t.releaseId}:${t.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(t)}>
               {t.name}　{specimenText(t.specimen)}　{t.code}
             </li>
           ))}
