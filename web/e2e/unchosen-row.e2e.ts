@@ -1,4 +1,4 @@
-// #1409（HZ-015・HZ-001。リスクA）の実装者の通し試験：患者を選ぶ一覧で、画面の側から行を選ばない。
+// #1409・#1476（HZ-015・HZ-001。リスクA）の実装者の通し試験：患者を選ぶ一覧で、画面の側から行を選ばない。応答を待つ間に打ち直したら、前の条件の結果へ進めない。
 // 画面の試験（jsdom。src/shell/unchosenRow.acceptance.test.tsx）では測れない、本物のフォーカス・Enter の続けての押し・帯の高さと行の見え方を、本物のブラウザで確かめる。
 // レセコンの受付・予約・訂正の一覧は、応答だけをブラウザの中で差し替える（書き込みはしない）。患者を探すは本物のサーバーに患者を2人作る。架空のデータだけを使う。
 import type { Locator, Page } from '@playwright/test'
@@ -204,6 +204,90 @@ test('#1409・HZ-001（患者を探す）：同じ氏名・同じ読みの2人�
   await expect(page.getByRole('heading', { level: 1, name: '患者を探す' })).toBeVisible() // 自動では開かない
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { level: 1, name: /^基本情報：/ })).toContainText(second)
+})
+
+// #1476：応答を待つ間に打ち直した。応答は本物のサーバーのもので、届くのだけを遅らせる
+test('#1476・HZ-015・HZ-001（患者を探す）：応答を待つ間に別の患者IDへ打ち直すと、前の患者の結果が届いても、フォーカスも打った番号も欄に残り、誰も選ばれない。続けての Enter は打ち直した番号で探し、その患者だけが開く', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const kana = uniqueKana()
+  const before = await register(page, kana, '1955-02-20')
+  const after = await register(page, kana, '1958-06-10')
+  let hold: Promise<void> | undefined
+  let release: () => void = () => undefined
+  await page.route('**/api/patients/search', async (route) => {
+    const response = await route.fetch()
+    await hold
+    await route.fulfill({ response })
+  })
+  const opened = watchPatients(page)
+  await page.keyboard.press('F2')
+  const field = page.getByLabel('患者ID', { exact: true })
+  await field.fill(before)
+  hold = new Promise<void>((r) => (release = r))
+  await page.keyboard.press('Enter')
+  await expect(main(page).getByText('探しています…', { exact: true })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type(after)
+  release()
+  hold = undefined
+
+  await expect(bodyRows(page)).toHaveCount(1)
+  await expect(bodyRows(page).first()).toContainText(before) // 届いたのは、前の番号の患者
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue(after)
+  await expect(chosen(page)).toHaveCount(0)
+  await expect(main(page).getByText('患者を選んでいません。一覧の行を選んでください。', { exact: true })).toBeVisible()
+  await expect(button(main(page), '患者を開く')).toHaveCount(0)
+
+  await page.keyboard.press('Enter')
+  await expect(bodyRows(page).first()).toContainText(after)
+  await expect(bodyRows(page).first()).toBeFocused()
+  expect(opened, '行の Enter の前に患者を開いた').toEqual([])
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('region', { name: '開いている患者' })).toContainText(after)
+  await expect(page.getByRole('region', { name: '開いている患者' })).not.toContainText(before)
+})
+
+test('#1476・HZ-015（レセコンの受付・予約一覧）：一覧を待つ間に日付の欄を打ち直すと、前の日付の一覧が届いても、フォーカスは欄に残り、どの行も選ばれず、Enter を続けても患者が開かない', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  let hold: Promise<void> | undefined
+  await page.route('**/api/billing/settings', (route) => route.fulfill({ json: { receiptVisitOwner: 'receipt_system', receiptVisitOwnerRevision: 1 } }))
+  await page.route('**/api/billing/receipt-visits?*', async (route) => {
+    const date = new URL(route.request().url()).searchParams.get('date') ?? today()
+    await hold
+    await route.fulfill({ json: { date, items: Array.from({ length: 5 }, (_, i) => receiptRow(i, date)) } })
+  })
+  await page.route(/\/api\/appointments(\?.*)?$/, async (route) => {
+    const response = await route.fetch()
+    await hold
+    await route.fulfill({ response })
+  })
+  const opened = watchPatients(page)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const lists = [
+    { list: 'レセコンの受付', label: '日付', loaded: /時点の内容（レセコンから読んだ時刻）/ },
+    { list: '予約一覧', label: '予約の日', loaded: /^\d\d:\d\d 時点の内容$/ },
+  ]
+  for (const { list, label, loaded } of lists) {
+    await button(nav(page), list).click()
+    await expect(main(page).getByText(loaded), list).toBeVisible()
+    const field = main(page).getByLabel(label, { exact: true })
+    await field.fill('2026/12/01')
+    let release: () => void = () => undefined
+    hold = new Promise<void>((r) => (release = r))
+    await page.keyboard.press('Enter')
+    await expect(main(page).getByText(loaded), list).toHaveCount(0)
+    await page.keyboard.press('Backspace')
+    release()
+    hold = undefined
+    await expect(main(page).getByText(loaded), list).toBeVisible()
+    await expect(field, list).toBeFocused()
+    await expect(chosen(page), list).toHaveCount(0)
+    await enterOpensNothing(page, list, opened, list)
+  }
 })
 
 // ───────────────────────── 予約一覧・訂正の確かめ待ち ─────────────────────────

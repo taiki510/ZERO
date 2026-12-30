@@ -358,19 +358,21 @@ internal static partial class PrescriptionsEndpoints
     // ---- 版の一覧（15.7。古い版を開く） ----
 
     private static async Task<IResult> VersionListAsync(
-        PrescriptionId prescriptionId, string? accessReason, PrescriptionStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        PrescriptionId prescriptionId, string? accessReason, PrescriptionStore store, IPatientVisitInfo visits, IStaffDirectory staffDirectory,
         IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var rx = await store.PrescriptionAsync(prescriptionId.Value, ct);
-        var summary = rx is null ? null : await encounters.GetAsync(EncounterId.From(rx.EncounterId), ct);
-        if (rx is null || summary is null)
+        if (rx is null)
         {
             await unitOfWork.RollbackAsync(ct);
             return NotFoundResults.NotFound();
         }
 
-        if (await OpenPatientAsync(summary, accessReason, store, access, unitOfWork, ct) is { } refused)
+        // 開く理由が要るかは、処方の受付の日でなく患者の今日の受付で決める（記録の版の一覧・処方箋の口と同じ。record-history.md 7.6）：今日の診察から前の受診の処方の
+        // 古い版を開いても「受付なしの閲覧」にしない。
+        var patient = PatientId.From(rx.PatientId);
+        if (await OpenPatientAsync(patient, await visits.HasVisitTodayAsync(patient, ct), accessReason, access, unitOfWork, ct) is { } refused)
         {
             return refused;
         }

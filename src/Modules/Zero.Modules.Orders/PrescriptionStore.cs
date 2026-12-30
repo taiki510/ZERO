@@ -95,6 +95,9 @@ internal sealed record CancellationRow(Guid PrescriptionId, Guid PatientId, Guid
 /// <summary>書き手の、確定も破棄もしていない訂正の下書き（open-corrections の1件。中身は持たない。15.7）。</summary>
 internal sealed record OpenCorrectionRow(Guid PrescriptionId, Guid PatientId, Guid EncounterId, int VersionNumber, int AttemptNumber, DateTimeOffset CreatedAt);
 
+/// <summary>受付の集まりの、確定も破棄もしていない下書きの1件（中身は持たない。record-history.md 7.5）。</summary>
+internal sealed record VisitDraftHead(Guid Encounter, Guid Prescription, int VersionNumber, Guid Author);
+
 /// <summary>今の版（種類ごと）。どちらかがなければマスタが読み込まれていない。</summary>
 internal sealed record CurrentReleases(ReleaseRow? Drug, ReleaseRow? Usage);
 
@@ -464,6 +467,42 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             WHERE v.patient_id = @p AND (({CurrentVersionCondition}) OR (@inc AND {LatestVersionCondition}))
             ORDER BY {FirstFinalizedOrder}
             """, MapVersion, ct, ("p", patient), ("inc", includeCancelled));
+
+    // ---- 前の受診の処方（受付の集まり。record-history.md 7.5、#1364）。どの照会も患者で絞る ----
+
+    /// <summary>受付の集まりの、確定も破棄もしていない下書き（版1も訂正も。書き手と版の番号だけ）。下書きを作った順。</summary>
+    public Task<List<VisitDraftHead>> OpenDraftHeadsOfVisitsAsync(Guid patient, Guid[] encounters, CancellationToken ct) =>
+        QueryAsync("""
+            SELECT p.encounter_id, d.prescription_id, d.version_number, d.author
+            FROM orders.prescription_draft d JOIN orders.prescription p ON p.tenant_id = d.tenant_id AND p.id = d.prescription_id
+            WHERE p.patient_id = @p AND p.encounter_id = ANY(@e) AND d.finalized_version_id IS NULL AND d.discarded_at IS NULL
+            ORDER BY p.created_at, p.id
+            """, r => new VisitDraftHead(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetGuid(3)), ct, ("p", patient), ("e", encounters));
+
+    /// <summary>受付の集まりの今の確定版（中身なし）。処方を最初に確定した順（HZ-136）。</summary>
+    public Task<List<(Guid Encounter, Guid Prescription, Guid Version, int VersionNumber)>> CurrentVersionHeadsOfVisitsAsync(Guid patient, Guid[] encounters, CancellationToken ct) =>
+        QueryAsync($"""
+            SELECT p.encounter_id, v.prescription_id, v.id, v.version_number
+            FROM orders.prescription_version v JOIN orders.prescription p ON p.tenant_id = v.tenant_id AND p.id = v.prescription_id
+            WHERE p.patient_id = @p AND p.encounter_id = ANY(@e) AND {CurrentVersionCondition}
+            ORDER BY {FirstFinalizedOrder}
+            """, r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3)), ct, ("p", patient), ("e", encounters));
+
+    /// <summary>受付の集まりの取消した処方。</summary>
+    public Task<List<(Guid Encounter, Guid Prescription)>> CancelledOfVisitsAsync(Guid patient, Guid[] encounters, CancellationToken ct) =>
+        QueryAsync("""
+            SELECT p.encounter_id, p.id
+            FROM orders.prescription_cancellation c JOIN orders.prescription p ON p.tenant_id = c.tenant_id AND p.id = c.prescription_id
+            WHERE p.patient_id = @p AND p.encounter_id = ANY(@e)
+            """, r => (r.GetGuid(0), r.GetGuid(1)), ct, ("p", patient), ("e", encounters));
+
+    /// <summary>その患者の、指した版と受付（別の患者の版は返さない）。</summary>
+    public Task<List<(VersionRow Version, Guid Encounter)>> VersionsOfPatientByIdAsync(Guid patient, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        QueryAsync($"""
+            SELECT {VersionColumns}, p.encounter_id FROM orders.prescription_version v
+            JOIN orders.prescription p ON p.tenant_id = v.tenant_id AND p.id = v.prescription_id
+            WHERE v.patient_id = @p AND v.id = ANY(@ids)
+            """, r => (MapVersion(r), r.GetGuid(13)), ct, ("p", patient), ("ids", ids.Distinct().ToArray()));
 
     public async Task<bool> IsCurrentVersionAsync(Guid version, CancellationToken ct) =>
         (await QueryAsync($"SELECT count(*) FROM orders.prescription_version v WHERE v.id = @v AND {CurrentVersionCondition}", r => r.GetInt64(0), ct, ("v", version)))

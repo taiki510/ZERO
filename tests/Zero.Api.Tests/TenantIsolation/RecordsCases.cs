@@ -82,6 +82,20 @@ internal sealed class RecordHistoryCase : ITenantIsolationCase
         clientOfA.GetAsync($"/api/record-history/{Guid.NewGuid()}", ct);
 }
 
+/// <summary>前の受診の読み（#1364）。同じ患者を指す続きの位置（before）の照らしは Issue1364PagingAcceptanceTests の PV15 が確かめる。</summary>
+internal sealed class PreviousVisitsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/previous-visits";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/previous-visits", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/previous-visits", ct);
+}
+
 // 訂正・取消・破棄・書き直しの候補・版の閲覧（#422、docs/specs/record-corrections.md 7節）。分離そのものの確かめは
 // Records/Issue422*Tests の REQ703_ の試験が実際に要求を送って確かめる。版のキー version がなければ新しい ID を使う（記録が見えなければ 404）。
 
