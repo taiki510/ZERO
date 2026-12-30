@@ -50,7 +50,7 @@ async function enterOpensNothing(page: Page, title: string | RegExp, opened: str
   expect(opened, `${at}：患者を開く要求`).toEqual([])
 }
 
-/** 見えている中で一番下の行を押しても、選んだ行が帯の下に隠れない（選んだ後に一覧が縮まない）。 */
+/** 見えている中で一番下の行を押しても、選んだ行が帯の下に隠れず（選んだ後に一覧が縮まない）、同じ所をもう一度押しても同じ行に当たる。 */
 async function lastVisibleRowStaysVisible(page: Page, at: string): Promise<void> {
   const rows = bodyRows(page)
   const index = await rows.evaluateAll((all) => {
@@ -61,12 +61,13 @@ async function lastVisibleRowStaysVisible(page: Page, at: string): Promise<void>
   })
   expect(index, `${at}：見えている行がない`).toBeGreaterThan(0)
   const row: Locator = rows.nth(index)
-  const before = await row.boundingBox()
-  await row.click()
+  const box = (await row.boundingBox())!
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.click(point.x, point.y)
   await layoutSettled(page)
   await expect(row, at).toHaveAttribute('aria-selected', 'true')
   expect(await hiddenBecause(row.locator('td').first()), `${at}：選んだ行が帯の下に隠れた`).toBeNull()
-  expect((await row.boundingBox())?.y, `${at}：選んだ行が動いた`).toBeCloseTo(before?.y ?? -1, 0)
+  expect(await row.evaluate((r, p) => document.elementFromPoint(p.x, p.y)?.closest('tr') === r, point), `${at}：押した所が別の行に替わった`).toBe(true)
 }
 
 const watchPatients = (page: Page): string[] => {
@@ -193,13 +194,16 @@ test('#1409・HZ-001（患者を探す）：同じ氏名・同じ読みの2人�
   await page.keyboard.press('Enter')
   await expect(page.getByRole('region', { name: '開いている患者' })).toContainText(second)
 
-  // 1人だけのとき（カナと生年月日。患者を探す本来の道のりは変わらない）
+  // 1人だけのとき（患者IDで探す）
   await page.keyboard.press('F2')
   await page.getByLabel('患者ID', { exact: true }).fill(second)
   await page.keyboard.press('Enter')
   await expect(bodyRows(page)).toHaveCount(1)
   await expect(bodyRows(page).first()).toBeFocused()
   await expect(band(page)).toContainText(second)
+  await expect(page.getByRole('heading', { level: 1, name: '患者を探す' })).toBeVisible() // 自動では開かない
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: /^基本情報：/ })).toContainText(second)
 })
 
 // ───────────────────────── 予約一覧・訂正の確かめ待ち ─────────────────────────
