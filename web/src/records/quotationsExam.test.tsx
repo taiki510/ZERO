@@ -249,6 +249,18 @@ describe('QU-3・HZ-006：引用の保存が断られても、4欄と［外す�
     expect(saves).toHaveLength(1)
   })
 
+  it('#1508：引用つきの保存も、引用を除いた送り直しも 403（ロック中など、保存そのものの断り）：引用の種類の権限のせいにせず、「保存していない引用」に残し、次の保存で送る', async () => {
+    const { saves } = serve({ saves: [() => problem(403, 'forbidden'), () => problem(403, 'forbidden')] })
+    await open()
+    await quote(/^O欄に引用　体重/)
+    expect(await screen.findByText(/保存していない引用（次の/)).toBeTruthy()
+    expect(saves).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('引用する権限がありません')
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await screen.findByText(/^保存しました（/)
+    expect(sources(saves[2])).toEqual(['m-weight'])
+  })
+
   it('保存できなかった引用は、保存していない入力として数える（離れる前に確かめる）', async () => {
     serve({ saves: [() => problem(500, 'internal-error'), () => problem(500, 'internal-error')] })
     const dirty = vi.fn()
@@ -309,6 +321,24 @@ describe('QU-4・HZ-308：確定の窓と、出所が変わった引用', () => 
       expect(document.activeElement?.getAttribute('aria-label')).toMatch(label)
       view.unmount()
     }
+  })
+
+  it('#1508：引用し直した後の「O欄の文を確かめてください」は、ほかの保存では消えず、その引用を外すと消える（残っている引用の分は残る）', async () => {
+    const pulse = quotation('m-pulse', { sourceState: 'superseded', currentSourceId: 'm-high', position: 2 })
+    serve({ quotations: [superseded, pulse], candidates: [...candidates, measurement('m-high')] })
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^今の値で引用し直す　体重/ }))
+    await screen.findByText(/^引用し直しました（10:12）：体重 63\.8 kg。/)
+    fireEvent.click(screen.getByRole('button', { name: /^今の値で引用し直す　脈拍/ }))
+    await screen.findByText(/^引用し直しました（10:12）：体重 63\.8 kg、血圧（上） 138 mmHg。/)
+    fireEvent.change(screen.getByRole('textbox', { name: /^O（/ }), { target: { value: '直した文' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '下書きを保存する' }).disabled).toBe(true))
+    expect(screen.getByText(/^引用し直しました（10:12）：体重 63\.8 kg、血圧（上） 138 mmHg。O欄の文に前の値を書いていないか確かめてください。$/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^外す　体重/ }))
+    await screen.findByText(/^引用し直しました（10:12）：血圧（上） 138 mmHg。/)
+    fireEvent.click(screen.getByRole('button', { name: /^外す　血圧/ }))
+    await waitFor(() => expect(screen.queryByText(/^引用し直しました/)).toBeNull())
   })
 
   it('14.6・14.7：［元の記録を開く］は、出所を確かめられない行・取り込めていない訂正がある行だけに出す。予診の取消の行は［外す］だけ', async () => {
