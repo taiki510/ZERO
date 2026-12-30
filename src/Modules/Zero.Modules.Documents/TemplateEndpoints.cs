@@ -47,7 +47,7 @@ internal sealed class TemplateService(
                 return new
                 {
                     templateId = t.Id, kind = t.Kind, name = t.Name, active = t.Active, displayOrder = t.DisplayOrder, revision = t.Revision, versionId = v.Id,
-                    versionNumber = v.Number, title = v.Title, fields = v.Fields.Select(FieldBody),
+                    versionNumber = v.Number, versionCreatedAt = v.CreatedAt, title = v.Title, fields = v.Fields.Select(FieldBody),
                 };
             }),
         });
@@ -100,7 +100,10 @@ internal sealed class TemplateService(
         {
             var version = (await store.TemplateVersionsAsync([earlier], ct))[earlier];
             var template = await store.TemplateAsync(version.TemplateId, ct);
-            return version.Number == 1 && template!.Kind == kind && Same(version, title, fields) ? Results.Ok(VersionBody(version)) : RequestReused();
+            // 様式の名前は後から変えられ、作った時の名前は残していない。作ったまま（revision が 1）なら名前も照らし、変えた後は照らさない
+            // （名前を直した後に届いた、正しい送り直しを断らないため）。照らさないと、直した名前が残っていないのに「保存しました」になる（#550）。
+            var sameName = template!.Revision > 1 || template.Name == name;
+            return version.Number == 1 && template.Kind == kind && sameName && Same(version, title, fields) ? Results.Ok(VersionBody(version)) : RequestReused();
         }
 
         if (await CheckAsync(kind!, fields, ct) is { } faults)

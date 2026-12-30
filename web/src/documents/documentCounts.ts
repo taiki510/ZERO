@@ -52,7 +52,7 @@ export class CountsBoard {
     this.set(typeof next === 'string' ? { kind: next } : { kind: 'ok', counts: next.counts, at: new Date() })
   }
   /** 職員が選んだ開く理由（以後の読みに付ける）。 */
-  readonly useReason = (reason: string): void => {
+  readonly setReason = (reason: string): void => {
     this.reason = reason
   }
 

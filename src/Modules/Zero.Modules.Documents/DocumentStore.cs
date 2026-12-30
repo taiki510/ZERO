@@ -98,8 +98,11 @@ internal sealed class DocumentStore(DocumentsDb db, ICurrentUser user)
                 DocumentsDb.Text(r, 7), DocumentsDb.Text(r, 8), DocumentsDb.Nullable<Guid>(r, 9),
                 choices[(r.GetGuid(0), r.GetInt16(1))].ToList(), items[(r.GetGuid(0), r.GetInt16(1))].ToList())), ct, ("i", wanted)))
             .ToLookup(x => x.Version, x => x.Field);
-        return (await db.QueryAsync("SELECT id, template_id, version_number, title, request_id FROM documents.template_version WHERE id = ANY(@i)",
-                r => new TemplateVersion(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetGuid(4), fields[r.GetGuid(0)].ToList()), ct, ("i", wanted)))
+        return (await db.QueryAsync("SELECT id, template_id, version_number, title, request_id, created_at FROM documents.template_version WHERE id = ANY(@i)",
+                r => new TemplateVersion(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetGuid(4), fields[r.GetGuid(0)].ToList())
+                {
+                    CreatedAt = r.GetFieldValue<DateTimeOffset>(5),
+                }, ct, ("i", wanted)))
             .ToDictionary(v => v.Id);
     }
 
