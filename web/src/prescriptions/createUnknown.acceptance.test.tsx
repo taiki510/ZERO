@@ -10,10 +10,12 @@
 //   (c) ［前回の処方を写す］（写す元を見るだけ）は「下書きを作る操作」に数えない。押せても押せなくてもよいが、一覧を閉じた後に開き直せなければ同じ行を押せないので、押せるものとして書いた。
 //   (d) 押せない理由の文は設計にない。ボタンの説明か処方の面のどこかに、確かめるまで押せないことが読めればよい（reasonShown）。
 //   (e) 下書きが見つかって開いた後に、「確かめられませんでした」の知らせを残すか消すかは設計にないので、照らさない。
+//   (f) 前からある自分の下書き（作る操作を押す前から面に出ていたもの）は、写した元が同じでも「今作れた下書き」に数えない。見分け方は決めない（押す前の一覧と比べる、など）。
+//       結果が分からない間に、別の画面で同じ元から作られた下書きは、一覧だけでは見分けられない。ここでは確かめていない（PR #1523 の本文）。
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  card, disabled, drugX, drugY, drugZ, focused, hold, isCreate, isRxList, isSources, json, line, lost, NOW, openRx, p1, p1b, panel, patientBand, problem, rx, screenText, seen, serve, settle, show, squeeze, textOf, ver, visit, world,
+  card, disabled, draft, drugX, drugY, drugZ, focused, hold, isCreate, isRxList, isSources, json, line, lost, NOW, openRx, p1, p1b, panel, patientBand, problem, rx, screenText, seen, serve, settle, show, squeeze, textOf, ver, visit, world,
   type Call, type Rx, type World, YESTERDAY, numberOf,
 } from './correctionKit.test'
 
@@ -84,13 +86,13 @@ const creates = (calls: Call[]) => calls.filter(isCreate())
 /** 面に開いている下書きのカードの数。 */
 const openDrafts = () => within(panel()).queryAllByRole('button', { name: '内容を確かめて確定する' }).length
 
-/** 画面を開き、写す元の一覧を出しておく。 */
-async function start(w: World) {
+/** 画面を開き、写す元の一覧を出しておく。open は、前から面に開いている自分の下書きの数。 */
+async function start(w: World, open = 0) {
   const calls = serve(w)
   show()
   await openRx()
   await openSources()
-  expect(openDrafts()).toBe(0)
+  expect(openDrafts()).toBe(open)
   expect(reasonShown(newButton()), '結果が分からなくなる前から、押せない理由が出ている').toBe(false)
   return calls
 }
@@ -317,6 +319,102 @@ describe('REQ-403・REQ-404-3・HZ-104 #1507 応答が失われた：読み直�
   })
 })
 
+describe('REQ-403・REQ-404-3・HZ-104 #1507 前から自分の下書きが開いているとき、それを「今作れた下書き」と取り違えない', () => {
+  const origins = ['開く前からあった', 'この画面で直前に作った'] as const
+  type Origin = (typeof origins)[number]
+  const cases = ops.flatMap((op) => origins.map((o): [Op, Origin] => [op, o]))
+  const days = () => within(panel()).getAllByRole<HTMLInputElement>('textbox', { name: '日数' })
+  const showSources = async () => {
+    if (within(panel()).queryAllByRole('button', { name: COPY }).length === 0) await openSources()
+  }
+
+  /**
+   * 前からある下書きを1件、面に開いておく。写す場合は同じ元（X錠とY錠の処方）を写したもの、新しく書く場合は写した元がないもの。
+   * 1行目の日数を 14 に書き換えておく（書きかけが読み直しで消えないことも見る）。
+   */
+  async function startWithDraft(w: World, op: Op, origin: Origin) {
+    const existing = origin === '開く前からあった'
+    if (existing)
+      w.rxs.push(rx(p1, 'rx-before', {
+        versions: [],
+        copiedFrom: op === '写す' ? 'rx-a-v1' : null,
+        draft: draft(1, { lines: op === '写す' ? w.rxs[0].versions[0].lines : [line(1, 'ZX0020', drugZ)], requestId: 'req-before' }),
+      }))
+    const calls = await start(w, existing ? 1 : 0)
+    if (!existing) {
+      pressOp(op)
+      await waitFor(() => expect(openDrafts()).toBe(1))
+      await settle()
+      await showSources()
+    }
+    fireEvent.change(days()[0], { target: { value: '14' } })
+    expect(drafts(w)).toHaveLength(1)
+    const [old] = drafts(w)
+    const drugs = old.draft!.lines.map((l) => l.drugCode)
+    const earlier = creates(calls).map((c) => c.body.requestId)
+    return {
+      calls,
+      /** 前からある下書きが、サーバーでも面でもそのまま残っている（書きかけの日数も）。 */
+      expectOldKept: () => {
+        expect(old.copiedFrom).toBe(op === '写す' ? 'rx-a-v1' : null)
+        expect(old.draft?.lines.map((l) => l.drugCode)).toEqual(drugs)
+        expect(days().filter((d) => d.value === '14')).toHaveLength(1)
+      },
+      /** この場面で送った作成の要求が、どれも同じ要求（前の下書きを作ったときの requestId は使わない）。返すのはその数。 */
+      sentSame: () => {
+        const sent = creates(calls).slice(earlier.length)
+        expectSameRequest(sent, op)
+        expect(earlier).not.toContain(sent[0].body.requestId)
+        return sent.length
+      },
+    }
+  }
+
+  it.each(cases.flatMap(([op, o]) => [false, true].map((late): [Op, Origin, string, boolean] => [op, o, late ? '最初の要求が遅れて届いた後に' : '最初の要求が届かないまま', late])))('%s（同じ操作の前の下書き：%s）：応答が失われ、サーバーではまだ作られていない。前の下書きを根拠に「分かった」とせず、別の下書きを作る操作は止めたまま。%s、同じ操作をもう一度押すと同じ requestId で送り、増える下書きは1件だけ', async (op, origin, _, late) => {
+    const w = scene()
+    const { calls, expectOldKept, sentSame } = await startWithDraft(w, op, origin)
+    let arrive = () => undefined as unknown
+    w.hooks.push({ when: isCreate(), reply: (go) => { arrive = go; return lost() } })
+    pressOp(op)
+    await seen(UNKNOWN)
+    await settle()
+    expectNotDenied()
+    expect(screenText()).not.toMatch(/処方を(作りました|写しました)/)
+    expect(openDrafts()).toBe(1)
+    expectOldKept()
+    await expectLocked(op, calls)
+    expect(sentSame()).toBe(1)
+
+    if (late) arrive()
+    pressOp(op)
+    await waitFor(() => expect(openDrafts()).toBe(2))
+    await settle()
+    expect(openDrafts()).toBe(2)
+    expect(drafts(w).map((r) => r.copiedFrom)).toEqual(op === '写す' ? ['rx-a-v1', 'rx-a-v1'] : [null, null])
+    expectOldKept()
+    expect(sentSame()).toBe(2)
+    // 分かった後は、別の下書きを作る操作も押せる
+    await waitFor(() => expect(disabled(newButton())).toBe(false))
+  })
+
+  it.each(cases)('%s（同じ操作の前の下書き：%s）：応答が失われたが、サーバーでは作られていた。押し直さなくても、増えた1件が前の下書きと並んで開き、別の下書きを作る操作も押せる', async (op, origin) => {
+    const w = scene()
+    const { expectOldKept, sentSame } = await startWithDraft(w, op, origin)
+    w.hooks.push(madeBut(lost))
+    pressOp(op)
+    await waitFor(() => expect(openDrafts()).toBe(2))
+    await settle()
+    expect(openDrafts()).toBe(2)
+    expect(drafts(w)).toHaveLength(2)
+    expectOldKept()
+    expectNotDenied()
+    await waitFor(() => expect(disabled(newButton())).toBe(false))
+    await showSources()
+    expect(disabled(copyButton(drugZ))).toBe(false)
+    sentSame() // 画面が同じ requestId で確かめ直すのはよい（違う要求は送らない）
+  })
+})
+
 describe('REQ-404-3・HZ-104・UI-5-6 #1507 二度押し', () => {
   it.each(ops)('%s：作成の応答を待つ間に、同じ操作と別の下書きを作る操作を押しても、違う作成の要求は出ず（送り直すとしても同じ requestId・同じ本文だけ）、下書きは1件だけ', async (op) => {
     const w = scene()
@@ -503,8 +601,8 @@ describe('HZ-006・HZ-007・PU-3 #1507 結果が分からない作成を、別�
 })
 
 describe('REQ-404-3・HZ-104 #1507 操作と失敗の順番を入れ替えても、結果の分からない作成が残る間は、新しい作成を送らない', () => {
-  // 種 1507・2028。作成の答え（作れた／作られたが分からない／作られていなくて分からない）と、一覧の読み（読める／読めない）を乱数で選ぶ
-  it.each([1507, 2028])('種 %i：45回の操作のどの順番でも成り立つ（写す2件・新しく書く・読み直す）', async (seed) => {
+  // 種 1507・2028。作成の答え（作れた／作られたが分からない／作られていなくて分からない。前から同じ元の下書きがある場面を含む）と、一覧の読み（読める／読めない）を乱数で選ぶ
+  it.each([1507, 2028])('種 %i：90回の操作のどの順番でも成り立つ（写す2件・新しく書く・読み直す）', async (seed) => {
     let state = seed
     const next = (n: number) => {
       state = (state + 0x6d2b79f5) | 0
@@ -519,6 +617,8 @@ describe('REQ-404-3・HZ-104 #1507 操作と失敗の順番を入れ替えても
     const log: string[] = []
     const broken: string[] = []
     const count: Record<string, number> = {}
+    const deck: number[] = []
+    const TWIN = '同じ元の下書きがあるときに届かない'
     const add = (k: string) => (count[k] = (count[k] ?? 0) + 1)
     const inner = globalThis.fetch
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -537,10 +637,14 @@ describe('REQ-404-3・HZ-104 #1507 操作と失敗の順番を入れ替えても
       const before = sent.get(body.requestId)
       if (before !== undefined && before.copyFrom !== body.copyFromVersionId) broken.push(`同じ requestId で違う内容を送った：${log.join('、')}`)
       if (before === undefined) sent.set(body.requestId, { copyFrom: body.copyFromVersionId, known: false })
-      const fate = next(5)
+      // 答えは、5種類を1つずつ混ぜた山から順に引く（送る回数が画面の作りで変わっても、どの答えも出るように）。前からある下書きと同じ元の作成は、最初の1回を届かないことにする
+      const twin = before === undefined && drafts(w).some((r) => r.copiedFrom === (body.copyFromVersionId ?? null))
+      if (deck.length === 0) deck.push(0, 1, 2, 3, 4)
+      const fate = twin && count[TWIN] === undefined ? 4 : deck.splice(next(deck.length), 1)[0]
       const name = ['作れた', '作れた', '作れたが応答なし', '作れたが500', '届かない'][fate]
       log.push(name)
       add(name)
+      if (fate === 4 && twin) add(TWIN)
       if (fate === 4) return lost()
       const r = await inner(input, init)
       if (fate === 2) return lost()
@@ -552,7 +656,7 @@ describe('REQ-404-3・HZ-104 #1507 操作と失敗の順番を入れ替えても
     await openRx()
 
     const unresolved = () => [...sent.values()].some((s) => !s.known)
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < 90; i++) {
       const again = within(panel()).queryByRole('button', { name: '読み直す' })
       const copies = within(panel()).queryAllByRole('button', { name: COPY })
       // 次の一覧の読みを、ときどき失敗させる
@@ -581,10 +685,10 @@ describe('REQ-404-3・HZ-104 #1507 操作と失敗の順番を入れ替えても
       }
       // 作った下書きの数だけ、処方がある（1つの要求で2件にならない）
       expect(w.rxs.filter((r) => r.made !== undefined).length, `種 ${seed}：${log.join('、')}`).toBeLessThanOrEqual(sent.size)
-      // 結果が分かった下書きは、別の画面で破棄したことにする（面が下書きで埋まらないように）
-      if (!unresolved()) for (const r of drafts(w)) r.draft = null
+      // 結果が分かった下書きは、ときどき、別の画面で破棄したことにする（面が下書きで埋まらないように）。残した下書きは、次の作成にとって「前からある下書き」になる
+      if (!unresolved() && next(4) === 0) for (const r of drafts(w)) r.draft = null
     }
-    for (const k of ['作れた', '作れたが応答なし', '作れたが500', '届かない', 'Xを写す', 'Zを写す', NEW, '分からないまま']) expect(count[k] ?? 0, `種 ${seed}：「${k}」が一度も起きていない（${JSON.stringify(count)}）`).toBeGreaterThan(0)
+    for (const k of ['作れた', '作れたが応答なし', '作れたが500', '届かない', 'Xを写す', 'Zを写す', NEW, '分からないまま', TWIN]) expect(count[k] ?? 0, `種 ${seed}：「${k}」が一度も起きていない（${JSON.stringify(count)}）`).toBeGreaterThan(0)
   }, 60000)
 })
 
