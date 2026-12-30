@@ -140,6 +140,16 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 応答を待つ間の文。左右のボタンの間の空き（.spacer と同じ所）で折り返し、ボタンを動かさない */
+.waiting {
+  flex: 1;
+  min-width: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  text-align: right;
+}
+
 /* 前と後・入力と登録済みを見比べる表 */
 .table {
   width: 100%;
