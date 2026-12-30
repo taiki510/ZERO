@@ -4,6 +4,7 @@
 export { Button, type ButtonVariant } from './Button'
 export { Candidates, type CandidatesStatus } from './Candidates'
 export { Dialog, DialogActions, DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient } from './Dialog'
+export { ListArea } from './ListArea'
 export { Notice, type NoticeKind } from './Notice'
 export { Panel } from './Panel'
 export { PatientNumber } from './PatientNumber'

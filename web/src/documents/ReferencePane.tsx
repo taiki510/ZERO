@@ -6,7 +6,7 @@ import { hasContent, inputOrigin } from './draftInput'
 import { isLocked, type DraftSession, type FieldCandidateList, type SessionState } from './draftSession'
 import { ContentTable, FieldContent } from './DocumentContentView'
 import styles from './documents.module.css'
-import { amount, candidateOrigin, currentValueText, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate, unitLabel } from './text'
+import { amount, candidateOrigin, copyRefusal, currentValueText, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate, unitLabel } from './text'
 import { focusField, insertable, refTabOf, type RefTab } from './writeView'
 
 type Props = { session: DraftSession; s: SessionState; tab: RefTab; onTab: (tab: RefTab) => void; onOpenResult: (reportId: string | null) => void }
@@ -98,7 +98,13 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
   if (source === undefined) return <p>写せる療養計画書はありません。</p>
   const own = s.draft?.fields ?? []
   const target = (f: DocumentField) => own.find((x) => x.fieldKey === f.fieldKey && isCopyable(x))
-  const copyable = source.fields.filter((f) => target(f) !== undefined && isCopyable(f))
+  /** 前回は写せる欄だったが、様式が直されて写せない理由（HZ-584）。前回と同じ場所に、理由を付けて読むだけで出す。 */
+  const refusal = (f: DocumentField) => {
+    const now = isCopyable(f) ? own.find((x) => x.fieldKey === f.fieldKey) : undefined
+    return now === undefined ? null : copyRefusal(f, now)
+  }
+  const copyable = source.fields.filter((f) => target(f) !== undefined && isCopyable(f) && refusal(f) === null)
+  const listed = source.fields.filter((f) => copyable.includes(f) || refusal(f) !== null)
   const filled = (key: string) => {
     const f = own.find((x) => x.fieldKey === key)
     return f !== undefined && s.input.fields[key] !== undefined && hasContent(f, s.input.fields[key])
@@ -134,28 +140,38 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
       <p>
         <b>前回の療養計画書</b>　記入日 {source.entryDate === null ? '（空）' : formatDate(source.entryDate)}　第{source.versionNumber}版{source.finalizedByName === null ? '' : `　確定 ${source.finalizedByName}`}
       </p>
-      {copyable.map((f) => (
+      {listed.map((f) => (
         <div key={f.fieldKey} className={styles.prev}>
-          <input
-            type="checkbox"
-            aria-label={`${f.label}を写す`}
-            checked={picked.includes(f.fieldKey)}
-            disabled={off}
-            onChange={(e) => {
-              setAsking(false)
-              setPicked(e.target.checked ? [...picked, f.fieldKey] : picked.filter((k) => k !== f.fieldKey))
-            }}
-          />
+          {refusal(f) !== null ? (
+            <span />
+          ) : (
+            <input
+              type="checkbox"
+              aria-label={`${f.label}を写す`}
+              checked={picked.includes(f.fieldKey)}
+              disabled={off}
+              onChange={(e) => {
+                setAsking(false)
+                setPicked(e.target.checked ? [...picked, f.fieldKey] : picked.filter((k) => k !== f.fieldKey))
+              }}
+            />
+          )}
           <div>
             <h3>{f.label}</h3>
             <FieldContent content={source} f={f} />
-            {filled(f.fieldKey) && <p className={styles.sub}>今回の欄に文があります。写すと置き換わります。</p>}
+            {refusal(f) !== null && (
+              <p>
+                <b>写せません。</b>
+                {refusal(f)}
+              </p>
+            )}
+            {refusal(f) === null && filled(f.fieldKey) && <p className={styles.sub}>今回の欄に文があります。写すと置き換わります。</p>}
           </div>
         </div>
       ))}
       <h3 className={styles.group}>写せない欄（今回確かめて入れる）</h3>
       {source.fields
-        .filter((f) => !copyable.includes(f))
+        .filter((f) => !listed.includes(f))
         .map((f) => (
           <div key={f.fieldKey} className={styles.prev}>
             <span />

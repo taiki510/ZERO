@@ -6,9 +6,10 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { useWindowGate } from '../shell/leaving'
+import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { Button, Dialog, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
+import type { ReportAddendum } from './addendaDirty'
 import { AddendumSoap } from './AddendumContent'
 import { addendumBillingNote, cannotFinalizeQuotation, draftKey, outcomeUnknown, staleVersionNote } from './addendumFormat'
 import { blankReason, correctionReasonCaution } from './correctionFormat'
@@ -56,7 +57,7 @@ type Props = {
   patient: PatientDetail
   encounterId: string
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   /** 確定・破棄できた。このカードを消し、知らせを追記の節に出して読み直す。 */
   onFinished: (key: string, text: string) => void
   /** 読み直したら、この下書きがもうなかった（知らせだけを追記の節に出す）。 */
@@ -85,13 +86,8 @@ type Confirm = {
 type Phase = { readonly kind: 'idle' } | { readonly kind: 'saving'; readonly forConfirm: boolean } | Confirm | { readonly kind: 'discard'; readonly sending: boolean; readonly error: string | null }
 
 /** カードの中の知らせ。locked：もう送れない入力。欄は写せる形で残し、［入力を捨てて読み直す］だけを出す。 */
-type CardMessage = { readonly text: string; readonly kind: 'error' | 'warning'; readonly locked: 'conflict' | 'ended' | null }
-
-/** フォーカスがどこにもないか（body に落ちた、または押せなくなったボタンに残っている）。職員が移した先からは奪わない。 */
-function focusLost(): boolean {
-  const active = document.activeElement
-  return active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled)
-}
+/** quiet：確定へ進まなかった知らせ（HZ-191）。すぐ下のボタンへフォーカスを戻すので、知らせへは移さない。 */
+type CardMessage = { readonly text: string; readonly kind: 'error' | 'warning'; readonly locked: 'conflict' | 'ended' | null; readonly quiet?: true }
 
 const unsureText = '確定できたかどうか分かりません。一覧を読み直して確かめてください。'
 const copyThenReread = 'この入力は、もう保存できません。要る文を写してから、［入力を捨てて読み直す］を押してください。'
@@ -132,23 +128,26 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   // 操作の結果は、押したカードの中に出し、そこまで画面を動かしてフォーカスを移す（UI-6-2）。
   const messageRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (message === null) return
+    // ほかの窓（離れる前の確かめなど）が出ている間は、後ろの知らせへ移さない（Esc も Tab も窓に届かなくなる。UI-7-6）
+    if (message === null || message.quiet === true || dialogIsOpen()) return
     revealBelowHeader(messageRef.current)
     messageRef.current?.focus({ preventScroll: true })
   }, [message])
+  const actionsRef = useRef<HTMLDivElement>(null)
+  useReveal(messageRef, message?.quiet === true ? message : null, actionsRef)
   useEffect(() => {
     if (reasonMissing) reasonRef.current?.focus()
   }, [reasonMissing])
   // 保存の間はボタンが押せず、フォーカスが body に落ちる（UI-7-6）。保存だけなら「保存しました」へ移す。保存の間に職員が欄へ移っていれば、そのまま。
   const statusRef = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    if (savedNote?.focus === true && focusLost()) statusRef.current?.focus()
+    if (savedNote?.focus === true && focusIsLost()) statusRef.current?.focus()
   }, [savedNote])
   // 確定の窓を開くなら、押したボタンに戻してから開く（窓は開いたときのフォーカスの場所を覚え、閉じたらそこへ戻す。窓の effect より先に走る layout effect で行う）。
   const confirmRef = useRef<HTMLButtonElement>(null)
   const confirming = phase.kind === 'confirm'
   useLayoutEffect(() => {
-    if (confirming && focusLost()) confirmRef.current?.focus({ preventScroll: true })
+    if (confirming && focusIsLost()) confirmRef.current?.focus({ preventScroll: true })
   }, [confirming])
 
   // 呼ぶ側の関数は描画ごとに変わりうるので、最新のものを ref に持ち、書きかけの有無が変わったときだけ知らせる（描画の繰り返しを起こさない）。
@@ -156,8 +155,11 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   useEffect(() => {
     dirtyChange.current = onDirtyChange
   })
+  /** 今の中身は、保存の成功の応答を受け取ったものか（書き足すと偽に戻る）。欄が消えて書きかけでなくなったことと分ける（HZ-185）。 */
+  const savedHere = useRef(false)
   useEffect(() => {
-    dirtyChange.current(key, dirty)
+    if (dirty) savedHere.current = false
+    dirtyChange.current(key, dirty, savedHere.current)
   }, [key, dirty])
   const mounted = useRef(true)
   useEffect(() => {
@@ -227,6 +229,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         return null
       }
       saveUnknown.current = false
+      savedHere.current = true
       setRevision(r.value.revision)
       setSaved(sent.form)
       setSavedReason(sent.reason)
@@ -252,7 +255,13 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     if (done === null) return
     // 待つ間に離れようとした・ほかの窓が出た：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1296）
     if (!mayOpen()) {
-      setPhase({ kind: 'idle' })
+      if (!mounted.current) return
+      flushSync(() => {
+        setPhase({ kind: 'idle' })
+        setMessage({ text: notProceeded(isCorrection ? '内容を確かめて訂正を確定する' : '確定へ進む'), kind: 'warning', locked: null, quiet: true })
+      })
+      // 保存の間に押せなくなって失われたフォーカスを、押したボタンに戻す（UI-7-6・UI-7-9）
+      if (focusIsLost() && !dialogIsOpen()) confirmRef.current?.focus()
       return
     }
     if (quoted && done.quotations === null) {
@@ -402,7 +411,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         : locked !== null
           ? ''
           : dirty
-            ? message === null
+            ? message === null || message.quiet === true
               ? '保存していない変更があります'
               : ''
             : savedNote !== null
@@ -497,7 +506,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         {status}
       </p>
       {locked === null && (
-        <div className={`form-actions ${styles.actions}`}>
+        <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
           <Button disabled={busy || !dirty} onClick={() => void save(false)}>
             下書きを保存する
           </Button>
