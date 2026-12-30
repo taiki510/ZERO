@@ -18,6 +18,8 @@ export type InputMarks = {
   readonly templates: boolean
   readonly questionnaireItems: boolean
   readonly measurementItems: boolean
+  /** 文書の設定（様式・渡し方・見直しの月数）。 */
+  readonly documentSettings: boolean
   /** 職員の管理（窓の理由・本人確認の方法・登録の欄）。 */
   readonly staff: boolean
   readonly preinterview: boolean
@@ -43,7 +45,7 @@ export function unsavedInputs(m: InputMarks): ReadonlySet<UnsavedKind> {
     ['history', m.view === 'history' && m.history && m.hasPatient],
     ['questionnaire', m.view === 'questionnaire' && m.questionnaire && m.hasPatient],
     ['followUp', m.view === 'labFollowUps' && m.followUp && m.hasPatient],
-    ['settings', ((m.view === 'recordTemplates' || m.view === 'facilityTemplates') && m.templates) || (m.view === 'questionnaireItems' && m.questionnaireItems) || (staffViews.includes(m.view) && m.staff)],
+    ['settings', ((m.view === 'recordTemplates' || m.view === 'facilityTemplates') && m.templates) || (m.view === 'questionnaireItems' && m.questionnaireItems) || (m.view === 'documentSettings' && m.documentSettings) || (staffViews.includes(m.view) && m.staff)],
     ['measurementItems', m.view === 'measurementItems' && m.measurementItems],
     ['preinterview', m.view === 'preinterview' && m.preinterview && m.hasPatient],
     ['patient', (m.patient || m.insurance) && m.hasPatient],
