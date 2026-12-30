@@ -167,6 +167,13 @@
   background: var(--zero-color-surface-muted);
 }
 
+/* 高さの低い画面では、面の上の余白が狭い（ExamScreen.module.css）。留めた行の上の端を切らない */
+@media (max-height: 700px) {
+  .open > .bar {
+    top: calc(-1 * var(--zero-space-1));
+  }
+}
+
 /* .pane の h3 の余白の決まり（ExamScreen.module.css）より強くするため、クラスを重ねる */
 .visits .bar .title {
   margin: 0;
