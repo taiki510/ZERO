@@ -1,0 +1,193 @@
+/*
+ * 参照の面の「本日と前回」「前回まで」に出す、前回の記録・処方（#1364、docs/specs/record-history.md 6節。見本 design/mocks/pv.css）。
+ * 色・大きさは見た目の値（tokens.css）だけを使う。面の幅（約420px）で横に送らせない。
+ */
+.scope {
+  min-width: 0;
+}
+
+/* 留めた見出し（組の見出し・受診の行。2行に折れた形まで）に、フォーカスの当たった要素を隠さない（6.8） */
+:global([role='tabpanel']):has(> .scope, > * > .scope) {
+  scroll-padding-block-start: calc(2 * var(--zero-control-height));
+}
+
+/* いつの時点の内容かと［読み直す］ */
+.scope .asOf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* まとまり（処方・記録）の見出し：名前（日付）・状態・［古い版を見る］。入りきらないときは項目ごとに折る */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+}
+
+.head h4 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.by,
+.sub {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.text {
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.caution {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+  margin: var(--zero-space-half) 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.caution > :first-child {
+  flex: none;
+}
+
+/* 薬の行。補足の改行を保ち、長い半角の字は折る（UI-8-10） */
+.rx {
+  margin: var(--zero-space-half) 0 0;
+  padding: 0;
+  list-style: none;
+  line-height: var(--zero-line-height-dense);
+}
+
+.rx li {
+  padding: var(--zero-space-half) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rx li:last-child {
+  border-bottom: 0;
+}
+
+.soap {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin: var(--zero-space-half) 0 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr);
+  gap: var(--zero-space-2);
+}
+
+.soap dt {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.soap dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.written {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 追記：元の記録の文と、左の線で分ける */
+.addendum {
+  margin: var(--zero-space-1) 0 0;
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border);
+}
+
+.addendumHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-2);
+}
+
+/* 「前回まで」：受診ごとの並び。面の左右の余白まで広げる */
+.visits {
+  margin: var(--zero-space-1) calc(-1 * var(--zero-space-3)) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.visit {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.visits > .visit:last-child {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.visit:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 0 var(--zero-space-2);
+  align-items: center;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 開いた受診の行は、その受診を送り終えるまで面の上に留める（長い文の途中でも、いつの受診かが分かり、今日の記録と読まない。6.4）。
+   top は面の上の余白のぶんだけ上げる */
+.open > .bar {
+  position: sticky;
+  top: calc(-1 * var(--zero-space-2));
+  z-index: 1;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface-muted);
+}
+
+/* .pane の h3 の余白の決まり（ExamScreen.module.css）より強くするため、クラスを重ねる */
+.visits .bar .title {
+  margin: 0;
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-3);
+  margin-top: var(--zero-space-half);
+  font-size: var(--zero-font-size-sub);
+}
+
+.mark {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-1);
+}
+
+.body {
+  padding: 0 var(--zero-space-3) var(--zero-space-2);
+}

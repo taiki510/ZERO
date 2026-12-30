@@ -8,12 +8,18 @@ import type { CancelledRx, FinalizedRx, RxLine, RxVersions } from './api'
 import { causeLabels, copiedFromText, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
 import styles from './RxCards.module.css'
 
-/** 版の一覧の読み（患者・受付・処方の照らしと理由の窓は処方の面が受け持つ）。読めない・合わないなら null。 */
-export type ReadVersions = (prescriptionId: string) => Promise<RxVersions | null>
+/** 版の一覧を出さない理由。reason：開く理由を選んでいない（［読み直す］を出す）、changed：出している版が替わった・取消された（参照の面。record-history.md 6.5）。 */
+export type VersionsRefused = { readonly refused: 'reason' | 'changed'; readonly text: string }
+/** 版の一覧の読み（患者・受付・処方の照らしと理由の窓は呼ぶ側が受け持つ）。読めない・合わないなら null。 */
+export type ReadVersions = (prescriptionId: string) => Promise<RxVersions | VersionsRefused | null>
 
-export function RxLines({ lines }: { lines: readonly RxLine[] }) {
+/** 版の一覧の言葉。処方の面の「今の処方」は、前の受診の処方では「今飲んでいる薬」と読めるので、参照の面は別の言葉を渡す（record-history.md 6.5）。 */
+export type VersionWords = { readonly latestMark: string; readonly oldContent: (versionNumber: number, latest: number) => string }
+const paneWords: VersionWords = { latestMark: '今の処方', oldContent: (n) => `第${n}版（古い版）の中身です。今の処方ではありません。` }
+
+export function RxLines({ lines, className = styles.lines }: { lines: readonly RxLine[]; className?: string }) {
   return (
-    <ol className={styles.lines}>
+    <ol className={className}>
       {lines.map((l) => (
         <li key={l.lineNo} value={l.lineNo}>
           {fullText(viewOfLine(l))}
@@ -136,7 +142,7 @@ export function CancelledCard({ rx, readVersions }: { rx: CancelledRx; readVersi
   )
 }
 
-function VersionsButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export function VersionsButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <Button className={styles.small} aria-expanded={open} onClick={onToggle}>
       {open ? '古い版を閉じる' : '古い版を見る'}
@@ -144,17 +150,17 @@ function VersionsButton({ open, onToggle }: { open: boolean; onToggle: () => voi
   )
 }
 
-type VersionsView = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ok'; data: RxVersions }
+type VersionsView = { phase: 'loading' } | { phase: 'failed' } | { phase: 'refused'; why: VersionsRefused } | { phase: 'ok'; data: RxVersions }
 
 /** 版の一覧（新しい順）。カードの中に開く。離れた後に届いた応答は捨てる（PU-10）。 */
-function Versions({ prescriptionId, read }: { prescriptionId: string; read: ReadVersions }) {
+export function Versions({ prescriptionId, read, words = paneWords }: { prescriptionId: string; read: ReadVersions; words?: VersionWords }) {
   const [view, setView] = useState<VersionsView>({ phase: 'loading' })
   const [round, setRound] = useState(0)
   const [opened, setOpened] = useState<readonly number[]>([])
   useEffect(() => {
     let live = true
     void read(prescriptionId).then((data) => {
-      if (live) setView(data === null ? { phase: 'failed' } : { phase: 'ok', data })
+      if (live) setView(data === null ? { phase: 'failed' } : 'refused' in data ? { phase: 'refused', why: data } : { phase: 'ok', data })
     })
     return () => {
       live = false
@@ -166,10 +172,11 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
     if (view.phase === 'ok') newest.current?.scrollIntoView?.({ block: 'nearest' })
   }, [view.phase])
   if (view.phase === 'loading') return <p role="status">版を読み込んでいます…</p>
-  if (view.phase === 'failed')
+  if (view.phase === 'refused' && view.why.refused === 'changed') return <Notice kind="warning">{view.why.text}</Notice>
+  if (view.phase !== 'ok')
     return (
       <div className={styles.stage}>
-        <Notice kind="error">古い版を読み込めませんでした。［読み直す］を押してください（古い版がないという意味ではありません）。</Notice>
+        {view.phase === 'refused' ? <p className={styles.text}>{view.why.text}</p> : <Notice kind="error">古い版を読み込めませんでした。［読み直す］を押してください（古い版がないという意味ではありません）。</Notice>}
         <div className={styles.ops}>
           <Button
             className={styles.small}
@@ -201,7 +208,7 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
                 ) : cancellation !== null ? (
                   <StateLabel kind="voided">{`取消（${whoWhen(cancellation.cancelledBy, cancellation.cancelledAt)}）`}</StateLabel>
                 ) : (
-                  <StateLabel kind="confirmed">今の処方</StateLabel>
+                  <StateLabel kind="confirmed">{words.latestMark}</StateLabel>
                 )}
                 <span>確定：{whoWhen(v.finalizedBy, v.finalizedAt)}</span>
                 <Button
@@ -215,7 +222,7 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
               {v.correctionReason !== null && <p className={styles.written}>訂正の理由：{v.correctionReason}</p>}
               {shown && (
                 <>
-                  {old && <p className={styles.warning}>{`第${v.versionNumber}版（古い版）の中身です。今の処方ではありません。`}</p>}
+                  {old && <p className={styles.warning}>{words.oldContent(v.versionNumber, latest)}</p>}
                   {!old && cancellation !== null && <p className={styles.warning}>取消した処方の中身です。今の処方ではありません。</p>}
                   <p className={styles.text}>{dispensingText(v.dispensing)}</p>
                   <RxLines lines={v.lines} />

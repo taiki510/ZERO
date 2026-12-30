@@ -9,9 +9,9 @@ import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { fieldLabels as nutritionFieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, minutesText, readStateText, requestText } from '../nutritionRecords/text'
-import { Button, Dialog, formatTime, Notice } from '../ui'
+import { Button, Dialog, formatTime, Notice, StateLabel } from '../ui'
 import { formatDateTime } from './historyFormat'
-import { useAlive } from '../prescriptions/slipFlow'
+import { ReasonDeclinedError, useAlive, type WithReason } from '../prescriptions/slipFlow'
 import { FinalizedQuotations } from './QuotationParts'
 import { RecordPrintDialog, type PrintUse } from './RecordPrintDialog'
 import { purposeText, type PrintPurpose } from './recordPrintApi'
@@ -63,7 +63,23 @@ type VersionsState =
   | { kind: 'loading' }
   | { kind: 'reason' }
   | { kind: 'failed'; message: string }
+  /** 参照の面だけ：開く理由を選んでいない。 */
+  | { kind: 'declined' }
+  /** 参照の面だけ：出している版が替わった・取消された。 */
+  | { kind: 'changed' }
   | { kind: 'ok'; data: RecordVersions; reason: string | null }
+
+/**
+ * 診察画面の参照の面で開くときに渡す（docs/specs/record-history.md 6.5）。面の幅（約420px）に収めるため、一覧を表でなく2段の行にし、
+ * 読んだ後に取消・訂正された記録では、一覧も中身も出さない（取消した中身を、この面のどこからも出さない）。
+ */
+export type VersionsPane = {
+  readonly withReason: WithReason
+  /** 面に出している版。 */
+  readonly shownVersionId: string
+  readonly changedText: string
+  readonly reasonText: string
+}
 
 /**
  * 段V1：版の一覧と、1つの版の中身（REQ-324 の1・2の前半。16.8）。開いた画面の accessReason をそのまま付ける。
@@ -79,6 +95,7 @@ export function VersionsPanel({
   what = '記録',
   quotationAdvice,
   print,
+  pane,
 }: {
   recordId: string
   patient: PatientDetail
@@ -93,9 +110,14 @@ export function VersionsPanel({
   quotationAdvice?: string
   /** 版を刷れる職員（医師）の過去の記録だけが渡す（［この版を印刷する］を出す。documents.md 7.4・20.11）。 */
   print?: PrintUse
+  pane?: VersionsPane
 }) {
   const failure = useFailureText()
   const alive = useAlive()
+  /** 参照の面では、開く理由の窓を枠が出し、選んだ理由を面の後の読みにも使う。 */
+  const withReason = pane?.withReason
+  const shownVersionId = pane?.shownVersionId
+  const [round, setRound] = useState(0)
   const [reason, setReason] = useState<string | null>(accessReason)
   const [state, setState] = useState<VersionsState>({ kind: 'loading' })
   const [now] = useState(() => new Date().toISOString())
@@ -115,7 +137,9 @@ export function VersionsPanel({
 
   useEffect(() => {
     let live = true
-    fetchVersions(recordId, reason)
+    let used = reason
+    const read = withReason === undefined ? fetchVersions(recordId, reason) : withReason((chosen) => fetchVersions(recordId, (used = chosen)))
+    read
       .then((r) => {
         if (!live) return
         if (!r.ok) {
@@ -127,10 +151,18 @@ export function VersionsPanel({
           setState({ kind: 'failed', message: '読み込めませんでした（開いている患者の記録ではありません）。' })
           return
         }
-        setState({ kind: 'ok', data: r.value, reason })
+        if (shownVersionId !== undefined && (r.value.voiding !== null || r.value.versions.find((v) => v.status === 'current')?.versionId !== shownVersionId)) {
+          setState({ kind: 'changed' })
+          return
+        }
+        setState({ kind: 'ok', data: r.value, reason: used })
       })
       .catch((error: unknown) => {
         if (!live) return
+        if (error instanceof ReasonDeclinedError || (withReason !== undefined && error instanceof ForbiddenError && error.reasonRequired)) {
+          setState({ kind: 'declined' })
+          return
+        }
         if (error instanceof ForbiddenError && error.reasonRequired) {
           setState({ kind: 'reason' })
           return
@@ -140,11 +172,16 @@ export function VersionsPanel({
     return () => {
       live = false
     }
-  }, [recordId, reason, patient.patientId, failure])
+  }, [recordId, reason, patient.patientId, failure, withReason, shownVersionId, round])
 
   useEffect(() => {
-    headingRef.current?.focus()
-  }, [])
+    // 参照の面では、押したボタン（［古い版を閉じる］に替わる）にフォーカスを残し、一覧が見えるまで面を送る
+    if (withReason === undefined) headingRef.current?.focus()
+  }, [withReason])
+  const inPane = pane !== undefined
+  useEffect(() => {
+    if (inPane && state.kind === 'ok') headingRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [inPane, state.kind])
 
   const open = async (v: VersionRow, usedReason: string | null) => {
     const mine = ++openRound.current
@@ -152,15 +189,21 @@ export function VersionsPanel({
     setPrintedText(null)
     setOpened({ versionId: v.versionId, content: null, message: null })
     try {
-      const r = await fetchVersion(recordId, v.versionId, usedReason)
+      const r = await (withReason === undefined ? fetchVersion(recordId, v.versionId, usedReason) : withReason((chosen) => fetchVersion(recordId, v.versionId, chosen)))
       if (superseded()) return
+      // 一覧を読んだ後に取消・訂正された（この版の状態が一覧と違う）
+      if (inPane && r.ok && r.value.status !== v.status) {
+        setOpened(null)
+        setState({ kind: 'changed' })
+        return
+      }
       if (!r.ok || r.value.patientId !== patient.patientId || r.value.versionId !== v.versionId) {
         setOpened({ versionId: v.versionId, content: null, message: '読み込めませんでした。' })
         return
       }
       setOpened({ versionId: v.versionId, content: r.value, message: null })
     } catch (error) {
-      const message = failure(error, '版を読み込めませんでした')
+      const message = error instanceof ReasonDeclinedError && pane !== undefined ? pane.reasonText : failure(error, '版を読み込めませんでした')
       if (!superseded()) setOpened({ versionId: v.versionId, content: null, message })
     }
   }
@@ -170,12 +213,30 @@ export function VersionsPanel({
       <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef}>
         版の一覧
         {state.kind === 'ok' && `：${what}（書いた職員：${staffName(state.data.author)}）`}
-        <button type="button" onClick={onClose}>
-          閉じる
-        </button>
+        {/* 参照の面では、記録の見出しの［古い版を閉じる］で閉じる */}
+        {!inPane && (
+          <button type="button" onClick={onClose}>
+            閉じる
+          </button>
+        )}
       </h5>
       {state.kind === 'loading' && <p role="status">版の一覧を読み込んでいます…</p>}
       {state.kind === 'failed' && state.message !== '' && <Notice kind="error">{state.message}</Notice>}
+      {state.kind === 'changed' && pane !== undefined && <Notice kind="warning">{pane.changedText}</Notice>}
+      {inPane && (state.kind === 'declined' || state.kind === 'failed') && (
+        <>
+          {state.kind === 'declined' && <p>{pane.reasonText}</p>}
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setState({ kind: 'loading' })
+              setRound((n) => n + 1)
+            }}
+          >
+            読み直す
+          </Button>
+        </>
+      )}
       {state.kind === 'reason' && (
         <ReasonDialog
           identity={`患者ID ${formatPatientNumber(patient.patientNumber)}　${patient.name}`}
@@ -195,6 +256,25 @@ export function VersionsPanel({
               {state.data.nutrition.readState !== null && `　${readStateText(state.data.nutrition.readState)}`}
             </p>
           )}
+          {inPane ? (
+            <ul className={styles.paneVersions} aria-label="版の一覧（新しい順）">
+              {state.data.versions.map((v) => (
+                <li key={v.versionId}>
+                  <div className={styles.paneVersionHead}>
+                    <strong>第{v.versionNumber}版</strong>
+                    <StateLabel kind={v.status === 'current' ? 'confirmed' : 'superseded'}>{versionStatusText(v, state.data.versions)}</StateLabel>
+                    <Button variant="quiet" onClick={() => void open(v, state.reason)}>
+                      この版を開く
+                    </Button>
+                  </div>
+                  <span>
+                    確定：{staffName(v.finalizedBy)} {formatDateTime(v.finalizedAt)}
+                  </span>
+                  {v.correctionReason !== null && <span className="soap-text">訂正の理由：{v.correctionReason}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
           <table className="versions-table">
             <thead>
               <tr>
@@ -225,6 +305,7 @@ export function VersionsPanel({
               ))}
             </tbody>
           </table>
+          )}
           {opened !== null && (
             <div className={opened.content?.status === 'current' ? 'version-content' : 'version-content old-version'}>
               {opened.message !== null && <Notice kind="error">{opened.message}</Notice>}
