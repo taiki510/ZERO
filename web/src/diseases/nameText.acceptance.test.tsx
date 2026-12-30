@@ -281,7 +281,7 @@ describe('#1475 受入条件2：まだ病名を選んでいない段・変換の
   })
 })
 
-describe('#1475 受入条件2：段の中の「選び直す・やり直す」では、打った文字も消す', () => {
+describe('#1475 受入条件2：段の中の「選び直す」では打った文字も消し、「やり直す」では残して止める', () => {
   it('［マスタから選び直す］：打った文字が残らず、欄は空で「病名を選んでください」に戻る', async () => {
     const { posts } = await start(free)
     type(noHit)
@@ -293,7 +293,7 @@ describe('#1475 受入条件2：段の中の「選び直す・やり直す」で
     expect(toConfirm().disabled).toBe(true)
   })
 
-  it('409（別の画面で変えられた）の後に打ち替えて［今の版をもとにやり直す］：欄に打った文字を残したまま、元の病名の確定の窓を開かない', async () => {
+  it('409（別の画面で変えられた）の後に打ち替えて［今の版をもとにやり直す］：打った文字と印を残して止まり、元の病名の確定の窓を開かない。［元の病名に戻す］の後は、今の版の訂正として確定できる', async () => {
     let version = 1
     const { posts } = serve(
       () => [row(version)],
@@ -313,14 +313,29 @@ describe('#1475 受入条件2：段の中の「選び直す・やり直す」で
     expect(text()).toContain(keeps(A.name))
     expect(toConfirm().disabled).toBe(true)
     fireEvent.click(redo)
-    expect(box().value, '打った文字が残ったまま進んだ').toBe(A.name)
+    await pause(20)
+    expect(screen.queryByRole('dialog'), '元の病名の確定の窓が開いた').toBeNull()
+    expect(box().value, '打った文字が知らせなしに消えた').toBe(noHit)
+    expect(text()).toContain(keeps(A.name))
+    expect(text()).toContain(REASON)
+    expect(toConfirm().disabled, '確定へ進むボタンが押せる').toBe(true)
+    fireEvent.click(toConfirm())
+    await pause(20)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(posts, '確定の要求が、409 になった1件より増えた').toHaveLength(1)
+
+    fireEvent.click(button(RESTORE))
+    expect(box().value).toBe(A.name)
     expectClear()
+    fireEvent.click(toConfirm())
     const d = screen.getByRole('dialog')
     expect(d.textContent).toContain(A.name)
     fireEvent.click(within(d).getByRole('button', { name: '確定する' }))
     await waitFor(() => expect(posts).toHaveLength(2))
-    expect((posts[1].body.disease as Json).name).toEqual(correct.sent)
-    expect(posts[1].body.expectedVersionId).toBe('v-2')
     await pause(20)
+    expect(posts).toHaveLength(2)
+    expect(posts[1].body.patientId).toBe('p-1')
+    expect(posts[1].body.disease).toMatchObject({ name: correct.sent, startedOn: '2026-10-01' })
+    expect(posts[1].body.expectedVersionId).toBe('v-2')
   })
 })
