@@ -344,13 +344,13 @@ function parseFieldSource(value: unknown): FieldSource {
   }
 }
 
-/** 写した元（または知らせが指す元）の文書の版。 */
-export type OtherVersion = { readonly number: number; readonly currentNumber: number; readonly date: string }
+/** 写した元（または知らせが指す元）の文書の版。id は文書の ID（なければ null。同じ相手だとは読まない）。 */
+export type OtherVersion = { readonly id: string | null; readonly number: number; readonly currentNumber: number; readonly date: string }
 
 const parseOther = (value: unknown): OtherVersion | null =>
   orNull(value, (v) => {
     const r = rec(v)
-    return { number: num(r.number, '版の番号'), currentNumber: num(r.currentNumber, '今の版の番号'), date: str(r.date, '文書の日付') }
+    return { id: optRef(r.id), number: num(r.number, '版の番号'), currentNumber: num(r.currentNumber, '今の版の番号'), date: str(r.date, '文書の日付') }
   })
 
 export type DocumentField = {

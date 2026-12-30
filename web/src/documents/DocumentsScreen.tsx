@@ -362,7 +362,6 @@ function Detail({ session, s, doc }: { session: CopySession; s: CounterState; do
             渡した記録：
             {current.handovers.length === 0 ? 'この版を渡した記録はありません' : current.handovers.map((h) => `${formatDateTime(h.handedAt)} ${h.handedByName ?? '（氏名を読めません）'}${h.methodLabel === null ? '' : `（${h.methodLabel}）`}`).join('、')}
           </p>
-          {session.physician && current.versionNumber > 1 && <OldVersions session={session} s={s} doc={doc} latest={current.versionNumber} />}
           <SourceMarks marks={marks.filter((m, i) => marks.findIndex((x) => x.mark === m.mark && x.text === m.text) === i)} />
           {session.physician && <AckBox session={session} s={s} doc={doc} />}
           {doc.acknowledgements.length > 0 && (
@@ -378,6 +377,8 @@ function Detail({ session, s, doc }: { session: CopySession; s: CounterState; do
             </ul>
           )}
           {doc.paper !== null ? <PaperView pages={doc.paper} /> : content !== null ? <ContentTable content={content} /> : <p>渡せない間は、紙の中身を出しません。</p>}
+          {/* まれな操作なので一番下：上に置くと、版が増えるほど今の版の知らせと中身が画面の外へ下がる（20.10） */}
+          {session.physician && current.versionNumber > 1 && <OldVersions session={session} s={s} doc={doc} latest={current.versionNumber} />}
         </>
       )}
     </>

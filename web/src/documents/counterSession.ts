@@ -213,7 +213,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.openToken++
     this.everChose = true
     this.closedUnsure = null
-    this.set({ selected: { documentId: d.documentId, title: d.title, target: this.targetOf(d) }, shown: { kind: 'loading' }, opening: null, acks: noAcks })
+    this.set({ selected: { documentId: d.documentId, title: d.title, target: this.targetOf(d) }, shown: { kind: 'loading' }, opening: null, openingCopyOf: null, acks: noAcks })
     void this.loadShown()
   }
   /** 一覧の行を選ぶ。 */

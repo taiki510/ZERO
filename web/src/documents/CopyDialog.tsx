@@ -232,17 +232,21 @@ function rowsOf(session: CopySession, w: CopyWindow, seen: CopyVersion, f: Docum
     )
   }
   const copied = f.copied === null ? [] : copiedMarks(f.copied)
-  const facts = noticeFacts(seen, f, copied.length > 0)
+  const facts = noticeFacts(seen, f)
   if (copied.length > 0 || facts.length > 0) row(`${f.fieldKey}:copied`, isList ? f.label : head, copied, facts)
   return rows
 }
 
+/** 直接の写し元の印（copiedMarks）と同じ知らせ：種類も相手の文書も同じ。さらに元の知らせは、直接の元も変わっていても別に出す（2つ前の計画に別の患者の内容があることがある。6.7。HZ-588・HZ-589）。 */
+const isDirect = ({ copied }: DocumentField, n: DocumentNotice): boolean =>
+  copied !== null && copied.from !== null && copied.from.id !== null && n.kind === `copied_${copied.state}` && n.document?.id === copied.from.id
+
 /** 欄の印に出ていない知らせ（写した元のさらに元の変化など）と、確かめ終えた記録。紙に「※」が載るかは、ここでは言わない（履歴からは決まらない）。 */
-function noticeFacts(seen: CopyVersion, f: DocumentField, hasCopied: boolean): ReactNode[] {
+function noticeFacts(seen: CopyVersion, f: DocumentField): ReactNode[] {
   const isLab = (n: DocumentNotice) => n.kind === 'lab_blocked_correction'
   const blocked = fieldSources(f).some((s) => s.blockedCorrection)
   const own = (n: DocumentNotice) => n.fieldKey === f.fieldKey
-  const open = seen.version.notices.filter((n) => own(n) && !(isLab(n) ? blocked : hasCopied))
+  const open = seen.version.notices.filter((n) => own(n) && !(isLab(n) ? blocked : isDirect(f, n)))
   const done = seen.acknowledgements.filter((a) => own(a) && (!isLab(a) || blocked)) // 訂正が取り込まれて印が消えた確かめは出さない
   const line = (n: DocumentNotice, ack: Acknowledgement | null) => (
     <div key={`${n.kind}:${n.observedId}:${ack === null ? 'open' : 'done'}`}>
