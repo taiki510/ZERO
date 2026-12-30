@@ -3,7 +3,7 @@
 // 見せ方は #821 の画面の設計の6節（「依頼の面と同じ形」）と、lab-orders-ui.md 7節（窓を閉じず［取消されたか確かめる］。同じ requestId で送り直す）。
 // 確定の 5xx は #1460 で直っていて、labFinalizeUnknown.test.tsx が確かめている。ここでは繰り返さない。
 // 知らせの置き場・部品は決めない（文と、読み直した後の一覧と、送った要求だけを見る）。架空の患者・架空の検査だけを使う。
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'

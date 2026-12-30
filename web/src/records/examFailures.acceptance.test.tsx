@@ -393,7 +393,7 @@ describe('#1508 受入条件5：引用が断られた回は、確定の窓を開
     await press(button(toConfirm))
     expect(dialog()).toBeNull()
     expect(server.finalizes).toHaveLength(0)
-    expect(shows('引用できませんでした：')).toBe(true)
+    expect(shows('引用できませんでした')).toBe(true)
     expect(server.state.draft).toMatchObject({ quotations: [], soap: { objective: '架空の所見' } })
     expect(field('objective').readOnly).toBe(false)
     notOnBody()
@@ -523,6 +523,7 @@ function conflictView(): HTMLElement {
   if (el === null) throw new Error('見比べに両方の画面の内容が出ていない')
   return el
 }
+const onlyQuotes = '（文はありません。引用した値だけです）'
 const rowWords = ['診療の日時', '訂正の理由', '引用'] as const
 
 describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時・訂正の理由・引用のうち違うものの行が出る', () => {
@@ -583,7 +584,8 @@ describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時
 
   it('どれも同じ（4欄だけ違う）：3つの行は出ない（今も通る）', async () => {
     const { view } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, {})
-    for (const word of rowWords) expect(text(view)).not.toContain(word)
+    // 引用だけで文のない O の「（文はありません。引用した値だけです）」（受入条件9）は、引用の行ではないので除いて見る
+    for (const word of rowWords) expect(text(view).replaceAll(onlyQuotes, '')).not.toContain(word)
   })
 })
 
@@ -634,7 +636,6 @@ describe('#1508 受入条件8：［入力を捨てて切り替える］の後の
 
 // ---- 受入条件9 ----
 
-const onlyQuotes = '（文はありません。引用した値だけです）'
 const empty = '（空）'
 const count = (whole: string, part: string) => whole.split(part).length - 1
 
@@ -655,6 +656,15 @@ describe('#1508 受入条件9：引用だけで文のない O の書き方', () 
     await waitFor(() => expect(text()).toContain('体重 64.2 kg'))
     expect(text()).toContain(onlyQuotes)
     expect(count(text(), empty)).toBe(1)
+  })
+
+  it('確定した記録：O に文も引用もない → 「（空）」のまま（今も通る。引用がないのに「引用した値だけです」と出さないことの確かめ）', async () => {
+    await open()
+    await openConfirm()
+    await sendFinalize()
+    await screen.findAllByText(/確定しました（10:12）/)
+    expect(text()).not.toContain(onlyQuotes)
+    expect(count(text(), empty)).toBe(2) // O と P
   })
 
   pending('衝突の見比べ：引用のある側の O だけに「（文はありません。引用した値だけです）」が出て、引用のない側の O は「（空）」', async () => {
