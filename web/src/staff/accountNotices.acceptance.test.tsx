@@ -445,7 +445,7 @@ describe('確かめたと記録する（5）', () => {
     const list = two()
     const server = serveAccount(list)
     await showAccount()
-    server.notices.splice(0, 1) // 90日を過ぎた、など。もう自分あてでない
+    server.notices = list.slice(1) // 90日を過ぎた、など。先頭の1件は、もう自分あてでない
     record('self', d25)
     await says('注意', '記録していません。知らせの内容が変わりました。読み直した今の知らせを見て、もう一度記録してください。')
     await focusOnNotice('記録していません。')
