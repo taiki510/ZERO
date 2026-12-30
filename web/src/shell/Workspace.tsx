@@ -14,7 +14,7 @@ import { UnauthorizedError, type Session } from '../auth/session'
 import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered, type ReviewItem } from '../patients/api'
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
-import { PatientScreen } from '../patients/PatientScreen'
+import { PatientScreen, type ReloadPatient } from '../patients/PatientScreen'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
@@ -876,9 +876,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /**
    * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
-   * 氏名・カナ・生年月日が変わっていたときの帯2の文は、頼む側が決める：この画面で訂正した後（既定）か、ほかの職員の訂正を読んだだけ（others。#825）か。
+   * 氏名・カナ・生年月日が変わっていたときの帯2の文と、読めずに閉じるときに前に付ける文は、頼む側が決める（既定は置かない。ReloadPatient）。
    */
-  const reload = useCallback(async (cause: 'corrected' | 'others' = 'corrected') => {
+  const reload = useCallback<ReloadPatient>(async (cause, lead = '') => {
     // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
     // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
     if (opened === null || openedToken.current !== opened.token) return
@@ -896,7 +896,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 読めなかったときは画面Cを出さない（前の内容も出さない）。
       closePatient()
       setView('home')
-      setOpenError(r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。')
+      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。'))
     }
   }, [opened, loadDetail, closePatient, setView])
 
