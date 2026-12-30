@@ -9,7 +9,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
-import { expectSeen } from './support/visible.ts'
+import { expectSeen, unseen } from './support/visible.ts'
 
 type Json = Record<string, unknown>
 type Person = { patientId: string; patientNumber: string; name: string; nameKana: string; birthDate: string; age: number; sex: 'male' | 'female'; hasSameKana: boolean; hasActiveIdentityLink: boolean }
@@ -103,6 +103,10 @@ type Answer = { status: number; body: Json; wait?: Promise<void> }
 type Server = {
   /** 画面C の患者の予約。 */
   appointments?: (p: Person) => Json[]
+  /** 画面C の患者の予約の応答を、これが済むまで待たせる。 */
+  appointmentsWait?: Promise<void>
+  /** 画面C の患者の今日の受付（#1302）。n は何回目の読みか（0 から）。なければ0件。 */
+  encounters?: (p: Person, n: number) => Answer
   /** 登録の POST。n は何回目か（0 から）。 */
   register?: (n: number, body: Json) => Answer
 }
@@ -112,9 +116,23 @@ async function reply(route: Route, a: Answer): Promise<void> {
   await route.fulfill({ status: a.status, contentType: a.status >= 400 ? 'application/problem+json' : 'application/json', body: JSON.stringify(a.body) })
 }
 
+/** 今日の受付の応答（docs/specs/patient-today-encounters.md 4節の形）。 */
+const encountersToday = (p: Person, items: Json[], wait?: Promise<void>): Answer => ({ status: 200, body: { patientId: p.patientId, serviceDate: TODAY, items }, wait })
+const encounter = (i: number, over: Json = {}): Json => ({
+  encounterId: `e-${i}`,
+  acceptedAt: `${TODAY}T01:0${i}:00Z`,
+  department: { id: 'dep-1', code: '01', name: '糖尿病内科' },
+  attendingPhysician: doctor,
+  visitKind: 'return',
+  status: 'accepted',
+  appointmentId: null,
+  ...over,
+})
+
 /** 患者の API の応答を差し替える。差し替えていない患者の読みは 404（その札だけの失敗になる）。 */
 async function servePatients(page: Page, server: Server = {}): Promise<Json[]> {
   const registrations: Json[] = []
+  let encounterReads = 0
   await page.route('**/api/patients**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname !== '/api/patients' || route.request().method() !== 'POST') return route.fallback()
@@ -141,7 +159,8 @@ async function servePatients(page: Page, server: Server = {}): Promise<Json[]> {
     const p = people.find((x) => x.patientId === m?.[1])
     if (m === null || p === undefined) return route.fallback()
     if (m[2] === undefined) return reply(route, { status: 200, body: detailOf(p) })
-    if (m[2] === '/appointments') return reply(route, { status: 200, body: { serverToday: TODAY, items: server.appointments?.(p) ?? [] } })
+    if (m[2] === '/appointments') return reply(route, { status: 200, body: { serverToday: TODAY, items: server.appointments?.(p) ?? [] }, wait: server.appointmentsWait })
+    if (m[2] === '/encounters/today') return reply(route, server.encounters?.(p, encounterReads++) ?? encountersToday(p, []))
     if (m[2].startsWith('/allergies')) return reply(route, { status: 200, body: allergiesOf(p) })
     if (m[2].startsWith('/medical-background')) return reply(route, { status: 200, body: medicalOf(p) })
     return reply(route, { status: 404, body: {} })
@@ -221,6 +240,7 @@ for (const size of sizes) {
     await expectSeen([
       ['見出しの行', heading(page)],
       ['「本日」の見出し', today(page).getByRole('heading', { name: /2026\/12\/15（火）/ })],
+      ['PT-V1：受付の有無', today(page).getByText('本日の受付はありません。', { exact: true })],
       ['10:00 の予約の時刻', line('10:00').getByText(/10:00/)],
       ['14:30 の予約の時刻', line('14:30').getByText(/14:30/)],
       ['10:00 の［この予約で受け付ける］', line('10:00').getByRole('button', { name: 'この予約で受け付ける' })],
@@ -577,6 +597,7 @@ test('#820・V-06（実装者が足した試験）：1920×1080、医事職員�
   await expectSeen([
     ['見出しの行', heading(page)],
     ['「本日」の見出し', today(page).getByRole('heading', { name: /2026\/12\/15（火）/ })],
+    ['PT-V1：受付の有無', today(page).getByText('本日の受付はありません。', { exact: true })],
     ['10:00 の予約の時刻', line('10:00').getByText(/10:00/)],
     ['14:30 の予約の時刻', line('14:30').getByText(/14:30/)],
     ['10:00 の［この予約で受け付ける］', line('10:00').getByRole('button', { name: 'この予約で受け付ける' })],
@@ -970,3 +991,274 @@ for (const size of [...sizes, wide]) {
     })
   }
 }
+
+// ───────────────────────── #1302 本日の受付の見え方（docs/specs/patient-today-encounters.md 9.9。実装者が書いた） ─────────────────────────
+
+/** 予約2件（10:00 は来院済みで1件目の受付と対応、14:30 は受け付けられる）と、受付2件。 */
+const twoBookings = (p: Person) => [
+  appt(p, { appointmentId: 'a-1', startTime: '10:00', status: 'arrived', encounterId: 'e-5' }),
+  appt(p, { appointmentId: 'a-2', startTime: '14:30', kind: 'nutrition_guidance' }),
+]
+const twoEncounters = [
+  encounter(5, { appointmentId: 'a-1', status: 'pre_examined' }),
+  encounter(8, { department: { id: 'dep-2', code: '02', name: '内科' }, attendingPhysician: { staffId: 'd-821', displayName: '試験 医師次郎' } }),
+]
+const encounterTable = (page: Page) => today(page).getByRole('table', { name: '本日の受付（受付時刻の順）' })
+const bookingTable = (page: Page) => today(page).getByRole('table', { name: '本日の予約（時刻の順）' })
+
+/** 受付2件・予約2件の札の、見えていなければならない項目。 */
+function todayItems(page: Page): [string, Locator][] {
+  const e1 = encounterTable(page).getByRole('row').filter({ hasText: '10:05' })
+  const e2 = encounterTable(page).getByRole('row').filter({ hasText: '10:08' })
+  const b1 = bookingTable(page).getByRole('row').filter({ hasText: '10:00' })
+  const b2 = bookingTable(page).getByRole('row').filter({ hasText: '14:30' })
+  return [
+    ['受付の有無', today(page).getByText('本日の受付が2件あります。', { exact: true })],
+    ['［受付をもう1つ作る］', today(page).getByRole('button', { name: '受付をもう1つ作る' })],
+    ['1件目の受付時刻', e1.getByText('10:05', { exact: true })],
+    ['1件目の診療科', e1.getByText('糖尿病内科', { exact: true })],
+    ['1件目の担当医', e1.getByText('試験 医師', { exact: true })],
+    ['1件目の来院の種類', e1.getByText('再診（予約 10:00 から）', { exact: true })],
+    ['1件目の状態', e1.getByText('予診済み', { exact: true })],
+    ['1件目の［会計連携を開く］', e1.getByRole('button', { name: '会計連携を開く' })],
+    ['1件目の［受付一覧で見る］', e1.getByRole('button', { name: '受付一覧で見る' })],
+    ['2件目の受付時刻', e2.getByText('10:08', { exact: true })],
+    ['2件目の診療科', e2.getByText('内科', { exact: true })],
+    ['2件目の担当医', e2.getByText('試験 医師次郎', { exact: true })],
+    ['2件目の状態', e2.getByText('受付済み', { exact: true })],
+    ['2件目の［会計連携を開く］', e2.getByRole('button', { name: '会計連携を開く' })],
+    ['2件目の［受付一覧で見る］', e2.getByRole('button', { name: '受付一覧で見る' })],
+    ['10:00 の予約', b1.getByText(/10:00/).first()],
+    ['10:00 の予約の受付', b1.getByText('10:05 の受付', { exact: true })],
+    ['14:30 の予約', b2.getByText(/14:30/)],
+    ['14:30 の［この予約で受け付ける］', b2.getByRole('button', { name: 'この予約で受け付ける' })],
+  ]
+}
+
+for (const size of [...sizes, wide]) {
+  test(`#1302・PT-V2・HZ-108・HZ-204：${size.width}×${size.height}、医事職員が、最も長い氏名・同じ読みあり・アレルギー「あり」・本日の受付2件と予約2件の患者を開いた直後に、受付と予約の2行ずつとその操作・氏名・生年月日・アレルギーの状態が、送らずに全部見え、2つの表の列がそろう`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await servePatients(page, { appointments: twoBookings, encounters: (p) => encountersToday(p, twoEncounters) })
+    await login(page)
+    await openPatient(page, longest)
+    const info = page.getByRole('region', { name: '患者の情報' })
+    const allergy = page.getByRole('region', { name: /^アレルギー/ })
+    await expect(allergy).toContainText(allergyCause)
+    await expect(bookingTable(page).getByRole('row')).toHaveCount(3)
+    await expect(encounterTable(page).getByRole('row')).toHaveCount(3)
+    await expectSeen([
+      ['見出しの行', heading(page)],
+      ...todayItems(page),
+      ['氏名', info.getByText(longest.name, { exact: true })],
+      ['生年月日と年齢', info.getByText(birth(longest), { exact: true })],
+      ['アレルギーの状態「あり」', allergy.getByText('あり', { exact: true })],
+    ])
+    const columns = async (table: Locator) => table.getByRole('columnheader').evaluateAll((cells) => cells.map((c) => Math.round(c.getBoundingClientRect().left)))
+    const left = await columns(encounterTable(page))
+    expect(left).toHaveLength(6)
+    expect(await columns(bookingTable(page)), '受付と予約の列がずれている').toEqual(left)
+    // どのボタンも1行（折り返さない）
+    for (const b of await today(page).getByRole('button').all()) expect((await b.evaluate((e) => {
+      const r = document.createRange()
+      r.selectNodeContents(e)
+      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size
+    })), 'ボタンの名前が折り返している').toBe(1)
+  })
+}
+
+test('#1302・PT-V3・HZ-001・HZ-108：1366×660、同じ読みと同一人物の疑いの印の2つで文が2行出ても、受付と予約の2行ずつとその操作・2つの文・帯2の生年月日とアレルギーの印が、送らずに全部見える', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await servePatients(page, { appointments: twoBookings, encounters: (p) => encountersToday(p, twoEncounters) })
+  const linked = { ...detailOf(longest), hasActiveIdentityLink: true, identityLinks: [{ linkId: 'l-1', createdAt: '2026-12-05T01:00:00Z', createdBy: staff, reason: '架空の理由', otherPatient: people[1] }] }
+  // 詳細の読みは ?include=… が付くので、問い合わせの付いた形も差し替える
+  await page.route((url) => url.pathname === `/api/patients/${longest.patientId}`, (route) => reply(route, { status: 200, body: linked }))
+  await login(page)
+  await openPatient(page, longest)
+  await expect(bookingTable(page).getByRole('row')).toHaveCount(3)
+  await expect(encounterTable(page).getByRole('row')).toHaveCount(3)
+  await expect(openBanner(page)).toContainText('アレルギー')
+  await expectSeen([
+    ...todayItems(page),
+    ['同一人物の疑いの印の文', today(page).getByText(/^この患者ID（0082001）の受付だけを出しています。同一人物の疑いの印の相手の受付は、相手の患者を開いて確かめてください。$/)],
+    ['同じ読みの文', today(page).getByText(/^同じ読みの患者がいます。/)],
+    ['帯2の生年月日と年齢', openBanner(page).getByText(birth(longest))],
+    ['帯2のアレルギーの印', openBanner(page).getByText(/アレルギー/).first()],
+  ])
+})
+
+for (const [height, count] of [[768, 1], [768, 2], [660, 1], [660, 2]] as const) {
+  test(`#1302・PT-V4・HZ-204：1366×${height}、最も長い氏名・受け付けられる予約2件・本日の受付${count}件の患者で受付の段を開いた直後に、知らせの全文${height === 660 && count === 2 ? '' : 'と［やめる］［受け付ける］'}が、送らずに全部見える`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height })
+    const items = [encounter(5, { status: 'pre_examined' }), encounter(8, { department: { id: 'dep-2', code: '02', name: '内科' } })].slice(0, count)
+    await servePatients(page, {
+      appointments: (p) => [appt(p, { appointmentId: 'a-1', startTime: '10:00' }), appt(p, { appointmentId: 'a-2', startTime: '14:30' })],
+      encounters: (p) => encountersToday(p, items),
+    })
+    await login(page)
+    await openPatient(page, longest)
+    await today(page).getByRole('button', { name: '受付をもう1つ作る' }).click()
+    const panel = page.getByRole('region', { name: /^受付を作る/ })
+    await expect(panel.getByText(`この患者には、本日の受付が${count}件あります。`)).toBeVisible()
+    await expect(panel.getByRole('group', { name: /予約/ })).toBeVisible()
+    for (const text of [
+      `この患者には、本日の受付が${count}件あります。`,
+      '10:05 受付　糖尿病内科　担当 試験 医師　予診済み',
+      ...(count === 2 ? ['10:08 受付　内科　担当 試験 医師　受付済み'] : []),
+      '受け付けると別の受付がもう1つでき、予診・記録・会計が分かれます。続きの診療なら［やめる］を押し、上の受付を開いてください。',
+    ])
+      expect.soft(await unseen(panel, text), `「${text}」の全部が見えない`).toBeNull()
+    if (height === 660 && count === 2) return // 送信のボタンの下は切れてよい（9.9）。知らせは上で全部を見た
+    for (const name of ['やめる', '受け付ける']) await expect.soft(panel.getByRole('button', { name, exact: true }), `［${name}］の全部が見えない`).toBeInViewport({ ratio: 1 })
+    await expectSeen(['やめる', '受け付ける'].map((name): [string, Locator] => [`［${name}］`, panel.getByRole('button', { name, exact: true })]))
+  })
+}
+
+for (const failed of [false, true]) {
+  test(`#1302・PT-V9・HZ-193：1366×660、同一人物の疑いの印と同じ読みのある患者を予約一覧の［患者を開いて受け付ける］で開き、キーボードだけで欄を埋めて1秒より後に Enter を押しても、画面の下に切れている「${failed ? '読み込めませんでした' : '本日の受付が1件あります'}」の知らせの全文を見せるまで受付を送らない。見せて1秒を過ぎた後の Enter は送る`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 660 })
+    const p = people[1] as Person
+    const diabetes = { id: 'dep-1', code: '01', name: '糖尿病内科' }
+    const internal = { id: 'dep-2', code: '02', name: '内科' }
+    const row = appt(p, { startTime: '14:30', department: internal, hasActiveIdentityLink: true })
+    await servePatients(page, {
+      appointments: () => [row],
+      encounters: () => (failed ? { status: 500, body: {} } : encountersToday(p, [encounter(5, { department: diabetes })])),
+    })
+    const linked = { ...detailOf(p), hasActiveIdentityLink: true, identityLinks: [{ linkId: 'l-1', createdAt: '2026-12-05T01:00:00Z', createdBy: staff, reason: '架空の理由', otherPatient: longest }] }
+    await page.route((url) => url.pathname === `/api/patients/${p.patientId}`, (route) => reply(route, { status: 200, body: linked }))
+    await page.route(/\/api\/appointments(\?.*)?$/, (route) =>
+      route.request().method() === 'GET' ? reply(route, { status: 200, body: { serverToday: TODAY, serverNow: `${TODAY}T00:00:00Z`, date: TODAY, overdueCount: 0, mismatchCount: 0, items: [row] } }) : route.fallback(),
+    )
+    await page.route('**/api/reception/options', (route) => reply(route, { status: 200, body: { departments: [diabetes, internal], physicians: [doctor] } }))
+    const sent: Json[] = []
+    await page.route(/\/api\/encounters$/, (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      sent.push(route.request().postDataJSON() as Json)
+      return reply(route, { status: 201, body: { encounterId: 'e-new', status: 'accepted' } })
+    })
+    await login(page)
+    await nav(page, '予約一覧').click()
+    await page.getByRole('row', { name: new RegExp(num7(p)) }).click()
+    await band(page).getByRole('button', { name: '患者を開いて受け付ける' }).click()
+    const panel = page.getByRole('region', { name: /^受付を作る（予約から）/ })
+    const texts = failed
+      ? ['この患者の本日の受付を読み込めませんでした。', '受付が既にあるかどうかは分かっていません。', '受付一覧で確かめてから受け付けてください。', '読み直す']
+      : [
+          'この患者には、本日の受付が1件あります。',
+          '10:05 受付　糖尿病内科　担当 試験 医師　受付済み',
+          '受け付けると別の受付がもう1つでき、予診・記録・会計が分かれます。続きの診療なら［やめる］を押し、上の受付を開いてください。',
+        ]
+    await expect(panel.getByText(texts[0] as string)).toBeVisible()
+
+    // キーボードだけで、面を送らずに埋める
+    const birthField = panel.getByLabel(/来院した方の生年月日/)
+    await birthField.focus()
+    await page.keyboard.type(p.birthDate.replaceAll('-', ''))
+    await panel.getByRole('checkbox', { name: /この患者.*で受け付ける/ }).focus()
+    await page.keyboard.press('Space')
+    const again = panel.getByRole('radio', { name: '再診' })
+    await again.focus()
+    await page.keyboard.press('Space')
+    await expect(again).toBeChecked()
+    await expect(panel.getByRole('button', { name: '受け付ける', exact: true })).toBeEnabled()
+    const hidden = await Promise.all(texts.map((t) => unseen(panel, t)))
+    expect(hidden.some((h) => h !== null), 'この場面で知らせが初めから全部見えているので、確かめになっていない').toBe(true)
+
+    await pause(page)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await Promise.all(texts.map((t) => unseen(panel, t)))).filter((h) => h !== null), { message: '知らせの全文が見える所に出ていない' }).toEqual([])
+    const notice = page.locator(':focus')
+    await expect(notice, 'フォーカスが知らせにない').toContainText(texts[0] as string)
+    await expect(notice.getByRole('button', { name: '受け付ける', exact: true })).toHaveCount(0)
+    // 知らせの上で続けて押しても、欄へ戻ってすぐ押しても送らない
+    await page.keyboard.press('Enter')
+    await again.focus()
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(300)
+    expect(sent, '知らせを見せる前・見せた直後の Enter で受付を送った').toEqual([])
+
+    await pause(page)
+    await again.focus()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => sent.length, { message: '知らせを見せた後の Enter で送れない' }).toBe(1)
+    expect(sent[0]).toMatchObject({ patientId: p.patientId, departmentId: internal.id, appointmentId: `a-${p.patientId}` })
+  })
+}
+
+test('#1302・PT-V6：1366×768、受付の段で、本日の受付が後から届いても（読み込み中 → 届いた、読み込み中 → 10秒 → その後に届いた）、診療科・担当医・来院の種類の欄の位置が変わらない', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.clock.install()
+  const gates = [0, 1].map(() => {
+    let open: () => void = () => undefined
+    const wait = new Promise<void>((r) => (open = r))
+    return { wait, open: () => open() }
+  })
+  // 札の読み（0）はすぐ0件を返し、段を開いたときの読み（1・2回目に開いたときの 2）を待たせる
+  await servePatients(page, { encounters: (p, n) => (n === 0 ? encountersToday(p, []) : encountersToday(p, twoEncounters, gates[n - 1]?.wait)) })
+  await login(page)
+  await openPatient(page, longest)
+  await today(page).getByRole('button', { name: '受付する' }).click()
+  const panel = page.getByRole('region', { name: /^受付を作る/ })
+  const fields: Locator[] = [panel.getByRole('group', { name: /^診療科/ }), panel.getByLabel(/^担当医/), panel.getByRole('group', { name: /^来院の種類/ })]
+  const boxes = () => Promise.all(fields.map((f) => f.boundingBox()))
+  const reading = panel.getByText('本日の受付を確かめています…')
+  const found = panel.getByText('この患者には、本日の受付が2件あります。')
+
+  await expect(reading).toBeVisible()
+  const before = await boxes()
+  expect(before.every((b) => b !== null)).toBe(true)
+  gates[0]?.open()
+  await expect(found).toBeVisible()
+  expect(await boxes(), '届いた後').toEqual(before)
+
+  await panel.getByRole('button', { name: 'やめる' }).click()
+  await today(page).getByRole('button', { name: '受付をもう1つ作る' }).click()
+  await expect(reading).toBeVisible()
+  const again = await boxes()
+  await page.clock.runFor(10_500)
+  await expect(panel.getByText(/本日の受付を読み込めませんでした/)).toBeVisible()
+  expect(await boxes(), '10秒の後').toEqual(again)
+  gates[1]?.open()
+  await expect(found).toBeVisible()
+  expect(await boxes(), '10秒の後に届いた後').toEqual(again)
+})
+
+test('#1302・PT-V7：1366×768、受付が決まるまで予約の表を出さず（予約が先）、受付の表が出た後に予約が届いても受付の行と開くボタンが動かない（受付が先）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  let openEncounters: () => void = () => undefined
+  const encountersWait = new Promise<void>((r) => (openEncounters = r))
+  await servePatients(page, { appointments: twoBookings, encounters: (p) => encountersToday(p, twoEncounters, encountersWait) })
+  await login(page)
+  const booked = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/patients/${longest.patientId}/appointments`)
+  await openPatient(page, longest)
+  await (await booked).finished()
+  await expect(today(page).getByText('本日の受付を読み込んでいます…')).toBeVisible()
+  // 予約が届いたことを、下の「予約」の札で見る（札が空振りでない）
+  await expect(bookings(page).getByRole('row').filter({ hasText: '14:30' })).toHaveCount(1)
+  await expect(bookingTable(page)).toHaveCount(0)
+  await expect(today(page).getByRole('button', { name: 'この予約で受け付ける' })).toHaveCount(0)
+  openEncounters()
+  await expect(encounterTable(page).getByRole('row')).toHaveCount(3)
+  await expect(bookingTable(page).getByRole('row')).toHaveCount(3)
+})
+
+test('#1302・PT-V7：1366×768、受付の表が出た後に予約が届いて「再診（予約 10:00 から）」と時刻が足されても、受付の行と開くボタンが動かない', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  let openBookings: () => void = () => undefined
+  const appointmentsWait = new Promise<void>((r) => (openBookings = r))
+  await servePatients(page, { appointments: twoBookings, appointmentsWait, encounters: (p) => encountersToday(p, twoEncounters) })
+  await login(page)
+  await openPatient(page, longest)
+  const rows = encounterTable(page).getByRole('row')
+  await expect(rows).toHaveCount(3)
+  await expect(today(page).getByText('再診（予約から）', { exact: true })).toBeVisible()
+  await expect(today(page).getByText('本日の予約を読み込んでいます…')).toBeVisible()
+  // 上の札（患者の情報・アレルギー）は「本日」の下にあるので、ここより上で後から動くものはない
+  const boxes = async () => Promise.all([...(await rows.all()), ...(await encounterTable(page).getByRole('button').all())].map((l) => l.boundingBox()))
+  const before = await boxes()
+  expect(before).toHaveLength(7)
+  openBookings()
+  await expect(today(page).getByText('再診（予約 10:00 から）', { exact: true })).toBeVisible()
+  await expect(bookingTable(page).getByRole('row')).toHaveCount(3)
+  expect(await boxes()).toEqual(before)
+})

@@ -2,7 +2,7 @@
 // 画面E（氏名・カナ・生年月日・性別の訂正）、確かめ待ちの記録、変更・訂正の履歴、B2 から開いたときの「開いて確かめる段」を含む。
 // 器（#820 の画面の設計2・3節）：見出しの行だけを留め、「本日」の札と2列（広い画面は3列）の札を送る。操作の結果の知らせは、押した札の先頭に出す（UI-6-9）。
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Can } from '../auth/Can'
 import type { PatientId } from './patientId'
 import {
@@ -12,6 +12,7 @@ import {
   NetworkError,
   searchPatients,
   staffName,
+  type AccessReason,
   type CorrectionBody,
   type Demographics,
   type IdentityLink,
@@ -24,11 +25,14 @@ import { useFailureText } from './env'
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
 import { useHasPermission } from '../auth/permissions'
-import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'
+import type { AppointmentRow } from '../appointments/api'
 import type { GuideSource } from '../nextVisit/useGuideSource'
-import { PatientAppointmentsSection, type PatientAppointmentsState } from '../appointments/PatientAppointments'
+import { PatientAppointmentsSection } from '../appointments/PatientAppointments'
+import type { TodayEncounter } from '../reception/api'
+import type { EncounterScreen } from '../reception/openActions'
 import { Choice } from './Choices'
 import { TodayCard } from './TodayCard'
+import { usePatientToday } from './usePatientToday'
 import frame from './PatientFrame.module.css'
 import styles from './PatientScreen.module.css'
 
@@ -59,6 +63,11 @@ type Props = {
   onGuideSourceClosed?: () => void
   /** ［受付一覧で見る］（受付一覧を開き、その受付を選ぶ）。 */
   onShowEncounter?: (encounterId: string | null) => void
+  /** 本日の受付の画面を開く（患者は開き直さない。patient-today-encounters.md 7.4）。 */
+  onOpenEncounter?: (screen: EncounterScreen, encounter: TodayEncounter) => void
+  /** 患者を開いたときに選んだ理由と、開く理由の窓（本日の受付の読みで、サーバーが理由を求めたとき。同 7.1）。 */
+  accessReason?: AccessReason | null
+  askReason?: () => Promise<AccessReason | null>
   /** ［患者を探す画面に戻る］と、予約を作る段の［患者を探し直す］（F2 と同じ）。 */
   onSearch?: () => void
   /** ［過去の記録を見る］（画面H。権限のない職種には渡さない）。 */
@@ -97,31 +106,15 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onOpenEncounter, accessReason = null, askReason, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
   /**
-   * この患者の予約（画面AP2）。画面Cは開いた回ごとに作り直される（枠の key に開いた回の印）ので、前の患者・前の回の応答は live で捨てる（13.2）。
+   * この患者の本日の受付と予約（画面AP2・「本日」の札）。画面Cは開いた回ごとに作り直される（枠の key に開いた回の印）ので、前の患者・前の回の応答は捨てられる（13.2）。
    * 受付の段（予約から・どの予約で受け付けるか）も、同じ読み出しの結果を使う（13.11 の6）。
    */
-  const [appointments, setAppointments] = useState<PatientAppointmentsState>({ kind: 'loading' })
-  const [appointmentsRequest, setAppointmentsRequest] = useState(0)
-  useEffect(() => {
-    if (!canViewAppointments) return
-    let live = true
-    fetchPatientAppointments(detail.patientId)
-      .then((r) => {
-        if (!live) return
-        setAppointments(r.ok ? { kind: 'ok', serverToday: r.value.serverToday, items: r.value.items } : { kind: 'failed' })
-      })
-      .catch(() => {
-        if (live) setAppointments({ kind: 'failed' })
-      })
-    return () => {
-      live = false
-    }
-  }, [detail.patientId, canViewAppointments, appointmentsRequest])
+  const { today, appointments, rereadAppointments } = usePatientToday({ patientId: detail.patientId, enabled: canViewAll, canViewAppointments, accessReason, askReason })
   const [mode, setMode] = useState<Mode>('view')
   const [message, setMessage] = useState<{ place: Place; kind: 'done' | 'warning' | 'error'; text: string } | null>(null)
   const [dialog, setDialog] = useState<null | { kind: 'link' } | { kind: 'unlink'; link: IdentityLink } | { kind: 'ack'; version: Version; before: Version | undefined }>(null)
@@ -181,7 +174,6 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
         <Notice kind={message.kind}>{message.text}</Notice>
       </div>
     )
-  const rereadAppointments = useCallback(() => setAppointmentsRequest((n) => n + 1), [])
   const edit = (next: Mode) => {
     setMessage(null)
     setMode(next)
@@ -240,15 +232,15 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
             {compare !== null && <ComparePanel detail={detail} compare={compare} />}
             <TodayCard
               detail={detail}
-              appointments={appointments}
+              today={today}
               canViewAppointments={canViewAppointments}
               // 患者が違う予約は使わない（起きないはずの食い違い）
               acceptFrom={acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null}
               comparing={compare !== null}
               otherFormOpen={mode !== 'view' || creatingAppointment || backgroundFormOpen}
               onDirtyChange={setAcceptDirty}
-              onAccepted={rereadAppointments}
               onShowEncounter={onShowEncounter}
+              onOpenEncounter={onOpenEncounter}
               onOpenOther={onOpenOther}
             />
             <div className={styles.cards}>

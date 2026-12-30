@@ -80,6 +80,8 @@ type Server = {
   search?: (body: Json, n: number) => Reply | undefined
   /** 患者の予約（画面C）。 */
   ofPatient?: (patientId: string, n: number) => Reply | undefined
+  /** 患者の今日の受付（#1302。答えなければ0件）。 */
+  todayOf?: (patientId: string) => Reply | undefined
   /** 予約一覧。 */
   list?: (n: number) => Json[]
   post?: (url: string, body: Json | null) => Reply | undefined
@@ -114,6 +116,8 @@ function fakeServer(server: Server = {}): Call[] {
       const own = server.get?.(url)
       if (own !== undefined) return own
       if (url.startsWith('/api/appointments')) return json({ serverToday: TODAY, serverNow: '2026-12-06T01:42:00Z', date: TODAY, overdueCount: 0, mismatchCount: 0, items: server.list?.(lists++) ?? [] })
+      const today = /^\/api\/patients\/(p-\d)\/encounters\/today(\?|$)/.exec(url)?.[1]
+      if (today !== undefined) return server.todayOf?.(today) ?? json({ patientId: today, serviceDate: TODAY, items: [] })
       const m = /^\/api\/patients\/(p-\d)(\/appointments)?(\?|$)/.exec(url)
       const p = all.find((x) => x.patientId === m?.[1])
       if (p === undefined || m === null) return new Response('', { status: 404 })
@@ -384,7 +388,7 @@ describe('#820 A 患者を探す：選んだ行の帯と、開く患者（画面
 
 const accept = 'この予約で受け付ける'
 const revertAccept = '来院せずを戻して受け付ける'
-const acceptButtons = () => screen.queryAllByRole('button', { name: /受け付ける$|^受付する$/ })
+const acceptButtons = () => screen.queryAllByRole('button', { name: /受け付ける$|^受付する$|^受付をもう1つ作る$/ })
 
 describe('#820 C 患者の基本情報：「本日」の札（画面の設計2節。HZ-204・UI-5-7）', () => {
   /** 本日 09:00・11:00（予約済み）、取り消し、明日、過ぎた日。 */
@@ -459,20 +463,24 @@ describe('#820 C 患者の基本情報：「本日」の札（画面の設計2�
     expect(within(bookingCard()).queryAllByRole('button', { name: /受け付ける/ })).toHaveLength(0)
   })
 
-  it('UI-6-10：読み込み中・失敗・0件を別の文で出す。読めるまで・読めないときは日付を端末の日付で埋めない', async () => {
+  it('UI-6-10：読み込み中・失敗・0件を別の文で出す。受付（#1302）も予約も読めない間は、日付を端末の日付で埋めない', async () => {
     const slow = deferred<Response>()
-    fakeServer({ ofPatient: (id) => (id === jiro.patientId ? slow.promise : json({}, 500)) })
+    const slowToday = deferred<Response>()
+    fakeServer({ ofPatient: (id) => (id === jiro.patientId ? slow.promise : json({}, 500)), todayOf: (id) => (id === jiro.patientId ? slowToday.promise : json({}, 500)) })
     renderWorkspace()
     const none = '本日の予約はありません。'
     await openPatient(jiro)
-    expect(within(todayCard()).getByText('本日の予約を読み込んでいます…')).toBeTruthy()
     expect(within(todayCard()).queryByText(none)).toBeNull()
     expect(flat(within(todayCard()).getByRole('heading', { name: /^本日/ }))).toBe('本日')
+    // 受付が決まるまで予約の部分を出さない（patient-today-encounters.md 9.3）。受付が読めて予約がまだの間は、今の読み込み中の文を出す
+    await act(async () => slowToday.resolve(json({ patientId: jiro.patientId, serviceDate: TODAY, items: [] })))
+    expect(within(todayCard()).getByText('本日の予約を読み込んでいます…')).toBeTruthy()
+    expect(within(todayCard()).queryByText(none)).toBeNull()
     await act(async () => slow.resolve(json({ serverToday: TODAY, items: [] })))
     expect(await within(todayCard()).findByText(none)).toBeTruthy()
 
     await openPatient(hanako)
-    await waitFor(() => expect(flat(todayCard())).toContain('この患者の本日の予約を読み込めませんでした。予約のある患者は、予約一覧から受け付けてください。'))
+    await waitFor(() => expect(flat(todayCard())).toContain('この患者の本日の受付と予約を読み込めませんでした。受付が既にあるかどうかは分かっていません。受付一覧と予約一覧で確かめてから受け付けてください。'))
     expect(within(todayCard()).queryByText(none)).toBeNull()
     expect(flat(within(todayCard()).getByRole('heading', { name: /^本日/ }))).toBe('本日')
   })

@@ -53,6 +53,43 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 「本日」の札の中：受付の表と予約の表。同じ項目が縦にそろうよう、2つの表の列の幅を同じにする（patient-today-encounters.md 9.1） */
+.today {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zero-space-2);
+}
+
+.today table {
+  table-layout: fixed;
+}
+
+.today td {
+  overflow-wrap: anywhere;
+}
+
+/* 残りが操作の列。ボタン2つ（［会計連携を開く］［受付一覧で見る］）が1段に並ぶ幅を残す（折れると行が高くなり、下の札が画面の外へ出る。PT-V2） */
+.today th:nth-child(1),
+.today th:nth-child(5) {
+  width: 10%;
+}
+
+.today th:nth-child(2),
+.today th:nth-child(3) {
+  width: 14%;
+}
+
+.today th:nth-child(4) {
+  width: 17%;
+}
+
+.rowActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: center;
+}
+
 .subtitle {
   margin: 0 0 var(--zero-space-2);
   font-size: var(--zero-font-size-body);

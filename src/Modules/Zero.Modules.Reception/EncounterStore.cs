@@ -552,6 +552,23 @@ internal sealed class EncounterStore(
             AppointmentCodes.ParseStatus(r.Status), r.EncounterId is Guid id ? EncounterId.From(id) : null))];
     }
 
+    /// <summary>
+    /// 患者の今日（DB の時刻の Asia/Tokyo の日付）の受付を、取り消したものも含めて受付時刻の順に読む（#1302、patient-today-encounters.md 4節）。
+    /// ほかの公開の読み（<see cref="ListOfPatientsOnDateAsync"/> など）は取消を除くので、使い分ける。
+    /// </summary>
+    internal async Task<(DateOnly Today, IReadOnlyList<EncounterSummary> Encounters)> TodayOfPatientAsync(PatientId patient, CancellationToken cancellationToken)
+    {
+        var (_, today) = await ClockAsync(cancellationToken);
+        var rows = await (from e in db.Encounters.AsNoTracking()
+                          join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where e.PatientId == patient && e.ServiceDate == today
+                          orderby e.AcceptedAt, e.Id
+                          select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
+        return (today, [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
+            row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))]);
+    }
+
     /// <summary>今日（DB の時刻の Asia/Tokyo の日付）の、取り消されていない受付があるか（閲覧の記録の「受付あり・なし」）。</summary>
     public async Task<bool> HasVisitTodayAsync(PatientId patient, CancellationToken cancellationToken)
     {
