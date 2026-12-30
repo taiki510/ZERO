@@ -43,10 +43,17 @@ export type CompareRequest = {
   onSame: () => void
 }
 
+/**
+ * 画面Cの読み直し。氏名・カナ・生年月日が変わっていたときの帯2の文を、呼ぶ側が必ず選ぶ（#1351）。
+ * corrected：この画面の訂正が受け付けられた後だけ。others：それ以外（訂正が断られた後、印や確かめの記録の後）。変わっていれば、ほかの人の訂正である。
+ * lead：読み直しも失敗して画面Cを閉じるときに、読めなかったことの前に出す文（断られたことが、画面と一緒に消えないように）。
+ */
+export type ReloadPatient = (cause: 'corrected' | 'others', lead?: string) => Promise<void>
+
 type Props = {
   detail: PatientDetail
-  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。others：この画面の訂正でなく、ほかの職員の訂正を読んだだけ（帯2の文が変わる）。 */
-  reload: (cause?: 'corrected' | 'others') => Promise<void>
+  /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。 */
+  reload: ReloadPatient
   /** 枠が残す知らせ（「登録しました。患者ID …」など）。 */
   notices: readonly ReactNode[]
   compare: CompareRequest | null
@@ -164,7 +171,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   const afterWrite = async (place: Place, text: NonNullable<Message>) => {
     setDialog(null)
     show(place, text)
-    await reload()
+    // 訂正ではないので、変わっていればほかの人の訂正（#1351）
+    await reload('others')
     setSettled((n) => n + 1)
   }
   const messageAt = (place: Place) =>
@@ -486,7 +494,7 @@ type EditProps = {
   detail: PatientDetail
   onCancel: () => void
   onSaved: (text: string) => void
-  reload: () => Promise<void>
+  reload: ReloadPatient
 }
 
 /** 画面D・E1（4.6節）。送る本文は、変えない側の項目を、読んだ詳細の値のまま入れる（部分の更新ではないため）。 */
@@ -568,7 +576,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       const r = await correctPatient(detail.patientId, body)
       if (r.ok) {
         setUnknown(null)
-        await reload()
+        await reload('corrected')
         const same = r.value.sameKanaAndBirthDatePatientCount
         onSaved(
           mode === 'contact'
@@ -583,10 +591,15 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
         const by = (p.body.recordedBy as { displayName?: string } | undefined)?.displayName ?? '職員'
         const at = typeof p.body.recordedAt === 'string' ? formatDateTime(p.body.recordedAt) : ''
         setUnknown(null)
-        await reload()
+        const who = `（${at}。あなた自身なら、別のタブか二度押しの可能性があります）`
+        // 結果が分からない後の確かめ直しでは、最初の送信が届いていて、その後に変えられたこともある。「保存していません」と言い切らない（UI-6-2）
+        await reload(
+          'others',
+          unknown === null ? `${by}が先に基本情報を変えたため${who}、入力した内容は保存していません。` : `${by}が基本情報を変えています${who}。入力した内容が保存されたかどうかは、確かめられませんでした。`,
+        )
         setNotice({
           kind: 'warning',
-          text: `${by}が先に基本情報を変えました（${at}。あなた自身なら、別のタブか二度押しの可能性があります）。いまの内容を確かめて、入れ直してください。入力は残っています。`,
+          text: `${by}が先に基本情報を変えました${who}。いまの内容を確かめて、入れ直してください。入力は残っています。`,
         })
         return
       }
