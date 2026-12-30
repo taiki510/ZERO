@@ -3,11 +3,12 @@
 // 応答の作業の ID・患者の鍵が頼んだものと違えば中身を出さない。書き込みの本文の patientKey と expectedVersion は、いま描いている応答から取る。
 // 本体の「開いている患者」（帯2）とは別の物なので、この画面に入るときに本体の患者は閉じてあり、作業の患者は上の動かない枠に出す（12.2 の案C）。
 // 置き場（#825 の画面の設計 3節）：①作業の患者 ②見出しの行 ③知らせ は動かず、④の区画だけがスクロールし、⑤操作の帯は下に留まる。
-import { useCallback, useContext, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { parseDateInput, parseTimeInput } from '../appointments/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
+import { useReportUnsaved } from '../shell/unsaved'
 import { Button, Mark, Notice, Panel, TextArea, TextField, ZeroLook } from '../ui'
 import { assignTask, fetchStaffCandidates, fetchTask, recordContact, type CarePatient, type ContactEntry, type PatientKey, type StaffCandidate, type TaskDetail } from './api'
 import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTaskDialogs'
@@ -72,7 +73,12 @@ type Props = {
   onOpenUnmatched: ((patient: CarePatient) => void) | null
   /** 作業の患者を確かめた（見出しに出した）。 */
   onPatientShown: (key: PatientKey) => void
+  /** 連絡の記録に、記録し終えていない入力があるか（なければ null。UI-3-8。#1386）。 */
+  onContactInput?: (input: ContactInput | null) => void
 }
+
+/** who：入力を失う作業の患者（「○○さん」。氏名を読めなければ患者ID）。unclear：送ったが、記録できたか分かっていない。 */
+export type ContactInput = { readonly who: string; readonly unclear: boolean }
 
 type View = { kind: 'loading' } | { kind: 'ok'; detail: TaskDetail } | { kind: 'mismatch' } | { kind: 'notFound' } | { kind: 'failed' }
 
@@ -95,12 +101,20 @@ const results = [
 ] as const
 
 /** checkedAt：未来の日時の確かめに使う「いま」（欄を変えたときに取る。描画の中で時計を読まない）。 */
-type ContactForm = { /** 欄の文字（2026/12/22・17:12）。 */ date: string; time: string; method: string; result: string | null; note: string; requestId: string; checkedAt: number }
+type ContactFields = { /** 欄の文字（2026/12/22・17:12）。 */ date: string; time: string; method: string; result: string | null; note: string }
+/** initial：書式を開いたときの値。who・unclear は ContactInput と同じ。 */
+type ContactForm = ContactFields & ContactInput & { requestId: string; checkedAt: number; initial: ContactFields }
 
-function newContactForm(): ContactForm {
+function newContactForm(who: string): ContactForm {
   const now = tokyoParts(new Date().toISOString())
-  return { date: now === null ? '' : slashDate(now.date), time: now?.time ?? '', method: 'phone', result: null, note: '', requestId: crypto.randomUUID(), checkedAt: Date.now() }
+  const initial: ContactFields = { date: now === null ? '' : slashDate(now.date), time: now?.time ?? '', method: 'phone', result: null, note: '' }
+  return { ...initial, initial, who, unclear: false, requestId: crypto.randomUUID(), checkedAt: Date.now() }
 }
+
+const contactTouched = (f: ContactForm) => f.date !== f.initial.date || f.time !== f.initial.time || f.method !== f.initial.method || f.result !== f.initial.result || f.note !== f.initial.note
+
+/** 離れる前の確かめに出す、作業の患者の呼び方。 */
+const contactWho = (p: CarePatient) => (p.readable && p.name !== null ? `${p.name}さん` : `患者ID ${patientIdText(p.patientKey)} の患者`)
 
 /** 日本時間の日付と時刻の欄を、オフセットつきの日時にする。どちらかを読めなければ null。 */
 function attemptedAtOf(form: ContactForm): string | null {
@@ -115,7 +129,7 @@ const focusFree = (from: HTMLElement | null) => {
   return active === null || active === document.body || active === from || (from !== null && from.contains(active))
 }
 
-export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditions, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditions, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown, onContactInput }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
@@ -311,11 +325,11 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
    */
   const openContact = () => {
     if (contactInFlight.current) return
-    if (contact === null) {
+    if (contact === null && patient !== null) {
       setNotice(null)
       setContactRefusedAsFuture(false)
       setContactWrong({ date: false, time: false })
-      setContact(newContactForm())
+      setContact(newContactForm(contactWho(patient)))
     }
     window.setTimeout(() => {
       contactForm.current?.scrollIntoView?.({ block: 'start' })
@@ -388,6 +402,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
         setNotice({ kind: failure.kind, text: failure.message })
       }
       if (failure.field === 'attemptedAt') setContactRefusedAsFuture(true)
+      if (failure.unclear === true) setContact((c) => (c === null ? c : { ...c, unclear: true }))
     } finally {
       contactInFlight.current = false
       setContactSending(false)
@@ -439,6 +454,12 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const operations = detail !== null && canHandle && view.kind === 'ok'
 
   const writing = contact !== null && operations && isOpen
+  // 作業を読めているのに書式が出ない（ほかの職員が閉じた）ときは、書きかけに戻る道がないので知らせない。読み直しの間・失敗では、読めれば戻る
+  const contactLeft = contact !== null && contactTouched(contact) && (writing || detail === null)
+  const contactOf = contactLeft ? contact.who : null
+  const contactUnclear = contactLeft && (contact.unclear || contactSending)
+  const contactInput = useMemo<ContactInput | null>(() => (contactOf === null ? null : { who: contactOf, unclear: contactUnclear }), [contactOf, contactUnclear])
+  useReportUnsaved(onContactInput, contactInput, null)
   const canTakeSelf = detail !== null && (detail.assignee === null || !detail.assignee.valid)
 
   return (

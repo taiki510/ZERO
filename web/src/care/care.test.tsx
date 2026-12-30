@@ -699,6 +699,12 @@ describe('HZ-007：書き込みの後の遅れた応答（12.14 の3。GET と P
     await waitFor(() => expect(posts(calls, '/contacts')).toHaveLength(1))
     if (held === 'reread') await waitFor(() => expect(t2Reads).toBeGreaterThanOrEqual(2))
     click('一覧に戻る')
+    // 応答を待っている間は、記録できたか分からないので、離れる前に確かめる（#1386）。記録できた後の読み直しだけなら確かめない。
+    if (held === 'post') {
+      const asked = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+      expect(within(asked).getByText(/記録できたか分かっていません/)).toBeTruthy()
+      click('入力を捨てて移る', asked)
+    }
     await openTask(/P-0003/)
     return { slow }
   }

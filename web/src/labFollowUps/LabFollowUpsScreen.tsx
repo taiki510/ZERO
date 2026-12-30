@@ -70,6 +70,7 @@ function FollowUpsOfPatient({ patient, session, accessReason = null, initialFoll
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   const read = useCallback(async () => {
     const mine = ++round.current

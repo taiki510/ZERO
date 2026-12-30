@@ -441,7 +441,7 @@ export function unreadJson(w: World): Json {
   }
 }
 
-const patientJson = (w: Who): Json => ({
+export const patientJson = (w: Who): Json => ({
   ...w,
   demographicsVersion: { versionId: `v-${w.patientId}`, version: 1, changeKind: 'registration', recordedAt: '2026-01-01T00:00:00Z', recordedBy: doctor },
   postalCode: null,

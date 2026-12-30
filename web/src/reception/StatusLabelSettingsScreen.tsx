@@ -4,6 +4,7 @@
 // 名前は画面に出すだけで、符号（状態の意味・会計連携に送る内容）は変わらない。
 import { useEffect, useRef, useState } from 'react'
 import { useFailureText } from '../patients/env'
+import { useReportUnsaved } from '../shell/unsaved'
 import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, TextArea, TextField } from '../ui'
 import { encounterStatuses, fetchStatusLabelsSetting, putStatusLabels, type EncounterStatus, type StatusLabels, type StatusLabelsSetting } from './api'
 import { statusLabels as defaultLabels } from './format'
@@ -17,13 +18,16 @@ type Load = { kind: 'loading' } | { kind: 'failed'; text: string } | { kind: 'ok
 
 type Message = { kind: 'done' | 'warning' | 'error'; text: string }
 
-export function StatusLabelSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
+/** onDirtyChange：保存していない入力（新しい名前・変える理由）があるか（UI-3-8。#1386）。 */
+export function StatusLabelSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const failureText = useFailureText()
   const replaceShared = useReplaceStatusLabels()
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [readRequest, setReadRequest] = useState(0)
   /** 新しい名前の欄。読み直しても、入れている途中の名前は消さない（409 の後に見比べるため。UI-6-7）。 */
   const [names, setNames] = useState<Names | null>(null)
+  /** 最後に読めた・保存した名前。欄の名前がこれと違えば、保存していない入力がある（読み直しに失敗して欄が見えない間も、読めれば戻る）。 */
+  const [savedNames, setSavedNames] = useState<StatusLabels>(defaultLabels)
   const [reason, setReason] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [sending, setSending] = useState(false)
@@ -40,6 +44,7 @@ export function StatusLabelSettingsScreen({ canUpdate }: { canUpdate: boolean })
           return
         }
         setLoad({ kind: 'ok', setting: r.value })
+        setSavedNames(r.value.labels ?? defaultLabels)
         setNames((current) => current ?? { ...(r.value.labels ?? defaultLabels) })
       })
       .catch((e: unknown) => {
@@ -51,6 +56,8 @@ export function StatusLabelSettingsScreen({ canUpdate }: { canUpdate: boolean })
       live = false
     }
   }, [readRequest, failureText])
+
+  useReportUnsaved(onDirtyChange, names !== null && (reason !== '' || encounterStatuses.some((s) => normalize(names[s]) !== savedNames[s])), false)
 
   const head = (sub: string | null) => (
     <div className={styles.head}>
@@ -117,6 +124,7 @@ export function StatusLabelSettingsScreen({ canUpdate }: { canUpdate: boolean })
         setConfirming(false)
         setReason('')
         setNames(effective)
+        setSavedNames(effective)
         replaceShared(effective)
         setMessage({ kind: 'done', text: `受付の状態の名前を保存しました（${formatTime(new Date())}）。` })
         setReadRequest((n) => n + 1)
