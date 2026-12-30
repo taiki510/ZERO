@@ -111,7 +111,7 @@ internal sealed class QuotableOrders(
     {
         await unitOfWork.BeginAsync(cancellationToken);
         // 処方の日は受付の診療日なので、確定の時刻では並べず・切らない（文を作る前に、日付だけで並べて切る）。
-        var versions = await prescriptions.CurrentVersionsOfPatientAsync(patient.Value, int.MaxValue, cancellationToken);
+        var versions = await prescriptions.VersionsOfPatientAsync(patient.Value, includeCancelled: false, cancellationToken);
         var days = await PrescribedOnAsync(patient, cancellationToken);
         var ordered = versions.Where(v => before is null || days[v.PrescriptionId] < before)
             .OrderByDescending(v => days[v.PrescriptionId]).ThenByDescending(v => v.FinalizedAt).ThenBy(v => v.Id).ToList();

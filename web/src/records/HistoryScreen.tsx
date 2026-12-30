@@ -17,6 +17,7 @@ import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTi
 import { lineSummary } from '../prescriptions/format'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
 import { formatServiceDate } from '../reception/format'
+import { visitText } from '../reception/visit'
 import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
 import { fieldLabels } from '../nutritionRecords/draftEdit'
@@ -394,7 +395,7 @@ type Entry =
   | { readonly kind: 'lab-report'; readonly row: HistoryLabReport }
   | { readonly kind: 'nutrition-request'; readonly row: HistoryNutritionRequest }
 
-/** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
+/** 記録と処方を、診療の日時（処方・検査の指示・栄養指導の依頼は受付の時刻）の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
 function mergeEntries(history: RecordHistory): Entry[] {
   const all: Entry[] = [
     ...history.records.map((row): Entry => ({ kind: 'record', row })),
@@ -635,6 +636,7 @@ function CancelledPrescriptionContent({ row, cancellation }: { row: HistoryPresc
 
 /**
  * 前回の処方（確定した今の版）。内容は処方の画面と同じ文で出し、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
+ * 見出しは受診の日（受付の値）。確定・訂正の日時は「確定：」の後にだけ出す（訂正した日を受診の日と読ませない。#1397）。
  * 「取消を表示」のときに返る取消した処方は、取消の帯を出して中身を畳む（HZ-139。prescriptions.md 15.7）。
  */
 function PrescriptionItem({ row }: { row: HistoryPrescription }) {
@@ -648,11 +650,12 @@ function PrescriptionItem({ row }: { row: HistoryPrescription }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}{'　'}
+        受診 {visitText(row)}　{recordTypeLabels.prescription}{'　'}
         <span className="history-status">{prescriptionStatusLabel(row)}</span>
       </h3>
       <p>
-        {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.clinicalAt)}
+        {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}
+        {row.versionNumber >= 2 && `（第${row.versionNumber}版。訂正の確定）`}
       </p>
       {cancelled === null && row.correctionInProgress !== null && (
         <p className="history-status">訂正中（{staffName(row.correctionInProgress.author)}が第{row.correctionInProgress.versionNumber}版を下書き中。確定するまでこの版が今の処方です）</p>
@@ -746,8 +749,8 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels['nutrition-request']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.clinicalAt)}）` : '取消'}</span>
+        受診 {visitText(row)}　{recordTypeLabels['nutrition-request']}{'　'}
+        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
       </h3>
       {cancelled === null ? (
         <RequestTextList text={row} />
@@ -762,7 +765,7 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
           {open && (
             <div className="voided-content">
               <p>
-                依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.clinicalAt)}
+                依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.finalizedAt)}
               </p>
               <RequestTextList text={row} />
             </div>
@@ -825,8 +828,8 @@ function LabOrderItem({ row }: { row: HistoryLabOrder }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels['lab-order']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.clinicalAt)}）` : '取消'}</span>
+        受診 {visitText(row)}　{recordTypeLabels['lab-order']}{'　'}
+        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
       </h3>
       {cancelled === null ? (
         <LabOrderContent row={row} />

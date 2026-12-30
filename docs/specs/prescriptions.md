@@ -529,7 +529,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 `lines` の1件（読み）：書いた値（7.2 と同じ形。量は保存した文字列ではなく正規の10進の表記）に加えて、`drugName`、`drugSource`・`drugVersion`、`usageName`、`usageSource`・`usageVersion`、`unitLabel`、`availability`（`ok`・`drug-unavailable`・`usage-unavailable`・`release-outdated`。下書きと写す元の候補の行にだけ付け、確定した版の行には付けない）、`total`（投与総量の `amount`・`unit`・`unitLabel`。ないときは `null`）、`totalRequired`（行の版の薬が投与総量を要るか）、`totalUnits`（行の版のその薬の投与総量の単位 `code`・`label`・`decimals`。#911）。薬の検索（7.1）の1件にも `totalRequired`・`totalUnits` を足した。
 
-`copiedFrom`（写した元の要約。写していなければ `null`。#442 の問い3）：`versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`dispensing`。`myDrafts` の `copiedFrom` にだけ、元の版の `lines`（`finalized` の行と同じ形。`availability` は付けない）を足す。
+`copiedFrom`（写した元の要約。写していなければ `null`。#442 の問い3）：`versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`dispensing`、`serviceDate`・`acceptedAt`・`department`（**元の処方の**受付の診療日・受付の時刻・診療科。写した先の受付の値ではない。#1397）。`myDrafts` の `copiedFrom` にだけ、元の版の `lines`（`finalized` の行と同じ形。`availability` は付けない）を足す。
 
 - 写した元は、複合の外部キー `(tenant_id, copied_from_version_id, patient_id)`（3.4・5.3）で同じ患者の版に限られる。同じ一覧の読み（`OpenAsync` を通した後）で返すので、別の患者の情報が混ざる道はない。
 - 元の行を下書きの一覧に付ける理由：写す元の候補（7.4）から引く形では、元が候補の上限（20件）より古いときと、REQ-405 の後に元が訂正・取消されたときに引けない。元の版は変わらない（REQ-403 の5）ので、下書きに付ければいつでも同じものを見比べられる。下書きは1受付に数件で行も少なく、応答の重さは問題にならない。
@@ -550,7 +550,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 ### 7.4 写す元の候補と前回の処方
 
-`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を新しい順に（上限20）。応答の先頭に、7.3 と同じく `encounterId`・`patientId`（受付から決めた値）を置く（#442 の問い1）。項目は 7.3 の `finalized` と同じ（`copiedFrom` も要約だけで、元の `lines` は付けない）で、各行に `availability` を付ける（写したときに印が付くかを前もって見せる）。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
+`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を**受診の新しい順**に（上限20）。順と切り方は、受付の（診療日、受付の時刻、受付の ID）の大きい順、同じ受付の中は第1版を確定した順（`record-history.md` 3節の決まりと同じもの `OrderVisits` を使う。確定の日時で並べて切ると、前回より前の処方を訂正したときにそれが1行目に来て、前回の処方が上限からこぼれうる。#1397）。応答の先頭に、7.3 と同じく `encounterId`・`patientId`（受付から決めた値）を置く（#442 の問い1）。項目は 7.3 の `finalized` と同じ（`copiedFrom` も要約だけで、元の `lines` は付けない）で、各行に `availability`（写したときに印が付くかを前もって見せる）と、その処方の受付の `serviceDate`・`acceptedAt`・`department`（どの受診の処方か。#1397）を付ける。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
 
 前回の処方の一覧（REQ-302 の5）は、#424 の時系列に `IPatientTimelineSource` で足す（4.2。12節の P-5）。項目は今の確定版だけで、訂正済み・取消は印つき（#424 の引き継ぎの受入条件）。
 
