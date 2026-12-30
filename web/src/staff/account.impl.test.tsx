@@ -168,6 +168,16 @@ describe('知らせの文：設計の表にない組み合わせで、事実と�
     for (const n of [prescription, lockout]) expect(text(n).text).toContain('変えました：画面に出せない値 → 画面に出せない値')
   })
 
+  it('中身を出せない設定の変更（知らない設定・前後のどちらかの値を読めない）は、確かめたと記録させない。読めるものは記録できる（HZ-803）', () => {
+    const change = (kind: string, key: string, before: unknown, after: unknown) => text(item({ audience: 'admins', performedBy: kanriko, target: null, ...setting(key, before, after) }, kind)).known
+    expect(change('permission_setting_change', 'staff.kakuu_future', ['nurse'], [])).toBe(false)
+    expect(change('auth_setting_change', 'auth.kakuu_future', 7, 8)).toBe(false)
+    expect(change('permission_setting_change', 'staff.delegated_entry.prescription', null, ['kakuu-role'])).toBe(false)
+    expect(change('auth_setting_change', 'auth.lockout_duration', 'PT15M', 15)).toBe(false)
+    expect(change('permission_setting_change', 'staff.delegated_entry.prescription', null, ['nurse'])).toBe(true)
+    expect(change('auth_setting_change', 'auth.lockout_duration', 15, 30)).toBe(true)
+  })
+
   it('日のまとめは、届いた順によらず、日も日の中も新しい順', () => {
     const list = [notice('password_reset', '09:00', {}, '2026-12-24'), notice('password_reset', '18:20'), notice('password_reset', '18:24')].map(({ actorKind, ...n }) => ({ ...n, byOperator: actorKind === 'operator' }))
     expect(groupByDay(list).map((d) => [d.date, d.items.map((n) => n.id)])).toEqual([[d25, [list[2]!.id, list[1]!.id]], [d24, [list[0]!.id]]])

@@ -1,0 +1,46 @@
+/* 安全設定の確かめ（SM6。docs/specs/staff-administration.md 20.11）の表。列の幅を決めておき、長い氏名・利用者ID・理由は折り返して、横にはみ出させない。 */
+.table {
+  table-layout: fixed;
+}
+
+.table th,
+.table td {
+  overflow-wrap: anywhere;
+}
+
+.compared th:nth-child(1),
+.unrecorded th:nth-child(1) {
+  width: 26%;
+}
+
+.compared th:nth-child(2) {
+  width: 15%;
+}
+
+.compared th:nth-child(3) {
+  width: 23%;
+}
+
+.unrecorded th:nth-child(2) {
+  width: 18%;
+}
+
+.unrecorded th:nth-child(3) {
+  width: 26%;
+}
+
+.first th:nth-child(1),
+.unchanged th:nth-child(1) {
+  width: 36%;
+}
+
+.first th:nth-child(2) {
+  width: 28%;
+}
+
+/* 項目：氏名・利用者ID・印を、縦に並べる */
+.item {
+  display: grid;
+  justify-items: start;
+  gap: var(--zero-space-half);
+}
