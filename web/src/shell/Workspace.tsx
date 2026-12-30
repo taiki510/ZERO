@@ -2084,7 +2084,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         ].join('')
 
   /** 前の患者の氏名は出さない（今の患者の画面に、別の患者の名前を置かない。documents.md 20.13 の5）。 */
-  const keepPaper = documentLate?.late?.write === '交付の記録' ? '確かめるまで、紙を渡さないでください。' : ''
+  // 捨てた応答の紙は置かないので、写しの紙が出ていないことは言い切れる（印刷の記録があるかは言い切らない）
+  const aboutPaper = documentLate?.late?.write === '交付の記録' ? '確かめるまで、紙を渡さないでください。' : documentLate?.late?.write === '写しの印刷' ? '写しの紙は出ていません。' : ''
   const documentLateText =
     documentLate === null
       ? null
@@ -2093,8 +2094,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         : opened?.token === documentLate.token
           ? documentLate.late === null
             ? '文書の作成の結果を、画面に出しませんでした。診察画面の「文書」を開いて確かめてください。'
-            : `${documentLate.late.documentName}の${documentLate.late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。${keepPaper}`
-          : `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${documentLate.late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。${keepPaper}`
+            : `${documentLate.late.documentName}の${documentLate.late.versionNumber === undefined ? '' : `第${documentLate.late.versionNumber}版の`}${documentLate.late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。${aboutPaper}`
+          : `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${documentLate.late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。${aboutPaper}`
   const documentsHere = opened !== null && documentsAt !== null && documentsAt.token === opened.token ? documentsAt : null
   const documentHere = opened !== null && documentWrite !== null && documentWrite.token === opened.token ? documentWrite : null
 

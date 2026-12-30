@@ -1,66 +1,27 @@
 // 文書の一覧と窓口（DO）の窓：印刷・交付の記録・訂正の開始・取消・ほかの医師の下書きの破棄（docs/specs/documents.md 20.8〜20.10・28節）。
 // 窓の中身は、開くときに読み直した1つの文書と患者の応答だけから作る。送った後もいつでも閉じられる（20.13 の6）。
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { RecordPaper } from '../records/RecordPaper'
+import { useRef, useState } from 'react'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateTime, formatTime, Notice, StateLabel, TextArea } from '../ui'
-import type { VersionRow } from './api'
-import { referenceOf, type DocumentPaperPage } from './counterApi'
+import { CopyDialog } from './CopyDialog'
+import type { CopySession } from './copySession'
+import { referenceOf } from './counterApi'
 import { handoverMissing, type CounterSession, type CounterWindow, type DiscardWindow, type HandoverWindow, type PrintWindow, type SimpleWindow } from './counterSession'
-import { CLOSABLE, handedOn, lastHandover, splitStop, visitName } from './counterText'
+import { CLOSABLE, handedOn, lastHandover, visitName } from './counterText'
 import { ContentTable } from './DocumentContentView'
 import { PatientFrame } from './DocumentWindows'
 import styles from './documents.module.css'
+import { usePrintOnce } from './printOnce'
 import { OTHER_PATIENT, visitText } from './text'
-
-/** 渡す紙の中身（サーバーが割った行のまま）。画面では、紙の余白と高さだけを外す。 */
-export const PaperView = ({ pages }: { pages: readonly DocumentPaperPage[] }) => (
-  <div className={styles.paper}>
-    <RecordPaper pages={pages.map((p) => ({ ...p, referenceText: '', issuedText: '' }))} />
-  </div>
-)
-
-/** 知らせの文。「渡さないで」と言う所だけを太字にする（20.9）。 */
-export const StopText = ({ text }: { text: string }) => splitStop(text).map((t, i) => (i % 2 === 1 ? <b key={i}>{t}</b> : t))
+import { Alert, PaperView, PrintSheet, Target } from './WindowParts'
 
 /** gate：窓を閉じて開き直す操作（紙が出なかった）の、開いてよいかの印。窓より長く残る画面が持つ（shell/leaving.ts）。 */
-export function CounterWindows({ session, w, gate }: { session: CounterSession; w: CounterWindow; gate: () => () => boolean }) {
+export function CounterWindows({ session, w, gate, onOpenResult }: { session: CopySession; w: CounterWindow; gate: () => () => boolean; onOpenResult: (reportId: string | null) => void }) {
+  if (w.kind === 'copy') return <CopyDialog key={w.n} session={session} w={w} onOpenResult={onOpenResult} />
   if (w.kind === 'print') return <PrintDialog key={w.n} session={session} w={w} />
   if (w.kind === 'handover') return <HandoverDialog key={w.n} session={session} w={w} gate={gate} />
   if (w.kind === 'correct') return <CorrectDialog key={w.n} session={session} w={w} />
   if (w.kind === 'cancel') return <CancelDialog key={w.n} session={session} w={w} />
   return w.kind === 'discard' ? <DiscardOtherDialog key={w.n} session={session} w={w} /> : null
-}
-
-const Target = ({ doc, version }: { doc: PrintWindow['doc']; version: VersionRow }) => (
-  <DialogContext>
-    <span>
-      {visitText(doc.encounter)}
-      {doc.encounter.departmentName === null ? '' : `　${doc.encounter.departmentName}`}
-    </span>
-    <span>
-      {doc.title}　第{version.versionNumber}版
-    </span>
-    <span>
-      確定 {version.finalizedByName ?? '（氏名を読めません）'}　{formatDateTime(version.finalizedAt)}
-    </span>
-  </DialogContext>
-)
-
-/** 窓の先頭の知らせ。出たとき・替わったときにフォーカスを移す（押したボタンから見える位置。UI-4-7・UI-5-10）。 */
-function Alert({ text, kind = 'warning', children }: { text: string | null; kind?: 'warning' | 'error'; children?: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (text !== null) ref.current?.focus()
-  }, [text])
-  return text === null ? null : (
-    <div ref={ref} tabIndex={-1} className={styles.notice}>
-      <Notice kind={kind}>
-        <StopText text={text} />
-        {children}
-      </Notice>
-    </div>
-  )
 }
 
 /** 紙の氏名と今の登録（20.8）。今の氏名と、送る基本情報の版は、同じ患者の応答から取る。 */
@@ -104,7 +65,7 @@ const OTHER_PAPER_NEXT = '［閉じる］を押し、患者と文書を確かめ
 
 function PrintDialog({ session, w }: { session: CounterSession; w: PrintWindow }) {
   const back = useRef<HTMLButtonElement>(null)
-  usePrintOnce(session, w)
+  usePrintOnce(w, () => void session.printed())
   const { phase } = w
   const title = `${w.doc.title}を印刷する`
   if (phase === 'other')
@@ -161,31 +122,6 @@ function PrintDialog({ session, w }: { session: CounterSession; w: PrintWindow }
       <PrintSheet w={w} />
     </Dialog>
   )
-}
-
-/** 応答の紙を置いた描画の後で、印刷の画面を1回だけ開く。閉じたら（afterprint）紙の中身を捨て、交付の記録へ進む。 */
-function usePrintOnce(session: CounterSession, w: PrintWindow): void {
-  const done = useRef<string | null>(null)
-  const printId = w.phase === 'printing' ? (w.issued?.printId ?? null) : null
-  useEffect(() => {
-    if (printId === null) return
-    const after = () => void session.printed()
-    window.addEventListener('afterprint', after)
-    if (done.current !== printId) {
-      done.current = printId
-      // 印刷用の要素は、同時に1種類だけが中身を持つ（20.8）
-      for (const id of ['slip-print', 'record-print']) document.getElementById(id)?.replaceChildren()
-      window.print()
-    }
-    return () => window.removeEventListener('afterprint', after)
-  }, [printId, session])
-}
-
-/** 印刷用の紙。処方箋・記録の写しの印刷用の要素は、窓が1つしか開かないので空になっている（index.html。20.8）。 */
-function PrintSheet({ w }: { w: PrintWindow }) {
-  const root = document.getElementById('document-print')
-  if (w.phase !== 'printing' || w.issued === null || root === null) return null
-  return createPortal(<RecordPaper pages={w.issued.pages.map((p) => ({ ...p, referenceText: p.referenceText ?? '', issuedText: p.issuedText ?? '' }))} />, root)
 }
 
 // ---------- 交付の記録（20.9） ----------

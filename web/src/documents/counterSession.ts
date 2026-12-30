@@ -7,6 +7,7 @@ import {
   acknowledgeNotices, cancelDocument, fetchCounterDocument, fetchHandoverMethods, isSamePaper, printDocument, recordHandover, startCorrection,
   type AcknowledgeBody, type CounterDocument, type DocumentPaperPage, type HandoverBody, type HandoverMethod, type IssuedPaper, type PrintBody,
 } from './counterApi'
+import type { CopyWindow } from './copySession'
 import * as C from './counterText'
 import type { CountsBoard } from './documentCounts'
 import { noticeKey, type LateWrite, type Loadable, type WriteName } from './draftSession'
@@ -67,14 +68,14 @@ export type HandoverWindow = WindowBase & {
 /** versions：渡した事実を見る版の並び。older が偽なら、前の版を読めていない（今の版だけが入る）。 */
 export type SimpleWindow = WindowBase & { readonly kind: 'correct' | 'cancel'; readonly phase: Phase; readonly unsure: boolean; readonly versions: readonly VersionRow[]; readonly older: boolean }
 export type DiscardWindow = { readonly kind: 'discard'; readonly n: number; readonly requestId: string; readonly alert: string | null; readonly phase: Phase; readonly unsure: boolean; readonly row: DocumentRow; readonly draft: DraftHead; readonly patient: PatientDetail }
-export type CounterWindow = PrintWindow | HandoverWindow | SimpleWindow | DiscardWindow
+export type CounterWindow = PrintWindow | HandoverWindow | SimpleWindow | DiscardWindow | CopyWindow
 
 /** 交付は記録されているが、手元の紙（versionId の版）を今も渡してよいかを確かめている記録（20.9 の「200 の後」）。 */
 type Recorded = { readonly handedAt: string; readonly documentId: string; readonly target: Target; readonly versionId: string; readonly versionNumber: number; readonly read: Named; readonly name: string; readonly nameKana: string }
 /** wait：結果を待っている間の知らせ（閉じる操作を置かない）。 */
 export type CounterNotice = { readonly kind: 'done' | 'warning' | 'error'; readonly text: string; readonly action: 'verify' | 'wait' | 'reopen' | 'exam' | null }
 export type AckState = { readonly checks: ReadonlySet<string>; readonly phase: 'idle' | 'sending' | 'unknown'; readonly body: AcknowledgeBody | null; readonly alert: string | null }
-export type Opening = 'print' | 'handover' | 'correct' | 'cancel' | 'discard'
+export type Opening = 'print' | 'handover' | 'correct' | 'cancel' | 'discard' | 'copy'
 
 export type CounterState = {
   readonly list: ListState
@@ -82,6 +83,8 @@ export type CounterState = {
   readonly selected: { readonly documentId: string; readonly title: string; readonly target: Target } | null
   readonly shown: ShownState
   readonly opening: Opening | null
+  /** 写しの窓を開くために読んでいる版（押したボタンにだけ、読み直し中と出す）。 */
+  readonly openingCopyOf: string | null
   readonly window: CounterWindow | null
   readonly notice: CounterNotice | null
   readonly acks: AckState
@@ -92,17 +95,17 @@ export type FocusAt = 'notice' | 'detail' | 'reason' | 'title' | 'acks'
 
 type Named = Parameters<typeof documentName>[0]
 const noAcks: AckState = { checks: new Set(), phase: 'idle', body: null, alert: null }
-const initial: CounterState = { list: { kind: 'loading' }, refreshing: false, selected: null, shown: { kind: 'idle' }, opening: null, window: null, notice: null, acks: noAcks, focus: null }
+const initial: CounterState = { list: { kind: 'loading' }, refreshing: false, selected: null, shown: { kind: 'idle' }, opening: null, openingCopyOf: null, window: null, notice: null, acks: noAcks, focus: null }
 
 /** 表の行と患者の詳細の版が違う間に、読み直す回数の上限。 */
-const PAIR_TRIES = 3
-const MISMATCH = 'document-context-mismatch'
+export const PAIR_TRIES = 3
+export const MISMATCH = 'document-context-mismatch'
 
 export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   private listRound = 0
   private shownRound = 0
-  private windowCount = 0
-  private openToken = 0
+  protected windowCount = 0
+  protected openToken = 0
   private focusCount = 0
   private started = false
   private recorded: Recorded | null = null
@@ -132,16 +135,16 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.counts.setReason(reason)
   }
 
-  private focusOn(at: FocusAt, lost = false): void {
+  protected focusOn(at: FocusAt, lost = false): void {
     this.set({ focus: { n: ++this.focusCount, at, lost } })
   }
-  private notify(kind: CounterNotice['kind'], text: string, action: CounterNotice['action'] = null): void {
+  protected notify(kind: CounterNotice['kind'], text: string, action: CounterNotice['action'] = null): void {
     this.leaveRecorded()
     this.set({ notice: { kind, text, action } })
     this.focusOn('notice')
   }
   /** 操作を始めるときに、前の知らせを消す。 */
-  private clearNotice(): void {
+  protected clearNotice(): void {
     this.leaveRecorded()
     this.set({ notice: null })
   }
@@ -199,7 +202,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     return out.value
   }
 
-  private targetOf = (d: { readonly encounter: { readonly encounterId: string } }): Target => ({ patientId: this.patientId, encounterId: d.encounter.encounterId })
+  protected targetOf = (d: { readonly encounter: { readonly encounterId: string } }): Target => ({ patientId: this.patientId, encounterId: d.encounter.encounterId })
 
   private choose(d: DocumentRow): void {
     this.openToken++
@@ -253,7 +256,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.focusOn(at)
     this.reload()
   }
-  private async reloadNow(): Promise<void> {
+  protected async reloadNow(): Promise<void> {
     await Promise.all([this.loadList(), this.loadShown()])
   }
 
@@ -274,9 +277,9 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     return { kind: 'unknown' }
   }
 
-  private mismatched(): void {
+  protected mismatched(text = mismatchText(MISMATCH, false)): void {
     this.set({ window: null, opening: null })
-    this.notify('error', mismatchText(MISMATCH, false), 'reopen')
+    this.notify('error', text, 'reopen')
   }
 
   /** 一覧の版の並びに、読み直した今の版を当てたもの。 */
@@ -294,7 +297,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
    * 本日の受付（交付）と前の版を渡した事実（取消）は一覧にだけあるので、その窓では一覧も読み直す。
    * mayOpen：読み直しを待った後に、窓を開いてよいか（離れる途中・ほかの窓が出ているなら開かない。UI-5-11。shell/leaving.ts）。
    */
-  readonly openWindow = async (what: Exclude<Opening, 'discard'>, mayOpen: () => boolean): Promise<void> => {
+  readonly openWindow = async (what: Exclude<Opening, 'discard' | 'copy'>, mayOpen: () => boolean): Promise<void> => {
     const { selected, opening, window } = this.s
     if (selected === null || opening !== null || window !== null) return
     const token = ++this.openToken
@@ -321,7 +324,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   }
 
   /** 今の窓が、覚えた回のままなら書き換える。 */
-  private patch<W extends CounterWindow>(w: W, patch: Partial<W>): void {
+  protected patch<W extends CounterWindow>(w: W, patch: Partial<W>): void {
     if (this.s.window?.n === w.n) this.set({ window: { ...this.s.window, ...patch } as CounterWindow })
   }
 
@@ -333,8 +336,8 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     this.dropped(write, 'read' in doc ? doc.read : doc)
     return false
   }
-  private dropped(write: WriteName, d: Named): void {
-    this.env?.onLate({ documentName: documentName(d), write, saveFailed: false })
+  protected dropped(write: WriteName, d: Named, versionNumber?: number): void {
+    this.env?.onLate({ documentName: documentName(d), write, saveFailed: false, ...(versionNumber === undefined ? {} : { versionNumber }) })
     if (this.alive) void this.reloadNow()
   }
 
@@ -350,13 +353,13 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
       return void this.loadList()
     }
     // 送った後・断られた後に閉じたら、一覧の今の状態を見せる
-    if (w.phase !== 'confirm' && w.phase !== 'printing') void this.reloadNow()
-    if (w.kind === 'print' && w.phase === 'other') this.focusOn('detail', true)
+    if (w.kind === 'copy' ? w.touched : w.phase !== 'confirm' && w.phase !== 'printing') void this.reloadNow()
+    if ((w.kind === 'print' || w.kind === 'copy') && w.phase === 'other') this.focusOn('detail', true)
   }
 
   readonly checkName = (on: boolean): void => {
     const w = this.s.window
-    if (w !== null && w.kind !== 'discard' && w.phase === 'confirm') this.set({ window: { ...w, nameChecked: on } })
+    if (w !== null && w.kind !== 'discard' && w.kind !== 'copy' && w.phase === 'confirm') this.set({ window: { ...w, nameChecked: on } })
   }
 
   private demographics = (w: WindowBase) => (w.version.nameChanged ? { acknowledgedDemographicsVersionId: w.patient.currentVersionId } : {})
