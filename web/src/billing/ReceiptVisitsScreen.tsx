@@ -1,16 +1,21 @@
 // 画面L1：レセコンの受付の一覧（docs/specs/billing-link-m3-ui.md 3節）。持ち主の設定が receipt_system の医療機関で、医事職員が使う。
 // 患者を開かずに見る一覧で、行を選んで［照らし合わせる］（Enter）を押したときに初めて患者を開く（受付一覧 R1 と同じ考え）。
 // 並びはレセコンの受付時刻の順で、要対応を上に寄せない。読み直した後に選ぶ行は、行の位置でなくレセコンの受付の識別子で選び直す。
+// 形は受付一覧・予約一覧と同じ一覧の型（#822 の画面の設計5節）：見出しの行・日付の行・知らせ・一覧・選んだ行の帯を置き、一覧だけをスクロールする。
 // レセコンから毎回読むので、見出しに読んだ時刻を出し、読めなかった（503）ときは空の一覧と別の見た目にする。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { parseDateInput } from '../appointments/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { formatBirth, formatDate, formatPatientNumber } from '../patients/format'
-import { Notice } from '../ui'
+import { formatBirth, formatDate } from '../patients/format'
+import { RowIdentityMarks } from '../patients/RowIdentityMarks'
+import { Button, Mark, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
+import { focusLost } from './focus'
 import { formatServiceDate } from '../reception/format'
-import { identityCell, receiptAttentionSummary, receiptDepartmentText, receiptPhysicianText, receiptRowText, todayIso, zeroEncounterCell } from './receiptFormat'
+import { identityCell, receiptAttentionSummary, receiptDepartmentText, receiptPhysicianText, receiptRowText, todayIso, zeroEncounterCell, type Cell } from './receiptFormat'
 import { fetchReceiptVisits, type ReceiptVisitList, type ReceiptVisitRow } from './receiptVisitsApi'
+import styles from './ReceiptVisitsScreen.module.css'
 
 type Props = {
   /** 初めに出す日（YYYY-MM-DD）。画面L2 から戻ったときは同じ日。 */
@@ -25,34 +30,39 @@ type Props = {
 
 type Load = { kind: 'loading' } | { kind: 'ok'; at: string } | { kind: 'failed'; message: string; at: string | null } | { kind: 'notUsed' }
 
+/**
+ * 一覧の読み出しの求め。select：読み終えたら選ぶ受付（画面L2 から戻ったとき）。keep：同じ日の読み直し（読み終えた時に選んでいる受付を、選び直す）。
+ * from：求めたときにフォーカスのあった所（待つ間に職員が動かしたら、行へ奪わない）。
+ */
+type Request = { n: number; select: string | null; keep: boolean; from: Element | null }
+
 
 function nowText(): string {
   return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
 }
 
+/** 要対応のますは注意の印（列の中で折り返してよい。#822 の画面の設計5節）。 */
+function CellText({ cell }: { cell: Cell }) {
+  return cell.attention ? <Mark kind="caution">{cell.text}</Mark> : <>{cell.text}</>
+}
 
 export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, onMatch, onOpenBilling }: Props) {
   const env = useContext(PatientsEnvContext)
   const today = todayIso()
   const [date, setDate] = useState(initialDate ?? today)
-  const [dateInput, setDateInput] = useState(initialDate ?? today)
+  const [dateInput, setDateInput] = useState(formatDate(initialDate ?? today))
   const [dateError, setDateError] = useState<string | null>(null)
   const [list, setList] = useState<ReceiptVisitList | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [selectedRef, setSelectedRef] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
-  const [request, setRequest] = useState<{ n: number; select: string | null }>({ n: 0, select: initialSelect })
-  const [focusTarget, setFocusTarget] = useState<{ ref: string; n: number } | null>(null)
-  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
-  const selectedNow = useRef<string | null>(null)
+  const [request, setRequest] = useState<Request>(() => ({ n: 0, select: initialSelect, keep: false, from: document.activeElement }))
+  const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
+  /** 今、選んでいる受付と、行を出しているか（読み直しを待つ間に別の行を選んだら、その行を選び直す）。 */
+  const now = useRef<{ selected: string | null; rows: boolean }>({ selected: null, rows: false })
   useEffect(() => {
-    selectedNow.current = selectedRef
-  }, [selectedRef])
-
-  const reload = useCallback(() => {
-    setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, select: selectedNow.current }))
-  }, [])
+    now.current = { selected: selectedRef, rows: list !== null && list.items.length > 0 }
+  }, [selectedRef, list])
 
   useEffect(() => {
     let live = true
@@ -79,15 +89,18 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
           setList(null)
           return
         }
-        const wanted = request.select
+        const wanted = request.keep ? now.current.selected : request.select
         const found = wanted !== null && r.value.items.some((i) => i.externalVisitRef === wanted)
         // 読み直した後は、識別子で選び直す。前に選んでいた行がなければ、どの行も選ばない（別の患者の行を選んだまま Enter を押さない。3節）。
-        const chosen = found ? wanted : wanted !== null ? null : (r.value.items[0]?.externalVisitRef ?? null)
+        // 行が出ているのにどれも選んでいなかったとき（選んでいた受付が消えた後）も、読み直しで勝手に別の行を選ばない。
+        const chosen = found ? wanted : wanted !== null || (request.keep && now.current.rows) ? null : (r.value.items[0]?.externalVisitRef ?? null)
         setMissing(wanted !== null && !found)
         setList(r.value)
         setLoad({ kind: 'ok', at: nowText() })
         setSelectedRef(chosen)
-        if (chosen !== null) setFocusTarget({ ref: chosen, n: request.n })
+        // 開いたとき・日付を変えたときは行へ移す。読み直しは、押したボタンにフォーカスを残す。待つ間に職員が別の所へ移していたら奪わない（UI-7-6）。
+        const active = document.activeElement
+        if (chosen !== null && (focusLost() || (!request.keep && active === request.from))) setFocusTarget({ key: chosen, n: request.n })
       })
       .catch((e: unknown) => {
         if (!live) return
@@ -97,6 +110,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
         }
         if (e instanceof ForbiddenError) {
           env.onForbidden()
+          setList(null)
           setLoad({ kind: 'failed', at: null, message: 'この画面を使う権限がありません。必要なら管理者に頼んでください。' })
           return
         }
@@ -115,15 +129,16 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
     }
   }, [date, request, env])
 
-  useLayoutEffect(() => {
-    if (focusTarget !== null) rowRefs.current.get(focusTarget.ref)?.focus()
-  }, [focusTarget])
-
+  const title = <h1 id="receipt-visits-title" className={styles.title}>レセコンの受付</h1>
   if (load.kind === 'notUsed') {
     return (
-      <section aria-labelledby="receipt-visits-title">
-        <h1 id="receipt-visits-title">レセコンの受付</h1>
-        <Notice kind="info">この医療機関は、ZERO で受付を持つ設定です。この画面は使いません。</Notice>
+      <section aria-labelledby="receipt-visits-title" className={styles.screen}>
+        <ZeroLook>
+          <div className={styles.head}>{title}</div>
+          <div className={styles.notices}>
+            <Notice kind="info">この医療機関は、ZERO で受付を持つ設定です。この画面は使いません。</Notice>
+          </div>
+        </ZeroLook>
       </section>
     )
   }
@@ -132,161 +147,210 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
   const selected = items.find((i) => i.externalVisitRef === selectedRef) ?? null
   const busy = load.kind === 'loading'
   const isToday = date === today
+  /** 読み込みの間も disabled にせず、押しても何もしない形にして、フォーカスをボタンに残す（受付一覧と同じ。UI-7-6）。 */
+  const ifIdle = (run: () => void) => () => {
+    if (!busy) run()
+  }
 
-  const select = (index: number) => {
-    const row = items[Math.max(0, Math.min(items.length - 1, index))]
-    if (row === undefined) return
+  const reload = () => {
+    setLoad({ kind: 'loading' })
+    setRequest((r) => ({ n: r.n + 1, select: null, keep: true, from: document.activeElement }))
+  }
+
+  const select = (row: ReceiptVisitRow) => {
     setSelectedRef(row.externalVisitRef)
     setMissing(false)
-    rowRefs.current.get(row.externalVisitRef)?.focus()
   }
 
   const changeDate = () => {
-    const text = dateInput.trim()
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-      setDateError('日付を選んでください')
+    const iso = parseDateInput(dateInput)
+    if (iso === null) {
+      setDateError('日付は 2026/12/17 の形で入れてください。')
       return
     }
-    if (text > today) {
+    if (iso > today) {
       setDateError('未来の日は選べません')
       return
     }
     setDateError(null)
+    setDateInput(formatDate(iso))
+    // 読み終えるまで、前の日の行と、選んでいた患者の帯を残さない（別の日の患者を開かせない。HZ-108）
+    setList(null)
+    setSelectedRef(null)
+    setMissing(false)
     setLoad({ kind: 'loading' })
-    setDate(text)
-    setRequest((r) => ({ n: r.n + 1, select: null }))
+    setDate(iso)
+    setRequest((r) => ({ n: r.n + 1, select: null, keep: false, from: document.activeElement }))
   }
 
   const linkedSamePatient = (row: ReceiptVisitRow) => row.linkedEncounterId !== null && !row.linkedToOtherPatient && row.zeroPatient !== null
 
+  /** 行の既定の操作（Enter・ダブルクリック）。帯のボタンと同じ。別の患者の受付に結び付いた行には操作がない（HZ-106）。 */
+  const open = (row: ReceiptVisitRow) => {
+    if (busy) return
+    if (linkedSamePatient(row)) onOpenBilling(row)
+    else if (row.linkedEncounterId === null && !row.linkedToOtherPatient) onMatch(row, date)
+  }
+
+  // 列の順と名前は変えない（3節）。1366 の幅に収めるため、患者の2つの列は中を段に分ける。項目の途中では折らない（長い氏名とカナは VD-6-2）
+  const columns: Column<ReceiptVisitRow>[] = [
+    { key: 'time', header: '受付', noWrap: true, cell: (row) => row.visitTime ?? '―' },
+    { key: 'number', header: '患者番号', noWrap: true, sticky: true, cell: (row) => <span className={styles.number}>{row.externalPatientNumber}</span> },
+    {
+      key: 'receiptPatient',
+      header: 'レセコンの患者（カナ／生年月日）',
+      sticky: true,
+      cell: (row) => (
+        <>
+          <span className={styles.kana}>{row.receiptIdentity.nameKana ?? '（なし）'}</span>
+          <span className={styles.line}>{row.receiptIdentity.birthDate === null ? '（なし）' : formatDate(row.receiptIdentity.birthDate)}</span>
+        </>
+      ),
+    },
+    { key: 'department', header: '診療科', cell: (row) => receiptDepartmentText(row) },
+    { key: 'physician', header: '担当医（レセコン）', cell: (row) => receiptPhysicianText(row) },
+    {
+      key: 'zeroPatient',
+      header: 'ZERO の患者',
+      cell: ({ zeroPatient: zp }) =>
+        zp === null ? (
+          '対応なし'
+        ) : (
+          <>
+            <span className={styles.name}>
+              <PatientNumber value={zp.patientNumber} /> {zp.name}
+            </span>
+            <span className={styles.name}>
+              <span className={styles.part}>{zp.nameKana}</span> <span className={styles.line}>{formatBirth(zp.birthDate)}</span>
+            </span>
+            <RowIdentityMarks row={zp} />
+          </>
+        ),
+    },
+    { key: 'identity', header: '照らし合わせ', cell: (row) => <CellText cell={identityCell(row)} /> },
+    { key: 'encounter', header: 'ZERO の受付', cell: (row) => <CellText cell={zeroEncounterCell(row, isToday)} /> },
+  ]
+
   return (
-    <section aria-labelledby="receipt-visits-title">
-      <div className="reception-head">
-        <h1 id="receipt-visits-title">レセコンの受付</h1>
-        <span>
-          {formatServiceDate(date)}
-          {!isToday && '（過去の日）'}
-          {list !== null && `　受付 ${items.length}件`}
-        </span>
-        <span role="status" className="reception-asof">
-          {busy ? 'レセコンから読み込んでいます…' : load.kind === 'ok' ? `${load.at} 時点の内容（レセコンから読んだ時刻）` : ''}
-        </span>
-        <button type="button" onClick={reload} disabled={busy}>
-          一覧を読み直す
-        </button>
-      </div>
-      <div className="form-row">
-        <label htmlFor="receipt-visits-date">日付</label>
-        <input id="receipt-visits-date" type="date" max={today} value={dateInput} onChange={(e) => setDateInput(e.target.value)} />
-        <button type="button" onClick={changeDate} disabled={busy}>
-          日付を変える
-        </button>
-        {dateError !== null && <span className="field-error">{dateError}</span>}
-      </div>
-      {list !== null && load.kind === 'ok' && <p className="reception-attention">{receiptAttentionSummary(items)}</p>}
-      {missing && <Notice kind="warning">前に選んでいた受付が一覧にありません（レセコンで取り消されたかもしれません）。</Notice>}
-      {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
-      {list === null && busy && <p role="status">レセコンの受付を読み込んでいます…（レセコンに問い合わせています）</p>}
-      {list !== null && items.length === 0 && load.kind === 'ok' && <p>{formatServiceDate(date)} のレセコンの受付はありません。</p>}
-      {items.length > 0 && (
-        <div className="table-scroll reception-scroll">
-          <table className="patient-table reception-table">
-            <caption className="visually-hidden">レセコンの受付（受付時刻の順）。↑↓ で行を選び、Enter で照らし合わせます</caption>
-            <thead>
-              <tr>
-                <th scope="col">受付</th>
-                <th scope="col">患者番号</th>
-                <th scope="col">レセコンの患者（カナ／生年月日）</th>
-                <th scope="col">診療科</th>
-                <th scope="col">担当医（レセコン）</th>
-                <th scope="col">ZERO の患者</th>
-                <th scope="col">照らし合わせ</th>
-                <th scope="col">ZERO の受付</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((row, index) => {
-                const isSelected = row.externalVisitRef === selectedRef
-                const identity = identityCell(row)
-                const encounter = zeroEncounterCell(row, isToday)
-                const zp = row.zeroPatient
-                const marks = zp === null ? [] : [zp.hasSameKana ? '同じ読みの患者あり' : null, zp.hasActiveIdentityLink ? '同一人物の疑い' : null].filter((m) => m !== null)
-                return (
-                  <tr
-                    key={row.externalVisitRef}
-                    ref={(el) => {
-                      if (el === null) rowRefs.current.delete(row.externalVisitRef)
-                      else rowRefs.current.set(row.externalVisitRef, el)
-                    }}
-                    tabIndex={isSelected || (selectedRef === null && index === 0) ? 0 : -1}
-                    aria-selected={isSelected}
-                    aria-label={receiptRowText(row)}
-                    className={`selectable-row${isSelected ? ' selected-row' : ''}`}
-                    onClick={() => setSelectedRef(row.externalVisitRef)}
-                    onFocus={() => setSelectedRef(row.externalVisitRef)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault()
-                        select(index + 1)
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault()
-                        select(index - 1)
-                      } else if (e.key === 'Enter' && e.target === e.currentTarget && !busy) {
-                        e.preventDefault()
-                        if (linkedSamePatient(row)) onOpenBilling(row)
-                        else if (row.linkedEncounterId === null && !row.linkedToOtherPatient) onMatch(row, date)
-                      }
-                    }}
-                  >
-                    <td className="nowrap">{row.visitTime ?? '―'}</td>
-                    <td className="nowrap">
-                      <span className="patient-number">{row.externalPatientNumber}</span>
-                    </td>
-                    <td className="nowrap">
-                      {row.receiptIdentity.nameKana ?? '（なし）'}／{row.receiptIdentity.birthDate === null ? '（なし）' : formatDate(row.receiptIdentity.birthDate)}
-                    </td>
-                    <td className="nowrap">{receiptDepartmentText(row)}</td>
-                    <td className="nowrap">{receiptPhysicianText(row)}</td>
-                    <td className="nowrap">
-                      {zp === null ? (
-                        '対応なし'
-                      ) : (
-                        <>
-                          {formatPatientNumber(zp.patientNumber)} {zp.name}（{zp.nameKana}）{formatBirth(zp.birthDate)}
-                          {marks.length > 0 && <span className="row-marks">{marks.join('／')}</span>}
-                        </>
-                      )}
-                    </td>
-                    <td className={identity.attention ? 'billing-attention' : undefined}>{identity.text}</td>
-                    <td className={encounter.attention ? 'billing-attention' : undefined}>{encounter.text}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+    <section aria-labelledby="receipt-visits-title" className={styles.screen}>
+      <ZeroLook>
+        {/* ① 見出しの行（留める） */}
+        <div className={styles.head}>
+          <div className={styles.headLine}>
+            {title}
+            <span className={styles.headItem}>
+              {formatServiceDate(date)}
+              {!isToday && '（過去の日）'}
+            </span>
+            {list !== null && <span className={styles.headItem}>受付 {items.length}件</span>}
+            <span role="status" className={styles.asOf}>
+              {busy ? 'レセコンから読み込んでいます…' : load.kind === 'ok' ? `${load.at} 時点の内容（レセコンから読んだ時刻）` : ''}
+            </span>
+            <Button aria-disabled={busy || undefined} onClick={ifIdle(reload)}>
+              一覧を読み直す
+            </Button>
+          </div>
+          {list !== null && (
+            <div className={styles.headLine}>
+              <span className={styles.attention}>{receiptAttentionSummary(items)}</span>
+            </div>
+          )}
         </div>
-      )}
-      {selected !== null && (
-        <section aria-label="選んだ行の操作" className="selected-band">
-          <p className="selected-band-identity">
-            選んだ行：レセコンの受付 {receiptRowText(selected)}
-            {selected.zeroPatient !== null && `　ZERO の患者：${formatPatientNumber(selected.zeroPatient.patientNumber)} ${selected.zeroPatient.name}`}
-          </p>
-          <div className="form-actions">
-            {linkedSamePatient(selected) ? (
-              <button type="button" disabled={busy} onClick={() => onOpenBilling(selected)}>
-                結び付いた受付の会計連携を開く
-              </button>
-            ) : selected.linkedToOtherPatient ? (
-              <span className="field-hint">この行には操作がありません。管理者に知らせてください。</span>
-            ) : (
-              <button type="button" disabled={busy} onClick={() => onMatch(selected, date)}>
-                照らし合わせる
-              </button>
+        {/* ② 日付の行（留める） */}
+        <div className={styles.filters}>
+          <label htmlFor="receipt-visits-date" className={styles.dateLabel}>
+            日付
+          </label>
+          <div className={styles.dateField}>
+            <input
+              id="receipt-visits-date"
+              type="text"
+              className={styles.date}
+              value={dateInput}
+              aria-invalid={dateError !== null || undefined}
+              aria-describedby={dateError === null ? undefined : 'receipt-visits-date-error'}
+              onChange={(e) => {
+                setDateInput(e.target.value)
+                setDateError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (!busy) changeDate()
+                }
+              }}
+            />
+            {dateError !== null && (
+              <span id="receipt-visits-date-error" role="alert" className={styles.dateError}>
+                {dateError}
+              </span>
             )}
           </div>
-        </section>
-      )}
+          <Button aria-disabled={busy || undefined} onClick={ifIdle(changeDate)}>
+            日付を変える
+          </Button>
+        </div>
+        {/* ③ 知らせ（あるときだけ）。一覧と一緒にスクロールさせない */}
+        {(missing || load.kind === 'failed') && (
+          <div className={styles.notices}>
+            {missing && <Notice kind="warning">前に選んでいた受付が一覧にありません（レセコンで取り消されたかもしれません）。</Notice>}
+            {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
+          </div>
+        )}
+        {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
+        <div className={styles.list}>
+          {list === null && busy && (
+            <p role="status" className={styles.message}>
+              レセコンの受付を読み込んでいます…（レセコンに問い合わせています）
+            </p>
+          )}
+          {list !== null && items.length === 0 && load.kind === 'ok' && <p className={styles.message}>{formatServiceDate(date)} のレセコンの受付はありません。</p>}
+          {items.length > 0 && (
+            <Table
+              caption="レセコンの受付（受付時刻の順）。↑↓ で行を選び、Enter で照らし合わせます"
+              captionHidden
+              columns={columns}
+              rows={items}
+              rowKey={(row) => row.externalVisitRef}
+              rowLabel={receiptRowText}
+              emptyText=""
+              selectedKey={selectedRef}
+              onSelect={select}
+              onRowFocus={select}
+              onOpen={open}
+              focusRequest={focusTarget}
+              onFocusRequestHandled={() => setFocusTarget(null)}
+            />
+          )}
+        </div>
+        {/* ⑤ 選んだ行の帯（下に留める）。操作のない行でも帯は消さず、理由を出す */}
+        {selected !== null && (
+          <section aria-label="選んだ行の操作" className={styles.band}>
+            <div className={styles.bandIdentity}>
+              <p>選んだ行：レセコンの受付 {receiptRowText(selected)}</p>
+              <p>
+                {selected.zeroPatient === null ? (
+                  'ZERO の患者：対応なし'
+                ) : (
+                  <>
+                    ZERO の患者：患者ID <PatientNumber value={selected.zeroPatient.patientNumber} /> {selected.zeroPatient.name}
+                    <RowIdentityMarks row={selected.zeroPatient} />
+                  </>
+                )}
+              </p>
+            </div>
+            <div className={styles.bandActions}>
+              {selected.linkedToOtherPatient ? (
+                <span>この行には操作がありません。管理者に知らせてください。</span>
+              ) : (
+                <Button variant="primary" disabled={busy} onClick={() => open(selected)}>
+                  {linkedSamePatient(selected) ? '結び付いた受付の会計連携を開く' : '照らし合わせる'}
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
+      </ZeroLook>
     </section>
   )
 }

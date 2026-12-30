@@ -428,6 +428,8 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   await meter.key('Tab') // 来院の種類
   await meter.key('ArrowDown') // 再診
   await expect(panel.getByRole('radio', { name: '再診' })).toBeChecked()
+  // この患者の本日の予約と受付を読み終えるまで、段は Enter を受け付けない（［受け付ける］も押せない）。押せるようになってから Enter を押す（#714。reception.e2e.ts と同じ）
+  await expect(panel.getByRole('button', { name: '受け付ける', exact: true })).toBeEnabled()
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/encounters')
   await meter.key('Enter')
   const encounterId = String(((await (await created).json()) as { encounterId: string }).encounterId)

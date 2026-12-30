@@ -765,6 +765,9 @@ public sealed class AuditTargetType
     public static readonly AuditTargetType QuestionnaireHistory = new("questionnaire_history");
     public static readonly AuditTargetType QuestionnaireList = new("questionnaire_list");
 
+    /// <summary>閲覧（patient.viewed）の対象の種類：患者ごとの今日の受付（ID は患者ID。#1302、docs/specs/patient-today-encounters.md 5節）。</summary>
+    public static readonly AuditTargetType PatientTodayEncounters = new("patient_today_encounters");
+
     private AuditTargetType(string code) => Code = code;
 
     public string Code { get; }

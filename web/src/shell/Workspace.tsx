@@ -33,7 +33,8 @@ import { noHistoryFilter, type HistoryFilter } from '../records/api'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { LatePrint } from '../records/RecordPrintDialog'
 import { TemplateManageScreen } from '../records/TemplateManageScreen'
-import { fetchEncounter, type EncounterRow } from '../reception/api'
+import { fetchEncounter, type EncounterRow, type TodayEncounter } from '../reception/api'
+import type { EncounterScreen } from '../reception/openActions'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
 import { FacilityProfileScreen } from '../facility/FacilityProfileScreen'
@@ -1692,6 +1693,32 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }
 
   /**
+   * 開いている患者の本日の受付の画面を開く（基本情報の「本日」の札。patient-today-encounters.md 7.4）。同じ患者なので開き直さない。
+   * ほかの受付の画面は捨てる（「この受付」に別の受付の画面を混ぜない。HZ-101）。
+   */
+  const openEncounterHere = (screen: EncounterScreen, encounter: Pick<TodayEncounter, 'encounterId' | 'acceptedAt'>) => {
+    if (opened === null) return
+    const patientId = opened.ref.patientId
+    const target = { encounterId: encounter.encounterId, patientId }
+    guard(
+      () => {
+        setOpenError(null)
+        keepEncounterScreens(target.encounterId)
+        setEncounterTime({ ...target, acceptedAt: encounter.acceptedAt })
+        if (screen === 'exam') {
+          setExam(target)
+          setExamDirty(false)
+        } else if (screen === 'preinterview') setPreinterview(target)
+        else setBilling(target)
+        setView(screen)
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /**
    * 開いている患者の読み・発行（処方箋・診察・保険の窓）で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。
    * 呼んだ時点で別の患者を開いている・閉じているときは、窓を出さずに「選ばずに閉じた」とする（遅れて届いた前の患者の求め。#1207）。
    */
@@ -1957,10 +1984,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })()
       : null
 
+  /** 列の現在の項目：照らし合わせの画面（L2）は［レセコンの受付］から入る下の画面なので、その項目を現在にする（V-01。#822）。 */
+  const currentNav: View = view === 'receiptMatch' ? 'receiptVisits' : view
   const navItem = (target: View, label: ReactNode, permission: string) =>
     can(permission) ? (
       <li>
-        <button type="button" className={styles.navItem} aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
+        <button type="button" className={styles.navItem} aria-current={currentNav === target ? 'page' : undefined} onClick={() => go(target)}>
           {label}
         </button>
       </li>
@@ -2352,8 +2381,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2711,6 +2740,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 guideSource={bookFrom !== null && bookFrom.token === opened.token ? bookFrom.source : null}
                 onGuideSourceClosed={() => setBookFrom(null)}
                 onShowEncounter={showEncounter}
+                onOpenEncounter={openEncounterHere}
+                accessReason={opened.ref.accessReason as AccessReason | null}
+                askReason={askSlipReason}
                 onSearch={() => go('search')}
                 onOpenHistory={can(PERM.history) ? () => go('history') : undefined}
                 detail={opened.detail}
