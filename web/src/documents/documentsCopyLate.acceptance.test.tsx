@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, doctor, documentRead, documentsLabel, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, mixed, openBilling, openCopy, openCopyDesk, openSelected, page, papersOnPage, pause, pick,
+  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, documentRead, documentsLabel, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, mixed, openBilling, openCopy, openCopyDesk, openSelected, page, papersOnPage, pause, physician, pick,
   press, pressable, printed, problem, PURPOSES, readyCopy, runCopy, select, sendCopy, sentRows, sessionAsked, shut, sourceOf, squeeze, waitPage,
 } from './documentsCopyKit.test'
 import type { Call, CopyDesk, Held } from './documentsCopyKit.test'
@@ -21,7 +21,7 @@ const world = (c: CopyDesk) => {
   sourceOf(c, 'a-other').state = 'unlinked'
 }
 const start = async () => {
-  const c = openCopyDesk(doctor, world)
+  const c = openCopyDesk(physician, world)
   await openSelected(c, A)
   return c
 }
@@ -131,6 +131,28 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     for (const t of ['目標の文〔doc-1〕', 'LDL']) expect(page(), t).not.toContain(t)
   })
 
+  it.each([['別の患者を開いた', Z], ['同じ文書の窓を開き直した', null]] as const)('409 の後の読み直しが、窓を閉じて%s後に届く：前の窓の中身を今の画面に当てない', async (_n, other) => {
+    const c = await start()
+    await readyCopy()
+    sourceOf(c, 'a-cre').state = 'unlinked'
+    const held = c.hold(contentRead)
+    fireEvent.click(runCopy()!)
+    await waitFor(() => expect(held.arrived(), '409 の後に読み直していない').toBe(true))
+    await shut(copyWin())
+    if (other !== null) await openSelected(c, other, haruko2)
+    else {
+      await openCopy()
+      pick('その他')
+    }
+    const before = [copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length]
+    await held.release()
+    await pause()
+    expect([copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length]).toEqual(before)
+    if (other !== null) for (const t of ['目標の文〔doc-1〕', 'LDL', '刷る内容が変わりました']) expect(page(), t).not.toContain(t)
+    nothingOut()
+    expect(c.of(copyPost)).toHaveLength(1)
+  })
+
   it.each([['別の患者', 'doc-9'], ['同じ患者の別の文書', 'doc-2']] as const)('%sの文書の応答が返る：窓に出さず、刷らせない', async (_n, id) => {
     const c = await start()
     c.answer(contentRead, () => json(c.document(c.find(id))))
@@ -156,7 +178,7 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
   })
 })
 
-describe('HZ-006・HZ-592 DOC-V14（写しの窓の分。印刷の表示・用紙は通し試験）刷った紙の中身を残さない', () => {
+describe('HZ-006 DOC-V14（写しの窓の分。印刷の表示・用紙は通し試験）刷った紙の中身を残さない', () => {
   const leave: readonly (readonly [string, (c: CopyDesk) => Promise<void> | void])[] = [
     ['手でロックした', () => press('ロック')],
     ['ログアウトした', async () => { press('ログアウト'); await pause(); const sure = screen.queryAllByRole('dialog').at(-1); if (sure !== undefined) fireEvent.click(within(sure).getAllByRole('button', { name: /ログアウト/ }).at(-1)!) }],
@@ -205,10 +227,10 @@ const random = (seed: number) => {
 const SCRIPT = ['print', 'changed', 'switch', 'print', 'switch', 'late', 'switch', 'release', 'switch', 'select', 'print', 'half'] as const
 const OPS = ['switch', 'select', 'print', 'print', 'half', 'changed', 'late', 'release', 'elsewhere'] as const
 
-describe('HZ-006・HZ-007・HZ-101 主な防御を、順番を変えても成り立つかで確かめる（design-and-verification.md 3.5。種を固定）', () => {
+describe('HZ-006・HZ-007・HZ-589 主な防御を、順番を変えても成り立つかで確かめる（design-and-verification.md 3.5。種を固定）', () => {
   it.each([5503, 55031, 550313])('種 %i：患者を替える・文書を選ぶ・目的とチェックを付け外しする・刷る・ほかの職員の操作・遅れた応答を、どの順に並べても、出る写しは開いている患者の選んだ文書のもので、今の別の患者の値を全部確かめたものだけ', { timeout: 120_000 }, async (seed) => {
     const choose = random(seed)
-    const c = openCopyDesk(doctor, world)
+    const c = openCopyDesk(physician, world)
     const steps: string[] = []
     const done = { switch: 0, select: 0, print: 0, half: 0, changed: 0, late: 0, release: 0, elsewhere: 0 }
     const pending: Held[] = []

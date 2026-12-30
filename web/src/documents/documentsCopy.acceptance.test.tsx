@@ -4,8 +4,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  again, afterPrint, button, CHANGED, checkAll, checkOf, checks, chosen, clerk, COPY, copyPost, copyText, copyWin, DENIED, doctor, documentsLabel, earlier, fixedPlan, focusKept, giveReason, handoverPost, handoverWin, haruko2, inWin, json, LITERAL, mixed, NOW, nurse, OLD, openCopy, openCopyDesk,
-  openOldCopy, openSelected, page, paperElement, papersOnPage, pause, pick, plan, pressable, PRINT, printed, problem, PURPOSES, readyCopy, REASON, runCopy, sendCopy, sentRows, shut, sourceOf, squeeze, tap, UNKNOWN, waitPage, withValues,
+  again, afterPrint, button, CHANGED, checkAll, checkOf, checks, chosen, clerk, COPY, copyPost, copyText, copyWin, DENIED, documentsLabel, earlier, fixedPlan, focusKept, giveReason, handoverPost, handoverWin, haruko2, inWin, json, LITERAL, mixed, NOW, nurse, OLD, openCopy, openCopyDesk,
+  openOldCopy, openSelected, page, paperElement, papersOnPage, pause, physician, pick, plan, pressable, PRINT, printed, problem, PURPOSES, readyCopy, REASON, runCopy, sendCopy, sentRows, shut, sourceOf, squeeze, tap, UNKNOWN, waitPage, withValues,
 } from './documentsCopyKit.test'
 import type { Call, CopyDesk, Doc, Json } from './documentsCopyKit.test'
 
@@ -15,7 +15,7 @@ const TITLE = '療養計画書'
 const NOT_CHECKED = '別の患者の値が載ることを確かめていません'
 /** 体重と HbA1c を差し込んだ文書を医師で開く。 */
 const start = async (prepare: (c: CopyDesk) => void = () => undefined, make: (c: CopyDesk) => void = (c) => c.put(withValues('doc-1'))): Promise<CopyDesk> => {
-  const c = openCopyDesk(doctor, (x) => { make(x); prepare(x) })
+  const c = openCopyDesk(physician, (x) => { make(x); prepare(x) })
   await openSelected(c, TITLE)
   return c
 }
@@ -24,7 +24,7 @@ const startMixed = (prepare?: (c: CopyDesk) => void) => start(prepare, (c) => mi
 const contentRead = (k: Call) => k.method === 'GET' && /^\/api\/documents\/doc-1(\/versions\/[^/]+)?$/.test(k.path)
 const nothingOut = () => { expect(printed).toEqual([]); expect(papersOnPage()).toEqual([]) }
 
-describe('REQ-331 HZ-592 写しの入口：医師だけが、渡せない版でも窓を開ける', () => {
+describe('REQ-331 HZ-596 写しの入口：医師だけが、渡せない版でも窓を開ける', () => {
   it.each([['看護師', nurse], ['医事職員', clerk]] as const)('%s には［写しを印刷する］を出さない（渡せる文書でも、取消した文書でも）', async (_n, session) => {
     const c = openCopyDesk(session, (x) => { x.put(fixedPlan('doc-1'), { title: '療養計画書A' }); x.put(fixedPlan('doc-2'), { title: '療養計画書B' }); x.cancelledElsewhere('doc-2') })
     await openSelected(c, '療養計画書A')
@@ -68,7 +68,7 @@ describe('REQ-331 HZ-592 写しの入口：医師だけが、渡せない版で�
   })
 })
 
-describe('REQ-331 HZ-590 写しの窓：誰の・どの版の写しかと、確定の後に変わったことを見てから刷る', () => {
+describe('REQ-331 HZ-588・HZ-596 写しの窓：誰の・どの版の写しかと、確定の後に変わったことを見てから刷る', () => {
   it('患者・受付・文書と版の状態・写しの断りが出て、目的はどれも選ばれておらず、選ぶまで押せない。最初のフォーカスは［やめる］。変わった欄がなければチェックも注意も出さない', async () => {
     await start()
     const d = await openCopy()
@@ -146,7 +146,7 @@ describe('REQ-331 HZ-590 写しの窓：誰の・どの版の写しかと、確�
   })
 })
 
-describe('REQ-331 HZ-101 DOC-V20 別の患者の値が載る版：値ごとに確かめるまで刷れない（別の患者の値2件・訂正1件・変わっていない1件）', () => {
+describe('REQ-331 HZ-589 DOC-V20 別の患者の値が載る版：値ごとに確かめるまで刷れない（別の患者の値2件・訂正1件・変わっていない1件）', () => {
   it('チェックは別の患者の値の2件だけに付き、全部と目的がそろうまで押せず、外すとまた押せない。確かめた行の ID だけを送る', async () => {
     const c = await startMixed()
     await openCopy()
@@ -237,7 +237,7 @@ describe('REQ-331 HZ-101 DOC-V20 別の患者の値が載る版：値ごとに�
   })
 })
 
-describe('REQ-331 HZ-586 DOC-V24（写しの窓だけ）結び付け直した結果を、医師がまだ確認していない', () => {
+describe('REQ-331 HZ-585 DOC-V24（写しの窓だけ）結び付け直した結果を、医師がまだ確認していない', () => {
   const STOP = '写しを印刷できない理由：次の検査結果を、医師がまだ確認していません。確認した後に、もう一度この窓を開いてください。'
   const LEAVES = '確認すると、この結果は、確認する医師の「未確認の結果」から消えます。'
   const RESULT = /結果を開く/
@@ -446,7 +446,7 @@ describe('REQ-331 写しの印刷が断られた', () => {
   })
 })
 
-describe('REQ-331 HZ-592 写しの印刷の結果が分からない：できたとも、できていないとも言い切らない', () => {
+describe('REQ-331 写しの印刷の結果が分からない：できたとも、できていないとも言い切らない', () => {
   const lost = async (effect = true, prepare?: (c: CopyDesk) => void) => {
     const c = await startMixed(prepare)
     await readyCopy('紹介・情報提供')

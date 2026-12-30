@@ -14,6 +14,9 @@ import type { Call, Cell, Doc, Json, Source } from './documentsCounterKit.test'
 
 export * from './documentsCounterKit.test'
 
+/** 医師。検査結果の画面（［閉じて結果を開く］の先）を開く操作も持つ（本物の医師と同じ）。 */
+export const physician: Session = { ...doctor, permissions: [...new Set([...doctor.permissions, 'record.history.read', 'record.history.read.view'])] }
+
 type Copy = { documentId: string; version: number; printNumber: number; purpose: string; patientId: string }
 /** 本文に付けられる目的の符号と、窓の言葉（6.8・20.10）。 */
 export const PURPOSES = [['disclosure_request', '開示の求め'], ['referral', '紹介・情報提供'], ['other', 'その他']] as const
@@ -83,6 +86,14 @@ export class CopyDesk extends Counter {
     printId: `copy-${d.documentId}-${number}`, printNumber: number, printedAt, paper: this.copyPaper(d, n, { reference: this.reference(d, number), mark: `出力 2026/12/12〔${d.documentId}-v${n}#${number}〕` }),
   })
 
+  /** 検査結果の画面の表（［閉じて結果を開く］の先。報告の見出しだけ。値の並びは空）。 */
+  protected override exam(call: Call): Response {
+    const patientId = /^\/api\/patients\/([^/]+)\/lab-results$/.exec(call.path)?.[1]
+    if (patientId === undefined) return super.exam(call)
+    const reports = this.sources.filter((s) => s.reportId !== null && s.patient.patientId === patientId && s.state !== 'unlinked')
+    return json({ patientId, pendingCount: 0, series: [], reports: reports.map((s) => ({ reportId: s.reportId, collectedOn: s.date, reportedOn: s.date, source: { name: '架空検査センター' }, link: { linkNo: 1 }, reviewState: 'unreviewed', correctionState: 'none', followUps: [] })) })
+  }
+
   protected override write(call: Call): Response {
     const b = call.body
     const at = /^\/api\/documents\/([^/]+)\/prints$/.exec(call.path)
@@ -132,7 +143,7 @@ export const COPY = '写しを印刷する'
 export const CHANGED = '刷る内容が変わりました。もう一度確かめてください。'
 export const UNKNOWN = '印刷の記録ができたか分かりません。紙は出ていません。'
 /** 「できていない」と言い切る文。 */
-export const DENIED = /印刷(の記録)?(は|を|も)(していません|できていません|ありません)|記録(して|されて|できて)いません|記録(は)?ありません/
+export const DENIED = /印刷(の記録)?(は|を|も)(していません|できていません)|記録(して|されて|できて)いません|(写し|印刷)の記録はありません/
 export const copyWin = () => win(/写しを印刷する/)
 export const copyText = () => textOf(copyWin())
 export const openCopy = () => openWin(COPY, copyWin)
