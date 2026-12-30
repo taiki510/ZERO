@@ -182,9 +182,9 @@ describe('#1365 3.3.1：左の列に出る項目と順が、職種ごとに決�
     fakeServer({})
     open(session('admin'), null)
     await waitFor(() =>
-      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定']),
+      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定', '文書の設定']),
     )
-    expect(itemsIn(nav())).toHaveLength(8)
+    expect(itemsIn(nav())).toHaveLength(9)
     expect(within(nav()).queryByRole('group', { name: /開いている患者/ })).toBeNull()
   })
 
