@@ -107,7 +107,7 @@ test('#777・UW-4-7（表示言語 en-US・時間帯 New York）：予診の「�
   }
 })
 
-test('#777（表示言語 en-US・時間帯 New York）：診察画面の「診療の日」「時刻」は、日付から時刻へ移っても保存せず、1組の外へ出ると日本時間で1回だけ保存する。直している間も2つの欄・S・O・確定の帯が見える。病名の開始日は読めない間も「疑い」が押せる', async ({ browser, page: clock }) => {
+test('#777（表示言語 en-US・時間帯 New York）：診察画面の「診療の日」「時刻」は、日付から時刻へ移っても保存せず、1組の外へ出ると日本時間で1回だけ保存する。直している間も2つの欄・S・O・確定の帯が見える。読めない日時のまま確定・保存を押すと日付の欄へ移る。病名の開始日は読めない間も「疑い」が押せる', async ({ browser, page: clock }) => {
   await sameDay(clock, 240_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const context = await browser.newContext({ baseURL: appUrl(), viewport: { width: 1366, height: 768 }, locale: 'en-US', timezoneId: 'America/New_York' })
