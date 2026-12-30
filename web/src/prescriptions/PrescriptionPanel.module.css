@@ -56,3 +56,9 @@
 .sourceAction {
   min-width: 5em;
 }
+
+/* 薬の候補を出したまま読むだけになった間（確定へ進む準備を待つ間など。#1460）：選べない形にする */
+.options [role='option'][aria-disabled='true'] {
+  color: var(--zero-color-disabled-text);
+  cursor: not-allowed;
+}
