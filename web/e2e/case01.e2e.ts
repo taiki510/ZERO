@@ -400,7 +400,9 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   // 当日の予約一覧に、同じ読みの P1'（医師B）の行が P1 と並ぶ（固定する条件）。
   await expect(page.getByRole('row', { name: new RegExp(`^${p1xVisit.startTime}.*${p1x.number}`) })).toContainText('架空 医師B')
   await expect(p1Appointment).toContainText('架空 医師')
-  // 一覧を開いたときのフォーカスは1行目（時刻の順で P1 の再診）。Enter の既定は［患者を開いて受け付ける］。
+  // 一覧を開いたときは、どの行も選ばれていない（#1409）。P1 の行を選ぶ。Enter の既定は［患者を開いて受け付ける］。
+  await expect(page.getByRole('main').locator('tbody tr[aria-selected="true"]')).toHaveCount(0)
+  await meter.click(p1Appointment)
   await expect(p1Appointment).toBeFocused()
   await meter.key('Enter')
   const panel = page.getByRole('region', { name: /受付を作る（予約から）/ })

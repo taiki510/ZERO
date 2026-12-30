@@ -55,7 +55,7 @@ const sameKana: Json = { name: '長谷川試　験久美子郎', nameKana: 'ハ�
 /** 最も長い氏名（21字・カナ23字）。 */
 const longest: Json = { name: '試験の長い名字　長い名前の患者その三十番目', nameKana: 'シケンノナガイミョウジ　ナガイナマエノカンジャ' }
 
-/** ふつうの日：16件。5つの状態と「要確認：受付と食い違い」がある。2段の行は3割ほど。先頭（開いたときに選ばれる行）は同じ読みの印のある予約済み。 */
+/** ふつうの日：16件。5つの状態と「要確認：受付と食い違い」がある。2段の行は3割ほど。先頭（試験で選ぶ行。画面の側からは選ばない。#1409）は同じ読みの印のある予約済み。 */
 function ordinaryDay(): Json[] {
   const rows = Array.from({ length: 16 }, (_, i) => row(i))
   Object.assign(rows[0] as Json, sameKana)
@@ -167,12 +167,17 @@ for (const size of [
 ])
   for (const who of ['ふつうの日', '最も長い氏名の日'] as const) {
   const items = () => (who === 'ふつうの日' ? ordinaryDay() : [row(0, { ...longest, hasSameKana: true }), ...ordinaryDay().slice(1)])
-  test(`#823・#820・V-01・V-58（日ごとの一覧を開いた直後）・画面の設計9節：${size.width}×${size.height}、${who}、医事職員が予約一覧を開いた直後に、帯1（職種・ロック）・帯2（空）・列の現在の項目・見出しの行・日付と絞り込みの行・列の見出し・選んだ行の帯の患者の識別とボタンが、送らずに全部見える`, async ({ page }) => {
+  test(`#823・#820・V-01・V-58（日ごとの一覧を開いた直後）・画面の設計9節：${size.width}×${size.height}、${who}、医事職員が予約一覧を開いた直後に、帯1（職種・ロック）・帯2（空）・列の現在の項目・見出しの行・日付と絞り込みの行・列の見出し・帯の「予約を選んでいません」が、先頭の行を選んだ後には帯の患者の識別とボタンも、送らずに全部見える`, async ({ page }) => {
     await page.setViewportSize(size)
     await serveDays(page, items)
     await openAppointments(page)
     await expectPageDoesNotScroll(page)
     const banner = page.getByRole('banner')
+    // 開いた直後は、どの行も選んでいない（#1409、HZ-015）。帯は文だけで、操作を出さない
+    await expect(table(page).locator('tbody tr[aria-selected="true"]')).toHaveCount(0)
+    expect(await hiddenBecause(band(page).getByText('予約を選んでいません。一覧の行を選んでください。', { exact: true })), '帯の文の全部が見えない').toBeNull()
+    await expect(band(page).getByRole('button')).toHaveCount(0)
+    await bodyRows(page).first().click()
     await expectSeen([
       ['帯1の職種', banner.getByText(/職種：/)],
       ['帯1の［ロック］', banner.getByRole('button', { name: 'ロック' })],
@@ -195,7 +200,7 @@ for (const size of [
       ...['患者を開いて受け付ける', '患者を開く', '来院せずにする', '予約を取り消す'].map((name): [string, Locator] => [`帯の［${name}］`, band(page).getByRole('button', { name, exact: true })]),
     ])
     await expect(nav(page).locator('[aria-current="page"]')).toHaveText('予約一覧')
-    // 開いたときに選ばれている行（先頭。準備した値）の識別の文が、全部見えている
+    // 選んだ行（先頭。準備した値）の識別の文が、全部見えている
     const sentence = band(page).getByText(/^選んだ行：患者ID 0082300/)
     const identity = who === 'ふつうの日' ? '長谷川試　験久美子郎（ハセガワシケン　クミコロウ）　1958/03/14（満68歳）' : `${longest.name as string}（${longest.nameKana as string}）　1950/01/10（満76歳）`
     await expect(sentence).toContainText(`選んだ行：患者ID 0082300　${identity}　女　本日 09:00〜09:15`)
@@ -443,7 +448,7 @@ test('#823・UI-7-2（画面の設計4節）：Tab は、一覧を読み直す �
   expect(stops.filter((s) => !s.startsWith('（'))).toEqual(['一覧を読み直す', '表示する', '前の日', '予約の日', '次の日', '今日', '担当医', '一覧の行', '患者を開いて受け付ける', '患者を開く', '来院せずにする', '予約を取り消す'])
 })
 
-test('【回帰】#823・HZ-010：日付を変えて読み込む間に帯のボタンを押しても、前の日の患者を開かない。読んだ後の帯は新しい日の患者', async ({ page }) => {
+test('【回帰】#823・HZ-010：日付を変えて読み込む間に帯のボタンを押しても、前の日の患者を開かない。読んだ後は、前の日の患者も新しい日の患者も選ばれない（#1409）', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   let release: () => void = () => undefined
   const hold = new Promise<void>((r) => (release = r))
@@ -456,13 +461,16 @@ test('【回帰】#823・HZ-010：日付を変えて読み込む間に帯のボ�
     if (/\/api\/patients\/p823-/.test(r.url())) opened.push(r.url())
   })
   await openAppointments(page)
+  await bodyRows(page).first().click()
   const open = await boxOf(band(page).getByRole('button', { name: '患者を開く', exact: true }))
   await button(page, '前の日').click()
   await expect(page.getByText('読み込んでいます…', { exact: true })).toBeVisible()
   await page.mouse.click(open.x + open.width / 2, open.y + open.height / 2)
   release()
   await expect(loaded(page)).toBeVisible()
-  await expect(band(page)).toContainText('患者ID 0082309')
-  await expect(band(page)).not.toContainText('0082300')
+  await expect(bodyRows(page)).toContainText(['0082309'])
+  await expect(table(page).locator('tbody tr[aria-selected="true"]')).toHaveCount(0)
+  await expect(band(page)).toContainText('予約を選んでいません。')
+  await expect(band(page)).not.toContainText('00823')
   expect(opened).toEqual([])
 })

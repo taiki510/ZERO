@@ -1179,7 +1179,7 @@ describe('実装で足した：同じ患者の2行・ダイアログを閉じた
     expect(posts(calls)[0].body).toMatchObject({ patientId: 'p-1', expectedSequence: 7 })
   })
 
-  it('UI-3-10：初めに選ばれた行（今の時刻に近い行）と別の行をクリックで選び、ダイアログを Esc で閉じても、選びが初めの行に戻らない（閉じた後のフォーカスの戻り先で選びが替わらない）', async () => {
+  it('UI-3-10：初めに選んだ行（今の時刻に近い行）と別の行をクリックで選び、ダイアログを Esc で閉じても、選びが初めの行に戻らない（閉じた後のフォーカスの戻り先で選びが替わらない）', async () => {
     fakeServer({
       daily: () =>
         json(
@@ -1191,7 +1191,8 @@ describe('実装で足した：同じ患者の2行・ダイアログを閉じた
     })
     renderWorkspace()
     await openAppointments()
-    expect(band().textContent).toContain('0012381') // 初めは近い行
+    selectRow(/10:45〜/) // 開いた直後はどの行も選ばれていないので、先に近い行を選ぶ（#1409）
+    expect(band().textContent).toContain('0012381')
     selectRow(/09:00〜09:15/)
     click('来院せずにする', band())
     const dialog = await screen.findByRole('dialog', { name: /来院せずにする/ })
