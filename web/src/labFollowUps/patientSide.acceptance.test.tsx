@@ -1545,6 +1545,61 @@ describe('#1363 受入条件1・2・HZ-110：結果への対応で、連絡の�
   })
 })
 
+// #1386（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/unsavedStayed.acceptance.test.tsx。qa が書いた。
+describe('#1386 受入条件3・HZ-110：結果への対応で、捨てて移るを選んだ後に移らなかったとき、残った連絡の試みの入力を次も確かめる', () => {
+  const typed = '夕方にかけ直す'
+  const leave = () => screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+  const note = () => within(lf2()).getByLabelText<HTMLTextAreaElement>('メモ')
+  /** 帯2の「同一人物の疑い」から p2 を直に開ける。p2 の読みは answer で終わる。 */
+  const start = async (answer?: () => Response) => {
+    const w = world({ reports: [report('r-1', p1)], followUps: [followUp('f-1', p1, 'r-1')] })
+    w.on = (m, path) => {
+      if (m === 'GET' && path === '/api/patients/p-1') return json({ ...patientBody(p1), identityLinks: [{ linkId: 'l-1', otherPatient: p2, reason: '架空', createdAt: '2026-12-01T00:00:00Z', createdBy: clerkRef, removal: null }] })
+      return answer !== undefined && m === 'GET' && path === '/api/patients/p-2' ? answer() : undefined
+    }
+    const calls = serve(w)
+    show(nurse)
+    await openLf2('f-1')
+    fireEvent.change(note(), { target: { value: typed } })
+    await settle()
+    return calls
+  }
+  const stillGuarded = async (where: string) => {
+    expect(note().value, `${where}：移っていないのに入力が消えた`).toBe(typed)
+    await expectAsks(where)
+    go('受付一覧')
+    const dialog = await leave()
+    expect(flat(dialog)).toContain(p1.name)
+    fireEvent.click(button(dialog, 'この画面に残る'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(note().value).toBe(typed)
+  }
+
+  it.each([
+    ['別の患者を開く理由の窓で［やめる］', () => problem(403, 'access-reason-required'), true],
+    ['別の患者の読み込みの失敗（500）', () => json({}, 500), false],
+  ])('%s：P1 のまま入力が残り、次に移る前にも確かめが出る', async (how, answer, asksReason) => {
+    const calls = await start(answer)
+    fireEvent.click(button(banner(), new RegExp(p2.patientNumber)))
+    fireEvent.click(button(await leave(), '入力を捨てて移る'))
+    if (asksReason) {
+      fireEvent.click(button(await screen.findByRole('dialog', { name: /この患者を開く理由を選んでください/ }), 'やめる'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    } else await screen.findByText(/患者の基本情報を読み込めませんでした/)
+    expect(flat(banner())).toContain(p1.patientNumber)
+    await stillGuarded(how)
+    expect(posts(calls)).toEqual([])
+  })
+
+  it('左の列で［結果への対応］をもう一度押す：捨てて移るかを尋ねず、入力が残り、次に移る前には確かめが出る', async () => {
+    await start()
+    go(/^結果への対応/)
+    await settle()
+    expect(screen.queryByRole('dialog'), '移らないのに、捨てて移るかを尋ねた').toBeNull()
+    await stillGuarded('今の画面をもう一度押した')
+  })
+})
+
 describe('HZ-572 LF1 の「記録できたか分からない」知らせの控え（PR #1047 のコード R5・臨床安全 R7・動作確認 R4）', () => {
   const notice = (who: Who, followUpId: string): Json => ({
     ...listRow(followUp(followUpId, who, `r-${followUpId}`)), state: 'stopped_by_unlink', contactedPatient: true, recordsAtUnlink: [], unlinkedAt: '2026-12-17T07:02:00+00:00', unlinkedBy: clerkRef, unlinkReason: '別の患者の検体だった',
