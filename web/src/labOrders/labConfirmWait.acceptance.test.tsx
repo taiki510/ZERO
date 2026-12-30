@@ -3,6 +3,7 @@
 // 直しの形は ui-guidelines.md UI-5-10 の(3)に合わせた：押してから、確定の結果が分かり画面が読み直されるまで、欄と中身を変える操作を止める。確定していないと分かれば、また書ける。
 // 直す操作は、本物のブラウザと同じく「書けない欄・押せないボタンでは何も起きない」ように作る（editors）。止まったかは、画面に出ている中身が変わったかで見る。
 // 画面の試験には Pending を外から外す仕組みがないので、実装前に落ちる試験は PR の本文に一覧にした。架空の患者・架空の検査だけを使う。
+// 後ろの #1464 のまとまりは、確定の準備の読み直しで、別の画面で保存された版だけを取り込み、その内容を知らせなく上書きしないこと（リスクA。受入テスト）。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
@@ -92,7 +93,7 @@ function serve(more: Record<string, Order> = {}) {
         const no = refused(o, body)
         if (no !== null) return no
         if (action === 'finalize') {
-          if (!complete(o.content)) return problem(409, 'lab-order-incomplete')
+          if (!complete(o.content)) return problem(400, 'lab-order-incomplete')
           o.finalized = o.content
           return reply({ labOrderId: id, versionId: `${id}-v1`, finalizedAt: at, encounterStatus: 'in_examination' })
         }
@@ -588,15 +589,15 @@ describe('#1460 確定できた後、一覧を読み直すまで（UI-5-10 の(3
   })
 })
 
-describe('#1460 操作の順番を変えても成り立つこと（design-and-verification.md 3.5）', () => {
-  /** 種を固定した乱数（mulberry32）。 */
-  const random = (seed: number) => () => {
-    seed = (seed + 0x6d2b79f5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+/** 種を固定した乱数（mulberry32）。 */
+const random = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
 
+describe('#1460 操作の順番を変えても成り立つこと（design-and-verification.md 3.5）', () => {
   it.each([1460, 14600])('種 %i：書く・保存・確定へ進む・応答の遅れと失敗・窓を閉じる・確定を並べても、画面に出た中身は消えず、確定の窓・確定された指示と同じ', async (seed) => {
     const next = random(seed)
     const did: Record<string, number> = {}
@@ -677,6 +678,296 @@ describe('#1460 操作の順番を変えても成り立つこと（design-and-ve
     }
     // 選ばれないまま通っていないこと
     for (const name of ['書く（待っていない）', '書く（準備を待つ間）', '書く（確定の後の読み直しを待つ間）', '応答が届く', '下書きを保存する', '確定へ進む', '確定へ進む（保存が失敗）', '窓を閉じる', '確定する'])
+      expect(did[name] ?? 0, `「${name}」が一度も起きていない`).toBeGreaterThan(0)
+  })
+})
+
+// ---- #1464：同じ医師が同じ受付を2つの画面で開いている。この画面が確定へ進む準備で読み直したら、別の画面で保存されていた ----
+
+/** 別の画面（同じ医師・同じ受付）で保存する。 */
+function saveElsewhere(server: ReturnType<typeof serve>, content: Content, id = 'lo-1') {
+  const o = server.orders[id]
+  if (JSON.stringify(o.content) === JSON.stringify(content)) throw new Error('別の画面の中身が、保存されている中身と同じ')
+  o.revision++
+  o.content = content
+}
+const savedElsewhere = /この下書きは、別の画面で保存されています/
+const switchButton = (n = 1) => within(card(n)).queryByRole<HTMLButtonElement>('button', { name: '保存されている内容に切り替える' })
+
+/** 衝突として止まっている：窓を開かずに知らせ、この画面の中身を黙って替えず、書けない。もう一度押しても窓は開かず、破棄にも進めず、別の画面の内容はサーバーに残る。 */
+async function expectStopped(server: ReturnType<typeof serve>, shown: Content, theirs: Content, id = 'lo-1', n = 1) {
+  noDialog()
+  expect(screen.getByText(savedElsewhere)).toBeTruthy()
+  expect(switchButton(n), '保存されている内容に切り替えるボタンがない').not.toBeNull()
+  expect(onScreen(n)).toEqual(shown)
+  for (const edit of ['外注を院内に直す', '検査の行を消す'] as const) expect(await accepted(edits[edit], n), `止まった後に「${edit}」が入った`).toBe(false)
+  for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
+    await click(cardButton(name, n))
+    noDialog()
+  }
+  expect(server.orders[id].content).toEqual(theirs)
+  expect(server.orders[id].finalized).toBeNull()
+  expect(server.finalizes.filter((f) => f.id === id)).toEqual([])
+}
+/** ［保存されている内容に切り替える］の後は、別の画面の内容が出て、また書けて、書いた中身がこの患者・受付の、今の版で確定される。 */
+async function switchAndFinalize(server: ReturnType<typeof serve>, theirs: Content) {
+  await click(switchButton())
+  expect(onScreen()).toEqual(theirs)
+  expect(screen.queryByText(savedElsewhere)).toBeNull()
+  await canWrite()
+  const now = onScreen()
+  await click(toConfirm())
+  const d = await dialog()
+  expect([shownIn(d), onScreen()]).toEqual([now, now])
+  const { revision } = server.orders['lo-1']
+  await send(d)
+  expect(server.orders['lo-1'].finalized).toEqual(now)
+  expect(server.finalizes.map((f) => [f.id, f.body.patientId, f.body.encounterId, f.body.expectedRevision])).toEqual([['lo-1', 'p-1', 'e-1', revision]])
+}
+const theirTests: Content = { ...first, items: [c] }
+
+describe('#1464 検査の指示：確定の準備で読み直したら別の画面で保存されていた（受入条件1。HZ-186 のうち検査の指示の、別の画面の内容の上書き）', () => {
+  it.each(['［下書きを保存する］', '3秒の自動の保存'])('チケットの順：書きかけのない画面で確定へ進み、窓が開いたら［やめる］で閉じ、外注を院内に直す。%s で、別の画面で替えた検査が消えない', async (how) => {
+    const server = serve()
+    await open()
+    saveElsewhere(server, theirTests)
+    await click(toConfirm())
+    const d = screen.queryByRole('dialog', { name: title })
+    if (d !== null) await click(within(d).getByRole('button', { name: 'やめる' }))
+    await wait(20)
+    await edits.外注を院内に直す()
+    if (how === '3秒の自動の保存') await wait(3300)
+    else await click(cardButton('下書きを保存する'))
+    expect(server.orders['lo-1'].content, '別の画面で保存した内容が、知らせなく上書きされた').toEqual(theirTests)
+    expect(screen.getByText(savedElsewhere)).toBeTruthy()
+  })
+
+  it.each<[string, Content]>([
+    ['検査', theirTests],
+    ['検査の日', { ...first, timing: 'same_day' }],
+    ['日付', { ...first, timing: 'date', scheduledOn: '2026-12-10' }],
+    ['外注・院内', { ...first, destination: 'inside' }],
+    ['外注・院内を空にした（確定できない中身）', { ...first, destination: null }],
+  ])('別の画面で替えたもの：%s。窓を開かず衝突として止め、フォーカスを失わない。切り替えると別の画面の内容が出て、また書けて確定できる', async (_, theirs) => {
+    const server = serve()
+    await open()
+    saveElsewhere(server, theirs)
+    toConfirm().focus()
+    await click(toConfirm())
+    noDialog()
+    const active = document.activeElement
+    expect(active === null || active === document.body || active.matches(':disabled'), 'フォーカスが body か、押せないボタンにある（UI-7-6）').toBe(false)
+    await expectStopped(server, first, theirs)
+    expect(server.puts).toEqual([])
+    await switchAndFinalize(server, theirs)
+  })
+
+  it('この画面の保存が通った後、読み直しが返る前に別の画面で保存された：衝突として止め、この画面で書いた中身を残す。別の画面の内容は消えない', async () => {
+    const server = serve()
+    await open()
+    await click(radio('当日'))
+    const release = server.hold('list')
+    await click(toConfirm())
+    expect(server.orders['lo-1'].content).toEqual({ ...first, timing: 'same_day' })
+    saveElsewhere(server, theirTests)
+    await release()
+    await expectStopped(server, { ...first, timing: 'same_day' }, theirTests)
+    expect(server.puts).toHaveLength(1)
+    await switchAndFinalize(server, theirTests)
+  })
+
+  it('別の画面で保存された検査が、今は使えない：版だけを取り込んで続けず、衝突として止める。この画面の行に、別の画面の行の「選び直しが要る」を付けない', async () => {
+    const server = serve()
+    await open()
+    saveElsewhere(server, theirTests)
+    server.unavailable.add(c)
+    await click(toConfirm())
+    expect(card().textContent).not.toContain('選び直しが要る')
+    await expectStopped(server, first, theirTests)
+    await click(switchButton())
+    expect(onScreen()).toEqual(theirTests)
+    expect(card().textContent).toContain('選び直しが要る')
+  })
+
+  it('読み直しを待つ間にほかのタブへ移っていた（窓を開かない場合）：戻ってから直して保存しても、別の画面の内容は消えない', async () => {
+    const server = serve()
+    const view = await open()
+    const release = server.hold('list')
+    await click(toConfirm())
+    saveElsewhere(server, theirTests)
+    view.container.hidden = true
+    await release()
+    view.container.hidden = false
+    await settle()
+    await edits.外注を院内に直す()
+    await click(cardButton('下書きを保存する'))
+    await expectStopped(server, onScreen(), theirTests)
+  })
+
+  it.each([
+    ['500', () => problem(500, 'internal-error')],
+    ['応答がない', lost],
+    ['403（権限がない）', () => problem(403, 'forbidden')],
+  ])('読み直しの失敗（%s）：窓を開かない。［読み直す］の後に直して保存しても、別の画面の内容は消えず、知らせる', async (_, answer) => {
+    const server = serve()
+    await open()
+    saveElsewhere(server, theirTests)
+    server.answers.list.push(answer)
+    await click(toConfirm())
+    noDialog()
+    if (maybeCard() === null) await click(screen.getByRole('button', { name: '読み直す' }))
+    await edits.外注を院内に直す()
+    await click(cardButton('下書きを保存する'))
+    expect(server.orders['lo-1'].content).toEqual(theirTests)
+    expect(screen.getByText(savedElsewhere)).toBeTruthy()
+  })
+
+  describe('下書きが2つ（同じ患者の別の指示）', () => {
+    const second: Content = { timing: 'same_day', scheduledOn: null, destination: 'outside', items: [b] }
+    const two = () => serve({ 'lo-2': { encounterId: 'e-1', patientId: 'p-1', revision: 5, content: second, finalized: null } })
+
+    it('確定へ進んだ方が別の画面で保存されていた：その指示だけを止める。もう1つは書けて確定でき、その後も、止めた方の別の画面の内容は消えない', async () => {
+      const server = two()
+      await open()
+      saveElsewhere(server, theirTests)
+      await click(toConfirm())
+      await expectStopped(server, first, theirTests)
+      await canWrite(2)
+      await click(toConfirm(2))
+      const d = await dialog()
+      expect(shownIn(d)).toEqual({ ...second, destination: 'inside' })
+      await send(d)
+      expect(server.orders['lo-2'].finalized).toEqual({ ...second, destination: 'inside' })
+      await waitFor(() => expect(maybeCard(2)).toBeNull())
+      if (switchButton() === null) await edits.外注を院内に直す() // 止まったままでなければ、書いても上書きしないことを見る
+      await click(cardButton('下書きを保存する'))
+      expect(server.orders['lo-1']).toMatchObject({ content: theirTests, finalized: null })
+      expect(switchButton()).not.toBeNull()
+    })
+
+    it('別の画面で保存されていたのは、確定へ進んだ方ではない：確定へ進んだ方の窓は開く。もう1つを直して保存すると衝突として止まり、別の画面の内容は消えない', async () => {
+      const server = two()
+      await open()
+      saveElsewhere(server, theirTests, 'lo-2')
+      await click(toConfirm())
+      const d = await dialog()
+      expect(shownIn(d)).toEqual(first)
+      await click(within(d).getByRole('button', { name: 'やめる' }))
+      await wait(20)
+      expect(await accepted(edits.外注を院内に直す, 2)).toBe(true)
+      await click(cardButton('下書きを保存する', 2))
+      await expectStopped(server, { ...second, destination: 'inside' }, theirTests, 'lo-2', 2)
+    })
+  })
+
+  it('読み直しを待つ間に別の患者の受付に移った：前の患者の衝突の知らせを出さず、移った先の指示を止めない。前の患者の指示は、別の画面で保存されたまま', async () => {
+    const next: Content = { timing: 'same_day', scheduledOn: null, destination: 'outside', items: [b] }
+    const server = serve({ 'lo-9': { encounterId: 'e-2', patientId: 'p-2', revision: 1, content: next, finalized: null } })
+    const view = await open()
+    const release = server.hold('list')
+    await click(toConfirm())
+    saveElsewhere(server, theirTests)
+    view.rerender(panelOf('e-2', taro2))
+    await waitFor(() => expect(maybeCard()?.textContent).toContain(b))
+    await release()
+    noDialog()
+    expect(screen.queryByText(savedElsewhere)).toBeNull()
+    expect(switchButton()).toBeNull()
+    await canWrite()
+    await click(toConfirm())
+    const d = await dialog()
+    expect(d.textContent).toContain('架空　太朗')
+    await send(d)
+    expect(server.orders['lo-9'].finalized).toEqual({ ...next, destination: 'inside' })
+    expect(server.finalizes.map((f) => [f.id, f.body.patientId, f.body.encounterId])).toEqual([['lo-9', 'p-2', 'e-2']])
+    expect(server.orders['lo-1']).toMatchObject({ content: theirTests, finalized: null })
+  })
+
+  const contents: readonly Content[] = (['same_day', 'next_visit'] as const).flatMap((timing) =>
+    (['outside', 'inside'] as const).flatMap((destination) => [[a], [c], [a, c]].map((items) => ({ timing, scheduledOn: null, destination, items }))),
+  )
+
+  it.each([1464, 14640])('種 %i：この画面で書く・保存・確定へ進む・窓を閉じる・確定・切り替えるの間に別の画面の保存を挟んでも、見ていない別の画面の内容は上書きも確定もされず、この画面の中身も黙って替わらない', async (seed) => {
+    const next = random(seed)
+    const did: Record<string, number> = {}
+    for (let round = 0; round < 12; round++) {
+      const server = serve()
+      await open()
+      const steps: string[] = []
+      const step = (name: string) => {
+        steps.push(name)
+        did[name] = (did[name] ?? 0) + 1
+      }
+      const where = () => `種 ${seed}、${round + 1}回目、操作：${steps.join(' → ')}`
+      /** この画面に出ているはずの中身。 */
+      let written = onScreen()
+      /** 別の画面で最後に保存された、この画面でまだ見ていない中身。 */
+      let theirs: Content | null = null
+      const elsewhere = (state: string) => {
+        const now = JSON.stringify(server.orders['lo-1'].content)
+        const others = contents.filter((x) => JSON.stringify(x) !== now && JSON.stringify(x) !== JSON.stringify(written))
+        theirs = others[Math.floor(next() * others.length)]
+        saveElsewhere(server, theirs)
+        step(`別の画面で保存（${state}）`)
+      }
+      for (let i = 0; i < 40 && server.orders['lo-1'].finalized === null; i++) {
+        const d = screen.queryByRole('dialog', { name: title })
+        const dice = next()
+        if (d !== null) {
+          expect(shownIn(d), `${where()}：窓と画面の中身が違う`).toEqual(written)
+          if (dice < 0.35) elsewhere('窓が開いている')
+          else if (dice < 0.65) {
+            step('窓を閉じる')
+            await click(within(d).getByRole('button', { name: 'やめる' }))
+            await wait(1)
+          } else {
+            const stale = theirs !== null
+            step(stale ? '確定する（別の画面で保存済み）' : '確定する')
+            await send(d)
+            expect(server.orders['lo-1'].finalized, where()).toEqual(stale ? null : written)
+          }
+        } else if (switchButton() !== null) {
+          if (dice < 0.2) elsewhere('止まっている')
+          else if (dice < 0.4) {
+            step('止まっているのに書く')
+            await edits.外注を院内に直す()
+            await click(toConfirm())
+          } else {
+            step('切り替える')
+            await click(switchButton())
+            if (theirs !== null) written = theirs
+            theirs = null
+          }
+        } else if (dice < 0.25) elsewhere('書いている')
+        else if (dice < 0.5) {
+          step('書く')
+          await click(radio(written.destination === 'inside' ? '外注' : '院内'))
+          written = { ...written, destination: written.destination === 'inside' ? 'outside' : 'inside' }
+        } else if (dice < 0.6) {
+          step('下書きを保存する')
+          await click(cardButton('下書きを保存する'))
+        } else {
+          // 書きかけがあり、別の画面で保存されているときは、保存が断られて読み直しまで進まない（読み直しを止めない）
+          const refused = theirs !== null && card().textContent?.includes('保存していない変更があります') === true
+          const release = refused ? null : server.hold('list')
+          await click(toConfirm())
+          step(refused ? '確定へ進む（保存が断られる）' : '確定へ進む')
+          if (release !== null) {
+            if (next() < 0.4) elsewhere('読み直しを待つ間')
+            await release()
+          }
+          if (theirs !== null) expect(screen.queryByRole('dialog'), `${where()}：見ていない保存があるのに窓が開いた`).toBeNull()
+        }
+        if (theirs !== null) {
+          expect(server.orders['lo-1'].content, `${where()}：別の画面の内容が上書きされた`).toEqual(theirs)
+          expect(server.orders['lo-1'].finalized, where()).toBeNull()
+        }
+        if (server.orders['lo-1'].finalized === null) expect(onScreen(), `${where()}：この画面の中身が変わった`).toEqual(written)
+      }
+      cleanup()
+    }
+    // 選ばれないまま通っていないこと
+    for (const name of ['書く', '下書きを保存する', '確定へ進む', '確定へ進む（保存が断られる）', '窓を閉じる', '確定する', '確定する（別の画面で保存済み）', '切り替える', '止まっているのに書く', ...['書いている', '読み直しを待つ間', '窓が開いている', '止まっている'].map((s) => `別の画面で保存（${s}）`)])
       expect(did[name] ?? 0, `「${name}」が一度も起きていない`).toBeGreaterThan(0)
   })
 })
