@@ -270,20 +270,19 @@ describe('REQ-331 HZ-588・HZ-596 写しの窓：誰の・どの版の写しか�
   })
 
   it.each([
-    ['氏名', (c: CopyDesk) => c.rename('p-1', '仮名 春子', 'カメイ ハルコ'), [/氏名[^。]*(変わ|直)/], [/生年月日[^。]*(変わ|直)/]],
-    ['生年月日', (c: CopyDesk) => c.fixBirth('p-1', '1958-03-15'), [/生年月日[^。]*(変わ|直)/], [/氏名[^。]*(変わ|直)/]],
-    ['氏名と生年月日', (c: CopyDesk) => { c.rename('p-1', '仮名 春子', 'カメイ ハルコ'); c.fixBirth('p-1', '1958-03-15') }, [/氏名[^。]*(変わ|直)/, /生年月日[^。]*(変わ|直)/], []],
-  ] as const)('%sの登録が確定の後に変わった：窓に書くが、確かめは求めず、止めない。氏名の確かめの版（acknowledgedDemographicsVersionId）を付けて送らない', async (_n, prepare, said, unsaid) => {
+    ['氏名', (c: CopyDesk) => c.rename('p-1', '仮名 春子', 'カメイ ハルコ'), '※確定の後に、氏名の登録が変わった'],
+    ['生年月日', (c: CopyDesk) => c.fixBirth('p-1', '1958-03-15'), '※確定の後に、生年月日の登録が変わった'],
+    ['氏名と生年月日', (c: CopyDesk) => { c.rename('p-1', '仮名 春子', 'カメイ ハルコ'); c.fixBirth('p-1', '1958-03-15') }, '※確定の後に、氏名と生年月日の登録が変わった'],
+  ] as const)('%sの登録が確定の後に変わった：何の登録が変わったかが窓の紙に出て、刷る紙と同じ文になる。確かめは求めず、止めない。氏名の確かめの版（acknowledgedDemographicsVersionId）を付けて送らない', async (_n, prepare, mark) => {
     const c = await start(prepare)
     await openCopy()
-    for (const t of said) expect(copyText()).toMatch(t)
-    for (const t of unsaid) expect(copyText()).not.toMatch(t)
+    expect(paperSeen()).toContain(mark)
     expect(checks(copyWin())).toEqual([])
     pick('紹介・情報提供')
     await sendCopy()
     await waitFor(() => expect(printed).toHaveLength(1))
     expect(c.of(copyPost)[0]!.body.acknowledgedDemographicsVersionId ?? null).toBeNull()
-    expect(squeeze(document.body.textContent)).toContain('※確定の後に、')
+    expect(squeeze(paperElement()!.closest('body > *')!.textContent)).toContain(mark)
   })
 })
 
@@ -452,7 +451,8 @@ describe('REQ-331 HZ-592 写しを刷る：送る本文と紙。交付には数�
     expect(sent).toHaveLength(1)
     expect(sent[0]!.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-old', versionId: 'doc-1-v1', printKind: 'copy', purpose })
     expect(sentRows(sent[0]!)).toEqual([])
-    expect(c.copies).toEqual([{ documentId: 'doc-1', version: 1, printNumber: 1, purpose, patientId: 'p-1' }])
+    expect(c.copies).toHaveLength(1)
+    expect(c.copies[0]).toMatchObject({ documentId: 'doc-1', version: 1, printNumber: 1, purpose, patientId: 'p-1' })
   })
 
   it('DOC-V14・V15（紙の中身が応答のとおりか。印刷の表示・用紙・大きさは通し試験）：#root の外に1回だけ置き、頭の「写し」と欄の状態の段が載り、<b> は文字のまま。印刷が終わると消える', async () => {

@@ -59,7 +59,7 @@ describe('REQ-331 HZ-588 窓を開いた後に、紙に出る印が変わった�
     await sendCopy()
 
     const text = await notice()
-    for (const t of [...said, RECHECK]) expect(text, t).toContain(squeeze(t))
+    for (const t of ['変わった印：', ...said, RECHECK]) expect(text, t).toContain(squeeze(t))
     await waitFor(() => expect(c.of(versionRead).length, '版を読み直していない').toBeGreaterThan(versions))
     await waitFor(() => expect(c.of(patientRead).length, '患者を読み直していない').toBeGreaterThan(patients))
     await waitFor(() => expect(paperSeen().includes(mark), '窓の紙が、読み直した内容になっていない').toBe(stays))
