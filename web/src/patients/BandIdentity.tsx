@@ -20,3 +20,13 @@ export function BandIdentity({ row, children }: { row: IdentityRow; /** 識別�
     </div>
   )
 }
+
+/** どの行も選んでいない間の帯。操作は出さない。選んだときに一覧が縮んで、選んだ行が帯の下に隠れないよう、選んだときと同じ高さを取る（#1409）。 */
+export function BandNotChosen({ text }: { text: string }) {
+  return (
+    <div className={frame.band}>
+      <div className={frame.bandIdentity}>{text}</div>
+      <div className={frame.bandActions} />
+    </div>
+  )
+}

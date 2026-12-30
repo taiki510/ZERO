@@ -34,6 +34,7 @@ both|scripts/host/test-cleanup-leftovers.sh|作業 VM の残りものの片付�
 both|scripts/host/test-install-storage-limits.sh|実行 VM の会話記録の保存期間とログの上限（偽の systemctl で。#1446）
 both|scripts/test-ticket-metrics.sh|チケットごとの総量の記録（#276）
 both|scripts/test-pm-status.sh|PMの周の初めの状況確認
+both|scripts/test-read-thread.sh|Issue・PR を共同作業者の書き込みだけに絞って読む（#1060）
 both|scripts/cloud/test-gh-rest.sh|クラウドのセッションで使う gh の代わり（#675）
 both|scripts/test-album-merge.sh|組に分けて撮った撮影集を1つにまとめる手順（#1179）
 both|scripts/test-album-publish.sh|撮影集を置き場に置く手順（使い捨ての送り先で。#665）

@@ -555,7 +555,11 @@ export const saveDocumentDraft = (documentId: string, body: SaveBody): Promise<A
 
 export type CopyBody = Target & DraftNumbers & { readonly expectedRevision: number; readonly sourceVersionId: string; readonly fieldKeys: readonly string[]; readonly overwrite: readonly string[] }
 
-export const copyToDraft = (documentId: string, body: CopyBody): Promise<ApiResult<number>> => call('POST', `${at(documentId)}/draft/copies`, parseRevision, body)
+/** 写した結果。notCopied は、サーバーが写さなかった欄（前回の欄が空・様式が直されて名前や役割が違う、など。HZ-584）。 */
+export type CopyResult = { readonly revision: number; readonly notCopied: readonly string[] }
+
+export const copyToDraft = (documentId: string, body: CopyBody): Promise<ApiResult<CopyResult>> =>
+  call('POST', `${at(documentId)}/draft/copies`, (v) => ({ revision: parseRevision(v), notCopied: strings(rec(v).notCopied) }), body)
 
 export type DiscardBody = Target & DraftNumbers & { readonly requestId: string; readonly reason: string }
 

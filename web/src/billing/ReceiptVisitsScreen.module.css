@@ -44,7 +44,9 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 読んだ後の文（全角でおよそ22字）の幅をいつも取り、読んでいる間・失敗した後も、右の［一覧を読み直す］を動かさない */
 .asOf {
+  min-width: calc(var(--zero-font-size-body) * 22);
   color: var(--zero-color-text-muted);
   white-space: nowrap;
 }
@@ -196,6 +198,7 @@
 
 /* 1段目がレセコンの受付、2段目が ZERO の患者。どの行でも2段の高さを取り、行を移ってもボタンの位置を変えない */
 .bandIdentity {
+  margin: 0;
   min-height: calc(var(--zero-font-size-heading-2) * var(--zero-line-height-dense) * 2);
   font-size: var(--zero-font-size-heading-2);
   font-weight: var(--zero-font-weight-bold);

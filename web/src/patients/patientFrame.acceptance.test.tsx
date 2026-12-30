@@ -7,6 +7,7 @@
 // 設計に名前の書かれていない領域は、既存の一覧と同じ「選んだ行の操作」（帯）と、見出しの文字「本日 …」（札）で引く。
 // 続けての押しの1秒は、既存の takesPress と同じく performance.now() で測る前提（時計を差し替える）。
 // API の形は変えないチケットなので、今の形のまま返す。架空の患者だけを使う。
+// 「画面の側から行を選ばない」（#1409）に合わせ、行が選ばれている前提の試験には職員が行を選ぶ操作を足した。【回帰】の印は書いた時点（載せ替えの前）を基準にしたもの。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
@@ -149,6 +150,8 @@ const nav = (name: RegExp | string) => fireEvent.click(within(screen.getByRole('
 const main = () => screen.getByRole('main')
 const queryBand = () => screen.queryByRole('region', { name: '選んだ行の操作' })
 const band = () => screen.getByRole('region', { name: '選んだ行の操作' })
+/** 2件以上の結果で、どの行も選んでいない間に帯の場所に出る文（#1409）。 */
+const notChosen = () => screen.queryByText('患者を選んでいません。一覧の行を選んでください。')
 const banner = () => screen.getByRole('region', { name: '開いている患者' })
 const todayCard = () => screen.getByRole('region', { name: /^本日/ })
 const bookingCard = () => screen.getByRole('region', { name: '予約' })
@@ -250,6 +253,10 @@ describe('#820 A 患者を探す：選んだ行の帯と、開く患者（画面
     const calls = fakeServer()
     renderWorkspace()
     await searchKana('シケンタロウ')
+    // 探しただけでは、同じ読みのどちらも選ばれていない（#1409）
+    expect(queryBand()).toBeNull()
+    expect(notChosen()).toBeTruthy()
+    fireEvent.click(row(taro))
     onlyThisPatient(band(), taro)
     fireEvent.click(row(taro2))
     onlyThisPatient(band(), taro2)
@@ -268,6 +275,10 @@ describe('#820 A 患者を探す：選んだ行の帯と、開く患者（画面
     renderWorkspace()
     await searchKana('シケンタロウ')
     expect(within(screen.getByRole('table')).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: /開く$/ })).toHaveLength(0) // 選ぶまでは、開くボタンがどこにもない（#1409）
+    fireEvent.click(row(taro))
+    expect(within(screen.getByRole('table')).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.getAllByRole('button', { name: '患者を開く' })).toHaveLength(1)
     expect(within(band()).getByRole('button', { name: '患者を開く' }).className).toBe(buttonClass('primary'))
   })
 
@@ -290,19 +301,25 @@ describe('#820 A 患者を探す：選んだ行の帯と、開く患者（画面
     const slow = deferred<Response>()
     fakeServer({ search: (_b, n) => (n === 1 ? slow.promise : n === 2 ? json({}, 500) : undefined) })
     renderWorkspace()
+    /** 帯そのものがない（患者も、「選んでいません」の文も出ない）。 */
+    const noBand = () => {
+      expect(queryBand()).toBeNull()
+      expect(notChosen()).toBeNull()
+    }
     nav(/患者を探す/)
-    expect(queryBand()).toBeNull()
+    noBand()
     askKana('シケンタロウ')
-    await waitFor(() => expect(band().textContent).toContain(num7(taro)))
+    fireEvent.click(await screen.findByRole('row', { name: new RegExp(num7(taro)) }))
+    expect(band().textContent).toContain(num7(taro))
     askKana('シケンハナコ')
     await screen.findByText('探しています…')
-    expect(queryBand()).toBeNull()
+    noBand()
     await act(async () => slow.resolve(json({ results: [], truncated: false })))
     expect(await screen.findByText(/条件に合う患者はいません/)).toBeTruthy()
-    expect(queryBand()).toBeNull()
+    noBand()
     askKana('シケンジロウ')
     expect(await screen.findByText(/探せませんでした/)).toBeTruthy()
-    expect(queryBand()).toBeNull()
+    noBand()
   })
 
   it('UI-6-12・HZ-001：続けて探し、先に頼んだ検索の応答が後から届いても捨てる。帯と開く患者は後に頼んだ検索のまま', async () => {
@@ -343,39 +360,59 @@ describe('#820 A 患者を探す：選んだ行の帯と、開く患者（画面
   })
 
   for (const seed of [820, 1288, 77]) {
-    it(`HZ-001・UI-3-10（順番を変えても成り立つ。種 ${seed}）：行を選ぶ・↑↓・探し直すをどの順でしても、選んだ行と帯の患者が同じで、開くのはその患者だけ`, async () => {
+    it(`HZ-001・UI-3-10（順番を変えても成り立つ。種 ${seed}）：行を選ぶ・↑↓・探し直すをどの順でしても、選んだ行と帯の患者が同じで、開くのはその患者だけ（探し直した後は、1件ならその患者、2件以上なら誰も選ばれない。#1409）`, async () => {
       const rand = mulberry32(seed)
       const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T
       const calls = fakeServer()
       renderWorkspace()
       await searchKana('シケン')
-      const selected = () => {
-        const rows = screen.getAllByRole('row').filter((r) => r.getAttribute('aria-selected') === 'true')
-        expect(rows).toHaveLength(1)
-        return all.filter((p) => rows[0]?.textContent?.includes(num7(p)))
+      const selected = () => all.filter((p) => screen.queryAllByRole('row').some((r) => r.getAttribute('aria-selected') === 'true' && r.textContent?.includes(num7(p))))
+      /** 選んだ行と帯が、選ばれているはずの患者だけのもの。誰も選ばれていないはずなら、選んだ行も帯の患者もない。 */
+      const check = (expected: Patient | null, where: string) => {
+        expect(selected(), where).toEqual(expected === null ? [] : [expected])
+        if (expected !== null) return onlyThisPatient(band(), expected)
+        expect(queryBand(), where).toBeNull()
+        expect(notChosen(), where).toBeTruthy()
       }
-      const done: Record<string, number> = { click: 0, down: 0, up: 0, search: 0 }
+      let expected: Patient | null = null
+      check(expected, '探した直後')
+      const done: Record<string, number> = { click: 0, down: 0, up: 0, search: 0, 探して1件: 0, 探して2件以上: 0 }
       const ops: string[] = []
-      // 4つの操作を必ず1回は通るよう、初めの4手は決めておき、残りを乱数で選ぶ。
-      const names = ['click', 'down', 'up', 'search']
+      // 4つの操作を必ず1回は通るよう、初めの4手は決めておき、残りを乱数で選ぶ。5手目までの探し直しは、1件と2件以上の両方を通るよう決めておく。
+      const names = ['click', 'down', 'up', 'search', 'search']
       for (let i = 0; i < 24; i++) {
-        const op = i < 4 ? (names[i] as string) : pick(names)
+        const op = i < 5 ? (names[i] as string) : pick(names.slice(0, 4))
         const visible = all.filter((p) => screen.queryByRole('row', { name: new RegExp(num7(p)) }) !== null)
-        const now = selected()[0] as Patient
-        if (op === 'click') fireEvent.click(row(pick(visible)))
-        else if (op === 'search') {
-          askKana(pick(['シケン', 'シケンタロウ', 'シケンハナコ']))
+        if (op === 'click') {
+          expected = pick(visible)
+          fireEvent.click(row(expected))
+        } else if (op === 'search') {
+          askKana(i === 3 ? 'シケンジロウ' : i === 4 ? 'シケンタロウ' : pick(['シケン', 'シケンタロウ', 'シケンハナコ', 'シケンジロウ']))
           await waitFor(() => expect(screen.queryByText('探しています…')).toBeNull())
           await settle()
-        } else fireEvent.keyDown(row(now), { key: op === 'down' ? 'ArrowDown' : 'ArrowUp' })
+          const found = all.filter((p) => screen.queryByRole('row', { name: new RegExp(num7(p)) }) !== null)
+          expected = found.length === 1 ? (found[0] as Patient) : null
+          const kind = found.length === 1 ? '探して1件' : '探して2件以上'
+          done[kind] = (done[kind] ?? 0) + 1
+        } else {
+          // 誰も選ばれていない間は、フォーカスのある一覧の区画で押す（↓なら先頭の行に入り、↑では何も選ばれない）
+          const at = expected === null ? -1 : visible.indexOf(expected)
+          fireEvent.keyDown(expected === null ? (document.activeElement as HTMLElement) : row(expected), { key: op === 'down' ? 'ArrowDown' : 'ArrowUp' })
+          if (op === 'down') expected = visible[Math.min(visible.length - 1, at + 1)] as Patient
+          else if (expected !== null) expected = visible[Math.max(0, at - 1)] as Patient
+        }
         ops.push(op)
         done[op] = (done[op] ?? 0) + 1
-        const who = selected()
-        expect(who, ops.join('→')).toHaveLength(1)
-        onlyThisPatient(band(), who[0] as Patient)
+        check(expected, ops.join('→'))
+        expect(openedPatients(calls), ops.join('→')).toEqual([])
       }
-      expect(Object.values(done).every((n) => n > 0)).toBe(true)
-      const target = selected()[0] as Patient
+      expect(Object.values(done).every((n) => n > 0), JSON.stringify(done)).toBe(true)
+      if (expected === null) {
+        expected = all.find((p) => screen.queryByRole('row', { name: new RegExp(num7(p)) }) !== null) as Patient
+        fireEvent.click(row(expected))
+        check(expected, ops.join('→'))
+      }
+      const target = expected
       press(within(band()).getByRole('button', { name: '患者を開く' }))
       await opened(target)
       expect(openedPatients(calls), ops.join('→')).toEqual([target.patientId])

@@ -238,6 +238,9 @@ internal sealed record TemplateRow(Guid Id, string Kind, string Name, bool Activ
 
 internal sealed record TemplateVersion(Guid Id, Guid TemplateId, int Number, string Title, Guid RequestId, IReadOnlyList<TemplateField> Fields)
 {
+    /// <summary>版を作った時刻。DB から読んだ版にだけ入る（設定の画面の「第N版（作った日）」。documents.md 7.2）。</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
+
     public TemplateField Field(short no) => Fields.Single(f => f.No == no);
 
     public bool Has(string kind) => Fields.Any(f => f.Kind == kind);

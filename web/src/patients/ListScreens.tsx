@@ -8,7 +8,7 @@ import { fetchActiveLinks, fetchReviews, fieldLabels, staffName, type IdentityRo
 import { formatBirth, formatDateTime, formatPatientNumber, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
 import { Button, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column } from '../ui'
-import { BandIdentity } from './BandIdentity'
+import { BandIdentity, BandNotChosen } from './BandIdentity'
 import frame from './PatientFrame.module.css'
 import styles from './ListScreens.module.css'
 import { fieldLabel } from './insurance/text'
@@ -72,7 +72,14 @@ export function ReviewsScreen({ onOpen }: { onOpen: (row: IdentityRow, item: Rev
     let live = true
     fetchReviews()
       .then((r) => {
-        if (live) setState(r.ok ? { kind: 'done', value: r.value, at: new Date() } : { kind: 'failed', message: '一覧を読み込めませんでした。［読み直す］を押してください。' })
+        if (!live) return
+        if (!r.ok) {
+          setState({ kind: 'failed', message: '一覧を読み込めませんでした。［読み直す］を押してください。' })
+          return
+        }
+        setState({ kind: 'done', value: r.value, at: new Date() })
+        // 選んでいた訂正が一覧から消えたら、選びを外す
+        setSelectedId((id) => (r.value.items.some((i) => i.versionId === id) ? id : null))
       })
       .catch((e: unknown) => {
         if (live) setState({ kind: 'failed', message: failure(e, '一覧を読み込めませんでした') })
@@ -87,8 +94,8 @@ export function ReviewsScreen({ onOpen }: { onOpen: (row: IdentityRow, item: Rev
   }
   const count = state.kind === 'done' ? `（${state.value.items.length}件）` : ''
   const items = state.kind === 'done' ? state.value.items : []
-  // 読み直しで選んだ行がなくなったら、最初の行を選ぶ
-  const selected = items.find((i) => i.versionId === selectedId) ?? items[0] ?? null
+  // 画面の側から行を選ばない（#1409、HZ-015・HZ-001）：選ばれるのは、職員が選んだ訂正だけ
+  const selected = items.find((i) => i.versionId === selectedId) ?? null
   return (
     <section aria-labelledby="reviews-title" className={frame.screen}>
       <ZeroLook>
@@ -137,6 +144,7 @@ export function ReviewsScreen({ onOpen }: { onOpen: (row: IdentityRow, item: Rev
             />
           )}
         </div>
+        {selected === null && items.length > 0 && <BandNotChosen text="訂正を選んでいません。一覧の行を選んでください。" />}
         {selected !== null && (
           <section aria-label="選んだ行の操作" className={frame.band}>
             <BandIdentity row={selected.patient}>

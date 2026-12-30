@@ -320,7 +320,8 @@ internal sealed partial class DocumentService
             var (fieldRows, choices, skipped) = (new List<FieldRow>(), new List<ChoiceRow>(), targets.Where(t => t.Field is null).Select(t => t.Key).ToList());
             foreach (var target in targets.Select(t => t.Field).OfType<TemplateField>())
             {
-                var match = from.Fields.FirstOrDefault(f => f.Key == target.Key && f.Kind == target.Kind && FieldRoles.IsCopyable(f.Kind, f.Role));
+                // 符号が同じでも、管理者が欄の名前か役割を直していれば、前回の文は意味の違う欄に入る（HZ-584）。写さずに返し、画面が知らせる。
+                var match = from.Fields.FirstOrDefault(f => f.Key == target.Key && f.Kind == target.Kind && f.Role == target.Role && f.Label == target.Label && FieldRoles.IsCopyable(f.Kind, f.Role));
                 var row = content.Field(target.No);
                 var replace = overwrite.Contains(target.Key);
                 var copied = match is null ? null : row with { CopiedVersionId = sourceId, CopiedFieldNo = match.No };
@@ -332,14 +333,14 @@ internal sealed partial class DocumentService
 
                 if (match is not null && FieldKinds.IsChoice(target.Kind))
                 {
-                    var selected = origin.Choices.Where(c => c.FieldNo == match.No && c.Selected).Select(c => match.Choices.Single(m => m.No == c.ChoiceNo).Key).ToList();
+                    var selected = origin.Choices.Where(c => c.FieldNo == match.No && c.Selected).Select(c => match.Choices.Single(m => m.No == c.ChoiceNo)).ToList();
                     var isEmpty = !content.Choices.Any(c => c.FieldNo == target.No && c.Selected);
 
-                    // 選択肢の一部だけを写すと、前回と違う選択になる。今の様式にない選択肢があれば、欄ごと写さない。
-                    if (selected.Count > 0 && (replace || isEmpty) && selected.All(s => target.Choices.Any(c => c.Key == s)))
+                    // 選択肢の一部だけを写すと、前回と違う選択になる。今の様式にない選択肢か、言葉の変わった選択肢があれば、欄ごと写さない。
+                    if (selected.Count > 0 && (replace || isEmpty) && selected.All(s => target.Choices.Any(c => c.Key == s.Key && c.Label == s.Label)))
                     {
                         fieldRows.Add(copied!);
-                        choices.AddRange(target.Choices.Select(c => new ChoiceRow(target.No, target.Kind, c.No, selected.Contains(c.Key))));
+                        choices.AddRange(target.Choices.Select(c => new ChoiceRow(target.No, target.Kind, c.No, selected.Any(x => x.Key == c.Key))));
                         continue;
                     }
                 }
