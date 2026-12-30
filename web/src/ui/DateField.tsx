@@ -62,10 +62,12 @@ type DateFieldProps = CommonProps & {
   readonly label: string
   readonly value: string
   readonly onChange: (value: string) => void
+  /** 欄の要素（サーバーの断りなどで、フォーカスを移す）。 */
+  readonly inputRef?: (element: HTMLInputElement | null) => void
 }
 
 /** 日付の欄1つ。 */
-export function DateField({ label, value, onChange, required = false, readOnly, submitted = 0 }: DateFieldProps) {
+export function DateField({ label, value, onChange, required = false, readOnly, submitted = 0, inputRef }: DateFieldProps) {
   const lineId = useId()
   const root = useRef<HTMLDivElement>(null)
   const [checked, setChecked] = useState(false)
@@ -79,6 +81,7 @@ export function DateField({ label, value, onChange, required = false, readOnly, 
   return (
     <div ref={root} className={styles.single}>
       <TextField
+        ref={inputRef}
         label={label}
         type="text"
         numeric
@@ -113,12 +116,16 @@ type DateTimeFieldProps = CommonProps & {
   readonly onTimeChange: (value: string) => void
   /** 組の外で分かった誤り（サーバーの断りなど。文は呼ぶ側が出す）。2つの欄を誤りの形にする。 */
   readonly invalid?: boolean
+  /** ラベルを欄の上に置く（ほかの欄のラベルが上にある書式の中。ふだんは左）。 */
+  readonly labelsAbove?: boolean
+  /** 2つの欄を使えなくする（確定の確かめの間など。読むだけと違い、フォーカスも外れる）。 */
+  readonly disabled?: boolean
   /** 日付の欄の要素（組の外で分かった誤りのときに、フォーカスを移す）。 */
   readonly dateRef?: (element: HTMLInputElement | null) => void
 }
 
 /** 日付と時刻の欄を横に並べた1組。誤りの文は2つの欄の下に1つだけ出し、枠を誤りの形にするのは違う欄だけ。 */
-export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, invalid = false, dateRef, submitted = 0 }: DateTimeFieldProps) {
+export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, disabled, invalid = false, dateRef, submitted = 0, labelsAbove = false }: DateTimeFieldProps) {
   const lineId = useId()
   const dateHintId = `${lineId}-date`
   const timeHintId = `${lineId}-time`
@@ -138,13 +145,14 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
       <TextField
         ref={dateRef}
         label={dateLabel}
-        labelBeside
+        labelBeside={!labelsAbove}
         type="text"
         numeric
         autoComplete="off"
         className={styles.date}
         value={date}
         readOnly={readOnly}
+        disabled={disabled}
         invalid={showDate || invalid}
         describedBy={error === null ? dateHintId : lineId}
         onChange={(e) => {
@@ -160,13 +168,14 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
       />
       <TextField
         label={timeLabel}
-        labelBeside
+        labelBeside={!labelsAbove}
         type="text"
         numeric
         autoComplete="off"
         className={styles.time}
         value={time}
         readOnly={readOnly}
+        disabled={disabled}
         invalid={showTime || invalid}
         describedBy={error === null ? timeHintId : lineId}
         onChange={(e) => {

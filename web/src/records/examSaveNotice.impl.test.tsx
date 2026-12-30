@@ -107,13 +107,19 @@ async function pressSave() {
 const pageText = () => document.body.textContent ?? ''
 /** 下の帯の、保存の状態の文。 */
 const saveState = () => document.querySelector<HTMLElement>('footer .save-state')!
-const clinicalLabel = '診療の日時（日本時間）'
+const clinicalLabel = '診療の日'
+/** 日付の欄と時刻の欄に入れる（'2026-12-12T09:50' の形で渡す）。 */
+function typeClinical(value: string) {
+  const [day = '', time = ''] = value.split('T')
+  fireEvent.change(screen.getByLabelText(clinicalLabel), { target: { value: day } })
+  fireEvent.change(screen.getByLabelText('時刻'), { target: { value: time } })
+}
 /** ［直す］で診療の日時の欄を開き、欄にフォーカスを置いたまま書き換える。 */
 function editClinical(value: string): HTMLInputElement {
   fireEvent.click(screen.getByRole('button', { name: '直す' }))
-  const input = screen.getByLabelText<HTMLInputElement>(clinicalLabel)
+  const input = screen.getByLabelText<HTMLInputElement>('時刻')
   act(() => input.focus())
-  fireEvent.change(input, { target: { value } })
+  typeClinical(value)
   return input
 }
 /** 呼ぶまで答えない保存。 */
@@ -180,7 +186,7 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     fireEvent.click(screen.getByRole('button', { name: '直す' }))
     const release = hold(server, okSave)
     await pressSave()
-    fireEvent.change(screen.getByLabelText('診療の日時（日本時間）'), { target: { value: '' } })
+    typeClinical('')
     await release()
     expect(pageText()).not.toContain('保存しました（')
     expect(pageText()).toContain('保存していない変更があります')
@@ -296,7 +302,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     const input = editClinical('2026-12-12T09:50')
     const first = hold(server, okSave)
     await pressSave()
-    fireEvent.change(input, { target: { value: '2026-12-12T09:40' } })
+    typeClinical('2026-12-12T09:40')
     await first()
     expect(document.activeElement).toBe(input)
     expect(saveState().textContent).toBe('保存していない変更があります')

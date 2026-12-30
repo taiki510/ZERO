@@ -3,14 +3,14 @@
 // - 書きかけは onDraft で画面の外（指示の並び）が指示の ID ごとに持ち、同じ患者の別の指示を見て戻っても残す。別の指示の書式には移さない（HZ-570）。
 // - 記録できたか分からない間は、欄を変えられない形にし、同じ操作として送り直す（書きかけと一緒に持つ）。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, fromClinicInputValue, Panel, SelectField, TextArea, TextField, toClinicInputValue } from '../ui'
+import { Button, DateTimeField, fromClinicInputValue, joinClinicInput, Panel, SelectField, splitClinicInput, TextArea } from '../ui'
 import { recordAttempt, type AttemptInput } from './api'
-import { draftDirt, emptyDraft, type AttemptDraft } from './attemptDraft'
+import { draftDirt, emptyDraft, type AttemptAt, type AttemptDraft } from './attemptDraft'
 import styles from './LabFollowUpDetail.module.css'
 import { heldHint, useSender, type SendResult } from './sending'
 import { RESULT_TEXT } from './state'
 
-const nowInput = () => toClinicInputValue(new Date()) ?? ''
+const nowInput = () => splitClinicInput(new Date())
 
 export function AttemptForm({
   followUpId,
@@ -36,6 +36,8 @@ export function AttemptForm({
   const [draft, setDraft] = useState<AttemptDraft>(initial ?? emptyDraft)
   const [opened, setOpened] = useState(nowInput)
   const [error, setError] = useState<string | null>(null)
+  /** 読めない日付・時刻があるまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
+  const [atTries, setAtTries] = useState(0)
   const latest = useRef(draft)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const change = (part: Partial<AttemptDraft>) => {
@@ -53,16 +55,20 @@ export function AttemptForm({
     }
   }, [])
   const locked = busy || unknown
-  const at = unknown && draft.held !== null ? (toClinicInputValue(draft.held.input.occurredAt) ?? '') : (draft.at ?? opened)
+  const at = unknown && draft.held !== null ? splitClinicInput(draft.held.input.occurredAt) : (draft.at ?? opened)
+  // 書き換えは、描き直しを待たずに続けて届くことがある（欄を離れたときの直し）ので、最新の書きかけから作る
+  const changeAt = (part: Partial<AttemptAt>) => change({ at: { ...(latest.current.at ?? opened), ...part } })
 
   const submit = async () => {
-    const occurredAt = fromClinicInputValue(at)
-    if (draft.result === '') {
-      setError('結果を選んでください。')
+    // 日付と時刻は書式の最初の欄なので、先に見る（UI-6-5）。誤りの文は欄の下に出る
+    const occurredAt = fromClinicInputValue(joinClinicInput(at.date, at.time) ?? '')
+    if (occurredAt === null) {
+      setError(null)
+      setAtTries((n) => n + 1)
       return
     }
-    if (occurredAt === null) {
-      setError('連絡した日時を入れてください。')
+    if (draft.result === '') {
+      setError('結果を選んでください。')
       return
     }
     if ((draft.method === 'other' || draft.result === 'other') && draft.note.trim() === '') {
@@ -84,7 +90,9 @@ export function AttemptForm({
     <Panel title="連絡の試みを記録する">
       <div className={styles.form}>
         <div className={styles.pair}>
-          <TextField label="連絡した日時" type="datetime-local" value={at} readOnly={locked} onChange={(e) => change({ at: e.target.value })} />
+          <div className={styles.fullRow}>
+            <DateTimeField labelsAbove dateLabel="連絡した日" timeLabel="時刻" date={at.date} time={at.time} readOnly={locked} submitted={atTries} onDateChange={(date) => changeAt({ date })} onTimeChange={(time) => changeAt({ time })} />
+          </div>
           <SelectField label="方法" value={draft.method} disabled={locked} onChange={(e) => change({ method: e.target.value })}>
             <option value="phone">電話</option>
             <option value="letter">手紙</option>

@@ -151,6 +151,14 @@ function typeAs(el: HTMLTextAreaElement | HTMLInputElement | null, value: string
   fireEvent.change(el, { target: { value } })
   return true
 }
+const clinicalDay = () => screen.getByLabelText<HTMLInputElement>('診療の日')
+const clinicalTime = () => screen.getByLabelText<HTMLInputElement>('時刻')
+/** 診療の日時を、日付の欄と時刻の欄に入れる（'2026-12-12T09:50' の形で渡す。空は両方を空にする）。 */
+function typeClinical(value: string) {
+  const [day = '', time = ''] = value.split('T')
+  typeAs(clinicalDay(), day)
+  typeAs(clinicalTime(), time)
+}
 const confirmButton = (kind: Kind) => screen.getByRole<HTMLButtonElement>('button', { name: kind === '下書き' ? '内容を確かめて確定する' : '内容を確かめて訂正を確定する' })
 const dialogName = (kind: Kind) => (kind === '下書き' ? '記録を確定する' : '訂正を確定する')
 const sendName = (kind: Kind) => (kind === '下書き' ? '確定する' : '訂正を確定する')
@@ -234,14 +242,14 @@ describe('#1138 確定へ進む保存を待つ間（HZ-186 の元の記録の側
     const server = serve('下書き')
     await open()
     await press(screen.getByRole('button', { name: '直す' }))
-    typeAs(screen.getByLabelText<HTMLInputElement>('診療の日時（日本時間）'), '2026-12-12T09:50')
+    typeClinical('2026-12-12T09:50')
     const release = server.hold('draft')
     await press(confirmButton('下書き'))
-    typeAs(screen.getByLabelText<HTMLInputElement>('診療の日時（日本時間）'), '2026-12-12T09:40')
+    typeClinical('2026-12-12T09:40')
     await release()
     const dialog = await screen.findByRole('dialog', { name: '記録を確定する' })
     expect(dialog.textContent).toMatch(/診療の日時 2026\/12\/12 09:50/)
-    expect(screen.queryByLabelText('診療の日時（日本時間）')).toBeNull() // 保存していない日時が、後ろの欄に残っていない
+    expect(screen.queryByLabelText('診療の日')).toBeNull() // 保存していない日時が、後ろの欄に残っていない
     await press(within(dialog).getByRole('button', { name: '確定する' }))
     expect(new Date(server.state.finalized!.clinicalAt).getTime()).toBe(new Date('2026-12-12T00:50:00Z').getTime())
   })
@@ -364,14 +372,14 @@ describe('#1138 確定へ進めなかったときと、窓を閉じた後は、�
     const server = serve('下書き')
     await open()
     await press(screen.getByRole('button', { name: '直す' }))
-    typeAs(screen.getByLabelText<HTMLInputElement>('診療の日時（日本時間）'), value)
+    typeClinical(value)
     typeAs(field('objective'), '架空の所見')
     await press(confirmButton('下書き'))
     expect(screen.getByText(text)).toBeTruthy()
     noDialog()
     expect(server.puts).toEqual([])
     for (const box of boxes('下書き')) expect(box.readOnly, box.id).toBe(false)
-    expect(screen.getByLabelText<HTMLInputElement>('診療の日時（日本時間）').disabled).toBe(false)
+    expect([clinicalDay().disabled, clinicalTime().disabled]).toEqual([false, false])
     expect(field('objective').value).toBe('架空の所見')
   })
 

@@ -7,3 +7,15 @@
   color: var(--zero-color-disabled-text);
   cursor: not-allowed;
 }
+
+/* 「日付を決める」の日付の欄と、右の曜日（#777）。曜日はラベルの下の欄の高さにそろえる */
+.date {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-2);
+}
+
+.weekday {
+  margin-block-start: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+  line-height: var(--zero-control-height);
+}

@@ -204,3 +204,13 @@
   flex-direction: column;
   gap: var(--zero-space-2);
 }
+
+/* 日付と時刻の1組は、下に例と誤りの1行がある（#777）。行を分けるか、上でそろえる */
+.fullRow {
+  flex: 0 0 100%;
+}
+
+.pairTop {
+  composes: pair;
+  align-items: flex-start;
+}
