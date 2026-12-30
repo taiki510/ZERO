@@ -148,7 +148,15 @@ export type World = {
   records: Record<string, Json[]>
   diseases: Record<string, Json[]>
   hooks: Hook[]
+  /** 薬の検索が返すマスタの薬（名前に検索の文字を含むものを返す。#1475）。 */
+  drugs: MasterDrug[]
 }
+export type MasterDrug = Json & { code: string; name: string }
+/** マスタの薬（内服・錠）。 */
+export const masterDrug = (code: string, name: string): MasterDrug => ({
+  releaseId: 'r-1', source: usage.source, version: usage.version, code, name, productUnit: 'tablet', strength: null, route: 'oral',
+  units: [{ code: 'tablet', label: '錠', substance: 'product', decimals: 1 }], totalRequired: false, totalUnits: [],
+})
 export const world = (over: Partial<World> = {}): World => ({
   me: doctor,
   visits: [visit(p1), visit(p1b)],
@@ -159,6 +167,7 @@ export const world = (over: Partial<World> = {}): World => ({
   records: {},
   diseases: {},
   hooks: [],
+  drugs: [],
   ...over,
 })
 
@@ -271,6 +280,7 @@ function answer(w: World, c: Call): Response {
   if (path === '/api/encounters/refresh') return json({ changed: false, listVersion: 'v1', serverNow: now })
   if (path === '/api/prescription-slips/attention/count') return json({ count: 0 })
   if (path === '/api/order-masters/usages') return json({ items: [usage] })
+  if (path === '/api/order-masters/drugs') return json({ items: w.drugs.filter((d) => d.name.includes(c.query.get('q') ?? '')) })
   if (path === '/api/prescriptions/open-corrections')
     return json({
       items: w.rxs.filter((r) => correction(r) !== null && r.author.staffId === w.me.staffId).map((r) => {
@@ -403,7 +413,7 @@ function answer(w: World, c: Call): Response {
   if ((body.versionNumber !== undefined && body.versionNumber !== d.versionNumber) || (body.attemptNumber !== undefined && body.attemptNumber !== d.attemptNumber) || body.expectedRevision !== d.revision)
     return problem(409, 'draft-revision-conflict', { currentRevision: d.revision, lastDraftedAt: '2026-12-23T01:43:00Z' })
   if (one[2] === 'draft' && method === 'PUT') {
-    const names = new Map([...r.versions.flatMap((x) => x.lines), ...d.lines].map((l) => [l.drugCode, l.drugName]))
+    const names = new Map([...w.drugs.map((x): [string, string] => [x.code, x.name]), ...[...r.versions.flatMap((x) => x.lines), ...d.lines].map((l): [string, string] => [l.drugCode, l.drugName])])
     d.lines = (body.lines as Json[]).map((l, i) => line(i + 1, String(l.drugCode), names.get(String(l.drugCode)) ?? '架空の薬', '1', { ...l, dose: l.dose ?? null, duration: l.duration ?? null }))
     d.dispensing = body.dispensing as 'outside' | 'inside'
     if (d.versionNumber > 1) d.reason = typeof body.correctionReason === 'string' ? body.correctionReason : null

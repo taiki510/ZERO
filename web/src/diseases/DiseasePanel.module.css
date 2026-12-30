@@ -87,3 +87,8 @@
 .cancelBand p {
   margin: 0;
 }
+
+/* 薬・病名を打つ欄。面を欄まで送ったときに、フォーカスの枠が面の端で切れない分をあける（#1475） */
+.pickField {
+  scroll-margin-block: var(--zero-space-2);
+}
