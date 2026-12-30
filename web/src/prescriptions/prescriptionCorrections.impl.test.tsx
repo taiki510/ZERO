@@ -409,3 +409,26 @@ describe('REQ-405 #1071 左の列の件数を読むとき（14.9）', () => {
     await waitFor(() => expect(squeeze(nav().textContent)).toContain('処方の訂正の下書き（0件）'))
   })
 })
+
+describe('#1322 確定の窓を開かずに終わった知らせ（HZ-191。UI-6-2）', () => {
+  it.each([
+    ['版1の下書き（処方1）', '内容を確かめて確定する', 'rx-new'],
+    ['訂正の下書き', '内容を確かめて訂正を確定する', 'rx-p-1'],
+  ])('下書きが2つある：%sを押したら、知らせはその下書きのカードの中（押したボタンの行のすぐ上）だけに、そのボタンの名前で出る', async (_, name, id) => {
+    const w = world({ rxs: [rx(p1, undefined, { draft: draft(2) }), rx(p1, 'rx-new', { versions: [], draft: draft(1) })] })
+    serve(w)
+    show()
+    await openRx()
+    const b = await within(panel()).findByRole('button', { name })
+    await waitFor(() => expect(disabled(b)).toBe(false))
+    fireEvent.click(b)
+    fireEvent.click(screen.getByRole('tab', { name: /^次回の目安/ })) // 待つ間に別のタブへ移る
+    await settle()
+    noDialog()
+    fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
+    const notes = await within(panel()).findAllByText(/確定へ進んでいません。/)
+    expect(notes.map((n) => squeeze(n.textContent))).toEqual([expect.stringContaining(`確定へ進んでいません。確定するときは、もう一度［${name}］を押してください。`)])
+    expect(notes[0].closest('[data-rx-card]')?.getAttribute('data-rx-card')).toBe(id)
+    expect(notes[0].closest('[tabindex]')!.nextElementSibling!.contains(within(panel()).getByRole('button', { name }))).toBe(true)
+  })
+})

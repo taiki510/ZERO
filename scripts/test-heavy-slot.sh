@@ -52,13 +52,16 @@ hold() {
 wait_sleep() { local i; for ((i = 0; i < 100; i++)); do [[ "$(cat "/proc/$1/comm" 2>/dev/null)" == sleep ]] && return 0; sleep 0.1; done; return 1; }
 wait_for() { local i; for ((i = 0; i < 100; i++)); do [[ -e "$1" ]] && return 0; sleep 0.1; done; return 1; }
 acquire_once() { timeout 30 bash -c 'source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "試し"' _ "$src"; }
+# 出力（$1）が、待たずに（1回目の試みで）枠を取れたものか。1回目で取れなければ必ず「空くまで待ちます」を出すので、それがないことで見る。
+# 「待った時間 0秒」では見ない：整数秒の差なので、一瞬で取れても秒の境目をまたぐと1秒になる（#1453）
+first_try() { [[ "$1" == *"を取りました"* && "$1" != *"空くまで待ちます"* ]]; }
 
 # 1. 既定は1つ（#812 で2つから減らした）。上限まで取られていると次は待ち、1つ空くと取れる
 #    （上限が2つのときの振る舞いは、b を ZERO_HEAVY_SLOTS=2 で取って確かめる。既定の数は 1b で確かめる）
 hold a; wait_for "$T/a.got"
 hold b ZERO_HEAVY_SLOTS=2
 wait_for "$T/b.got"; r=$?
-check "上限までは待たずに取れる（既定の1つ目、上限2つの2つ目）" '[[ $r == 0 ]] && grep -q "待った時間 0秒" "$T/a.out" && grep -q "待った時間 0秒" "$T/b.out" && grep -q "枠 1/1" "$T/a.out" && grep -q "枠 2/2" "$T/b.out"'
+check "上限までは待たずに取れる（既定の1つ目、上限2つの2つ目）" '[[ $r == 0 ]] && first_try "$(<"$T/a.out")" && first_try "$(<"$T/b.out")" && grep -q "枠 1/1" "$T/a.out" && grep -q "枠 2/2" "$T/b.out"'
 out1b="$(ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r1b=$?
 check "既定の上限は1つ（1つ持たれていれば、既定では取れない）" '[[ $r1b == 75 ]] && grep -q "枠（1つ）がすべて使われている" <<<"$out1b"'
 ( sleep 3; touch "$T/a.release" ) &
@@ -91,7 +94,7 @@ check "ZERO_HEAVY_SLOTS で上限を変えられる（1つ持たれていても�
 # 3. 枠を持ったプロセスを SIGKILL で止めると、枠が外れる（区切り・時間切れで止められた担当）
 kill -9 "${pids[0]}"; wait "${pids[0]}" 2>/dev/null
 out6="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r6=$?
-check "枠を持ったプロセスが止められたら（SIGKILL）、枠は残らず、すぐ取れる" '[[ $r6 == 0 ]] && grep -q "待った時間 0秒" <<<"$out6"'
+check "枠を持ったプロセスが止められたら（SIGKILL）、枠は残らず、すぐ取れる" '[[ $r6 == 0 ]] && first_try "$out6"'
 
 # 4. 9>&- を付けて動かした子が残っても、枠は外れる。付けないと子が持ち続ける（verify.sh が付ける理由）
 bash -c 'source "$1/scripts/heavy-slot.sh"; ZERO_HEAVY_SLOTS=1 heavy_slot_acquire "子を残す" >/dev/null
@@ -221,7 +224,7 @@ hs="$src/scripts/heavy-slot.sh"
 o="$(ZERO_HEAVY_SLOTS=1 bash "$hs" run "試験の繰り返し" -- bash -c 'ls -l /proc/$$/fd/ | grep -c " 9 -> " ; exit 7' 2>"$T/run.err")"; r=$?
 check "run は枠を取ってコマンドを動かし、コマンドの終了コードで終わり、記述子9を渡さない" '[[ $r == 7 && "$o" == 0 ]] && grep -q "枠 1/1 を取りました（試験の繰り返し" "$T/run.err"'
 out_run="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=0 bash "$hs" run "続けて" -- true 2>&1)"; r=$?
-check "run が終わると枠を返し、次がすぐ取れる" '[[ $r == 0 ]] && grep -q "待った時間 0秒" <<<"$out_run"'
+check "run が終わると枠を返し、次がすぐ取れる" '[[ $r == 0 ]] && first_try "$out_run"'
 hold r1 ZERO_HEAVY_SLOTS=1
 wait_for "$T/r1.got"
 ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=1 bash "$hs" run "ふさがり" -- touch "$T/run-ran" >/dev/null 2>&1; r=$?
@@ -261,7 +264,8 @@ export ZERO_HEAVY_SLOT_DIR="$T/slots-b"
 hold p0; wait_for "$T/p0.got"
 queue p1 ZERO_HEAVY_POLL=30; p1pid="${pids[-1]}"
 queue p2 ZERO_HEAVY_WAIT_MAX=2; p2pid="${pids[-1]}"
-queue p3
+# p3 は別の作業コピーから待つ。同じだと、混んで p3 が並ぶ前に p2 が上限でやめたとき、p3 が p2 の札に戻り、残る札が1枚減って落ちる（#1453）
+queue p3 HOLD_DIR="$T/w1"
 sleep 0.5 # p1 が sleep に入るのを待つ（入る前に止めても結果は同じで、確かめが弱くなるだけ）
 kill -9 "$p1pid"; wait "$p1pid" 2>/dev/null
 wait "$p2pid"; p2rc=$?

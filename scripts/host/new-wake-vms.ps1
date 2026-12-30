@@ -7,6 +7,8 @@ param(
     [Parameter(Mandatory)]
     [ValidatePattern('^zero-wake-[a-z][a-z0-9_-]{0,15}$')]
     [string[]]$VmNames,
+    [ValidateRange(30, 2000)]
+    [int]$DiskGB = 30,
     [string]$VmRoot = 'C:\VMs',
     [string]$Workstation = 'C:\Program Files\VMware\VMware Workstation'
 )
@@ -76,7 +78,7 @@ runcmd:
         (ConvertTo-WslPath $seed))
     $disk = Join-Path $dir 'disk.vmdk'
     Invoke-CheckedProgram $diskManager @('-r', $source, '-t', '0', $disk)
-    Invoke-CheckedProgram $diskManager @('-x', '12GB', $disk)
+    Invoke-CheckedProgram $diskManager @('-x', "${DiskGB}GB", $disk)
     Write-VmText $vmx @"
 .encoding = "UTF-8"
 config.version = "8"

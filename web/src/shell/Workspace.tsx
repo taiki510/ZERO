@@ -7,6 +7,7 @@
 // 「患者を開く」はどの経路からでも openPatient を通る（2.2節）：詳細を1回で読み、開く理由が要れば選ばせ、
 // 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { PermissionProvider } from '../auth/Can'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
@@ -24,8 +25,9 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
+import { afterAddendaChange, type AddendaChanged, type LeftAddenda } from '../records/addendaDirty'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
-import { leaveExamLines } from '../records/leaveExam'
+import { leaveExamLines, type ExamLeft } from '../records/leaveExam'
 import { PreinterviewScreen } from '../records/PreinterviewScreen'
 import { noHistoryFilter, type HistoryFilter } from '../records/api'
 import { HistoryScreen } from '../records/HistoryScreen'
@@ -56,7 +58,7 @@ import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
 import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
-import { LeavingContext, type Leaving } from './leaving'
+import { dialogIsOpen, LeavingContext, type Leaving } from './leaving'
 import { useNavScroll } from './navScroll'
 import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
@@ -205,6 +207,27 @@ const labMatchingViews: readonly View[] = ['labUnmatched', 'labLink', 'labReport
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
+/** 追記の下書きの書きかけがある画面。 */
+type AddendaPlace = 'exam' | 'history'
+/** 離れる前の確かめ。left：診察画面に保存できずに残っているもの（文は出すときに作る）。addenda：この確かめが名指す、追記の下書きの書きかけ。 */
+type LeavePrompt = {
+  readonly action: LeaveAction
+  readonly message: string | readonly string[] | { readonly left: readonly ExamLeft[] }
+  readonly addenda?: LeftAddenda & { readonly of: AddendaPlace }
+  readonly proceed: () => void
+}
+const addendumSavedText = '追記の下書きは保存できました。保存していない入力はもうありません。'
+/**
+ * 確かめの文。出ている間に追記の書きかけがすべて保存できたら（保存の成功の応答を受け取ったときだけ）、残っているものだけにする。
+ * 1つも残らなければ空。保存できた入力を「失われます」と書き続けない（UI-4-7）。欄が消えただけの入力は失われているので、文を変えない（HZ-185）。
+ */
+function linesOf(p: LeavePrompt): readonly string[] {
+  const allSaved = p.addenda?.allSaved === true
+  if (typeof p.message === 'string') return allSaved ? [] : [p.message]
+  if (!('left' in p.message)) return p.message
+  const left = p.message.left.filter((x) => x !== 'addendum-input' || !allSaved)
+  return left.length === 0 ? [] : leaveExamLines(left, p.action === 'logout' ? 'ログアウトすると' : '離れると')
+}
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
@@ -448,6 +471,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
+  /** 診察画面の追記の下書きに、保存していない入力があるか（離れる前の確かめの文を、出ている間に終わった保存に合わせる。UI-4-7）。 */
   /**
    * 診察画面で状態を戻した後の開き直し（reception-list-remaining.md 14.8）。n を進めて診察画面を作り直し、notice を開き直した画面に出す。
    * at はどの受付・どの開いた回の画面で戻したか（別の受付・別の回の画面に知らせを持ち込まない）。
@@ -574,7 +598,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
     examFlush.current = flush
   }, [])
-  const [leavePrompt, setLeavePrompt] = useState<{ message: string | readonly string[]; proceed: () => void; action: LeaveAction } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<LeavePrompt | null>(null)
+  /** 画面ごとの、追記の下書きの書きかけの鍵。離れる前の確かめを出すときに写し、出ている間は保存できたものだけを外す。 */
+  const addendaNow = useRef<Record<AddendaPlace, ReadonlySet<string>>>({ exam: new Set(), history: new Set() })
+  const addendaChanged = useCallback((of: AddendaPlace, keys: ReadonlySet<string>, saved: string | null) => {
+    addendaNow.current[of] = keys
+    setLeavePrompt((p) => (p?.addenda?.of === of ? { ...p, addenda: { of, ...afterAddendaChange(p.addenda, keys, saved) } } : p))
+  }, [])
+  const examAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('exam', keys, saved), [addendaChanged])
+  const historyAddendaChanged = useCallback<AddendaChanged>((keys, saved) => addendaChanged('history', keys, saved), [addendaChanged])
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
   const [loggingOut, setLoggingOut] = useState(false)
@@ -1100,6 +1132,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    */
   const guard = useCallback(
     (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
+      // 離れる前の保存を待った後に出す確かめ。待つ間にほかの窓（破棄・開く理由など）が開いていたら、重ねずに今の画面に残る（UI-5-11。#1322）。
+      // 前の離れる操作の確かめが出ているときは、後に押した操作の確かめに替える。
+      const askAfterWait = (next: LeavePrompt) =>
+        flushSync(() => setLeavePrompt((now) => (now !== null || !dialogIsOpen() ? next : null)))
       const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       leaveMark.current++
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
@@ -1111,10 +1147,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             proceed()
             return
           }
-          const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
-          setLeavePrompt({
+          askAfterWait({
             action,
-            message: leaveExamLines(left, leave),
+            message: { left },
+            addenda: { of: 'exam', unsaved: addendaNow.current.exam, allSaved: false },
             proceed: () => {
               setExamDirty(false)
               proceed()
@@ -1125,9 +1161,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       // 文書を書く画面（DW）も、先に保存してから移る。保存できない・保存できなくなった入力があれば確かめる（documents.md 20.4・26.7。HZ-110）。
       if (view === 'documentWrite' && documentFlush.current !== null) {
-        void documentFlush.current().then((saved) => {
+        const flushed = leaving.begin()
+        void documentFlush.current().finally(flushed).then((saved) => {
           if (saved) return proceed()
-          setLeavePrompt({
+          askAfterWait({
             action,
             message: `${opened === null ? '' : `${opened.detail.name}さんの`}文書の下書きに、保存できていない入力があります。${action === 'logout' ? 'ログアウトすると' : '離れると'}、その入力は失われます。`,
             proceed,
@@ -1137,13 +1174,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       // 栄養指導の記録（N）も、診察画面と同じく先に保存し、終わってから移る。保存できなければ確かめる（nutrition-records.md 15.2・15.5。HZ-110）。
       if (unsaved.has('nutrition') && nutritionFlush.current !== null) {
-        void nutritionFlush.current().then((saved) => {
+        const flushed = leaving.begin()
+        void nutritionFlush.current().finally(flushed).then((saved) => {
           if (saved) {
             setNutritionDirty(false)
             proceed()
             return
           }
-          setLeavePrompt({
+          askAfterWait({
             action,
             message: `${opened === null ? '' : `${opened.detail.name}さんの`}栄養指導の書きかけに、保存できていない入力があります。${action === 'logout' ? 'ログアウトすると' : '離れると'}、その入力は失われます。`,
             proceed: () => {
@@ -1190,6 +1228,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
         setLeavePrompt({
           action,
+          addenda: { of: 'history', unsaved: addendaNow.current.history, allSaved: false },
           message:
             target === undefined
               ? `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
@@ -2170,6 +2209,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           linkedPatients: opened.detail.identityLinks.flatMap((l) => (l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber }])),
         }
 
+  const leaveLines = leavePrompt === null ? [] : linesOf(leavePrompt)
+
   return (
     <PermissionProvider permissions={session.permissions}>
       <StatusLabelsProvider>
@@ -2898,6 +2939,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 }}
                 reopenNotice={examReopen.at === `${exam.encounterId}:${opened.token}` ? examReopen.notice : null}
                 onDirtyChange={setExamDirty}
+                onAddendaChange={examAddendaChanged}
                 onOpenLabReport={can(PERM.history) ? (reportId) => openLabResults(reportId) : undefined}
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
@@ -3032,6 +3074,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   }}
                   canWriteAddendum={can(PERM.recordWrite)}
                   onDirtyChange={setHistoryDirty}
+                  onAddendaChange={historyAddendaChanged}
                   onOpenLabReport={(reportId) => openLabResults(reportId)}
                   onLatePrint={can(PERM.recordWrite) ? (result) => setPrintLate({ token: opened.token, result }) : undefined}
                 />
@@ -3189,9 +3232,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         {reasonPrompt !== null && <ReasonDialog key={reasonPrompt.id} identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
           <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
-            {(typeof leavePrompt.message === 'string' ? [leavePrompt.message] : leavePrompt.message).map((line) => (
-              <p key={line}>{line}</p>
-            ))}
+            {/* 出ている間に追記の保存が終わると文が変わるので、読み上げにも届ける */}
+            <div aria-live="polite">
+              {(leaveLines.length === 0 ? [addendumSavedText] : leaveLines).map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
             <div className="dialog-actions">
               <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
                 この画面に残る
@@ -3199,14 +3245,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               <span className="spacer" />
               <button
                 type="button"
-                className="danger"
+                className={leaveLines.length === 0 ? undefined : 'danger'}
                 onClick={() => {
                   const next = leavePrompt.proceed
                   setLeavePrompt(null)
                   next()
                 }}
               >
-                {leavePrompt.action === 'logout' ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
+                {leaveLines.length === 0
+                  ? leavePrompt.action === 'logout' ? 'ログアウトする' : '移る'
+                  : leavePrompt.action === 'logout' ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
               </button>
             </div>
           </Dialog>

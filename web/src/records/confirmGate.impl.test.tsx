@@ -97,7 +97,11 @@ describe('#1296 診察の記録の確定：離れる前の確かめが出ない�
     await settle()
     expect(screen.getByText(/ログアウトできませんでした/)).toBeTruthy()
     expectNoConfirm(desk)
+    // 押しただけで確定したと思わせない（HZ-191。#1322）。押し直すと消える
+    const held = '確定へ進んでいません。確定するときは、もう一度［内容を確かめて確定する］を押してください。'
+    expect(screen.getByText(held)).toBeTruthy()
     await press(confirmButton())
+    expect(screen.queryByText(held)).toBeNull()
     expect((await screen.findByRole('dialog', { name: '記録を確定する' })).textContent).toContain('書き足した訴え')
   })
 })
