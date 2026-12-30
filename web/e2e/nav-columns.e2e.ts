@@ -259,13 +259,16 @@ for (const role of [doctor, nurse, nurseWithSlips, clerk, dietitian]) {
 test('V-01（左の列の現在の項目だけ）：管理者：1366×660 で業務の一番下の項目を開いたときと、開いたまま 768 から 660 に縮めたときに、現在の項目が見える。患者の組は出ない', async ({ browser }) => {
   const admin = await staff(browser, 'dev-admin')
   const p = admin.page
-  await button(business(p), '測定の項目の設定').click()
-  await expectCurrentSeen(p, '測定の項目の設定', '768')
+  // 設定の項目が後から下に足されると、下から2番目を見たまま通ってしまう（#550 で起きた）。一番下が替わったら、ここで落とす
+  const last = '文書の設定'
+  await expect(business(p).getByRole('button').last(), '前提：業務の一番下の項目が替わった（この試験の last を、新しい一番下の項目に替える）').toHaveText(exactly(last))
+  await button(business(p), last).click()
+  await expectCurrentSeen(p, last, '768・業務の一番下')
   await resizeAndSettle(p, SMALL)
-  await expectCurrentSeen(p, '測定の項目の設定', '768から660へ縮めた')
+  await expectCurrentSeen(p, last, '768から660へ縮めた・業務の一番下')
   await button(business(p), '会計連携の設定').click()
-  await button(business(p), '測定の項目の設定').click()
-  await expectCurrentSeen(p, '測定の項目の設定', '660')
+  await button(business(p), last).click()
+  await expectCurrentSeen(p, last, '660・業務の一番下')
   await expect(patientGroup(p)).toHaveCount(0)
   await admin.close()
 })

@@ -31,6 +31,7 @@ both|scripts/test-ops-tests.sh|このスクリプト（全部流れること、�
 ci|scripts/host/test-stall-watch.sh|連続運転の止まりの知らせ（#277）
 ci|scripts/host/test-claude-transport.py|作業 VM と Claude Code の実行環境の SSH 通信
 both|scripts/host/test-cleanup-leftovers.sh|作業 VM の残りものの片付け（偽の docker で。#812）
+both|scripts/host/test-install-storage-limits.sh|実行 VM の会話記録の保存期間とログの上限（偽の systemctl で。#1446）
 both|scripts/test-ticket-metrics.sh|チケットごとの総量の記録（#276）
 both|scripts/test-pm-status.sh|PMの周の初めの状況確認
 both|scripts/cloud/test-gh-rest.sh|クラウドのセッションで使う gh の代わり（#675）
