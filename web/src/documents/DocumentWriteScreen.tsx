@@ -2,6 +2,7 @@
 // 保存・差し込み・写し・確定の順と、遅れて届いた応答の扱いは draftSession.ts が持つ。ここは描くことと、フォーカスだけを受け持つ。
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PatientDetail } from '../patients/api'
+import { useWindowGate } from '../shell/leaving'
 import { Button, formatTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import type { Target } from './api'
 import type { LockGuard } from './lockGuard'
@@ -37,6 +38,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
   const s = useSyncExternalStore(session.subscribe, session.get)
   const [picked, setPicked] = useState<RefTab | null>(null)
   const root = useRef<HTMLElement>(null)
+  const windowGate = useWindowGate()
 
   useEffect(() => session.connect(env), [session, env])
   useEffect(() => {
@@ -170,7 +172,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
           </span>
           <span className={styles.finalize}>
             {why !== null && <span id="document-write-why">確定できない理由：{why}</span>}
-            <Button variant="heavy" data-focus="button:finalize" aria-disabled={!canCheck || undefined} aria-describedby={why === null ? undefined : 'document-write-why'} onClick={() => canCheck && void session.prepare()}>
+            <Button variant="heavy" data-focus="button:finalize" aria-disabled={!canCheck || undefined} aria-describedby={why === null ? undefined : 'document-write-why'} onClick={() => canCheck && void session.prepare(windowGate())}>
               内容を確かめて確定する
             </Button>
           </span>
