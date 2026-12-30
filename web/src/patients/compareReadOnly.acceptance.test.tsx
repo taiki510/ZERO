@@ -1,6 +1,7 @@
 // #1499（リスクA：患者と記録の同一性）の実装前の受入テスト。登録の重複の候補を開いて照らし合わせている間（patients-ui.md 4.3節の「開いて確かめる段」）は、
 // 候補の患者のアレルギー・既往歴・他院の処方薬・保険・予約を読むだけにし、書き込みの操作を1つも出さない（来院した人の情報を別人の記録に入れない）。
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1499 の受入条件と【画面の設計】（2026-12-30）の1〜4・6節、patients-ui.md 4.3節、hazards.md の HZ-005・HZ-110。
+// 継続管理の札（主担当の変更・登録の終了・登録）は、PM の決定（#1499 のコメント、2026-12-30）で受入条件1に足した。この札だけは今の出し方のまま、ボタンを押せない形で出して理由を添える。
 // 書き込みの操作は、名前の一覧でなく「出てよいボタンの一覧」で確かめる（名前の違うボタンが足されても見逃さない）。空振りしないよう、検索から開いた同じ患者で、止める操作が全部出ることも確かめる。
 // ボタンの名前と応答の形は、今の画面とサーバーのもの。設計の「医療保険を記録する」は、今の画面では［主保険を記録する］。
 // 見た目（崩れ・大きさ）は jsdom では測れない。別のタブで同じ患者を開いて記録する道は、画面では止まらない（設計の4節。残る危険）。
@@ -115,13 +116,27 @@ const appointmentsOf = (k: Key): Json => ({
     .sort((a, b) => `${a.serviceDate}${a.startTime}`.localeCompare(`${b.serviceDate}${b.startTime}`)),
 })
 
+/** 継続管理の台帳：P1 は登録あり（主担当あり）、P2 は終えた登録だけ（今は登録なし）。 */
+const CARE_SYSTEM = 'https://example.invalid/sid/patient-number'
+const nurseA = { staffId: 'st-a', displayName: '試験 看護師A' }
+function ledgerOf(k: Key): Json {
+  const entry = {
+    enrollmentId: `en-${k}`, version: 3, program: 'diabetes', status: 'active', primaryStaffId: 'st-a', primaryStaff: { ...nurseA, roles: ['nurse'], valid: true }, startedAt: '2026-06-01T01:20:00Z', startedBy: staff,
+    endedAt: null, endedBy: null, endReason: null, endNote: null, endNoteWithheld: false, openTasks: [],
+    primaryStaffChanges: [{ enrollmentVersion: 1, from: null, to: nurseA, changedAt: '2026-06-01T01:20:00Z', changedBy: staff }],
+    currentSourceState: 'readable', currentSourceStateText: null, lastSourceState: 'readable', lastSourceStateText: null, sourceStateSince: '2026-12-01',
+  }
+  return { items: [k === 'p-1' ? entry : { ...entry, status: 'ended', endedAt: '2026-11-20T01:00:00Z', endedBy: staff, endReason: 'transferred' }] }
+}
+
 // ───────── 偽のサーバー ─────────
 
 type Call = { method: string; url: string; body: Json }
+const LEDGER_SEARCH = '/api/care/enrollments/search'
 type CardName = 'アレルギー' | '既往歴' | '保険' | '予約'
-type Options = { foodOnly?: boolean; /** 4つの札の読みの答えを差し替える（undefined ならふつうに答える）。 */ read?: (card: CardName, k: Key) => Response | Promise<Response> | undefined }
+type Options = { foodOnly?: boolean; /** 4つの札の読みの答えを差し替える（undefined ならふつうに答える）。 */ read?: (card: CardName, k: Key) => Response | Promise<Response> | undefined; /** 台帳の読みの答えを差し替える。 */ ledger?: (k: Key) => Response | Promise<Response> | undefined }
 
-function fakeServer({ foodOnly = false, read }: Options = {}): Call[] {
+function fakeServer({ foodOnly = false, read, ledger }: Options = {}): Call[] {
   const calls: Call[] = []
   let made = 0
   vi.stubGlobal(
@@ -133,13 +148,20 @@ function fakeServer({ foodOnly = false, read }: Options = {}): Call[] {
       calls.push({ method, url, body })
       if (url === '/api/patients/search') return json({ results: keys.filter((k) => body.patientNumber === undefined || Number(body.patientNumber) === Number(patients[k].patientNumber)).map(identity), truncated: false })
       if (url === '/api/patients' && method === 'POST') return problem(409, 'duplicate-candidates', { candidates: keys.map((k) => ({ ...identity(k), lastVisitDate: null })), truncated: false, visitInfoAvailable: false })
+      if (url === LEDGER_SEARCH) {
+        const k = keys.find((x) => patients[x].patientNumber === (body.patientKey as Json).value)
+        return k === undefined ? json({}, 404) : (ledger?.(k) ?? json(ledgerOf(k)))
+      }
       if (method !== 'GET') {
         const n = ++made
+        if (/^\/api\/care\/enrollments\/en-p-[12]\/(primary-staff|end)$/.test(url)) return json({ version: 4 })
         if (/\/insurances/.test(url)) return json({ insuranceId: 'm-x', version: { versionId: `new-${n}`, version: 3, recordedBy: staff } }, 201)
         if (/^\/api\/patients\/p-[12]\//.test(url)) return json({ versionId: `new-${n}`, stateEventId: `s-${n}`, recordedBy: staff }, 201)
         if (/^\/api\/appointments\//.test(url)) return json({ appointmentId: 'a-x', status: 'noshow', sequence: 2, lastSequence: 2 }, 201)
         return json({}, 404)
       }
+      if (url === '/api/care/conditions') return json({ sourceConfigured: true, sourceKind: 'zero', patientIdentifierSystem: CARE_SYSTEM, repickAfterCloseDays: null, conditions: [], limitations: [], enrollmentsToCheckCount: 0 })
+      if (url === '/api/care/staff-candidates') return json({ items: [{ ...nurseA, roles: ['nurse'], isCurrentUser: false }] })
       if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
       if (url === '/api/reception/options') return json({ departments: [department], physicians: [] })
       const m = /^\/api\/patients\/(p-[12])(?:\/([^?]+))?(?:\?(.*))?$/.exec(url)
@@ -168,8 +190,8 @@ function fakeServer({ foodOnly = false, read }: Options = {}): Call[] {
   )
   return calls
 }
-/** 患者の記録と予約への書き込み（患者の検索と、登録の要求は数えない）。 */
-const writes = (calls: readonly Call[]) => calls.filter((c) => c.method !== 'GET' && c.url !== '/api/patients/search' && c.url !== '/api/patients')
+/** 患者の記録・予約・台帳への書き込み（患者の検索・台帳の読みと、登録の要求は数えない）。 */
+const writes = (calls: readonly Call[]) => calls.filter((c) => c.method !== 'GET' && ![LEDGER_SEARCH, '/api/patients/search', '/api/patients'].includes(c.url))
 const registrations = (calls: readonly Call[]) => calls.filter((c) => c.method === 'POST' && c.url === '/api/patients')
 
 // ───────── 職員と画面の操作 ─────────
@@ -179,7 +201,7 @@ const allergyRead = ['allergy.record.view', 'allergy.record.food.view']
 const allergyWrite = ['allergy.record', 'allergy.record.food']
 const insuranceRead = ['insurance.record.view']
 const appointmentRead = ['appointment.manage.view']
-const everything = [...basic, ...allergyRead, ...allergyWrite, ...insuranceRead, 'insurance.record', ...appointmentRead, 'appointment.manage']
+const everything = [...basic, ...allergyRead, ...allergyWrite, ...insuranceRead, 'insurance.record', ...appointmentRead, 'appointment.manage', 'care.task.read', 'care.enrollment.manage']
 const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: [], idleTimeoutSeconds: 600 }
 const show = (permissions: readonly string[] = everything) =>
   render(<Workspace session={{ ...session, permissions: [...permissions] }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
@@ -311,6 +333,36 @@ function expectWritable(k: Key, where: string): void {
   }
 }
 
+// 継続管理の札は、4つの札と違い、ボタンを出したまま押せなくし、ボタンごとに理由を添える（今の blockedReason の出し方。PM の決定）
+const CARE_REASON = '先に、同じ人かどうかを決めてください。'
+const careCard = () => screen.getByRole('region', { name: '継続管理' })
+const careReading: Record<Key, readonly string[]> = {
+  'p-1': ['糖尿病の台帳：登録あり', '主担当', '試験看護師A（看護師）', '主担当の履歴（1件）'],
+  'p-2': ['糖尿病の台帳：登録なし', '終えた登録', '理由：他院へ移った'],
+}
+const careWriting: Record<Key, readonly string[]> = { 'p-1': ['主担当を変える', '登録を終える'], 'p-2': ['確かめて台帳に登録する'] }
+const careReadable = (k: Key) =>
+  waitFor(() => {
+    for (const text of careReading[k]) expect(flat(careCard()), `継続管理の「${text}」`).toContain(text)
+  })
+/** 読むだけのボタンを除いた、札の中のボタン（名前の違う書き込みの操作が足されても拾う）。 */
+const careWrites = () => within(careCard()).queryAllByRole('button').filter((b) => !/^(読み直す|主担当の履歴（\d+件）|終えた登録をすべて見る（\d+件）|いちばん新しい登録だけを見る)$/.test((b.textContent ?? '').trim())) as HTMLButtonElement[]
+/** 段の間：台帳の書き込みの操作はどれも押せず、それぞれに理由が付く。押しても窓は開かない。 */
+function expectCareBlocked(k: Key, where: string): void {
+  expect(careWrites().map((b) => b.textContent), where).toEqual([...careWriting[k]])
+  for (const b of careWrites()) {
+    expect(b.disabled, `${where}：継続管理の［${b.textContent}］が押せる`).toBe(true)
+    expect(document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent ?? '', `${where}：［${b.textContent}］の理由`).toContain(CARE_REASON)
+    press(b)
+    expect(screen.queryByRole('dialog'), `${where}：［${b.textContent}］で窓が開いた`).toBeNull()
+  }
+}
+/** 段の外：同じ操作が押せて、理由は出ない。 */
+function expectCareWritable(k: Key, where: string): void {
+  expect(careWrites().map((b) => [b.textContent, b.disabled]), where).toEqual(careWriting[k].map((name) => [name, false]))
+  expect(careCard().textContent, where).not.toContain(CARE_REASON)
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -416,6 +468,96 @@ describe('#1499 受入条件1・2（HZ-005・患者の識別）：照らし合�
     await toCandidates()
     await openCandidate('p-1')
     expect(button('同一人物の疑いの印を付ける').hasAttribute('disabled')).toBe(false)
+  })
+})
+
+// ───────── 受入条件1（PM の決定で足した分）：継続管理の札 ─────────
+
+describe('#1499 受入条件1（継続管理の札。HZ-005・患者の識別）：照らし合わせの段の間は、候補の患者の台帳を書き換えられない', () => {
+  it.each<[string, Key]>([
+    ['台帳に登録のある候補（主担当を変える・登録を終える）', 'p-1'],
+    ['登録を終えた候補（確かめて台帳に登録する）', 'p-2'],
+  ])('%s：書き込みの操作はどれも押せず、理由が付き、押しても窓が開かない。台帳は読める（検索から開いた同じ患者では押せる）', async (_which, k) => {
+    const calls = fakeServer()
+    show()
+    await openBySearch(k)
+    await careReadable(k)
+    expectCareWritable(k, '検索から開いた（対照）')
+
+    await toCandidates()
+    await openCandidate(k)
+    await careReadable(k)
+    expectCareBlocked(k, '段を出した直後')
+    if (k === 'p-1') {
+      press(button('主担当の履歴（1件）', careCard()))
+      expect(flat(within(careCard()).getByRole('list', { name: '主担当の履歴' }))).toContain('登録のとき：試験看護師A')
+      expectCareBlocked(k, '主担当の履歴を開いた')
+    }
+    await settle()
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('途中で止まった（読み込み中・読めなかった・読み直した）：どの間も台帳の書き込みの操作は押せない', async () => {
+    const waiting: ((r: Response) => void)[] = []
+    let held = true
+    const calls = fakeServer({ ledger: () => (held ? new Promise<Response>((r) => void waiting.push(r)) : undefined) })
+    show()
+    await toCandidates()
+    await openCandidate('p-1')
+    await waitFor(() => expect(waiting).toHaveLength(1))
+    expect(careCard().textContent).toContain('読み込んでいます')
+    expect(careWrites().filter((b) => !b.disabled)).toEqual([])
+    await act(async () => waiting.splice(0).forEach((answer) => answer(json({}, 500))))
+    await waitFor(() => expect(careCard().textContent).toContain('読み込めませんでした'))
+    expect(careWrites().filter((b) => !b.disabled)).toEqual([])
+    held = false
+    press(button('読み直す', careCard()))
+    await careReadable('p-1')
+    expectCareBlocked('p-1', '読み直した後')
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('受入条件3：［同じ人だった］の後は、段の間に頼んだ台帳の読みが後から届いても押せる。主担当の変更と登録の終了は、開いている患者の登録へ、その患者として送る', async () => {
+    const waiting: (() => void)[] = []
+    let held = true
+    const calls = fakeServer({ ledger: (k) => (held ? new Promise<Response>((r) => void waiting.push(() => r(json(ledgerOf(k))))) : undefined) })
+    show()
+    await toCandidates()
+    await openCandidate('p-1')
+    await waitFor(() => expect(waiting).toHaveLength(1))
+    press(button(SAME))
+    await waitFor(() => expect(comparing()).toBeNull())
+    held = false
+    await act(async () => waiting.splice(0).forEach((answer) => answer()))
+    await careReadable('p-1')
+    expectCareWritable('p-1', '同じ人と決めた後')
+
+    press(button('主担当を変える', careCard()))
+    let dialog = await screen.findByRole('dialog', { name: '主担当を変える' })
+    change(within(dialog).getByRole('combobox', { name: /^新しい主担当/ }), 'none')
+    press(button('主担当を変える', dialog))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await careReadable('p-1')
+    press(button('登録を終える', careCard()))
+    dialog = await screen.findByRole('dialog', { name: '台帳の登録を終える' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: '他院へ移った' }))
+    press(button('登録を終える', dialog))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const patientKey = { system: CARE_SYSTEM, value: patients['p-1'].patientNumber }
+    expect(writes(calls).map((c) => [c.url, c.body.patientKey])).toEqual([
+      ['/api/care/enrollments/en-p-1/primary-staff', patientKey],
+      ['/api/care/enrollments/en-p-1/end', patientKey],
+    ])
+  })
+
+  it.each(keys)('権限がない（台帳を見るだけの職員。%s）：書き込みの操作は出ず、「決めれば書ける」と読ませる理由も出さない', async (k) => {
+    fakeServer()
+    show([...basic, 'care.task.read'])
+    await toCandidates()
+    await openCandidate(k)
+    await careReadable(k)
+    expect(careWrites()).toEqual([])
+    expect(careCard().textContent).not.toContain(CARE_REASON)
   })
 })
 
@@ -597,7 +739,7 @@ const possible = (s: State): Op[] => {
 describe('#1499 受入条件1・3（患者の識別。順番を変えても成り立つ）', () => {
   // 7つの操作を1回以上通るよう、初めの手順は決めておき、残りを乱数で選ぶ
   const opening: readonly Op[] = ['登録する', '候補を開く', '別の人', '候補を開く', '同じ人', '記録する', '登録する', '候補を開く', '捨てて移る', '探して開く', '記録する']
-  it.each([1499, 5, 20261230])('種 %i：登録・候補を開く・別の人・同じ人・捨てて移る・探して開く・記録するをどの順でしても、段の間は4つの札が読むだけで、記録は段の外で開いている患者にだけ入る', async (seed) => {
+  it.each([1499, 5, 20261230])('種 %i：登録・候補を開く・別の人・同じ人・捨てて移る・探して開く・記録するをどの順でしても、段の間は4つの札が読むだけで継続管理の操作も押せず、記録は段の外で開いている患者にだけ入る', async (seed) => {
     const rand = mulberry32(seed)
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!
     const calls = fakeServer()
@@ -605,6 +747,7 @@ describe('#1499 受入条件1・3（患者の識別。順番を変えても成�
     const ops: string[] = []
     const done = new Set<Op>()
     const recordedTo: Key[] = []
+    const compared = new Set<Key>()
     let state: State = { at: 'none' }
     for (let i = 0; i < 20; i++) {
       const op: Op = i < opening.length ? opening[i]! : pick(possible(state))
@@ -655,12 +798,16 @@ describe('#1499 受入条件1・3（患者の識別。順番を変えても成�
       expect(comparing() !== null, where).toBe(state.at === 'comparing')
       if (state.at === 'comparing' || state.at === 'open') {
         await readable(state.k)
+        await careReadable(state.k)
         expect(banner().textContent, where).toContain(num7(state.k))
         if (state.at === 'comparing') {
+          compared.add(state.k)
+          expectCareBlocked(state.k, where)
           selectRow('10:00')
           expectReadOnly(where)
           for (const name of cardNames) expectReason(name, where)
         } else {
+          expectCareWritable(state.k, where)
           expectNoReason(cardNames, where)
           for (const name of cardNames) for (const b of writingButtons[state.k][name]) expect(buttonsIn(name), `${where}：${name}の札`).toContain(b)
         }
@@ -668,6 +815,7 @@ describe('#1499 受入条件1・3（患者の識別。順番を変えても成�
       expect(writes(calls).map((c) => [c.url, c.body.patientId]), where).toEqual(recordedTo.map((p) => [`/api/patients/${p}/allergies/entries`, p]))
     }
     expect(done.size).toBe(7)
+    expect(compared.size, '登録のある候補も、ない候補も照らし合わせた').toBe(2)
     expect(recordedTo.length).toBeGreaterThanOrEqual(2)
   })
 })
