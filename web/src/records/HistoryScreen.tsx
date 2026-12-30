@@ -11,7 +11,8 @@ import { parsePatientId } from '../patients/patientId'
 import { ReasonDeclinedError, useAlive, useWithReason } from '../prescriptions/slipFlow'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
-import { Button, Dialog, formatDate, formatTime, Notice, StateLabel } from '../ui'
+import { Button, DateField, Dialog, formatDate, formatTime, Notice, parseDateInput, SelectField, StateLabel } from '../ui'
+import filterStyles from './HistoryScreen.module.css'
 import { ReportMarks, ReviewStateLabel } from '../labResults/LabReport'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
@@ -110,7 +111,10 @@ const noReason = () => Promise.resolve(null)
 
 export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onAddendaChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
-  const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
+  /** 欄に入れている条件。診療の日は打った文字のまま持ち、当てる・比べるときは読み取った値にする（#777）。 */
+  const [draftFilter, setDraftFilter] = useState<HistoryFilter>(() => ({ ...initialFilter, from: formatDate(initialFilter.from), to: formatDate(initialFilter.to) }))
+  /** 読めない日付があるまま絞り込もうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
+  const [dayTries, setDayTries] = useState(0)
   const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
   const [state, setState] = useState<State | null>(null)
   const [rangeError, setRangeError] = useState<string | null>(null)
@@ -255,16 +259,27 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
     if (clearing) setDraftFilter(next)
     if (!sameFilter(next, filter)) setFilter(next)
   }
+  /** 欄の条件を、一覧に当てる形にする。空は「その側は絞り込まない」。読めない字はそのまま（条件なしと読まない。当てる前に apply が止める）。 */
+  const readDay = (text: string) => (text.trim() === '' ? '' : (parseDateInput(text) ?? text))
+  const wanted: HistoryFilter = { ...draftFilter, from: readDay(draftFilter.from), to: readDay(draftFilter.to) }
   const apply = () => {
-    if (draftFilter.from !== '' && draftFilter.to !== '' && draftFilter.from > draftFilter.to) {
+    // 読めない字があるまま押したら、一覧を変えない。誤りは欄の下に出し、最初の違う欄へ移る。
+    if ([wanted.from, wanted.to].some((day) => day !== '' && parseDateInput(day) === null)) {
+      setRangeError(null)
+      setDayTries((n) => n + 1)
+      return
+    }
+    // Enter では欄を離れないので、ここで欄の字の形を直す。
+    setDraftFilter({ ...draftFilter, from: formatDate(wanted.from), to: formatDate(wanted.to) })
+    if (wanted.from !== '' && wanted.to !== '' && wanted.from > wanted.to) {
       setRangeError('期間の終わりは、始まりと同じかそれより後の日にしてください。')
       return
     }
-    askFilter(draftFilter, false)
+    askFilter(wanted, false)
   }
 
   const appliedText = describeHistoryFilter(filter)
-  const pending = !sameFilter(draftFilter, filter)
+  const pending = !sameFilter(wanted, filter)
 
   return (
     <section aria-labelledby="history-screen-title">
@@ -272,53 +287,44 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         過去の記録：{patient.name}（患者ID {formatPatientNumber(patient.patientNumber)}）
       </h1>
       <form
-        className="history-filter"
+        className={`history-filter ${filterStyles.filter}`}
         aria-label="記録の絞り込み"
         onSubmit={(e) => {
           e.preventDefault()
           apply()
         }}
       >
-        <label>
-          職種
-          <select value={draftFilter.profession} onChange={(e) => setDraftFilter({ ...draftFilter, profession: e.target.value as HistoryProfession | '' })}>
-            <option value="">すべて</option>
-            {(Object.keys(professionLabels) as HistoryProfession[]).map((p) => (
-              <option key={p} value={p}>
-                {professionLabels[p]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          記録の種類
-          <select value={draftFilter.recordType} onChange={(e) => setDraftFilter({ ...draftFilter, recordType: e.target.value as HistoryRecordType | '' })}>
-            <option value="">すべて</option>
-            {(Object.keys(recordTypeLabels) as HistoryRecordType[]).map((t) => (
-              <option key={t} value={t}>
-                {recordTypeLabels[t]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          診療の日（から）
-          <input type="date" value={draftFilter.from} onChange={(e) => setDraftFilter({ ...draftFilter, from: e.target.value })} />
-        </label>
-        <label>
-          診療の日（まで）
-          <input type="date" value={draftFilter.to} onChange={(e) => setDraftFilter({ ...draftFilter, to: e.target.value })} />
-        </label>
-        <label>
-          <input type="checkbox" checked={draftFilter.includeVoided === true} onChange={(e) => setDraftFilter({ ...draftFilter, includeVoided: e.target.checked })} />
-          取消を表示
-        </label>
-        <button type="submit" className="primary">
-          絞り込む
-        </button>
-        <button type="button" onClick={() => askFilter(noHistoryFilter, true)}>
-          絞り込みをやめる
-        </button>
+        <SelectField label="職種" value={draftFilter.profession} onChange={(e) => setDraftFilter({ ...draftFilter, profession: e.target.value as HistoryProfession | '' })}>
+          <option value="">すべて</option>
+          {(Object.keys(professionLabels) as HistoryProfession[]).map((p) => (
+            <option key={p} value={p}>
+              {professionLabels[p]}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField label="記録の種類" value={draftFilter.recordType} onChange={(e) => setDraftFilter({ ...draftFilter, recordType: e.target.value as HistoryRecordType | '' })}>
+          <option value="">すべて</option>
+          {(Object.keys(recordTypeLabels) as HistoryRecordType[]).map((t) => (
+            <option key={t} value={t}>
+              {recordTypeLabels[t]}
+            </option>
+          ))}
+        </SelectField>
+        <DateField submitted={dayTries} label="診療の日（から）" value={draftFilter.from} onChange={(from) => setDraftFilter((f) => ({ ...f, from }))} />
+        <DateField submitted={dayTries} label="診療の日（まで）" value={draftFilter.to} onChange={(to) => setDraftFilter((f) => ({ ...f, to }))} />
+        {/* 欄の下の1行の分だけ高さが違うので、ラベルのないものは欄の段にそろえる */}
+        <div className={filterStyles.rest}>
+          <label className={filterStyles.check}>
+            <input type="checkbox" checked={draftFilter.includeVoided === true} onChange={(e) => setDraftFilter({ ...draftFilter, includeVoided: e.target.checked })} />
+            取消を表示
+          </label>
+          <button type="submit" className="primary">
+            絞り込む
+          </button>
+          <button type="button" onClick={() => askFilter(noHistoryFilter, true)}>
+            絞り込みをやめる
+          </button>
+        </div>
       </form>
       {rangeError !== null && <Notice kind="error">{rangeError}</Notice>}
       {/* 一覧に当てている条件を、欄の値とは別に文字で出す（UI-6-10）。欄を変えて［絞り込む］を押していないときは、そのことも出す。 */}

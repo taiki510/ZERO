@@ -215,6 +215,12 @@ export function useRecordFlow({ encounterId, reread, onSaved, onOutOfRange }: Op
       setMessage((m) => (m?.aboutInput === true ? null : m))
       setInvalid((now) => (now === field ? null : now))
     },
+    /** 欄の下に誤りを出して送らなかった：前の知らせと誤りの印を消す（誤りの文は欄の下の1つだけにする）。 */
+    dismiss: () => {
+      shownAt.current++
+      setMessage(null)
+      setInvalid(null)
+    },
     /** 知らせの［もう一度読み込む］。 */
     readAgain: () => {
       const at = shownAt.current
