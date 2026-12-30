@@ -329,6 +329,33 @@ test('SM-V14（知らせの記録。3日分、100ms・200ms の間隔で2回）�
   })
 })
 
+test('SM-V14（知らせの記録。1366×660、10日分）：上の2日を残して3日目を記録すると、次の日の知らせの文と理由まで見える所で止まる。Enter を約1.5秒押し続けても、次の日は記録されない', async ({ browser }) => {
+  await withStaff(browser, async (open) => {
+    const page = await open('dev-doctor')
+    await page.setViewportSize({ width: 1366, height: 660 })
+    const days = Array.from({ length: 10 }, (_, i) => notice(`2026-12-${25 - i}T09:20:00+00:00`, { reason: `架空の理由${i + 1}つ目` }))
+    const sent = await serveNotices(page, days)
+    await page.reload()
+    await openAccount(page)
+    await expect(recordButtons(page)).toHaveCount(10)
+    await recordButtons(page).nth(2).focus()
+    // 押している間、ブラウザは keydown（repeat）を出し続ける
+    await page.keyboard.down('Enter')
+    for (let i = 0; i < 45; i++) {
+      await page.waitForTimeout(33)
+      await page.keyboard.down('Enter')
+    }
+    await page.keyboard.up('Enter')
+    await expect(account(page)).toContainText('2026/12/23（水）の1件を確かめたと記録しました（')
+    expect(sent.acks, '押し続けただけで、次の日が記録された').toHaveLength(1)
+    await expect(recordButtons(page).nth(2), '次に古い日のボタンへ移る').toBeFocused()
+    for (const text of ['2026/12/22（火）', '架空の理由4つ目']) expect.soft(await unseen(account(page), text), `次の日の「${text}」が見えない`).toBeNull()
+    expect.soft(await hiddenBecause(recordButtons(page).nth(2)), '次の日のボタンが切れている').toBeNull()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => sent.acks.length, '離してから押し直した Enter は受ける').toBe(2)
+  })
+})
+
 const uncertain = 'パスワードを変えられたか、確かめられませんでした。新しいパスワードに変わっているかもしれません。もう一度変えるときは、まず前のパスワードを「今のパスワード」に入れ、変えられなければ新しいほうを入れてください。'
 
 test('7節（パスワードの節。1366×660、管理者、知らせ10件、最も長い失敗の文）：開いた直後も失敗の後も、注意・2つの欄・条件・失敗の文・［変える］が、送らずに同時に見える', async ({ browser }) => {

@@ -228,14 +228,24 @@ export function SecurityReviewScreen() {
       </Notices>
       <div className={styles.scroll} ref={scroll}>
         <div className={styles.panels}>
-          {loading && <p role="status">安全設定と職員を読み込んでいます…</p>}
+          {loading && (
+            <div className={styles.gap}>
+              <p role="status">安全設定と職員を読み込んでいます…</p>
+            </div>
+          )}
           {shown !== null && diff !== null && (
             <>
-              {diff.previous === null && <p>まだ一度も確かめていないので、今の設定と職員を全部出しています。</p>}
+              {diff.previous === null && (
+                <div className={styles.gap}>
+                  <p>まだ一度も確かめていないので、今の設定と職員を全部出しています。</p>
+                </div>
+              )}
               {groups.filter((g) => g.key === 'invalid').map((g) => <GroupPanel key={g.key} group={g} shown={shown} check={seen(g.key, seenText(g))} />)}
               {!groups.some((g) => g.key === 'unrecorded') && (
                 <Panel title="変更の記録がない差" variant="card">
-                  <p>職員・申請・ログインの設定・職種に許す操作に、変更の記録がない差はありません。{scopeText}</p>
+                  <div className={styles.gap}>
+                    <p>職員・申請・ログインの設定・職種に許す操作に、変更の記録がない差はありません。{scopeText}</p>
+                  </div>
                 </Panel>
               )}
               {groups.filter((g) => g.key !== 'invalid').map((g) => <GroupPanel key={g.key} group={g} shown={shown} check={seen(g.key, seenText(g))} />)}
@@ -295,7 +305,7 @@ function Changes({ d, single }: { d: Difference; single: string }) {
       {isMeasurementChange(d) ? measurementChangeLine(c) : changeLine(c, single)}
       {c.reason !== null && (
         <>
-          　理由：
+          {'　理由：'}
           <Reason text={c.reason} />
         </>
       )}
