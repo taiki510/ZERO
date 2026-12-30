@@ -28,7 +28,8 @@ timeout 60 gh pr list --state open --limit 100 \
 timeout 60 gh api "repos/{owner}/{repo}/issues/comments?sort=created&direction=desc&per_page=100" >"$tmp/issue-comments.json" 2>/dev/null &
 timeout 60 gh api "repos/{owner}/{repo}/pulls/comments?sort=created&direction=desc&per_page=100" >"$tmp/line-comments.json" 2>/dev/null &
 timeout 60 gh issue list --state open --label owner-decision --json number,comments >"$tmp/decisions.json" 2>/dev/null &
-timeout 60 gh run list --branch main --limit 40 --json workflowName,status,conclusion,headSha,createdAt,databaseId \
+# --branch main だけだと、フォークの main ブランチから出したPRの実行も混ざり、外の人が結果と名前を決められる。main へのプッシュの実行だけを読む（#1060）
+timeout 60 gh run list --branch main --event push --limit 40 --json workflowName,event,status,conclusion,headSha,createdAt,databaseId \
   >"$tmp/runs.json" 2>/dev/null &
 timeout 60 gh run list --branch main --workflow ci.yml --event schedule --limit 5 --json status,conclusion,headSha,createdAt,databaseId \
   >"$tmp/daily.json" 2>/dev/null &
@@ -69,9 +70,9 @@ if scripts/agents.sh list >"$tmp/agents" 2>/dev/null; then
   done < <(grep '未読' "$tmp/agents" | grep -oE '[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9_-]+' | sort -u)
 else unread "担当の一覧"; fi
 
-section "main のCI（ワークフローごとの最新。取り消された実行は除く）"
+section "main のCI（main へのプッシュの、ワークフローごとの最新。取り消された実行は除く）"
 jq -er 'if type != "array" then error("x") else . end
-  | map(select(.conclusion != "cancelled")) | if length == 0 then "実行なし" else group_by(.workflowName)[] | max_by(.createdAt)
+  | map(select(.event == "push" and .conclusion != "cancelled")) | if length == 0 then "実行なし" else group_by(.workflowName)[] | max_by(.createdAt)
     | "\(.workflowName)：\(if .status == "completed" then .conclusion else .status end)（\(.headSha[:7])、\(.createdAt)、実行 \(.databaseId)）" end' \
   "$tmp/runs.json" 2>/dev/null || unread "main のCI"
 # main へのプッシュのCIは関係のないジョブを省くので、毎日の全件が落ちていても success になる。別の行に出して隠れないようにする（#1031）

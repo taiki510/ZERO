@@ -25,7 +25,9 @@ case "$*" in
   "api repos/{owner}/{repo}/issues/comments?"*) cat "$ZT_F/issue-comments.json" ;;
   "api repos/{owner}/{repo}/pulls/comments?"*) cat "$ZT_F/line-comments.json" ;;
   "run list"*"--workflow ci.yml --event schedule"*) cat "$ZT_F/daily.json" ;;
-  "run list"*) cat "$ZT_F/runs.json" ;;
+  # 本物と同じく、--event があればその種類だけを返す。runs-raw があれば絞らずに返す（受け取った側の照らしを試すため）
+  "run list"*) echo "$*" >>"$ZT_F/runs.log"
+    if [[ "$*" == *"--event push"* && ! -e "$ZT_F/runs-raw" ]]; then jq 'map(select(.event == "push"))' "$ZT_F/runs.json"; else cat "$ZT_F/runs.json"; fi ;;
   *) exit 1 ;;
 esac
 EOF
@@ -87,8 +89,11 @@ c() { jq -n --arg n "$1" --arg by "$2" --arg login "$3" --arg type "$4" '{issue_
 echo '[]' >"$T/f/line-comments.json"
 echo '[{"number":14,"comments":[{"author":{"login":"taiki510"},"authorAssociation":"OWNER","createdAt":"2026-12-15T00:00:00Z"},
   {"author":{"login":"evil"},"authorAssociation":"NONE","createdAt":"2026-12-16T00:00:00Z"}]}]' >"$T/f/decisions.json"
-echo '[{"workflowName":"CI","status":"completed","conclusion":"cancelled","headSha":"aaaaaaaaaa","createdAt":"2026-12-15T02:00:00Z","databaseId":2},
-  {"workflowName":"CI","status":"completed","conclusion":"failure","headSha":"bbbbbbbbbb","createdAt":"2026-12-15T01:00:00Z","databaseId":1}]' >"$T/f/runs.json"
+# 8・9 は、フォークの main ブランチから出したPRの実行（main の実行より新しい。9 は外の人が足したワークフロー）
+echo '[{"workflowName":"外の人が決めた名前","event":"pull_request","status":"completed","conclusion":"failure","headSha":"9999999999","createdAt":"2026-12-15T04:00:00Z","databaseId":9},
+  {"workflowName":"CI","event":"pull_request","status":"completed","conclusion":"success","headSha":"8888888888","createdAt":"2026-12-15T03:00:00Z","databaseId":8},
+  {"workflowName":"CI","event":"push","status":"completed","conclusion":"cancelled","headSha":"aaaaaaaaaa","createdAt":"2026-12-15T02:00:00Z","databaseId":2},
+  {"workflowName":"CI","event":"push","status":"completed","conclusion":"failure","headSha":"bbbbbbbbbb","createdAt":"2026-12-15T01:00:00Z","databaseId":1}]' >"$T/f/runs.json"
 echo '[{"status":"in_progress","conclusion":"","headSha":"eeeeeeeeee","createdAt":"2026-12-15T02:00:00Z","databaseId":4},
   {"status":"completed","conclusion":"failure","headSha":"dddddddddd","createdAt":"2026-12-14T19:23:00Z","databaseId":3},
   {"status":"completed","conclusion":"success","headSha":"cccccccccc","createdAt":"2026-12-13T19:23:00Z","databaseId":2}]' >"$T/f/daily.json"
@@ -124,6 +129,14 @@ check "#1060：外の人のコメントは、中身を出さず、件数と書�
   'grep -q "^コメント（新しい6件のうち）：3件（#13、#14）" "$T/out" && grep -q "^PRの行へのコメント（新しい0件のうち）：0件" "$T/out" && ! grep -qE "コメントの中身|指示に見える文" "$T/out"'
 check "#1060：PRの最後のコメントは共同作業者のものにし、ほかの書き込みは件数を添える" \
   'block 1 | grep -q "最後のコメント：r 2026-12-11T00:00:00Z  共同作業者以外の書き込み（ボットを含む）：1件"'
+
+fork_hidden='grep -q "^CI：failure（bbbbbbb" "$T/out" && ! grep -qE "8888888|9999999|外の人が決めた名前" "$T/out"'
+check "#1060：フォークの main ブランチから出したPRの実行は、main のCIの結果にも名前にも出ない" "$fork_hidden"
+check "#1060：main のCIは、プッシュの実行だけを GitHub に尋ねる（PRの実行で40件が埋まり、main の実行が押し出されないように）" \
+  '[[ -s "$T/f/runs.log" ]] && ! grep -vq -- "--branch main --event push " "$T/f/runs.log"'
+touch "$T/f/runs-raw"; status
+check "#1060：GitHub がPRの実行を混ぜて返しても、main のCIに数えない" "$fork_hidden"
+rm -f "$T/f/runs-raw"
 
 touch "$T/f/open-fail"; status
 check "#1060：Issueの一覧を途中までしか読めなければ、読めなかったと書き、PRの題も出さない" \
