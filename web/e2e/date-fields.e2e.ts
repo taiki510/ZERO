@@ -43,7 +43,7 @@ test('#777・UW-4-7（表示言語 en-US・時間帯 New York）：予診の「�
     for (const [typedDate, typedTime, message] of [
       ['12/15', now, '測った日は 2026/12/15 の形で入れてください。'],
       [today, '955', '時刻は 24時間制の 09:55 の形で入れてください。'],
-      ['12/15', '955', '測った日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。'],
+      ['12/15', '955', '測った日は 2026/12/15、時刻は 09:55 の形で入れてください。'],
     ] as const) {
       await date.fill(typedDate)
       await time.fill(typedTime)
@@ -60,7 +60,7 @@ test('#777・UW-4-7（表示言語 en-US・時間帯 New York）：予診の「�
     await date.fill('12/15')
     await time.fill('955')
     await record.click()
-    const wrong = nurse.getByText('測った日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。')
+    const wrong = nurse.getByText('測った日は 2026/12/15、時刻は 09:55 の形で入れてください。')
     await expect(wrong).toBeVisible()
     await expect(date).toBeFocused()
     await expectSeen('誤りを出した後：', [['誤りの文', wrong], ['時刻の欄', time], ['［予診を記録する］', record]])
@@ -147,7 +147,7 @@ test('#777（表示言語 en-US・時間帯 New York）：診察画面の「診�
       await date.fill('12/15')
       await time.fill('955')
       await time.blur()
-      const wrong = record.getByText('診療の日は 2026/12/15、時刻は 24時間制の 09:55 の形で入れてください。')
+      const wrong = record.getByText('診療の日は 2026/12/15、時刻は 09:55 の形で入れてください。')
       await expect(wrong).toBeVisible()
       await expectSeen(`1366×${height}：`, [
         ['日付の欄', date],
@@ -162,6 +162,21 @@ test('#777（表示言語 en-US・時間帯 New York）：診察画面の「診�
         await expect(box(letter), `1366×${height} の ${letter}`).toBeInViewport({ ratio: 0.99 })
       }
       await box('S').evaluate((e) => e.closest('[aria-label="記録（SOAP）"]')?.scrollTo(0, 0))
+    }
+    expect(saves, '読めない間は保存を送らない').toBe(0)
+
+    // PR #1525 の画面 U2：P まで送った状態で、読めない日時のまま確定・保存を押すと、違う欄へ移り、誤りの文が見える。窓は開かない
+    await doctor.setViewportSize({ width: 1366, height: 660 })
+    for (const name of ['内容を確かめて確定する', '下書きを保存する']) {
+      await box('P').click()
+      await box('P').fill(`架空の計画（${name}）`)
+      await button(doctor, name).click()
+      await expect(date, `［${name}］で違う欄へ移る`).toBeFocused()
+      await expectSeen(`［${name}］の後：`, [
+        ['日付の欄', date],
+        ['誤りの文', record.getByText('診療の日は 2026/12/15、時刻は 09:55 の形で入れてください。')],
+      ])
+      await expect(doctor.getByRole('dialog')).toHaveCount(0)
     }
     expect(saves, '読めない間は保存を送らない').toBe(0)
 

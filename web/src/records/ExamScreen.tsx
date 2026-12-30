@@ -433,6 +433,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const setSaveFailure = useCallback((text: string) => setPaneMessage({ text, ofSave: true }), [])
   const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
+  /** 診療の日時が読めないまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
+  const [clinicalTries, setClinicalTries] = useState(0)
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [finalizedNotice, setFinalizedNotice] = useState<string | VoidedAfter | null>(null)
@@ -1335,9 +1337,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     if (keptRef.current.length > 0) setReplacedView({ focus: true })
     return false
   }
+  /**
+   * 診療の日時が読めないまま送ろうとされたら、欄の下に誤りを出して違う欄へ移る（面も送られる。UI-6-9）。読めないなら true。
+   * 欄を離れたときの保存・自動の保存では移さない（書いている所からフォーカスを奪わない）。
+   */
+  const showWrongClinical = (): boolean => {
+    if (clinicalRef.current === null || fromClinicInputValue(readClinical(clinicalRef.current) ?? '') !== null) return false
+    setClinicalTries((n) => n + 1)
+    return true
+  }
   const pressFinalize = (clicks: number) => {
     if (toConfirmRef.current) return // もう進んでいる（窓は1つだけ開く）
-    if (takePress(clicks)) void openConfirm()
+    if (!takePress(clicks)) return
+    // 確定の準備を始めると欄が使えなくなりフォーカスを移せないので、読めない日時はここで止める
+    if (showWrongClinical()) {
+      setClinicalMessage('診療の日時を正しく入れてください')
+      return
+    }
+    void openConfirm()
   }
   const pressDiscard = (clicks: number) => {
     if (draft !== null && takePress(clicks)) setDiscardOpen({ target: draft, sending: false, error: null })
@@ -2561,6 +2578,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
                     date={clinicalInput.date}
                     time={clinicalInput.time}
                     disabled={readOnly}
+                    submitted={clinicalTries}
                     onDateChange={(date) => setClinicalInput((now) => (now === null ? now : { ...now, date }))}
                     onTimeChange={(time) => setClinicalInput((now) => (now === null ? now : { ...now, time }))}
                   />
@@ -2874,7 +2892,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         {showEditor && (
           <div className={styles.barActions}>
             <div className={styles.barSave}>
-              <button type="button" ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => void saveNow()}>
+              <button type="button" ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => { showWrongClinical(); void saveNow() }}>
                 下書きを保存する
               </button>
               <span role="status" ref={saveStateRef} tabIndex={-1} className="save-state">

@@ -14,7 +14,8 @@ const timeExample = '09:55'
 
 const dateShape = (name: string) => `${name}は ${dateExample} の形で入れてください。`
 const timeShape = (name: string) => `${name}は 24時間制の ${timeExample} の形で入れてください。`
-const bothShape = (date: string, time: string) => `${date}は ${dateExample}、${time}は 24時間制の ${timeExample} の形で入れてください。`
+// 両方のときは「24時間制の」を省く。長いラベル（連絡した日・説明した日）でも1行に収め、下の押せるものを動かさない（VD-5-16、#777）
+const bothShape = (date: string, time: string) => `${date}は ${dateExample}、${time}は ${timeExample} の形で入れてください。`
 
 /** 欄を離れたときの直し。読めれば決まった形、読めなければ打ったまま。 */
 const tidyDate = (text: string) => {
@@ -143,7 +144,7 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
   const error = showDate && showTime ? bothShape(dateLabel, timeLabel) : showDate ? dateShape(dateLabel) : showTime ? timeShape(timeLabel) : null
   useFocusWrong(submitted, root)
   return (
-    <div ref={root} className={styles.pair}>
+    <div ref={root} className={beside === undefined ? styles.pair : `${styles.pair} ${styles.withBeside}`}>
       <TextField
         ref={dateRef}
         label={dateLabel}
@@ -191,15 +192,17 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
           if (next !== time) onTimeChange(next)
         }}
       />
-      {beside}
-      {/* ふだんは欄ごとの例、誤りのときは2欄の幅にまたがる1つの文。どちらも同じ場所に出す */}
+      {beside !== undefined && <div className={styles.beside}>{beside}</div>}
+      {/* ふだんは欄ごとの例、誤りのときは2欄の幅にまたがる1つの文。どちらも同じ場所に重ねる。
+          例は誤りの間も見えない形で残し、時刻の列の幅を変えない（右に並べた欄が横へ動かない。VD-5-16） */}
       <span className={styles.pairLine}>
-        {error === null ? (
-          <>
-            <span id={dateHintId}>例：{dateExample}</span>
-            <span id={timeHintId}>24時間制。例：{timeExample}</span>
-          </>
-        ) : (
+        <span id={dateHintId} className={error === null ? styles.dateHint : `${styles.dateHint} ${styles.hidden}`}>
+          例：{dateExample}
+        </span>
+        <span id={timeHintId} className={error === null ? styles.timeHint : `${styles.timeHint} ${styles.hidden}`}>
+          24時間制。例：{timeExample}
+        </span>
+        {error !== null && (
           <span id={lineId} className={`${styles.error} ${styles.spanning}`}>
             {error}
           </span>

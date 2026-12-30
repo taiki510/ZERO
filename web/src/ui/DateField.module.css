@@ -34,6 +34,29 @@
   max-width: 100%;
 }
 
+/* 右に欄を並べる1組は、置いた場所の幅いっぱいにし、右の欄を残りの幅に合わせる（右端をほかの欄にそろえ、はみ出さない） */
+.pair.withBeside {
+  width: 100%;
+}
+
+.beside {
+  min-width: 0;
+}
+
+/* 欄の部品の指定（左寄せ）より後勝ちにならないので、要素の分だけ強くする */
+.beside > div {
+  justify-items: stretch;
+}
+
+.beside span {
+  display: flex;
+}
+
+.beside select {
+  width: 100%;
+  min-width: 0;
+}
+
 /* 下の1行：誤りの文が出ても消えても周りが動かないように、幅と高さを初めから決めておく（VD-5-16） */
 .line,
 .pairLine {
@@ -56,8 +79,25 @@
   min-height: calc(1em * var(--zero-line-height-dense));
 }
 
+/* 例と誤りの文は同じ行に重ねる。誤りの間も例が列の幅を保つので、右の欄が横へ動かない（VD-5-16） */
+.pairLine > * {
+  grid-row: 1;
+}
+
+.dateHint {
+  grid-column: 1;
+}
+
+.timeHint {
+  grid-column: 2;
+}
+
 .spanning {
   grid-column: 1 / -1;
+}
+
+.hidden {
+  visibility: hidden;
 }
 
 .error {
