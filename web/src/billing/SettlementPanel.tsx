@@ -1,4 +1,4 @@
-// 画面B の「5. 会計の結果」（docs/specs/billing-link-m3.md 14.4・14.6・14.9。M3-13、#542）。
+// 画面B の「4. 会計の結果」（docs/specs/billing-link-m3.md 14.4・14.6・14.9。M3-13、#542）。
 // 受付ごとに、レセコンへ照会した伝票番号・請求額・入金額・未収と、照会した日時・職員を出し、医事職員が受付を「会計済み」にする。
 // 守ること（14.9 の最後。画面の文言で変えない）：
 // - 金額は受け取った値をそのまま出し、足し合わせない（合計を出さない。ADR-0006、REQ-510 の2）。
@@ -12,11 +12,12 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail } from '../patients/api'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { formatDateTime } from '../records/historyFormat'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Mark, Notice, PatientNumber } from '../ui'
 import type { EncounterDetail } from '../reception/api'
-import { dialogOpen } from './focus'
+import styles from './BillingScreen.module.css'
+import { dialogOpen, focusLost, reveal } from './focus'
 import { amountText } from './format'
-import { confirmSettlement, fetchSettlement, inquireSettlement, type Settlement } from './settlementApi'
+import { confirmSettlement, fetchSettlement, inquireSettlement, type Amount, type Settlement } from './settlementApi'
 
 type Props = {
   encounter: EncounterDetail
@@ -24,6 +25,10 @@ type Props = {
   patient: PatientDetail
   /** この受付にレセコンの受付との結び付けがあるか（なければ照会できない）。 */
   linked: boolean
+  /** 来院か中途データの側に塗りの操作が出ている（塗りは画面に1つ。VD-2-1）。 */
+  primaryElsewhere: boolean
+  /** 左の面の中の節の形（BillingScreen が決める）。 */
+  className: string
   /** 受付の状態が変わったかもしれない（会計済みにした・自動で会計済みになった）。画面B が受付を読み直す。 */
   onEncounterChanged: () => void
   onUnauthorized: () => void
@@ -67,11 +72,20 @@ function unavailableDetail(cause: string | null): string {
   }
 }
 
+/** 伝票の金額。取得できなかった金額は、0 円と読み違えないよう注意の印で出す（REQ-510 の3、HZ-130）。 */
+function AmountCell({ amount, kind }: { amount: Amount; kind: 'billed' | 'paid' | 'unpaid' }) {
+  const text = amountText(amount, kind)
+  return amount.obtained ? <>{text}</> : <Mark kind="caution">{text}</Mark>
+}
+
+/** 会計済みの結果が分からないときの文（窓の中と、閉じた後の節で同じ）。 */
+const unknownText = '会計済みにできたかどうか確かめられませんでした。［会計済みになったか確かめる］を押してください（同じ操作としてもう一度送ります。二重にはなりません）。'
+
 function newKey(): string {
   return crypto.randomUUID()
 }
 
-export function SettlementPanel({ encounter, patient, linked, onEncounterChanged, onUnauthorized, onForbidden }: Props) {
+export function SettlementPanel({ encounter, patient, linked, primaryElsewhere, className, onEncounterChanged, onUnauthorized, onForbidden }: Props) {
   const canOperate = useHasPermission('billing.operate')
   const encounterId = encounter.encounterId
   const [settlement, setSettlement] = useState<Settlement | null>(null)
@@ -91,6 +105,12 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   const unknownRef = useRef<HTMLDivElement>(null)
   const [focusRequest, setFocusRequest] = useState(0)
   const focusHandled = useRef(0)
+  /** 操作を始めたときにフォーカスのあった所。結果の後は、ここから職員が動かしていないときだけ置き直す（UI-7-6。画面B と同じ）。 */
+  const startedAt = useRef<Element | null>(null)
+  const markStart = () => {
+    startedAt.current = document.activeElement
+  }
+  const messageRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     alive.current = true
@@ -166,11 +186,20 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
       focusHandled.current = focusRequest
       // 待つ間に中途データの確かめの窓などを開いていたら、窓の後ろへ奪わない（窓を閉じると、開いたボタンに戻る。UI-7-6。#1330）
       if (dialogOpen()) return
+      // 待つ間に職員が別の所へ移っていたら奪わない（#822）
+      const active = document.activeElement
+      if (!(focusLost() || active === startedAt.current || active === headingRef.current)) return
       if (action !== null) action.focus()
       else headingRef.current?.focus()
+      reveal(messageRef.current)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [focusRequest, loading, inquiring, confirm])
+
+  // 操作の結果の知らせは、面が送られていても見える位置まで送る（UI-6-9）
+  useEffect(() => {
+    if (message !== null || pending !== null) reveal(messageRef.current)
+  }, [message, pending])
 
   const confirmPhase = confirm?.phase ?? null
   useEffect(() => {
@@ -182,6 +211,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
 
   const runInquiry = async () => {
     if (inquiring) return
+    markStart()
     setInquiring(true)
     setMessage(null)
     try {
@@ -252,6 +282,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   const openConfirm = () => {
     if (settlement === null || settlement.inquiryId === null) return
     setMessage(null)
+    markStart()
     setConfirm({ key: newKey(), inquiryId: settlement.inquiryId, phase: 'confirm' })
   }
 
@@ -361,7 +392,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   } else {
     const inquired =
       s.inquiredAt !== null ? (
-        <p className="billing-guide" id="settlement-inquired">
+        <p id="settlement-inquired">
           照会：{formatDateTime(s.inquiredAt)}（{s.inquiredBy === null ? '―' : staffName(s.inquiredBy)}）　この時点の、レセコンの値です。
         </p>
       ) : null
@@ -373,32 +404,31 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
       case 'found':
         result = (
           <>
-            <div className="table-scroll">
-              <table className="patient-table settlement-invoices" aria-describedby="settlement-inquired">
-                <caption className="visually-hidden">この受付の伝票（レセコンの値。足し合わせていません）</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">伝票番号</th>
-                    <th scope="col">まとめ伝票番号</th>
-                    <th scope="col" className="number-cell">請求額</th>
-                    <th scope="col" className="number-cell">入金額</th>
-                    <th scope="col" className="number-cell">未収</th>
+            {/* 左の面の幅に入るよう、列の見出しも伝票も2段にする（1段目に番号、2段目に金額の3列）。表の役割は、並べ方を変えても読み上げに残るよう書いておく */}
+            <table role="table" className={styles.invoices} aria-describedby="settlement-inquired">
+              <caption className="visually-hidden">この受付の伝票（レセコンの値。足し合わせていません）</caption>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">伝票番号</th>
+                  <th role="columnheader" scope="col">まとめ伝票番号</th>
+                  <th role="columnheader" scope="col">請求額</th>
+                  <th role="columnheader" scope="col">入金額</th>
+                  <th role="columnheader" scope="col">未収</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {s.invoices.map((i) => (
+                  <tr role="row" key={i.invoiceNumber}>
+                    <td role="cell" className={styles.number}>{i.invoiceNumber}</td>
+                    <td role="cell" className={styles.number}>{i.groupInvoiceNumber ?? '―'}</td>
+                    <td role="cell"><AmountCell amount={i.billed} kind="billed" /></td>
+                    <td role="cell"><AmountCell amount={i.paid} kind="paid" /></td>
+                    <td role="cell"><AmountCell amount={i.unpaid} kind="unpaid" /></td>
                   </tr>
-                </thead>
-                <tbody>
-                  {s.invoices.map((i) => (
-                    <tr key={i.invoiceNumber}>
-                      <td className="patient-number">{i.invoiceNumber}</td>
-                      <td className="patient-number">{i.groupInvoiceNumber ?? '―'}</td>
-                      <td className={i.billed.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.billed, 'billed')}</td>
-                      <td className={i.paid.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.paid, 'paid')}</td>
-                      <td className={i.unpaid.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.unpaid, 'unpaid')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="field-hint">
+                ))}
+              </tbody>
+            </table>
+            <p className={styles.sub}>
               金額はレセコンの値をそのまま出しています（ZERO は計算・合計をしません）。
               {s.invoices.length > 1 ? '伝票が複数あるときは、伝票ごとに見てください。' : ''}
             </p>
@@ -410,26 +440,26 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
         break
       case 'ambiguous':
         result = (
-          <div className="billing-attention billing-guide">
+          <Notice kind="warning">
             <p>要対応：伝票が複数あり決められません。{ambiguousDetail(s.cause, s.candidateCount)}</p>
             <p>伝票・金額は出しません。この受付は照会からは会計済みにできません。レセコンで伝票と受付を確かめてください。</p>
-          </div>
+          </Notice>
         )
         break
       case 'patient_mismatch':
         result = (
-          <div className="billing-attention billing-guide">
+          <Notice kind="warning">
             <p>要対応：患者が一致しないため表示しません。</p>
             <p>レセコンが返した患者が、この受付の患者と合いませんでした。会計済みにはできません。管理者にレセコンの患者番号の対応を確かめてもらってください。</p>
-          </div>
+          </Notice>
         )
         break
       case 'unavailable':
         result = (
-          <div className="billing-attention billing-guide">
+          <Notice kind="warning">
             <p>取得できなかった（0円ではありません）。{unavailableDetail(s.cause)}</p>
             <p>時間をおいて、もう一度照会してください。</p>
-          </div>
+          </Notice>
         )
         break
     }
@@ -452,79 +482,104 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   const showConfirm = canOperate && s !== null && s.canConfirm && pending === null
 
   return (
-    <section ref={sectionRef} aria-labelledby="settlement-title" className="billing-part">
+    <section ref={sectionRef} aria-labelledby="settlement-title" className={className}>
       <h3 id="settlement-title" ref={headingRef} tabIndex={-1}>
-        5. 会計の結果
+        4. 会計の結果
       </h3>
       {body}
       {inquiring && <p role="status">照会しています…</p>}
-      {pending !== null && (
-        <Notice kind="warning">会計済みにできたかどうか確かめられませんでした。［会計済みになったか確かめる］を押してください（同じ操作としてもう一度送ります。二重にはなりません）。</Notice>
+      {(pending !== null || message !== null) && (
+        <div ref={messageRef} className={styles.messages}>
+          {pending !== null && <Notice kind="warning">{unknownText}</Notice>}
+          {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+        </div>
       )}
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
-      <div className="form-actions">
+      <div className={styles.ops}>
         {pending !== null && canOperate ? (
-          <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={() => setConfirm(pending)}>
+          <Button
+            ref={actionRef}
+            variant={primaryElsewhere ? 'normal' : 'primary'}
+            disabled={busy}
+            onClick={() => {
+              markStart()
+              setConfirm(pending)
+            }}
+          >
             会計済みになったか確かめる
-          </button>
+          </Button>
         ) : (
           <>
             {showConfirm && (
-              <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={openConfirm}>
+              <Button ref={actionRef} variant="heavy" disabled={busy} onClick={openConfirm}>
                 会計済みにする…
-              </button>
+              </Button>
             )}
             {showInquire && (
-              <button type="button" ref={showConfirm ? undefined : actionRef} className={showConfirm ? undefined : 'primary'} disabled={busy} onClick={() => void runInquiry()}>
+              <Button ref={showConfirm ? undefined : actionRef} disabled={busy} onClick={() => void runInquiry()}>
                 会計の結果を照会する
-              </button>
+              </Button>
             )}
           </>
         )}
         {s === null && loadError !== null && (
-          <button type="button" ref={actionRef} disabled={loading} onClick={() => void load()}>
+          <Button ref={actionRef} disabled={loading} onClick={() => void load()}>
             会計の結果を読み直す
-          </button>
+          </Button>
         )}
       </div>
 
       {confirm !== null && s !== null && s.state === 'found' && (
         <Dialog title="受付を会計済みにする" focusTitle onCancel={confirm.phase === 'sending' ? undefined : closeConfirm}>
-          <p className="dialog-identity">
-            患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-          </p>
-          <p>
-            受付：診療日 {formatDate(encounter.serviceDate)}／{encounter.department.name}／担当 {staffName(encounter.attendingPhysician)}
-          </p>
-          <p>照会：{s.inquiredAt === null ? '―' : formatDateTime(s.inquiredAt)}（{s.inquiredBy === null ? '―' : staffName(s.inquiredBy)}）</p>
-          <ul>
-            {s.invoices.map((i) => (
-              <li key={i.invoiceNumber}>
-                伝票番号 <span className="patient-number">{i.invoiceNumber}</span>：請求額 {amountText(i.billed, 'billed')}／入金額 {amountText(i.paid, 'paid')}／未収{' '}
-                {amountText(i.unpaid, 'unpaid')}
-              </li>
-            ))}
-          </ul>
-          <p>レセコンの画面で、この患者の会計（伝票番号・金額）と同じかを見比べてください。会計済みにした受付は、今の版では元に戻せません。</p>
+          <DialogPatient
+            label="対象の患者："
+            name={patient.name}
+            nameKana={patient.nameKana}
+            patientNumber={<PatientNumber value={patient.patientNumber} />}
+            birth={formatBirth(patient.birthDate, patient.age)}
+            sex={sexLabels[patient.sex]}
+            marks={patient.hasSameKana ? <Mark kind="identity">同じ読みの患者あり</Mark> : undefined}
+          />
+          <DialogContext>
+            <p className={styles.line}>
+              受付：診療日 {formatDate(encounter.serviceDate)}／{encounter.department.name}／担当 {staffName(encounter.attendingPhysician)}
+            </p>
+          </DialogContext>
+          <DialogBody label="会計の結果">
+            <div className={styles.stack}>
+              <p>照会：{s.inquiredAt === null ? '―' : formatDateTime(s.inquiredAt)}（{s.inquiredBy === null ? '―' : staffName(s.inquiredBy)}）</p>
+              <ul className={styles.invoiceList}>
+                {s.invoices.map((i) => (
+                  <li key={i.invoiceNumber}>
+                    伝票番号 <span className={styles.number}>{i.invoiceNumber}</span>：請求額 {amountText(i.billed, 'billed')}／入金額 {amountText(i.paid, 'paid')}／未収{' '}
+                    {amountText(i.unpaid, 'unpaid')}
+                  </li>
+                ))}
+              </ul>
+              <p>レセコンの画面で、この患者の会計（伝票番号・金額）と同じかを見比べてください。会計済みにした受付は、今の版では元に戻せません。</p>
+            </div>
+          </DialogBody>
           {confirm.phase === 'sending' && (
-            <p role="status" ref={sendingRef} tabIndex={-1}>
+            <p role="status" ref={sendingRef} tabIndex={-1} className={styles.line}>
               会計済みにしています…
             </p>
           )}
           {confirm.phase === 'unknown' && (
             <div ref={unknownRef} tabIndex={-1}>
-              <Notice kind="warning">会計済みにできたかどうか確かめられませんでした。［会計済みになったか確かめる］を押してください（同じ操作としてもう一度送ります。二重にはなりません）。</Notice>
+              <Notice kind="warning">{unknownText}</Notice>
             </div>
           )}
-          <div className="dialog-actions">
-            <button type="button" disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
-              やめる
-            </button>
-            <span className="spacer" />
-            <button type="button" className="primary" disabled={confirm.phase === 'sending'} onClick={() => void sendConfirm(confirm)}>
-              {confirm.phase === 'unknown' ? '会計済みになったか確かめる' : '会計済みにする'}
-            </button>
-          </div>
+          <DialogActions
+            cancel={
+              <Button disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
+                やめる
+              </Button>
+            }
+            action={
+              <Button variant="heavy" disabled={confirm.phase === 'sending'} onClick={() => void sendConfirm(confirm)}>
+                {confirm.phase === 'unknown' ? '会計済みになったか確かめる' : '会計済みにする'}
+              </Button>
+            }
+          />
         </Dialog>
       )}
     </section>

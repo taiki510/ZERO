@@ -42,14 +42,14 @@ concurrency:
 
 jobs:
   build:
-    # 通し試験と同じ分け方（Playwright の --shard）で4つの組に分け、並べて撮る（#1179。撮る分だけ通し試験より長いので、組は1つ多い。
-    # 3つでは時間切れの分を除いても約40分まで伸びた。#1343）。
+    # 通し試験と同じ分け方（Playwright の --shard）で6つの組に分け、並べて撮る（#1179。4つでは組2が46分16秒かかり、下の上限50分に
+    # 近づいた。#1437）。
     # 組の数を変えるときは、下の --shard の分母と publish の album-merge.sh の引数も合わせる（scripts/test-album-merge.sh が確かめる）
-    name: 撮影集を作る（見本と通し試験の流れ ${{ matrix.part }}/4）
+    name: 撮影集を作る（見本と通し試験の流れ ${{ matrix.part }}/6）
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     # 通し試験を流しながら2つの大きさで撮る。待ちを除いた全体は上限50分（最後の方の手順が毎回、組ごとに確かめる）で、
     # CASE-01 が日付をまたぐのを待つ最長22分30秒を足して72分30秒（#1135。数え方は web/e2e/support/caseClock.ts）
@@ -90,7 +90,7 @@ jobs:
         run: |
           rm -rf "$ZERO_SCREENS_ROOT"
           rc=0
-          scripts/dev-app.sh album "--shard=$ZERO_ALBUM_PART/4" || rc=$?
+          scripts/dev-app.sh album "--shard=$ZERO_ALBUM_PART/6" || rc=$?
           dir="$(find "$ZERO_SCREENS_ROOT" -mindepth 3 -maxdepth 3 -name README.md -type f -printf '%h\n' | head -1)"
           if [ -n "$dir" ]; then
             echo "$rc" >"$dir/album-exit"
@@ -158,7 +158,7 @@ jobs:
         env:
           ZERO_ALBUM_COMMIT: ${{ github.sha }}
           ZERO_ALBUM_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 4 "$RUNNER_TEMP/screen-album-publish"
+        run: scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 6 "$RUNNER_TEMP/screen-album-publish"
       - name: 撮影集の形を確かめて、screen-album に置く
         env:
           ALBUM_PUSH_TOKEN: ${{ github.token }}

@@ -230,8 +230,9 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     expect(input.value).toBe('99003')
     fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
     const dialog = screen.getByRole('dialog', { name: 'レセコンの患者番号を対応づける' })
-    expect(dialog.textContent).toContain('ZERO の患者：患者ID 0000789')
-    expect(dialog.textContent).toContain('架空　次郎（カクウ　ジロウ）1990/02/02')
+    // 患者の枠は共通の部品の並び（氏名・カナ・患者ID・生年月日・性別。#822）
+    expect(dialog.textContent).toContain('ZERO の患者：架空　次郎（カクウ　ジロウ）患者ID 0000789')
+    expect(dialog.textContent).toContain('1990/02/02（満36歳）男')
     expect(dialog.textContent).toContain('レセコンの患者番号：99003')
     expect(dialog.textContent).toContain('今の版では付け替えられません')
     expect(document.activeElement).toBe(dialog) // 最初のフォーカスは見出し（確かめる内容。UI-5-4）
@@ -269,7 +270,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     await waitFor(() => expect(document.activeElement).toBe(open))
     fireEvent.click(open)
     const dialog = screen.getByRole('dialog', { name: '会計連携に送信する' })
-    expect(dialog.textContent).toContain('患者ID 0000789　架空　次郎（カクウ　ジロウ）1990/02/02（満36歳）　男')
+    expect(dialog.textContent).toContain('架空　次郎（カクウ　ジロウ）患者ID 00007891990/02/02（満36歳）男')
     expect(dialog.textContent).toContain('送る内容：レセコンの患者番号 12345（未確認）／診療日 2026/12/04／診療科 内科')
     expect(dialog.textContent).toContain('担当医 架空 一郎／来院の種類 初診／確定した記録：あり')
     expect(document.activeElement).toBe(dialog)
@@ -307,7 +308,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     const { calls } = fakeServer({ state: unknownState })
     await openBillingOf(/架空　次郎/)
     const label = within(stateRegion()).getByText('要対応：不明（照会が要る）')
-    expect(label.className).toContain('billing-attention')
+    expect(label.closest('[data-mark="caution"]')).not.toBeNull()
     expect(within(stateRegion()).getByText('要対応：届いたかどうか分かりません（時間切れなど）。二重に登録しないよう、送り直す前に［照会する］を押してください')).toBeTruthy()
     expect(within(stateRegion()).queryByRole('button', { name: /送り直し|送信の内容/ })).toBeNull()
     const inquireButton = within(stateRegion()).getByRole('button', { name: '照会する' })
@@ -461,8 +462,12 @@ describe('画面B・B2のフォーカス（UI-7-6、visit-flow.md 14.11節）', 
     // 結果が分からない：その文に置く（慎重に読ませる）。Tab は中の操作へ移り、後ろの画面へ出ない。
     await waitFor(() => expect(active().textContent).toContain('送信できたかどうか確かめられませんでした'))
     expect(dialog.contains(active())).toBe(true)
+    // 最初の止まりは、キーボードでスクロールする内容の区画（共通の DialogBody。#822）。そこから先はブラウザが窓の中の次の操作（［やめる］）へ移す
     expect(fireEvent.keyDown(active(), { key: 'Tab' })).toBe(false)
-    expect(active()).toBe(within(dialog).getByRole('button', { name: 'やめる' }))
+    expect(active()).toBe(within(dialog).getByRole('region', { name: '送る内容' }))
+    within(dialog).getByRole('button', { name: '送信されたか確かめる' }).focus()
+    expect(fireEvent.keyDown(active(), { key: 'Tab' })).toBe(false)
+    expect(dialog.contains(active())).toBe(true)
     fireEvent.keyDown(active(), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(active()).toBe(within(stateRegion()).getByRole('button', { name: '送信されたか確かめる' })))
@@ -654,7 +659,7 @@ const invoice = (n: string, billed: number | null, paid: number | null, unpaid: 
   unpaid: unpaid === null ? { obtained: false, yen: null } : { obtained: true, yen: unpaid },
 })
 
-const settlementRegion = () => screen.getByRole('region', { name: '5. 会計の結果' })
+const settlementRegion = () => screen.getByRole('region', { name: '4. 会計の結果' })
 
 describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing-link-m3.md 14.9）', () => {
   it('REQ-510-1・2：伝票番号・請求額・入金額・未収と照会日時・照会した職員を出し、2伝票は2行のまま合計を出さない', async () => {
@@ -747,7 +752,7 @@ describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing
     const region = settlementRegion()
     fireEvent.click(await within(region).findByRole('button', { name: '会計済みにする…' }))
     const dialog = screen.getByRole('dialog', { name: '受付を会計済みにする' })
-    expect(dialog.textContent).toContain('患者ID 0000789　架空　次郎（カクウ　ジロウ）1990/02/02（満36歳）　男')
+    expect(dialog.textContent).toContain('架空　次郎（カクウ　ジロウ）患者ID 00007891990/02/02（満36歳）男')
     expect(dialog.textContent).toContain('診療日 2026/12/04／内科')
     expect(dialog.textContent).toContain('伝票番号 INV001：請求額 3,210 円／入金額 3,210 円／未収 0 円')
     expect(document.activeElement).not.toBe(within(dialog).getByRole('button', { name: '会計済みにする' })) // UI-5-4

@@ -421,6 +421,8 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await meter.key('Tab') // 来院の種類
   await meter.key('ArrowDown') // 来院の種類：再診
   await expect(panel.getByRole('radio', { name: '再診' })).toBeChecked()
+  // この患者の本日の予約と受付を読み終えるまで、段は Enter を受け付けない（［受け付ける］も押せない）。押せるようになってから Enter を押す（#714。reception.e2e.ts と同じ）
+  await expect(panel.getByRole('button', { name: '受け付ける', exact: true })).toBeEnabled()
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/encounters')
   await meter.key('Enter')
   const p1Encounter = String(((await (await created).json()) as { encounterId: string }).encounterId)
@@ -869,7 +871,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   // 模擬の相手は、開発の環境では照会のときに会計の済んでいない受付の会計を架空の金額（請求 1,230 円・入金 1,230 円・未収 0 円）で確定させる
   // （レセコンで会計を確定した場面を模す。試験用の HTTP の口は作らない。billing-link-m3.md 14.7）。P1 の識別情報は開発の環境の模擬の患者の台帳にある。
   await meter.scene('9の後 会計の結果を照会し、会計済みにする', '医事職員A')
-  const settlement = page.getByRole('region', { name: '5. 会計の結果' })
+  const settlement = page.getByRole('region', { name: '4. 会計の結果' })
   await meter.click(settlement.getByRole('button', { name: '会計の結果を照会する' }))
   const invoices = settlement.getByRole('table')
   await meter.ready(invoices)
@@ -889,7 +891,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   // UI-7-6：会計済みにした後（受付の読み直しで状態が変わり、会計の結果をもう一度読み直した後も）、フォーカスは［会計の結果を照会する］
   // （なければ節の見出し）にあり、body に落ちない。キーボードで操作する職員が、どこにいるかを見失わない。
   const inquireAgain = settlement.getByRole('button', { name: '会計の結果を照会する' })
-  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '5. 会計の結果' })
+  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '4. 会計の結果' })
   await expect(afterSettle).toBeFocused()
   if ((await inquireAgain.count()) > 0) await expect(inquireAgain).toBeEnabled()
   await expect(afterSettle).toBeFocused()
