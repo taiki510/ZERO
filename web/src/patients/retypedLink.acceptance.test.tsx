@@ -1,7 +1,7 @@
 // #1484（リスクA）の実装前の受入テスト：同一人物の疑いの印の窓で、相手の患者IDを打ち直した後に、前の番号の患者へ印が付かない。
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1484 の受入条件1・4、patients-ui.md 4.8（「相手の患者IDの欄を変えたら並べた表を消し、［表示する］からやり直させる」）。
 // 直す前の動き：1234 を入れて［表示する］を押し、応答の前に 5679 へ打ち直すと、欄は 5679 のまま 1234 の患者が相手に出て、［印を付ける］で 1234 の患者に印が付く。
-// 名前の頭の【Pending】は、実装がないと落ちる試験。【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。
+// 名前の頭の【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。
 // 直し方は決めない（表を消しても、表を残して印を付けられなくしてもよい）。照らすのは次の2つ：
 // - ［印を付ける］を押しても、欄の番号と違う患者に印を付ける要求が出ない。
 // - 欄の番号で［表示する］を押し直せば、その番号の患者に印を付けられる。
@@ -178,7 +178,7 @@ const retypes: readonly { how: string; retype: () => void }[] = [
 ]
 
 describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応答を待つ間に患者IDを打ち直したら、前の番号の患者に印を付けられない', () => {
-  it.each(retypes)('【Pending】打ち直し方：「$how」。その後に前の番号（1234）の応答が届いても、［印を付ける］から要求が出ない', async ({ retype }) => {
+  it.each(retypes)('打ち直し方：「$how」。その後に前の番号（1234）の応答が届いても、［印を付ける］から要求が出ない', async ({ retype }) => {
     const server = await open()
     type('1234')
     showByEnter()
@@ -193,7 +193,7 @@ describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応
     await expectCannotAdd(server, '応答の後')
   })
 
-  it('【Pending】［表示する］をボタンで押した場合も同じ。打ち直した番号（5679）で［表示する］を押し直すと、その患者にだけ印が付く', async () => {
+  it('［表示する］をボタンで押した場合も同じ。打ち直した番号（5679）で［表示する］を押し直すと、その患者にだけ印が付く', async () => {
     const server = await open()
     type('1234')
     showByButton()
@@ -204,7 +204,7 @@ describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応
     await expectAddsAfterShowing(server, taro3)
   })
 
-  it('【Pending】理由を後から入れても、欄の番号と違う患者には印が付かない', async () => {
+  it('理由を後から入れても、欄の番号と違う患者には印が付かない', async () => {
     const server = await open()
     fireEvent.change(within(dialog()).getByLabelText('理由*'), { target: { value: '' } })
     type('1234')
@@ -216,7 +216,7 @@ describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応
     await expectCannotAdd(server, '理由を入れた後')
   })
 
-  it('【Pending】1234 と 5679 を続けて表示し、5679・1234 の順に届いても、印が付くのは欄の番号（5679）の患者だけ', async () => {
+  it('1234 と 5679 を続けて表示し、5679・1234 の順に届いても、印が付くのは欄の番号（5679）の患者だけ', async () => {
     const server = await open()
     type('1234')
     showByEnter()
@@ -243,7 +243,7 @@ describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応
     await expectOnlyAdds(server, taro3)
   })
 
-  it('【Pending】1234 と 5679 を続けて表示し、先に頼んだ 1234 だけが届いた時点で、1234 の患者に印を付けられない', async () => {
+  it('1234 と 5679 を続けて表示し、先に頼んだ 1234 だけが届いた時点で、1234 の患者に印を付けられない', async () => {
     const server = await open()
     type('1234')
     showByEnter()
@@ -255,7 +255,7 @@ describe('#1484 受入条件1・REQ-209-1（patients-ui.md 4.8）：相手の応
     await expectCannotAdd(server, '1234 だけが届いた後')
   })
 
-  it('【Pending】打ち直した後に、前の番号の「見つかりません」が届いても、打ち直した番号の答えとして出さない', async () => {
+  it('打ち直した後に、前の番号の「見つかりません」が届いても、打ち直した番号の答えとして出さない', async () => {
     const server = await open()
     type('12')
     showByEnter()
@@ -314,7 +314,7 @@ describe('#1484 受入条件1・REQ-209-1：打ち直していなければ、今
 })
 
 describe('#1484 受入条件1・REQ-209-1（順番を変えても成り立つ）', () => {
-  it.each([1484, 1476, 20261230])('【Pending】打つ・表示する・応答が届く、をどの順で行っても、印を付けられるのは欄の番号の患者だけ（乱数の種 %i）', async (seed) => {
+  it.each([1484, 1476, 20261230])('打つ・表示する・応答が届く、をどの順で行っても、印を付けられるのは欄の番号の患者だけ（乱数の種 %i）', async (seed) => {
     const server = await open()
     let state = seed
     const random = (n: number) => {

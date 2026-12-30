@@ -1,7 +1,7 @@
 // #1484（リスクA）の実装前の受入テスト：検査を足す欄で、打ち直した後に、前の文字で探した検査が入らない。
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1484 の受入条件2・4、lab-orders-ui.md 4.2（検査を足す）・LU-3、病名の欄の守り（DiseasePanel.tsx の NamePicker。今の入力の候補だけを出す）。
 // 直す前の動き：「血糖」で候補が出た後に「尿」と打ち直すと、次の候補が届くまで前の候補が残り、その間の Enter で「空腹時血糖」が指示に入る。
-// 名前の頭の【Pending】は、実装がないと落ちる試験。【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。
+// 名前の頭の【回帰】は、実装の前から通る試験（今の約束が崩れないことの確かめ）。
 // 待つ間の見せ方（一覧を閉じる、「探しています」と出す、前の候補を選べない形で残す）は決めない。照らすのは次の2つ：
 // - 打ち直した後の Enter・↓・候補の押しで、今の文字で探していない検査が指示に入らない（画面の表と、保存で送る中身）。
 // - 今の文字で探した候補が届けば、今までどおり選べる。
@@ -125,7 +125,7 @@ const retypes: readonly { how: string; retype: () => void; q: string }[] = [
 ]
 
 describe('#1484 受入条件2（lab-orders-ui.md 4.2）：検査を足す欄は、今の文字で探した候補だけを選べる', () => {
-  it.each(retypes.flatMap((r) => picks.map((p) => ({ ...r, ...p }))))('【Pending】打ち直し方：「$how」。直後（次の候補を頼む前）に「$by」をしても、前の文字の候補が指示に入らない', async ({ retype, pick }) => {
+  it.each(retypes.flatMap((r) => picks.map((p) => ({ ...r, ...p }))))('打ち直し方：「$how」。直後（次の候補を頼む前）に「$by」をしても、前の文字の候補が指示に入らない', async ({ retype, pick }) => {
     const server = await open()
     await showOptions(server, '血糖')
     retype()
@@ -134,7 +134,7 @@ describe('#1484 受入条件2（lab-orders-ui.md 4.2）：検査を足す欄は�
     expect(rows(), '前の文字「血糖」の候補が入った').toEqual([])
   })
 
-  it.each(retypes.flatMap((r) => picks.map((p) => ({ ...r, ...p }))))('【Pending】打ち直し方：「$how」。次の候補の応答を待つ間に「$by」をしても入らない。届いた後は今の文字の候補が入り、保存もそれだけ', async ({ retype, pick, q }) => {
+  it.each(retypes.flatMap((r) => picks.map((p) => ({ ...r, ...p }))))('打ち直し方：「$how」。次の候補の応答を待つ間に「$by」をしても入らない。届いた後は今の文字の候補が入り、保存もそれだけ', async ({ retype, pick, q }) => {
     const server = await open()
     await showOptions(server, '血糖')
     retype()
@@ -150,7 +150,7 @@ describe('#1484 受入条件2（lab-orders-ui.md 4.2）：検査を足す欄は�
     expect(await saved(server)).toEqual([matches(q)[0].name])
   })
 
-  it('【Pending】打ち直した後の検索が失敗した：失敗を待つ間も、失敗した後も、前の候補が入らない', async () => {
+  it('打ち直した後の検索が失敗した：失敗を待つ間も、失敗した後も、前の候補が入らない', async () => {
     const server = await open()
     await showOptions(server, '血糖')
     type('尿')
@@ -213,7 +213,7 @@ describe('#1484 受入条件2：打ち直していなければ、今までどお
 })
 
 describe('#1484 受入条件2（順番を変えても成り立つ）', () => {
-  it.each([1484, 1475, 20261230])('【Pending】打つ・候補が届く・Enter・↓・候補を押す、をどの順で行っても、入る検査は、そのときの文字で探したものだけ（乱数の種 %i）', async (seed) => {
+  it.each([1484, 1475, 20261230])('打つ・候補が届く・Enter・↓・候補を押す、をどの順で行っても、入る検査は、そのときの文字で探したものだけ（乱数の種 %i）', async (seed) => {
     const server = await open()
     let state = seed
     const random = (n: number) => {
