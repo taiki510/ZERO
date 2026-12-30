@@ -547,3 +547,44 @@ test('#1475：薬の欄に別の薬の名前を打って候補を選ばずに離
   const { finalized } = await prescriptionsOf(page, visit.encounterId)
   expect(finalized.map((f) => f.lines.map((l) => [l.drugCode, Number(l.dose?.amount)]))).toEqual([[[after.code, 2]]])
 })
+
+// #1475 の実装者の試験（受入テストではない）。［元の薬に戻す］は押すと印ごと消え、同じ所に補足の欄や［行を消す］が詰まってくる（UI-7-6）。
+test('#1475：［元の薬に戻す］を同じ所で続けて2回押しても（100〜200ミリ秒の間隔。左の端・中央・右の端、候補が出ているとき・ないとき）、行は消えず、薬は元のまま、フォーカスは薬の欄にある', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, uniqueKana(), '1975-04-15', '試験 太郎')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const drugX = await pickDrug(page)
+  const usage = await pickUsage(page)
+  await openExam(page, visit)
+  await startExamination(page)
+  const region = await enterLine(page, drugX, usage, '1')
+  const drug = region.getByRole('combobox', { name: ui.drug, exact: true })
+  const restore = region.getByRole('button', { name: '元の薬に戻す' })
+  for (const [text, list] of [[drugX.name.slice(0, 2), region.getByRole('listbox').getByRole('option').first()], ['打っただけの薬', region.getByText('該当する薬はありません')]] as const) {
+    for (const [gap, place] of [[100, 'mid'], [200, 'left'], [150, 'right']] as const) {
+      await drug.fill(text)
+      await expect(list).toBeVisible()
+      await restore.scrollIntoViewIfNeeded()
+      const box = (await restore.boundingBox())!
+      const x = { left: box.x + 3, mid: box.x + box.width / 2, right: box.x + box.width - 3 }[place]
+      const y = box.y + box.height / 2
+      await page.mouse.click(x, y)
+      await page.waitForTimeout(gap)
+      await page.mouse.click(x, y)
+      await page.waitForTimeout(200) // 2回目が当たっていれば、その結果（行が消える・フォーカスが移る）が出ている
+      const label = `「${text}」・${place}・${gap}ミリ秒`
+      await expect(drug, label).toHaveCount(1)
+      await expect(drug, label).toHaveValue(drugX.name)
+      await expect(drug, label).toBeFocused()
+      await expect(restore, label).toHaveCount(0)
+      await expect(page.getByRole('dialog'), label).toHaveCount(0)
+    }
+  }
+  // 守りが残って、次の操作を止めない（別の所はすぐに押せる）
+  await region.getByRole('button', { name: ui.finalizeButton }).click()
+  await expect(page.getByRole('dialog', { name: ui.finalizeDialog })).toBeVisible()
+})

@@ -151,10 +151,10 @@ describe('#1475 保存・読み直しで、打った文字を黙って消さな�
   })
 
   it.each([
-    ['破棄', (w: World) => (w.rxs[0].draft = null)],
+    ['破棄', (w: World): void => void (w.rxs[0].draft = null)],
     [
       '確定',
-      (w: World) => {
+      (w: World): void => {
         w.rxs[0].versions.push(ver('rx-a', 1))
         w.rxs[0].draft = null
       },
