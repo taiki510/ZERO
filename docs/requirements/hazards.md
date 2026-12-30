@@ -414,14 +414,16 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 
 ### HZ-002 患者IDの入力誤りで、別の患者を開く・指す
 
-- 起こりうること：医事職員が患者IDを1桁違い・隣の2桁の入れ替えで入れ、別の患者を開く。同一人物の疑いの印の相手を、誤ったIDで指す。
+- 起こりうること：医事職員が患者IDを1桁違い・隣の2桁の入れ替えで入れ、別の患者を開く。同一人物の疑いの印の相手を、誤ったIDで指す。印の相手の患者IDを入れて［表示する］を押し、応答を待つ間に別の番号へ打ち直すと、欄は新しい番号のまま前の番号の患者が相手に出て、その患者に印が付く（#1484）。
 - 害：別人の記録を開いて操作する。別人どうしに印が付き、相手のアレルギーの印（REQ-205 の7）が別人に出る。
-- 対策：患者番号に検査用の数字（Damm 方式）を持たせ、1桁違いと隣の入れ替えを弾く（NFR-027 の6、UI-3-11、ADR-0022、`patients.md` 3.1節）。DB でも検査用の数字を確かめる。7桁にそろえて見せる。印の相手は、相手の識別情報を並べた表を出すまで付けられない（`patients-ui.md` 4.8節）。
+- 対策：患者番号に検査用の数字（Damm 方式）を持たせ、1桁違いと隣の入れ替えを弾く（NFR-027 の6、UI-3-11、ADR-0022、`patients.md` 3.1節）。DB でも検査用の数字を確かめる。7桁にそろえて見せる。印の相手は、相手の識別情報を並べた表を出すまで付けられない（`patients-ui.md` 4.8節）。相手の患者IDの欄を変えたら（打つ・候補のボタン）、並べた表を消し、後から届いた前の番号の答えも捨てる。並べた表の相手は、いつも欄の番号で探した患者になる（#1484）。
 - 確かめている試験：単体 `PatientNumber_every_single_digit_error_and_adjacent_transposition_is_rejected_for_bodies_1_to_100000`・`PatientNumber_damm_check_digit_matches_the_known_value_572_to_4`／API受入 `REQ203_1_patient_number_with_a_wrong_check_digit_gives_400`／DB `REQ201_1_the_database_rejects_a_second_patient_with_the_same_number_and_a_number_failing_the_check_digit`／API受入 `REQ209_1_a_link_needs_a_reason_and_cannot_point_at_the_same_patient`／画面「REQ-203-1：検査用の数字が合わない患者IDは…」「REQ-209-1：相手を表示するまで［印を付ける］を押せず…」／書式「REQ-203-1：患者IDを7桁にそろえて見せ…」
+- 確かめている試験（印の窓の打ち直し。#1484）：`web/src/patients/retypedLink.acceptance.test.tsx`（`qa` の受入テスト）「打ち直し方：「…」。その後に前の番号（1234）の応答が届いても、［印を付ける］から要求が出ない」（6通り）・「1234 と 5679 を続けて表示し、…」・「打ち直した後に、前の番号の「見つかりません」が届いても…」・「打つ・表示する・応答が届く、をどの順で行っても…」（種 1484・1476・20261230）など／同じフォルダの `retypedLink.impl.test.tsx`「#1484・HZ-002：前の番号の答えを、打ち直した番号の答えとして出さない」／通し `web/e2e/stale-lookup.e2e.ts`「#1484・HZ-002・REQ-209-1：…」（本物のサーバーの応答を遅らせ、印が付いた患者を API で照らす）
 - 確かめている試験（台帳の登録。#557）：台帳登録 `EN3_lookup_of_patient_a_cannot_enroll_patient_b_and_the_refusal_is_recorded_on_the_lookup`・`EN4_a_shown_value_that_differs_from_the_source_refuses_the_enrollment`。画面では患者番号を打たせず、開いている患者の番号を使う（HZ-214）
 - まだ確かめていないこと：
   - 2桁以上の誤りは、別の実在の番号に当たりうる（検査用の数字の限界）。そのときの守りは、行の識別情報を見て開くこと（HZ-001 と同じ）だけ。
   - 口頭で聞いた番号の聞き違いは、検査用の数字では弾けない。
+  - 残る危険：打ち直していなくても、番号そのものを誤って入れれば、その番号の患者が相手に出る。並べた表を読まずに［印を付ける］を押すことは止められない。付けた印は、理由を書いて外せる（履歴に残る）。
 
 ### HZ-003 同じ人を二重に登録する
 
@@ -3433,6 +3435,16 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：依頼一覧 `NR3_the_worklist_gives_the_content_only_for_patients_with_an_encounter_today_and_records_one_view_per_such_patient_and_none_for_the_others`（サーバーの応答だけ）、一覧画面「V-19 中身を除いた行は開いて見るよう書き、「記載なし」と書かない。…」、依頼画面「V-20（画面の側…）」・「最初の読みの失敗：中身がないことを「記載なし」と出さず…」
 - まだ確かめていないこと：残る危険：「…」の先を開かずに、一覧で読めた分だけで指導する。
 
+### HZ-537 検査を足す欄で打ち直した直後の Enter で、前の文字で探した別の検査が指示に入る
+
+- 起こりうること：医師が「血糖」と打って候補が出た後、「尿」と打ち直してすぐ Enter を押す。次の候補が届くまで前の候補が残っていると、「空腹時血糖」が指示に入る。候補を押す、↓ と Enter でも同じ。回線が遅いほど起きやすい（#1484。直す前の画面で再現した）。
+- 害：頼むつもりのない検査を採血し、要る検査が漏れる。
+- 対策（`lab-orders-ui.md` 4.2）：文字を変えたらその場で前の候補を消し、今の文字で探した候補だけを選べるようにする。待つ間は「探しています…」を前の一覧と同じ高さで出し、下のボタンや選択の位置を動かさない。入った検査は、名前・検体・符号とともに行に出て、確定の確かめの画面にも出る。
+- 確かめている試験：`web/src/labOrders/retypedLabTest.acceptance.test.tsx`（`qa` の受入テスト）「打ち直し方：「…」。直後（次の候補を頼む前）に…」「…次の候補の応答を待つ間に…」（打ち直し方3つ × 選び方3つ。後の組は保存で送る中身も照らす）・「打ち直した後の検索が失敗した：…」・「打つ・候補が届く・Enter・↓・候補を押す、をどの順で行っても…」（種 1484・1475・20261230）／同じフォルダの `retypedLabTest.impl.test.tsx`「#1484（lab-orders-ui.md 4.2）：次の候補を待つ間の見せ方」／通し `web/e2e/stale-lookup.e2e.ts`「#1484・HZ-537・REQ-410：…」（1366×768 と 1920×1080）
+- まだ確かめていないこと：残る危険：
+  - 届いた候補を見ずに Enter を押すと、今の文字の候補の先頭が入る。1366×768 の診察画面では、検査を足す欄が面の下の端にあると、候補の一覧が面の外に隠れ、送らないと見えない（前からの配置）。入った検査は行と確定の画面で気づくしかない。
+  - 処方の薬の欄の同じ形は #1475 で扱う。
+
 ### 検査結果の取り込みと照合（#533）
 
 `docs/specs/lab-results-import.md` 12節の表を、#533 の実装の PR で書いた。番号は、同時に進む栄養指導の依頼（#537）と重ならないよう HZ-520 から振った。試験の略号：結果取込＝`tests/Zero.Api.Tests/Orders/Issue533ImportAcceptanceTests.cs`、結果結付＝`Issue533ManualLinkAcceptanceTests.cs`、結果DB＝`Issue533LabResultDatabaseTests.cs`、結果順番＝`Issue533LabResultOrderIndependenceTests.cs`、結果構造＝`Issue533LabResultStructureTests.cs`、結果実装＝`Issue533ImplementationTests.cs`（いずれも同じフォルダ）。#1092（画面に要る読みの追加）の略号（同じフォルダ）：件数引き＝`Issue1092CountLookupImportsAcceptanceTests.cs`、詳細読み＝`Issue1092ReportDetailAcceptanceTests.cs`、閲覧監査＝`Issue1092UnlinkedViewAuditAcceptanceTests.cs`、読み順番＝`Issue1092OrderIndependenceTests.cs`、読み実装＝`Issue1092ImplementationTests.cs`。#713（画面）の略号（`web/src/labMatching/`）：取込画面＝`labImport.acceptance.test.tsx`、一覧画面＝`labUnmatched.acceptance.test.tsx`、結付画面＝`labLink.acceptance.test.tsx`、報告画面＝`labReport.acceptance.test.tsx`（ここまで `qa` の受入テスト）、照合実装＝`labMatching.guards.test.tsx`（実装者の試験）、通し（照合）＝`web/e2e/lab-matching.e2e.ts`、通し（検査漏れ）＝`web/e2e/missed-lab.e2e.ts`。#1133（取り消した検体の送り直し）の略号：送直自動＝`tests/Zero.Api.Tests/Orders/Issue1133AutoMatchingAcceptanceTests.cs`、送直手＝同じフォルダの `Issue1133ManualLinkAcceptanceTests.cs`、送直順番＝同 `Issue1133SpecimenResendOrderTests.cs`、送直書出＝`tests/Zero.Api.Tests/TenantExport/Issue1133SpecimenResendExportTests.cs`、送直画面＝`web/src/labMatching/sameSpecimen.acceptance.test.tsx`（ここまで `qa` の受入テスト）、送直実装＝`tests/Zero.Api.Tests/Orders/Issue1133ImplementationTests.cs`（実装者の試験）。#1145（取り消しても残る送り直し）の略号：残送取消＝`tests/Zero.Api.Tests/Orders/Issue1145UnlinkingStaffAcceptanceTests.cs`、残送読み＝同じフォルダの `Issue1145ReadingStaffAcceptanceTests.cs`、残送知らせ＝同 `Issue1145ReviewerNoticeAcceptanceTests.cs`、残送順番＝同 `Issue1145RemainingResendOrderTests.cs`、残送書出＝`tests/Zero.Api.Tests/TenantExport/Issue1145RemainingResendExportTests.cs`、残送読直＝`web/src/labMatching/remainingResend.acceptance.test.tsx`、通し（残送）＝`web/e2e/lab-remaining-resend.e2e.ts`（ここまで `qa` の受入テスト）、残送報告画面＝`web/src/labMatching/remainingResend.test.tsx`、残送結果画面＝`web/src/labResults/sameSpecimen.test.tsx`（実装者の試験）。#1199（誰も確認しないうちの2回目の取消）の略号：再取消＝`tests/Zero.Api.Tests/Orders/Issue1199RepeatedUnlinkNoticeAcceptanceTests.cs`、再取消文書＝`tests/Zero.Api.Tests/Documents/Issue1199RepeatedUnlinkNoticeDocumentTests.cs`、再取消書出＝`tests/Zero.Api.Tests/TenantExport/Issue1199RepeatedUnlinkNoticeExportTests.cs`（いずれも `qa` の受入テスト）。設計メモ 10.1 の「わざと壊す」8つの確かめの結果は PR #655 の本文にある。
@@ -3463,6 +3475,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策（同）：(1) 患者番号は、先頭の 0 があってもなくても番号として比べる（`LabResultMatching.Differences` の1か所。並べ・結び付け・違った欄・書き出しの取り込みで共用）。書式・検査用の数字の誤りは今までどおり「違う」。(2) 画面が取消の事実と理由を出し、違いがなくても結び付ける理由を必須にする（同じ報告の結び付け直しでは、サーバーは必須にしない。別の報告の取消ではサーバーも必須にする。HZ-528）。(3) 結び付いている報告では探す欄を出さず、今の患者・結び付けた職員・日時と［報告を開く］を出す。
 - 確かめている試験（同）：(1) 結果実装 `LR6_the_patient_number_is_compared_as_a_number_so_leading_zeros_are_not_a_difference_but_another_or_malformed_number_is`（本人の7桁・0なし、別人の7桁、検査用の数字の誤り）。(2) HZ-528 の「確かめている試験（同）」。(3) 照合実装「一覧を開いている間に別の職員が結び付けた報告…」「窓から送って「先に結び付けています」と出た後も…」。
 - まだ確かめていないこと：違う欄の印が急いでいる職員の目に入るか（印は出るが、読まずに理由を書いて進むことは止められない）。患者の表示（氏名・カナなど）が応答で欠けたときに画面がどう出すかの試験はない（PR #1100 の臨床安全 R1）。結び付ける窓に「同一人物の疑い」の印が出ることの試験はない（窓には出している。「同じ読みの患者あり」が窓に出ることは、結付画面「REQ-602・HZ-521・LI-V5（窓に出したものだけを送る）」で見ている）。
+- 残る危険（#1484 の調べで見つけた）：「患者を探す」で応答を待つ間に条件を打ち直して Enter を押しても、何も知らせずに受けず、打ち直す前の条件の患者が一覧に出る。件数の行に探した条件（「患者ID 1234」など）が出て、相手は職員が行を選ぶまで決まらず、選んだ後に結果の患者と並べて比べるので、印の窓（HZ-002）のように選ばないまま相手が入れ替わることはない。コードを読んだ判断で、動かしていない。直す時期：関連する次の変更。
 
 ### HZ-522 ファイルの一部だけが入る、同じ結果が二重に入る、訂正が黙って上書きされる、`requestId` の使い回しで別の操作をしたと思わせる
 
@@ -4857,6 +4870,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 
 ## 改訂の記録
 
+- 2026-12-30：#1484（打ち直した後の古い結果に操作が当たる欄）の実装の PR で、HZ-002 に、印の窓で前の番号の患者に印が付く場面と対策・試験・残る危険を、HZ-521 に、待つ間の打ち直しを黙って受けない残る危険を足した。検査を足す欄は、別の検査が入る危険の項目がなかったので HZ-537 を足した（空いていた番号。書き手は開発担当）。
 - 2026-12-30：PR #1449（#84 の実装G1）のレビューを受けて、HZ-810（`staff-administration.md` 18節の候補 (c)）を足し、HZ-124 に、記録のほかの、書いた本人しか片付けられないもの（処方・検査の指示・予診など）を足した。HZ-802 に、窓を開いたときの読み直しと、診察中でないかの確かめを出す窓を正確に書き、注意を出さない窓を残る危険に書いた。HZ-807 に、まだ広げていない権限の設定の申請を承認できることを足した（書き手は開発担当）。
 - 2026-12-29：職員の管理の画面（#84 の実装G1）に合わせて、HZ-801〜807 と HZ-527 に画面の対策と試験を足し、「画面は実装G」としていた残る危険を今の状態に直した。HZ-805 に、同じ人の二重の登録・氏名の打ち間違いと、受付の担当医の候補で同じ氏名を見分けられないことを足した（書き手は開発担当）。
 - 2026-12-29：#822（会計連携の4画面の載せ替え。PR #1406）に合わせて、HZ-001・106・107・108・111・168・171 の対策・試験・残る危険を足し、試験の置き場所に4つを足した。古くなった記述を直した：HZ-107 の「待つ理由が重なったときの注意は残らない」（残すようになった）、HZ-168 の「符号14 の拒否で枠がどう出るかは確かめていない」（試験ができた）、HZ-171 の枠の文。照らし合わせる画面の二度押し（#1407）は HZ-108 に書いた（書き手は analyst）。#1365 を取り込んで「#822 V-01（会計連携。…）」が通ったので、HZ-106 の「落ちている」を根拠の行に直した（書き手は開発担当）。
