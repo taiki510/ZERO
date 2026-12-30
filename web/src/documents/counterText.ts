@@ -19,6 +19,18 @@ export const WINDOW_UNREAD = '文書と患者の今の内容を読み込めま�
 export const VISITS_UNREAD = '本日の受付を読み込めませんでした。窓は開いていません。もう一度押してください。'
 export const VISITS_UNREAD_AFTER = '本日の受付を読み込めませんでした。交付を記録するまで、この紙は渡さないでください。'
 export const DOCUMENT_UNREAD = '選んだ文書を読み込めませんでした。'
+// 写しの窓（30節）
+export const COPY_UNREAD = 'この版を読み込めませんでした。'
+export const COPY_WINDOW_UNREAD = `${COPY_UNREAD}窓は開いていません。もう一度押してください。`
+export const COPY_CHANGED = '刷る内容が変わりました。もう一度確かめてください。'
+export const MARKS_CHANGED = '刷る間に、紙に出る印が変わったため、紙は出していません。印刷の記録は残っています。'
+export const MARKS_CHANGED_SOMEHOW = '紙に出る印が変わりました。下の内容で確かめてください。'
+export const CHECK_AND_PRINT = 'もう一度確かめて、写しが要るなら印刷してください。'
+export const EARLIER_COPY = '前に送った印刷の記録が残っていることがあります。'
+export const COPY_SOURCE_UNREAD = '差し込んだ値の元を読めないため、写しを印刷できません。'
+export const COPY_MISMATCH = '開いている患者と、この文書の患者か受付が合いません。紙は出ていません。'
+export const COPY_ABOUT = '「写し」と刷った紙を印刷します。患者に渡す文書としては使えません。印刷は目的と一緒に記録に残ります。写しは、患者に渡す文書の交付には数えません。'
+export const COPY_PRINTED = '紙が出たか、「写し」の印と氏名・生年月日を確かめてください。紙を出さなかったときも、印刷の記録は残ります。写しは、患者に渡す文書の交付には数えません。'
 export const NOTICES_CHANGED = '確かめている間に知らせが変わりました。もう一度確かめてください。'
 
 /** 「渡さないで」と言う文だけを太字にするために、文を分ける（奇数番目が「渡さないで」。20.9）。 */

@@ -3,18 +3,21 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { todayIso } from '../billing/receiptFormat'
 import type { PatientDetail } from '../patients/api'
+import { purposeText } from '../records/recordPrintApi'
 import { Button, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import type { DocumentList, DocumentRow, DraftHead, Target, VersionRow } from './api'
 import type { CounterDocument } from './counterApi'
-import { CounterSession, type CounterEnv, type CounterNotice, type CounterState } from './counterSession'
+import { CopySession } from './copySession'
+import { type CounterSession, type CounterEnv, type CounterNotice, type CounterState } from './counterSession'
 import { blockReason, DO_NOT_HAND, DOCUMENT_UNREAD, handoutNoticeText, isCancelled, isUndelivered, lastHandover, rowMarks, visitDay, visitName, type BlockReason } from './counterText'
-import { CounterWindows, PaperView, StopText } from './CounterWindows'
+import { CounterWindows } from './CounterWindows'
 import { countsText, useCounts, type CountsBoard } from './documentCounts'
 import { ContentTable, SourceMarks } from './DocumentContentView'
 import styles from './documents.module.css'
 import { useWindowGate } from '../shell/leaving'
 import { noticeKey } from './draftSession'
 import { copiedMarks, LIST_UNREAD, mismatchText, roundText, sourceMarks, visitText } from './text'
+import { PaperView, StopText } from './WindowParts'
 import { focusIsLost } from './writeView'
 
 type Props = {
@@ -33,7 +36,7 @@ type Props = {
 }
 
 export function DocumentsScreen({ patient, accessReason, counts, env, start, startNotice, onBackToExam, onOpenResult, onReopenPatient }: Props) {
-  const [session] = useState(() => new CounterSession(patient.patientId, accessReason, counts, start, startNotice))
+  const [session] = useState(() => new CopySession(patient.patientId, accessReason, counts, start, startNotice))
   const s = useSyncExternalStore(session.subscribe, session.get)
   const board = useCounts(counts)
   const root = useRef<HTMLElement>(null)
@@ -73,7 +76,7 @@ export function DocumentsScreen({ patient, accessReason, counts, env, start, sta
         </div>
         <Bar session={session} s={s} onOpenResult={onOpenResult} />
       </section>
-      {s.window !== null && <CounterWindows session={session} w={s.window} gate={gate} />}
+      {s.window !== null && <CounterWindows session={session} w={s.window} gate={gate} onOpenResult={onOpenResult} />}
     </ZeroLook>
   )
 }
@@ -296,7 +299,7 @@ function DraftLine({ session, d, draft, busy, env }: { session: CounterSession; 
 
 // ---------- 選んだ文書 ----------
 
-function DetailPane({ session, s, onReopenPatient }: { session: CounterSession; s: CounterState; onReopenPatient: () => void }) {
+function DetailPane({ session, s, onReopenPatient }: { session: CopySession; s: CounterState; onReopenPatient: () => void }) {
   const { selected, shown } = s
   if (selected === null) return <p>左の一覧から文書を選んでください。</p>
   return (
@@ -322,7 +325,7 @@ function DetailPane({ session, s, onReopenPatient }: { session: CounterSession; 
   )
 }
 
-function Detail({ session, s, doc }: { session: CounterSession; s: CounterState; doc: CounterDocument }) {
+function Detail({ session, s, doc }: { session: CopySession; s: CounterState; doc: CounterDocument }) {
   const { current, content } = doc
   const marks = content === null ? [] : content.fields.flatMap((f) => [...(f.source === null ? f.sources : [f.source, ...f.sources]).flatMap((x) => sourceMarks(f.label, x)), ...(f.copied === null ? [] : copiedMarks(f.copied))])
   return (
@@ -354,6 +357,7 @@ function Detail({ session, s, doc }: { session: CounterSession; s: CounterState;
             刷った記録：
             {current.handoutPrints.length === 0 ? 'この版の、渡すための印刷はありません' : current.handoutPrints.map((p) => `${formatDateTime(p.printedAt)} ${p.printedByName ?? '（氏名を読めません）'}`).join('、')}
           </p>
+          {session.physician && <CopiesLine v={current} />}
           <p>
             渡した記録：
             {current.handovers.length === 0 ? 'この版を渡した記録はありません' : current.handovers.map((h) => `${formatDateTime(h.handedAt)} ${h.handedByName ?? '（氏名を読めません）'}${h.methodLabel === null ? '' : `（${h.methodLabel}）`}`).join('、')}
@@ -373,9 +377,51 @@ function Detail({ session, s, doc }: { session: CounterSession; s: CounterState;
             </ul>
           )}
           {doc.paper !== null ? <PaperView pages={doc.paper} /> : content !== null ? <ContentTable content={content} /> : <p>渡せない間は、紙の中身を出しません。</p>}
+          {/* まれな操作なので一番下：上に置くと、版が増えるほど今の版の知らせと中身が画面の外へ下がる（20.10） */}
+          {session.physician && current.versionNumber > 1 && <OldVersions session={session} s={s} doc={doc} latest={current.versionNumber} />}
         </>
       )}
     </>
+  )
+}
+
+/** 写しを刷った記録（医師だけ。なければ出さない）。 */
+const CopiesLine = ({ v }: { v: VersionRow }) =>
+  v.copies.length === 0 ? null : (
+    <p>写しを刷った記録：{v.copies.map((p) => `${formatDateTime(p.printedAt)} ${p.printedByName ?? '（氏名を読めません）'}（${purposeText(p.purpose)}）`).join('、')}</p>
+  )
+
+/** 前の版。古い版の写しは、どの版かがボタンの名前にある、ここからだけ刷る（版を選ぶ欄を置かない。30節）。並びは一覧の応答から作る。 */
+function OldVersions({ session, s, doc, latest }: { session: CopySession; s: CounterState; doc: CounterDocument; latest: number }) {
+  const gate = useWindowGate()
+  const { list, opening, openingCopyOf } = s
+  const rows = list.kind === 'ok' ? (list.list.documents.find((d) => d.documentId === doc.documentId)?.versions ?? []).filter((v) => v.versionNumber < latest) : []
+  const busy = opening !== null || s.window !== null
+  return (
+    <section aria-label="前の版" className={styles.oldVersions}>
+      <h3 className={styles.copyTitle}>前の版</h3>
+      {list.kind === 'loading' ? (
+        <p role="status">前の版を読み込んでいます…</p>
+      ) : rows.length !== latest - 1 ? (
+        <p>前の版を読み込めませんでした。ないとは限りません。</p> // 1つでも足りなければ、全部のように見せない
+      ) : (
+        rows.map((v) => (
+          <div key={v.versionId} className={styles.oldVersion}>
+            <span>
+              第{v.versionNumber}版 <StateLabel kind="superseded">{`訂正済み（第${latest}版に置き換え）`}</StateLabel>　確定 {formatDateTime(v.finalizedAt)} {v.finalizedByName ?? '（氏名を読めません）'}
+            </span>
+            <Button aria-disabled={busy || undefined} onClick={(e) => {
+                if (busy) return
+                e.currentTarget.focus() // 窓を閉じたら、押したボタンへ戻る
+                void session.openCopy(v.versionId, gate())
+              }}>
+              {openingCopyOf === v.versionId ? '読み直しています…' : `第${v.versionNumber}版の写しを印刷する`}
+            </Button>
+            <CopiesLine v={v} />
+          </div>
+        ))
+      )}
+    </section>
   )
 }
 
@@ -422,13 +468,15 @@ function AckBox({ session, s, doc }: { session: CounterSession; s: CounterState;
 
 // ---------- 帯 ----------
 
-function Bar({ session, s, onOpenResult }: { session: CounterSession; s: CounterState; onOpenResult: (reportId: string | null) => void }) {
+function Bar({ session, s, onOpenResult }: { session: CopySession; s: CounterState; onOpenResult: (reportId: string | null) => void }) {
   const { shown, selected, opening } = s
   const gate = useWindowGate()
   const doc = shown.kind === 'ok' ? shown.doc : null
   const reason = reasonOf(session, s)
   const canHand = doc !== null && reason === null && opening === null && s.window === null
   const canAmend = doc !== null && doc.current !== null && !isCancelled(doc) && doc.draft === null && opening === null && s.window === null
+  // 写しは、渡せない版・取消した文書でも刷れる（今の版。前の版は右の面から。30節）
+  const canCopy = doc !== null && doc.current !== null && opening === null && s.window === null
   const describedBy = reason === null ? undefined : 'documents-why'
   // 開くまでの読み直しの間も、押したボタンにフォーカスを残す（disabled にしない。UI-7-6）
   const bar = (what: 'print' | 'handover' | 'correct' | 'cancel', can: boolean, label: string, variant: 'normal' | 'primary' | 'heavy') => (
@@ -446,6 +494,13 @@ function Bar({ session, s, onOpenResult }: { session: CounterSession; s: Counter
         <>
           {bar('correct', canAmend, '訂正を始める', 'heavy')}
           {bar('cancel', canAmend, '取消にする', 'heavy')}
+          <Button aria-disabled={!canCopy || undefined} onClick={(e) => {
+              if (!canCopy) return
+              e.currentTarget.focus()
+              void session.openCopy(null, gate())
+            }}>
+            {opening === 'copy' && s.openingCopyOf === doc?.current?.versionId ? '読み直しています…' : '写しを印刷する'}
+          </Button>
         </>
       )}
       {doc?.current != null && reason === null && (
