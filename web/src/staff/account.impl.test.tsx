@@ -5,7 +5,7 @@ import {
   account, acked, ackPath, accountLabel, approved, asIchiro, byOperator, countPath, dayOf, failed, hasNoText, hasText, headings, ichiro, itemsOf, newPassword, notice, noticesPath, noticeTexts, offline, oldPassword, openPassword, openPasswordButton, record, reset, roles, says,
   serveAccount, setting, showAccount, stoppedAdmin, submitPassword, typePasswords,
 } from './accountKit.test'
-import { asKanriko, callsTo, change, focusOnNotice, kanriko, mamoru, navItem, once, press, problem, processedOnly, settle, textOf } from './staffKit.test'
+import { asKanriko, callsTo, change, focusOnNotice, holder, kanriko, mamoru, navItem, once, press, problem, processedOnly, settle, textOf } from './staffKit.test'
 import type { NoticeItem } from './api'
 import { groupByDay, noticeText } from './noticeText'
 
@@ -72,8 +72,7 @@ describe('確かめたと記録する：受入テストの場面の続き', () =
   })
 
   it('記録の結果は送る面の外に留まる。パスワードの節を開くと送る面の中へ移り（低い画面で節を隠さない）、消えない。次の記録でまた留まる', async () => {
-    const list = [reset('18:24'), reset('09:00', '2026-12-24')]
-    serveAccount(list)
+    const server = serveAccount([reset('18:24'), reset('09:00', '2026-12-24')])
     await showAccount()
     const inScroll = () => within(account()).getByRole('region', { name: '知らせとパスワード' }).contains(within(account()).getByText(/を確かめたと記録しました（/))
     record('self', d25)
@@ -81,10 +80,27 @@ describe('確かめたと記録する：受入テストの場面の続き', () =
     expect(inScroll()).toBe(false)
     await openPassword()
     expect(inScroll()).toBe(true)
+    // 記録の応答を待つ間に節を開いても、届いた結果は見える所（送る面の外）に出る
+    press(account(), 'やめる')
     await settle(700)
+    const held = holder()
+    once(server, 'POST', ackPath, held.hold)
     record('self', d24)
+    await openPassword()
+    await held.deliver(server.answer)
     await says('完了', `${d24}の1件を確かめたと記録しました（08:53）。`)
     expect(inScroll()).toBe(false)
+  })
+
+  it('最初のフォーカスは［閉じる］。古い日から記録したら、次のフォーカスは残りのうち最も古い日。残りがどれも記録できない日なら結果の文', async () => {
+    serveAccount([reset('18:24'), reset('09:00', '2026-12-24'), notice('kakuu_mirai', '09:00', {}, '2026-12-23')])
+    await showAccount()
+    expect(document.activeElement).toBe(within(account()).getByRole('button', { name: '閉じる' }))
+    record('self', d24)
+    await waitFor(() => expect(document.activeElement).toBe(dayOf('self', d25).button))
+    await settle(700)
+    record('self', d25)
+    await focusOnNotice(`${d25}の1件を確かめたと記録しました（08:53）。`)
   })
 
   it('画面の権限にほかの管理者あてがなくても、サーバーが返した知らせは隠さない（帯1の件数と合う）', async () => {

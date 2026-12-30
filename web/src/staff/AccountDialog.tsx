@@ -149,7 +149,6 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
     const origin = document.activeElement
     setSending(`${section}/${day.date}`)
     setSent(null)
-    setResultsPinned(true)
     let outcome: Sent['outcome'] = 'done'
     for (let from = 0; from < day.items.length && outcome === 'done'; from += noticesPerRequest) {
       const got = await attempt(() => postNoticesSeen(day.items.slice(from, from + noticesPerRequest)))
@@ -170,6 +169,7 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
     }
     setSending(null)
     setSent({ outcome, items: day.items, date: day.date, at: time })
+    setResultsPinned(true)
     setShield((n) => n + 1)
     quiet.current = window.setTimeout(() => {
       quiet.current = null
