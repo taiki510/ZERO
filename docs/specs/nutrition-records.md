@@ -378,7 +378,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | (d) | 受け付けた後に取消した、取消の確かめがない | 日付によらない（新しい。「取消」の印） |
 | (e) | `?date=` の日に確定した生きている栄養指導の記録が結び付いている（`INutritionRecordFacts.ListRequestsFinalizedOnAsync`） | その日（新しい。その日の仕事の振り返り） |
 
-- 記録の有無は `INutritionRecordFacts.GetByRequestsAsync` を1回呼んで決める（依頼ごとに往復しない）。(b) を決めるために、受け付けて取消していない依頼をすべて渡す。【推測】診療所の規模（依頼は週に十件ほど）なら数千件でも1回の照会で足りる。11.2 で5000件の架空の依頼で測る。
+- 記録の有無は `INutritionRecordFacts.GetByRequestsAsync` を1回呼んで決める（依頼ごとに往復しない）。(b) を決めるために、受け付けて取消していない依頼をすべて渡す。【推測】診療所の規模（依頼は週に十件ほど）なら数千件でも1回の照会で足りる。5000件の架空の依頼で測ると0.1秒ほどだった（11.2、#929）。
 - 行に `record`（`state`：`none`・`drafting`・`finalized`、`finalizedCount`、`lastFinalizedAt`）、`cancellationAcknowledgement`（`ackedBy`・`ackedAt` か null）を足す。記録の中身は返さない。
 - 中身を出すかと閲覧の記録は依頼メモ 6.8 の6 のまま（今日の受付で決める）。
 
@@ -642,6 +642,20 @@ Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, Date
 
 わざと壊す確かめ（実装の PR の「確かめたこと」に書く）：6.1 の手順5の患者の照らしを外す（NG-5・NG-15 が落ちる）、依頼の取消の `nutrition-request-has-records` を外す（NG-7）、記録の作成で依頼の受付の行のロックを外す（NG-7 の同時の試験）、版のトリガーの種類の分岐を外す（NG-1）、既読の外部キーから `nutrition_requested_by` を外す（NG-1・NG-8）、確定で `RecordFinalizedAsync` を種類で分けずに呼ぶ（NG-12）、一覧の (b) を外す（NG-9）、状態の照会で版の番号の最大でなく既読の有無だけを見る（NG-8 の `unread_corrected`）、`linkable` の患者の絞りを外す（NG-5 の `linkable` の試験が落ちる）、未読の一覧で行の患者を記録の患者でなく依頼の受付の患者から引く（NG-8 の患者の識別の試験が落ちる）。#1126 の分：`ListOpenDraftsOfPatientAsync` から患者の条件・書き手の条件を1つずつ外す（NG-23）、`DraftsOf` を見ずに全員の下書きを `myDrafts` に入れる（NG-24）、`ListOfPatientAsync` の患者の条件を外す（NG-18）、`clinical_record` の数えを `physician_soap` だけにする（NG-20 の種類の照らし）、件数の口から `DoesNotExtendSessionMetadata` を外す（NG-19）。
 
+わざと壊した結果（#929。2026-12-30、main の `cffcf55ed` に #929 の試験を足した版で、クラスの名前に `Nutrition` を含む249件を流した。壊さない状態では全件が通る）。#538 の PR で当てていなかった7つは、どれも試験が落ちた：
+
+| 壊したところ | 落ちた試験（主なもの） |
+| --- | --- |
+| 記録の作成で依頼の受付の行のロックを外す | NG-7 `NG7_a_record_creation_and_a_request_cancellation_sent_together_…`（3件） |
+| 版のトリガーの種類の分岐を外す（栄養指導の側・ほかの種類の側を1つずつ） | どちらも NG-1 `NG1_the_version_trigger_…` |
+| 既読の外部キー（`nutrition_requested_by` を結ぶもの）を外す | NG-1 `NG1_a_read_row_…`。NG-8 は、API が先に 403 で止めるので落ちない（DB の守りを見ているのは NG-1 だけ） |
+| 確定で `RecordFinalizedAsync` を種類で分けずに呼ぶ | NG-12 `NG12_nutrition_records_are_not_in_the_physicians_encounter_records_list_and_do_not_move_the_encounter`、NG-2、LN-14 など50件 |
+| 一覧の (b) を外す | NG-9 `NG9_an_accepted_request_without_a_finalized_record_…`、NR-3 など4件 |
+| 状態の照会で既読の有無だけを見る | NG-8 `NG8_a_finalized_record_is_unread_…`、NG-19・NG-21・順番の試験の4件 |
+| `linkable` の患者の絞りを外す | NG-5 `NG5_HZ010_linkable_…` など4件。呼ぶ側の患者の照らし（例外で止める）も一緒に外した形でも、NG-5 など3件が落ちる |
+
+#929 で足した試験の対象も壊して確かめた：一覧の (e) を外すと NG-9 の3件（#752 の `Handover_NG9e_…` を含む）、FHIR の読みの種類の絞りを外すと NG-12 の `Issue929NutritionNotInterchangedTests`、取り込みの `orders.nutrition_record_before_request` の日付の比べを外すと NG-14 の `NG14_import_refuses_a_record_of_an_earlier_day_…` が、それぞれ落ちる。
+
 画面の試験は 15節で ux-designer が並べる。15節の「必ず入れること」の1〜9は画面の試験にする。
 
 ### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
@@ -650,6 +664,17 @@ Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, Date
 - curl で、管理栄養士の医師の記録の API、別の患者の依頼での作成、取消した依頼での作成、依頼した医師でない医師の「読んだ」、記録のある依頼の取消を送り、応答と DB の行を見る。ログに記録の文字・依頼の文字が出ていないことを見る。
 - 空の DB と架空のデータの入った DB に移行を当て、既存の記録・下書き・版の行が変わらないこと（移行の前後で比べる）を見る。
 - 管理栄養士の一覧の応答の時間を、受け付けた依頼5000件（架空）で、6.8 の変更の前後で比べる。
+  - 結果（#929。2026-12-30、開発用の仮想マシンの試験用のアプリと DB。患者1000人に依頼を5件ずつ、受け付けを過去約1000日に散らし、1つの状態を10回ずつ測った。変更の前の作りは main に残っていないので、測ったのは後だけ）：
+
+    | 状態 | 返った依頼 | 応答の時間（中央値、最大） |
+    | --- | --- | --- |
+    | 依頼1件だけ | 1行 | 20ms、33ms |
+    | 5000件すべてに、生きている確定した記録がある | 0行 | 113ms、573ms |
+    | 同じ（30日前の日を指定） | 14行 | 115ms、122ms |
+    | 約1%に記録がない | 38行 | 112ms、115ms |
+    | 5000件すべてに記録がない（極端な場合） | 5001行（約4.3MB） | 63ms、66ms |
+
+  - 5000件（週に十件ほどなら約10年分）でも0.1秒ほどで、作りを変える必要はない。記録のある依頼が増えるほど遅くなる（日によらず、取消していない依頼をすべて候補に読むため）。同じ場面で過去60日の一覧の行数は、DB で数えた数とすべて一致した。時間の合否を付ける試験は、混んだ CI で落ちるので置かない。
 - #1126：未読の件数の口（自動で繰り返し呼ばれる）の応答の時間を、1人の医師の記録5000件（架空。ほとんどが既読）で測る。遅ければ、状態を決める前の候補を SQL で絞る（取消がなく今の版が既読の記録を除く）。状態の決め方は 5.4 の1つの照会のままにする。
 
 ## 12. 危険事象（`hazards.md` への書き入れの案）
