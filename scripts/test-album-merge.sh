@@ -54,15 +54,15 @@ check "同じ試験のファイルが2つの組にあれば、止まる" '[[ $rc
 # shellcheck disable=SC2016
 wired() {
   local y="$1"
-  grep -qxF '        part: [1, 2, 3, 4]' "$y" && grep -qxF '          ZERO_ALBUM_PART: ${{ matrix.part }}' "$y" \
-    && grep -qxF '          scripts/dev-app.sh album "--shard=$ZERO_ALBUM_PART/4" || rc=$?' "$y" \
+  grep -qxF '        part: [1, 2, 3, 4, 5, 6]' "$y" && grep -qxF '          ZERO_ALBUM_PART: ${{ matrix.part }}' "$y" \
+    && grep -qxF '          scripts/dev-app.sh album "--shard=$ZERO_ALBUM_PART/6" || rc=$?' "$y" \
     && grep -qxF '          name: screen-album-part-${{ matrix.part }}' "$y" \
     && grep -qxF '          pattern: screen-album-part-*' "$y" \
-    && grep -qxF '        run: scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 4 "$RUNNER_TEMP/screen-album-publish"' "$y"
+    && grep -qxF '        run: scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 6 "$RUNNER_TEMP/screen-album-publish"' "$y"
 }
 Y="$src/.github/workflows/screen-album.yml"
 check "screen-album.yml の組の番号・--shard の分母・まとめる組の数が合っている" 'wired "$Y"'
-for e in 's/part: \[1, 2, 3, 4\]/part: [1, 2, 3]/' 's#ZERO_ALBUM_PART/4#ZERO_ALBUM_PART/5#' 's/screen-album-parts" 4/screen-album-parts" 3/'; do
+for e in 's/part: \[1, 2, 3, 4, 5, 6\]/part: [1, 2, 3, 4, 5]/' 's#ZERO_ALBUM_PART/6#ZERO_ALBUM_PART/7#' 's/screen-album-parts" 6/screen-album-parts" 5/'; do
   sed "$e" "$Y" >"$T/broken.yml"
   check "壊すと落ちる：$e" '! cmp -s "$Y" "$T/broken.yml" && ! wired "$T/broken.yml"'
 done
@@ -73,7 +73,7 @@ done
 PUBLISH_RUN='git_dir="$GITHUB_WORKSPACE/.git"
 [ -d "$git_dir" ] || exit 0
 find "$git_dir" -type f -name '\''*.lock'\'' -print -delete
-scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 4 "$RUNNER_TEMP/screen-album-publish"
+scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 6 "$RUNNER_TEMP/screen-album-publish"
 scripts/album-publish.sh "$RUNNER_TEMP/screen-album-publish" "https://github.com/$REPOSITORY.git"
 {
 echo '\''### 撮影集を置きました'\''

@@ -483,6 +483,13 @@
   outline-offset: var(--zero-focus-offset);
 }
 
+/* 高さの低い画面：知らせの上下の余白を重ねず、下の中身（会計の結果とその操作など）へ回す */
+@media (max-height: 800px) {
+  .countsLine > :first-child {
+    margin-block: 0;
+  }
+}
+
 .docItem {
   position: relative;
   display: grid;

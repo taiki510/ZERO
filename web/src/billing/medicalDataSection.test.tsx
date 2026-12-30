@@ -362,7 +362,7 @@ describe('照会と、送る窓の失敗（HZ-107）', () => {
 })
 
 describe('14.5：結果が分からない送信の確かめ直しが断られたとき（HZ-107。最初の送信は届いたかもしれない）', () => {
-  const TAIL = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、レセコンに手で入れないでください（二重になります）。'
+  const TAIL = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、下の表の内容を、レセコンに手で入れないでください（二重になります）。'
   const accepted = { status: 'accepted', submissionId: 's-md-1', awaitingBillingMark: 'marked' }
   /** 送って、応答が届かない形にする。 */
   const sendLost = async () => {
@@ -457,6 +457,8 @@ describe('14.2・14.3：「レセコンに入れないで」と、入れる・�
   // ---- 送信・削除の結果が分からない間（14.3・14.6。手で入れた検査を、後の照会が ZERO の送信と読む。HZ-107・HZ-171） ----
 
   const ENTER = 'この受付で採った検査だけ、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。'
+  // これから送る（送り直す）中途データの受理を見込める間は、順番（受理の後）を書く（billing-link-m3-ui.md 14.3。#822）
+  const AFTER = 'この受付で採った検査だけ、中途データが受理された後に、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。'
   const box = (el: HTMLElement) => norm(within(el).getByRole('group', { name: 'ZERO から送らない検査' }))
   const sent = { status: 'accepted', submissionId: 's-md-1' }
 
@@ -476,19 +478,19 @@ describe('14.2・14.3：「レセコンに入れないで」と、入れる・�
   })
 
   it.each([
-    ['未送信', {}],
-    ['受理', sent],
-    ['一部だけ登録', { ...sent, status: 'partial', partialRegistered: ['drugs'] }],
-    ['拒否', { ...sent, status: 'rejected' }],
-    ['相違', { ...sent, status: 'conflict' }],
-    ['削除済み', { ...sent, deletion: 'deleted', resendRequired: true }],
-    ['削除できず残っている', { ...sent, deletion: 'still_present' }],
-    ['削除の拒否', { ...sent, deletion: 'rejected' }],
-  ])('結果が分かっている%sでは、採った検査を入れる案内のままにする（いつも「入れないで」にして検査を漏らさせない。HZ-168）', async (_name, md) => {
+    ['未送信', {}, AFTER],
+    ['受理', sent, ENTER],
+    ['一部だけ登録', { ...sent, status: 'partial', partialRegistered: ['drugs'] }, ENTER],
+    ['拒否', { ...sent, status: 'rejected' }, ENTER],
+    ['相違', { ...sent, status: 'conflict' }, ENTER],
+    ['削除済み', { ...sent, deletion: 'deleted', resendRequired: true }, AFTER],
+    ['削除できず残っている', { ...sent, deletion: 'still_present' }, ENTER],
+    ['削除の拒否', { ...sent, deletion: 'rejected' }, ENTER],
+  ])('結果が分かっている%sでは、採った検査を入れる案内のままにする（いつも「入れないで」にして検査を漏らさせない。HZ-168）', async (_name, md, text) => {
     scene({ md, labsNotSent: notSent })
     const section = await open()
     await within(section).findByRole('table')
-    expect(box(section)).toContain(ENTER)
+    expect(box(section)).toContain(text)
   })
 
   it('HZ-107・HZ-171_送っている間と、送れたか分からない間は、窓の中の枠も、窓を閉じた後の節の枠も、確かめ直しの間も入れないよう書く。受理と分かったら入れる案内に戻す', async () => {
@@ -509,7 +511,7 @@ describe('14.2・14.3：「レセコンに入れないで」と、入れる・�
     const section = await open()
     fireEvent.click(await ready(SEND))
     const dialog = await screen.findByRole('dialog')
-    expect(box(dialog)).toContain(ENTER)
+    expect(box(dialog)).toContain(AFTER)
     fireEvent.click(within(dialog).getByRole('button', { name: '中途データを送る' }))
     await waitFor(() => expect(waits).toHaveLength(1))
     await waitFor(() => expect(box(dialog)).toContain(HOLD))
@@ -639,5 +641,57 @@ describe('14.6・14.8：中途データを削除した後の状態（HZ-171・HZ
     await within(section).findByRole('table')
     expect(mark(section)).toContain(text)
     expect(norm(section).includes('病名が取消されました')).toBe(notice)
+  })
+})
+
+describe('#822 塗りの操作は画面に1つ・送らない検査の枠・開いた直後のフォーカス', () => {
+  const attempt = (outcome: string, errorCode: string | null) => ({ submissionId: 's-md-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T02:19:00Z', finishedAt: '2026-12-18T02:20:00Z', outcome, errorCode, unknownCause: null })
+  const filled = () => [...document.querySelectorAll('main [data-variant="primary"], section [data-variant="primary"]')].filter((b) => b.closest('[role="dialog"]') === null)
+  const visitNotSent = { status: 'not_submitted', linked: false, submissionId: null, lastAttempt: null, externalVisitRef: null }
+
+  it.each<[string, Scene, number]>([
+    ['来院が未送信', { encounterStatus: 'examination_finished', visit: visitNotSent }, 1],
+    ['受理で、中途データが未送信', {}, 1],
+    ['中途データが不明', { md: { status: 'unknown', submissionId: 's-md-1' } }, 1],
+    ['中途データが相違', { md: { status: 'conflict', submissionId: 's-md-1' } }, 1],
+    ['中途データが一部だけ登録（削除は主にしない）', { md: { status: 'partial', submissionId: 's-md-1', partialRegistered: ['drugs'] } }, 0],
+    ['会計済みで、中途データが未送信', { encounterStatus: 'settled' }, 0],
+  ])('VD-2-1_%s：塗りの操作は決めた数（1か0）だけ', async (_name, o, count) => {
+    scene(o)
+    await open()
+    await within(await screen.findByRole('region', { name: /^3\. 中途データ/ })).findByRole('table')
+    await screen.findByRole('button', { name: '会計の結果を照会する' })
+    await waitFor(() => expect(filled().map((b) => b.textContent)).toHaveLength(count))
+  })
+
+  it.each<[string, Scene]>([
+    ['一部だけ登録', { md: { status: 'partial', submissionId: 's-md-1', partialRegistered: ['drugs'] } }],
+    ['会計済みで未送信', { encounterStatus: 'settled' }],
+  ])('14.11_%s：開いた直後のフォーカスは「3. 中途データ」の見出しで、すすめない操作のボタンには置かない', async (_name, o) => {
+    scene(o)
+    const el = await open()
+    await within(el).findByRole('table')
+    await waitFor(() => expect(document.activeElement).toBe(within(el).getByRole('heading', { name: /^3\. 中途データ/ })))
+  })
+
+  const box = async (el: HTMLElement) => {
+    await within(el).findByRole('table')
+    return norm(within(el).getByRole('group', { name: 'ZERO から送らない検査' }))
+  }
+  const labsNotSent = [{ labOrderId: 'lo-7', orderedOn: '2026-11-19', orderedBy: 'd-1', orderedByName: '架空 一郎', testNames: ['架空HbA1c前回'] }]
+
+  it('HZ-168_中身でない原因の拒否（認証の失敗）でも、手で入れるしかない理由があれば「受理された後に」と書かない（来ない受理を待たせない）', async () => {
+    scene({ md: { status: 'rejected', rejectionCategory: 'auth_failure', submissionId: 's-md-1', lastAttempt: attempt('auth_failure', null) }, blockers: [LAB_CODE_MISSING], labsNotSent })
+    expect(await box(await open())).not.toContain('受理された後に')
+  })
+
+  it('HZ-168_会計済みの受付では、符号13・14 でない拒否で送った後に内容が変わっていても「受理された後に」と書かない', async () => {
+    scene({
+      encounterStatus: 'settled',
+      md: { status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-md-1', lastAttempt: attempt('rejected', '10') },
+      visit: { changedAfterSubmission: { parts: ['records'], lastChangedAt: '2026-12-18T05:34:00Z' } },
+      labsNotSent,
+    })
+    expect(await box(await open())).not.toContain('受理された後に')
   })
 })
