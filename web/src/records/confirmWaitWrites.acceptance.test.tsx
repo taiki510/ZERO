@@ -87,7 +87,9 @@ describe('#1460 処方の確定へ進む準備を待つ間に、出したまま�
     await openTab(o.tab)
     o.write()
     expect(drug().value).toContain(before)
-    fireEvent.change(drug(), { target: { value: '架空の別' } })
+    // 選んでいる薬と同じ名前を打って候補を出す。違う文字のままだと、待つ前に止まるため（#1475。止まることは prescriptions/drugText.acceptance.test.tsx）
+    fireEvent.change(drug(), { target: { value: '架空脂質' } })
+    fireEvent.change(drug(), { target: { value: before } })
     // 打ってから候補を頼むまで 200ms 空く
     if (how !== '確定へ進んだ後に届いてから押す') await waitFor(() => expect(candidate()).not.toBeNull())
     const release = s.hold(stage === 'save' ? o.save : o.list)

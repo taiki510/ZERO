@@ -4,11 +4,12 @@
 // 操作の入口は「付ける」「転帰」「主病・疑い」「訂正」の4つに分け、入口ごとに変えられる欄だけを出す（5節。入力の差から変え方を推し量らない）。
 // 病名の候補・推奨は出さない（検索は文字の一致だけ。REQ-401 の7、ADR-0007）。出し分けは表示の補助で、許可の判断はサーバーが行う。
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, Mark, Notice, PatientNumber, StateLabel, formatTime } from '../ui'
+import { Button, Dialog, Mark, Notice, PatientNumber, PickOptions, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -97,6 +98,8 @@ type Form = {
   /** 変える操作の元（一覧の行）。付けるときは null。 */
   target: DiseaseVersion | null
   name: PickedName | null
+  /** 病名の欄に打っている途中の文字（選んだ病名を出しているだけなら null）。確定の要求には入れない（#1475）。 */
+  typed: string | null
   modifiers: PickedModifier[]
   startedOn: string
   suspected: boolean
@@ -153,6 +156,7 @@ function formFor(mode: Mode, target: DiseaseVersion | null, serviceDate: string)
     mode,
     target,
     name: target === null ? null : nameFromRow(target),
+    typed: null,
     modifiers: target === null ? [] : target.modifiers.map((m) => ({ ...m })),
     startedOn: target?.startedOn ?? serviceDate,
     suspected: target?.suspected ?? false,
@@ -167,6 +171,10 @@ function formFor(mode: Mode, target: DiseaseVersion | null, serviceDate: string)
   }
 }
 
+/** 選んだ病名の文字（まだ選んでいなければ空）。 */
+const nameText = (n: PickedName | null) => (n === null ? '' : n.kind === 'coded' ? n.name : n.text)
+/** 病名の欄に、候補から選んでいない文字が残っているか（欄に見えている病名と、確定される病名が違う。#1475）。 */
+const unpickedName = (f: Form) => isUnpicked(f.typed, nameText(f.name))
 const nameKey = (n: PickedName | null) => (n === null ? '' : n.kind === 'coded' ? `c:${n.releaseId}:${n.code}` : `u:${n.text}`)
 const modifierKey = (m: PickedModifier, i: number) => `${i}:${m.releaseId}:${m.code}`
 
@@ -202,7 +210,8 @@ const datePattern = /^\d{4}-\d{2}-\d{2}$/
 /** 確定を押せない理由（画面で前もって止める。最後はサーバー）。 */
 function blockersOf(f: Form, serviceDate: string): string[] {
   const reasons: string[] = []
-  if (f.name === null) reasons.push('病名を選んでください')
+  if (unpickedName(f)) reasons.push('病名を候補から選んでいません')
+  else if (f.name === null) reasons.push('病名を選んでください')
   else if (f.name.kind === 'uncoded' && (trimName(f.name.text) === '' || trimName(f.name.text).length > 200)) reasons.push('マスタにない病名は1〜200文字にしてください')
   if (!datePattern.test(f.startedOn)) reasons.push('開始日を入れてください')
   else if (f.startedOn > serviceDate) reasons.push(`開始日は受付の診療日（${formatDay(serviceDate)}）以前にしてください`)
@@ -242,6 +251,7 @@ function overlapsOf(f: Form, rows: readonly DiseaseVersion[]): DiseaseVersion[] 
 }
 
 function hasInput(f: Form): boolean {
+  if (unpickedName(f)) return true
   if (f.mode === 'add') return f.name !== null || f.modifiers.length > 0 || f.suspected || f.primary
   return changedFields(f).size > 0 || f.reason !== ''
 }
@@ -631,8 +641,11 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     }
   }
 
-  /** 409 disease-version-conflict の後：自分の入力のうち変えた項目を、読み直した今の版の上に置き直して画面D4 を開き直す（7節）。 */
-  const redoOnCurrent = (f: Form) => {
+  /**
+   * 409 disease-version-conflict の後：自分の入力のうち変えた項目を、読み直した今の版の上に置き直して画面D4 を開き直す（7節）。
+   * 病名の欄に候補から選んでいない文字があれば、版だけを置き直し、文字と印を残して画面D4 は開かない（消すと、替えたつもりのまま元の病名で確定する。#1475）。
+   */
+  const redoOnCurrent = (f: Form, press: React.MouseEvent) => {
     const latest = rows.find((r) => r.diseaseId === f.target?.diseaseId)
     if (latest === undefined || f.target === null) {
       setMessage('この病名を読み込めませんでした。一覧を読み直してください。')
@@ -650,6 +663,14 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       outcome: changed.has('outcome') ? f.outcome : base.outcome,
       outcomeOn: changed.has('outcome') ? f.outcomeOn : base.outcomeOn,
       reason: f.reason,
+    }
+    const kept: Form = { ...next, typed: f.typed }
+    if (unpickedName(kept)) {
+      // 押したボタンは知らせごと消えて段が詰まる。フォーカスは病名の欄に置き、2度押しの2回目はほかの欄・ボタンに渡さない（UI-7-6）
+      holdRepress(press)
+      flushSync(() => setForm(kept))
+      document.getElementById(`${formHeadingId}-name`)?.focus()
+      return
     }
     setForm(next)
     if (blockersOf(next, serviceDate).length === 0) openConfirm(next)
@@ -1094,7 +1115,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           onChange={(f) => setForm(f)}
           onConfirm={() => openConfirm(form)}
           onClose={closeForm}
-          onRedo={() => redoOnCurrent(form)}
+          onRedo={(e) => redoOnCurrent(form, e)}
           onDiscard={() => setCloseAsk(() => () => setForm(null))}
         />
       )}
@@ -1399,7 +1420,7 @@ function FormSection({
   onChange: (f: Form) => void
   onConfirm: () => void
   onClose: () => void
-  onRedo: () => void
+  onRedo: (e: React.MouseEvent) => void
   onDiscard: () => void
 }) {
   const f = form
@@ -1448,10 +1469,13 @@ function FormSection({
           <label>
             病名
             <NamePicker
+              inputId={`${headingId}-name`}
               value={f.name}
+              typed={f.typed}
               readOnly={readOnly}
               masterNotLoaded={masterNotLoaded}
-              onPick={(n) => onChange({ ...f, name: n, errors: {} })}
+              onType={(typed) => onChange({ ...f, typed })}
+              onPick={(n) => onChange({ ...f, name: n, typed: null, errors: {} })}
             />
           </label>
           {changeMark('name')}
@@ -1459,7 +1483,7 @@ function FormSection({
             <>
               {' '}
               <strong className="disease-mark">{uncodedMark}</strong>{' '}
-              <button type="button" disabled={readOnly} onClick={() => set({ name: null })}>
+              <button type="button" disabled={readOnly} onClick={() => set({ name: null, typed: null })}>
                 マスタから選び直す
               </button>
             </>
@@ -1564,43 +1588,69 @@ function FormSection({
   )
 }
 
-/** 病名を探す入力つきの一覧（5.1節）。マスタにない病名は、候補の最後の明示の行を選んだときだけ付ける（HZ-128）。 */
-function NamePicker({ value, readOnly, masterNotLoaded, onPick }: { value: PickedName | null; readOnly: boolean; masterNotLoaded: boolean; onPick: (n: PickedName) => void }) {
-  const [typed, setTyped] = useState<string | null>(null)
-  const [options, setOptions] = useState<{ q: string; items: readonly MasterDisease[] } | null>(null)
+/** 病名の検索の答え。q は探した文字（今の欄の文字と違えば出さない）。failed は探せなかった（「該当なし」と書かない）。 */
+type NameSearch = { readonly q: string; readonly items: readonly MasterDisease[]; readonly failed: boolean }
+
+/**
+ * 病名を探す入力つきの一覧（5.1節）。マスタにない病名は、候補の最後の明示の行を選んだときだけ付ける（HZ-128）。
+ * 打った文字（typed）は段D2 の入力が持つ：候補から選んでいない文字が残る間、確定へ進む操作を止めるため（#1475）。
+ */
+function NamePicker({
+  inputId,
+  value,
+  typed,
+  readOnly,
+  masterNotLoaded,
+  onType,
+  onPick,
+}: {
+  inputId: string
+  value: PickedName | null
+  typed: string | null
+  readOnly: boolean
+  masterNotLoaded: boolean
+  onType: (typed: string | null) => void
+  onPick: (n: PickedName) => void
+}) {
+  const [options, setOptions] = useState<NameSearch | null>(null)
   /** 選んでいる候補（-1 は選んでいない。候補が0件のまま Enter を押しても何も付かない）。 */
   const [active, setActive] = useState(-1)
   const seq = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
-  const text = typed ?? (value === null ? '' : value.kind === 'coded' ? value.name : value.text)
+  const noticeId = useId()
+  const text = typed ?? nameText(value)
   const q = typed === null ? '' : trimName(typed)
   useEffect(() => {
-    if (typed === null || q === '') return
+    // 前の文字の検索の答えは、欄の文字が替わった時点で使わない
     const mine = ++seq.current
+    if (q === '') return
     const timer = window.setTimeout(() => {
       if (masterNotLoaded) {
-        setOptions({ q, items: [] })
+        setOptions({ q, items: [], failed: false })
         setActive(-1)
         return
       }
+      const answer = (items: readonly MasterDisease[] | null) => {
+        if (mine !== seq.current) return
+        setOptions({ q, items: items ?? [], failed: items === null })
+        setActive(items !== null && items.length > 0 ? 0 : -1)
+      }
       void searchDiseaseMaster(q)
-        .then((r) => {
-          if (mine !== seq.current) return
-          setOptions({ q, items: r.ok ? r.value : [] })
-          setActive(r.ok && r.value.length > 0 ? 0 : -1)
-        })
-        .catch(() => {
-          if (mine === seq.current) setOptions({ q, items: [] })
-        })
+        .then((r) => answer(r.ok ? r.value : null))
+        .catch(() => answer(null))
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [typed, q, masterNotLoaded])
+  }, [q, masterNotLoaded])
   // 今の入力に対する候補だけを出す（遅れて届いた別の入力の候補を出さない）。
-  const shown = options !== null && options.q === q ? options : null
+  const shown = q !== '' && options !== null && options.q === q ? options : null
   const count = shown === null ? 0 : shown.items.length + 1
-  const open = typed !== null && q !== '' && shown !== null
+  const open = shown !== null
+  const unpicked = isUnpicked(typed, nameText(value))
+  useShowPick(inputRef, shown, active, unpicked)
   const pick = (index: number) => {
-    if (shown === null) return
+    // 候補を出したまま読むだけになったら選べない（確定の結果が分からない間など。処方の薬の欄の #1460 と同じ）
+    if (shown === null || readOnly) return
     if (index === shown.items.length) {
       onPick({ kind: 'uncoded', text: q })
     } else {
@@ -1608,27 +1658,43 @@ function NamePicker({ value, readOnly, masterNotLoaded, onPick }: { value: Picke
       if (d === undefined) return
       onPick({ kind: 'coded', releaseId: d.releaseId, code: d.code, name: d.name, claimCode: d.claimCode, source: d.source, version: d.version })
     }
-    setTyped(null)
     setOptions(null)
     setActive(-1)
+  }
+  /** 打った文字を捨てて、選んでいる病名（なければ空）に戻す。続けて打てるよう、フォーカスは病名の欄に置く。 */
+  const restore = () => {
+    if (readOnly) return
+    onType(null)
+    setOptions(null)
+    setActive(-1)
+    inputRef.current?.focus()
   }
   return (
     <span className="drug-picker">
       <input
+        id={inputId}
+        ref={inputRef}
         role="combobox"
         aria-label="病名"
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={open && active >= 0 ? `${listId}-opt-${active}` : undefined}
+        aria-describedby={unpicked ? noticeId : undefined}
         value={text}
         readOnly={readOnly}
-        className={value?.kind === 'uncoded' && typed === null ? 'disease-uncoded' : undefined}
+        className={value?.kind === 'uncoded' && typed === null ? `${styles.pickField} disease-uncoded` : styles.pickField}
         onChange={(e) => {
-          setTyped(e.target.value)
+          onType(e.target.value)
           setActive(-1)
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape' && typed !== null) {
+            e.stopPropagation()
+            restore()
+            return
+          }
           if (!open) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -1636,27 +1702,37 @@ function NamePicker({ value, readOnly, masterNotLoaded, onPick }: { value: Picke
           } else if (e.key === 'ArrowUp') {
             e.preventDefault()
             setActive((a) => Math.max(a - 1, 0))
-          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          } else if (e.key === 'Enter') {
             e.preventDefault()
             if (active >= 0) pick(active)
-          } else if (e.key === 'Escape') {
-            e.stopPropagation()
-            setTyped(null)
           }
         }}
       />
-      {open && shown !== null && (
-        <ul role="listbox" id={listId} className="drug-options">
-          {shown.items.length === 0 && <li>該当する病名はありません</li>}
+      {shown !== null && (
+        <PickOptions id={listId} className="drug-options">
+          {shown.items.length === 0 && <li>{shown.failed ? '病名を探せませんでした。もう一度打ち直してください' : '該当する病名はありません'}</li>}
           {shown.items.map((d, i) => (
-            <li key={`${d.releaseId}:${d.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
+            <li key={`${d.releaseId}:${d.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
               {d.name}　{d.claimCode}　{d.source} {d.version}
             </li>
           ))}
-          <li id={`${listId}-opt-${shown.items.length}`} role="option" aria-selected={active === shown.items.length} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(shown.items.length)}>
+          <li id={`${listId}-opt-${shown.items.length}`} role="option" aria-selected={active === shown.items.length} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(shown.items.length)}>
             「{q}」をマスタにない病名として付ける
           </li>
-        </ul>
+        </PickOptions>
+      )}
+      {unpicked && (
+        <UnpickedNotice
+          id={noticeId}
+          text={
+            value === null
+              ? '候補から選んでいません。病名はまだ空です。'
+              : `${q === '' ? '病名の欄が空です。' : '候補から選んでいません。'}今の病名は「${nameText(value)}」のままです。`
+          }
+          action={value === null ? '打った文字を消す' : '元の病名に戻す'}
+          disabled={readOnly}
+          onAction={restore}
+        />
       )}
     </span>
   )

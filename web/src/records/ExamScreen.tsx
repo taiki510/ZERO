@@ -544,6 +544,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     addendaBlockRef.current?.focus({ preventScroll: true })
   }, [addendaBlock])
   const dxDirtyRef = useRef<DiseaseDirty>(false)
+  /** 処方の薬の欄に、候補から選んでいない文字が残っているか（保存できないので、離れる前に知らせる。#1475）。 */
+  const rxUnpickedRef = useRef(false)
+  const reportRxUnpicked = useCallback((unpicked: boolean) => {
+    rxUnpickedRef.current = unpicked
+  }, [])
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
@@ -1195,6 +1200,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     if (dx === 'unknown') left.push('disease-unknown')
     if (guide === 'unknown') left.push('guide-unknown')
     if (!record || !rx || !lab || !nr) left.push('unsaved')
+    if (rxUnpickedRef.current) left.push('prescription-unpicked')
     if (keptRef.current.length > 0) left.push('kept-input')
     if (dx === 'input') left.push('disease-input')
     if (guide === 'input') left.push('guide-input')
@@ -2104,6 +2110,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
         'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
         'guide-unknown': '先に次回の目安のタブで［保存されたか確かめる］を押してください。',
+        'prescription-unpicked': `候補から選ぶか元の薬に戻してから${again}`,
         'kept-input': `要る文を写して［保存できなかった入力を消す］を押してから${again}`,
         'disease-input': `病名を確定するか入力を消してから${again}`,
         'guide-input': `目安を保存するか［入力をやめる］を押してから${again}`,
@@ -2346,6 +2353,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               onRereadAllergy={() => onRereadAllergy?.()}
               onSummary={setRxSummary}
               onDirtyChange={setRxDirty}
+              onUnpickedChange={reportRxUnpicked}
               registerFlush={registerRxFlush}
               revertable={revertable}
               onOpenSlips={onOpenSlips}

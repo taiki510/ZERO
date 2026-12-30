@@ -13,6 +13,7 @@ import { Mark, StateLabel } from '../StateLabel'
 import { Table, type Column } from '../Table'
 import { Tabs } from '../Tabs'
 import { SelectField, TextArea, TextField } from '../TextField'
+import { UnpickedNotice } from '../UnpickedNotice'
 import { ZeroLook } from '../ZeroLook'
 import styles from './UiBook.module.css'
 
@@ -249,6 +250,10 @@ export function UiBook() {
               <Candidates label="薬（読み込めなかった）" value="架空" onChange={() => undefined} status="failed" items={[]} itemKey={(d: Drug) => d.code} renderItem={drugItem} onPick={() => undefined} emptyText="" loadingText="" failedText="薬の候補を読み込めませんでした。もう一度入れてください。" />
               <Candidates label="薬（候補がない）" value="該当なし" onChange={() => undefined} status="ready" items={[]} itemKey={(d: Drug) => d.code} renderItem={drugItem} onPick={() => undefined} emptyText="該当する薬はありません（「該当なし」で探しました）" loadingText="" failedText="" />
               <Candidates label="薬（候補あり）" value="架空薬" onChange={() => undefined} status="ready" items={drugs} itemKey={(d: Drug) => d.code} renderItem={drugItem} onPick={() => undefined} emptyText="" loadingText="" failedText="" />
+              <p className={styles.caption}>候補から選んでいない文字の印（打って探して選ぶ欄の下に置く。候補が出ている間は、候補の一覧の下。#1475）：選んでいる値があるとき・まだないとき・読むだけのとき</p>
+              <UnpickedNotice id="book-unpicked-1" text="候補から選んでいません。今の薬は「架空経口血糖降下薬X錠 50」のままです。" action="元の薬に戻す" disabled={false} onAction={() => undefined} />
+              <UnpickedNotice id="book-unpicked-2" text="候補から選んでいません。この行の薬はまだ空です。" action="打った文字を消す" disabled={false} onAction={() => undefined} />
+              <UnpickedNotice id="book-unpicked-3" text="薬の欄が空です。今の薬は「架空経口血糖降下薬X錠 50」のままです。" action="元の薬に戻す" disabled onAction={() => undefined} />
             </div>
           </section>
 
