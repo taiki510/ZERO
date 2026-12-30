@@ -443,6 +443,8 @@ test('DOC-V4・HZ-593・UI-6-6：本物のサーバーで、写した選択の�
   await other.goto('/')
   await other.getByRole('banner').getByRole('button', { name: 'ロック' }).click()
   await expect(other.getByRole('dialog', { name: '画面ロック' })).toBeVisible()
+  // ロック画面は、サーバーに届く前に出る。届く前に保存を送ると、ロックの前の保存として通る（#714）
+  await expect.poll(async () => ((await (await other.request.get('/api/auth/session')).json()) as { locked?: boolean }).locked).toBe(true)
   await expect(heading(m)).toContainText(v.name)
   await sheet(m).getByLabel('行動の目標').fill('ロックの後に打った文')
   await button(m, '下書きを保存する').click()
