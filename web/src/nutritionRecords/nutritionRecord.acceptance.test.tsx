@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { expectAsks, expectNoAsk } from '../testing/leaveSite.test'
 import {
   button, cannotPress, card, cards, colleague, correctingRecord, deferred, dialog, dietitian, draftRecord, draftRows, e1, e1old, field, fieldOrNull, fillAll, finalizeButton, finalizedRecord, form, fourFields, historyItem, json, latest, lost, main,
-  minutesField, nav, nHeading, openByNav, openHistory, openN, openPatient, p1, p3, page, plusMinutes, press, pressIn, readsOf, recordsJson, recordsPath, req, seen, serve, settle, show, squash, startButton, tab, text, timeField, type, version, voidedNow, world, writes,
+  minutesField, nav, nHeading, openByNav, openHistory, openN, openPatient, p1, p3, page, patientJson, plusMinutes, press, pressIn, problem, readsOf, recordsJson, recordsPath, req, seen, serve, settle, show, squash, startButton, tab, text, timeField, type, version, voidedNow, world, writes,
   type Json, type World,
 } from './testkit.test'
 
@@ -873,5 +873,56 @@ describe('#1363 受入条件1・2・HZ-110：栄養指導の下書きに保存�
     await press(save)
     await waitFor(() => expect(w.records[0]!.draft!.subjective).toBe('架空の書きかけ'))
     await expectNoAsk('栄養指導を保存した後')
+  })
+})
+
+// #1386（リスクA）の実装前の受入テスト。対象の表のほかの行と考え方は shell/unsavedStayed.acceptance.test.tsx。qa が書いた。
+describe('#1386 受入条件3・HZ-110：栄養指導で、捨てて移るを選んだ後に移らなかったとき、残った入力を次も確かめる', () => {
+  const leave = () => screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+  const typed = '架空の書きかけ'
+  /** 書いた S は保存に失敗し続ける。帯2の「同一人物の疑い」から p3 を直に開ける。p3 の読みは、はじめの1回だけ answer で終わる。 */
+  const start = async (answer?: () => Response) => {
+    const w = world({ requests: [req('甲', p1)], records: [ready('前の人')] })
+    w.on = (c) => {
+      if (c.path.endsWith('/draft')) return json({ status: 500 }, 500)
+      if (c.method === 'GET' && c.path === '/api/patients/p-1') return json({ ...patientJson(p1), identityLinks: [{ linkId: 'l-1', otherPatient: p3, reason: '架空', createdAt: '2026-12-01T00:00:00Z', createdBy: colleague, removal: null }] })
+      return answer !== undefined && c.method === 'GET' && c.path === '/api/patients/p-3' ? answer() : undefined
+    }
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), typed)
+    await settle()
+    return w
+  }
+  const stillGuarded = async (where: string) => {
+    expect(field('S').value, `${where}：移っていないのに入力が消えた`).toBe(typed)
+    await expectAsks(where)
+    fireEvent.click(within(nav()).getByRole('button', { name: '栄養指導の一覧' }))
+    expect((await leave()).textContent).toContain(p1.name)
+    await pressIn('この画面に残る')
+    expect(field('S').value).toBe(typed)
+  }
+
+  it.each([
+    ['別の患者を開く理由の窓で［やめる］', () => problem(403, 'access-reason-required'), true],
+    ['別の患者の読み込みの失敗（500）', () => json({ status: 500 }, 500), false],
+  ])('%s：P1 のまま入力が残り、次に移る前にも確かめが出る', async (how, answer, asksReason) => {
+    await start(answer)
+    fireEvent.click(within(screen.getByRole('region', { name: '開いている患者' })).getByRole('button', { name: /0000187/ }))
+    await leave()
+    await pressIn('入力を捨てて移る')
+    if (asksReason) {
+      await screen.findByRole('dialog', { name: /この患者を開く理由を選んでください/ })
+      await pressIn('やめる')
+    } else await screen.findByText(/患者の基本情報を読み込めませんでした/)
+    await stillGuarded(how)
+  })
+
+  it('左の列で［栄養指導］をもう一度押す：捨てて移るかを尋ねず、入力が残り、次に移る前には確かめが出る', async () => {
+    await start()
+    fireEvent.click(within(nav()).getByRole('button', { name: '栄養指導' }))
+    await settle()
+    expect(screen.queryByRole('dialog'), '移らないのに、捨てて移るかを尋ねた').toBeNull()
+    await stillGuarded('今の画面をもう一度押した')
   })
 })

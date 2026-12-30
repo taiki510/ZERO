@@ -76,7 +76,7 @@ async function openAdd() {
   fireEvent.click(add)
 }
 
-async function openDiseaseTab() {
+async function openDiseaseTab(choose = true) {
   render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空　太郎/ }))
@@ -84,6 +84,7 @@ async function openDiseaseTab() {
   // #666：病名のタブは指示の面の中（参照の面にも［病名・既往歴］のタブがあるので、指示の面の中で選ぶ）
   fireEvent.click(within(await screen.findByRole('tablist', { name: '指示の面' })).getByRole('tab', { name: /^病名/ }))
   await openAdd()
+  if (!choose) return
   fireEvent.change(screen.getByRole('combobox', { name: '病名' }), { target: { value: '2型' } })
   fireEvent.click(await screen.findByRole('option', { name: /^2型糖尿病/ }))
 }
@@ -104,6 +105,24 @@ describe('7節・7.1：病名の入れかけ・結果の分からない確定が
     expect(dialog.textContent).toContain('入れかけの病名があります（病名は確定するまで保存されません）。離れると、入れた内容は失われます。')
     fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
     expect((screen.getByRole('combobox', { name: '病名' }) as HTMLInputElement).value).toBe('2型糖尿病')
+  })
+
+  it('#1475 病名の欄に打っただけ（まだ選んでいない）でも、入れかけの病名として確かめる。残れば打った文字が残り、［打った文字を消す］の後は確かめずに移る', async () => {
+    fakeServer(() => json({}, 500))
+    await openDiseaseTab(false)
+    const box = () => screen.getByRole<HTMLInputElement>('combobox', { name: '病名' })
+    fireEvent.change(box(), { target: { value: '打っただけの病名' } })
+    await expectAsks('打っただけの病名')
+    leave()
+    const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+    expect(dialog.textContent).toContain('入れかけの病名があります（病名は確定するまで保存されません）。離れると、入れた内容は失われます。')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
+    expect(box().value).toBe('打っただけの病名')
+    fireEvent.click(screen.getByRole('button', { name: '打った文字を消す' }))
+    await expectNoAsk('打った文字を消した後')
+    leave()
+    await screen.findByRole('table', { name: /本日の受付/ })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('7.1_確定できたかどうか分かっていない間に離れようとすると、［確定されたか確かめる］が消えることを知らせる', async () => {

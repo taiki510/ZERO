@@ -175,7 +175,7 @@ export function FlashLine({ children, actions }: { children: ReactNode; actions?
  * 押してもフォーカスを奪わないよう、mousedown の既定の動きを止める。キーボードの操作は止めない。
  */
 const shieldMs = 600
-function ClickShield() {
+export function ClickShield() {
   const [on, setOn] = useState(true)
   useEffect(() => {
     const timer = window.setTimeout(() => setOn(false), shieldMs)
