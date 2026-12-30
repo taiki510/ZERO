@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, documentsLabel, focusText, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, MARKED, mixed, openBilling, openCopy, openCopyDesk, openOldCopy, openSelected, page, paperSeen, papersOnPage, pause, physician, pick,
+  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, documentsLabel, focusText, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, MARKED, mixed, oldButton, openBilling, openCopy, openCopyDesk, openOldCopy, openSelected, page, paperSeen, papersOnPage, pause, physician, pick,
   press, pressable, printed, problem, PURPOSES, purposes, readyCopy, runCopy, select, sendCopy, sentRows, sessionAsked, shut, sourceOf, squeeze, UNREAD, versionRead, waitPage,
 } from './documentsCopyKit.test'
 import type { CopyDesk, Held } from './documentsCopyKit.test'
@@ -134,6 +134,43 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）遅れて届いた印�
   })
 })
 
+/** 写しの窓を開く2つの入口（追補の1）。前の版は、第2版のある文書 A の第1版。 */
+const entries = [
+  ['今の版の写し', () => undefined, () => button(COPY)],
+  ['前の版（第1版）の写し', (c: CopyDesk) => c.corrected('doc-1'), () => oldButton(1)],
+] as const
+type Entry = (typeof entries)[number]
+/** 文書 A の写しの窓を頼み、窓を開くための版の読みを止めた所まで。読む間に窓の枠だけを先に出す作りなら、閉じて離れる。 */
+const asking = async ([, prepare, entry]: Entry): Promise<{ c: CopyDesk; held: Held }> => {
+  const c = openCopyDesk(physician, (x) => { world(x); prepare(x) })
+  await openSelected(c, A)
+  await waitFor(() => expect(pressable(entry()), '写しの入口を押せない').toBe(true))
+  const held = c.hold(versionRead)
+  fireEvent.click(entry()!)
+  await waitFor(() => expect(held.arrived(), '窓を開くために版を読んでいない').toBe(true))
+  if (copyWin() !== null) await shut(copyWin())
+  return { c, held }
+}
+const readEnds = [['成功', (h: Held) => h.release()], ['失敗（500）', (h: Held) => h.answer(json({ status: 500 }, 500))], ['応答がない', (h: Held) => h.lose()]] as const
+const lateReads = entries.flatMap((entry) => readEnds.map(([name, end]) => [entry[0], name, entry, end] as const))
+const selectB = async () => {
+  await select(B)
+  await waitFor(() => expect(detailText()).toContain('目標の文〔doc-2〕'))
+}
+/** 読み直しを待つ間に窓を閉じて行く先。mine は、行った先の文書（同じ文書の窓を開き直すなら null）。 */
+const moves: readonly (readonly [string, string | null, (c: CopyDesk) => Promise<void>])[] = [
+  ['別の患者を開いた', 'doc-9', (c) => openSelected(c, Z, haruko2)],
+  ['同じ患者の別の文書を選んだ', 'doc-2', selectB],
+  ['同じ文書の窓を開き直した', null, async () => { await openCopy(); pick('その他') }],
+]
+/** 行った先に、文書 A の中身も知らせも出ていない。同じ患者の一覧の行には A の印が残ってよいので、LDL は右の面だけで見る。 */
+const nothingOfA = (mine: string, notice: string) => {
+  expect(copyWin()).toBeNull()
+  expect(detailText()).toContain(`目標の文〔${mine}〕`)
+  expect(detailText()).not.toContain('LDL')
+  for (const t of ['目標の文〔doc-1〕', squeeze(notice)]) expect(page(), t).not.toContain(t)
+}
+
 describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための読み', () => {
   it('別の患者を開いた後に届く：前の患者の窓を開かない', async () => {
     const c = await start()
@@ -147,7 +184,56 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     for (const t of ['目標の文〔doc-1〕', 'LDL']) expect(page(), t).not.toContain(t)
   })
 
-  it.each([['別の患者を開いた', Z], ['同じ文書の窓を開き直した', null]] as const)('409 の後の読み直しが、窓を閉じて%s後に届く：前の窓の中身を今の画面に当てない', async (_n, other) => {
+  it.each(lateReads)('(b) %sの窓を開くための読みを待つ間に、同じ患者の別の文書を選んだ後（%s）：前の文書の窓を開かず、右の面は選んだ文書のまま。読めなかった知らせも、選んだ文書のものとして出さない', async (_v, _n, entry, end) => {
+    const { c, held } = await asking(entry)
+    await selectB()
+    const [detail, focus] = [detailText(), document.activeElement]
+    await end(held)
+    await pause()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    nothingOfA('doc-2', UNREAD)
+    expect(detailText()).toBe(detail)
+    expect(document.activeElement).toBe(focus)
+    nothingOut()
+    expect(c.of(copyPost)).toEqual([])
+    // この後に開く写しの窓は、選んだ文書のもの
+    await openCopy()
+    expect(paperSeen()).toContain('目標の文〔doc-2〕')
+    expect(copyText()).not.toContain('目標の文〔doc-1〕')
+  })
+
+  it.each(lateReads)('(b) %sの窓を開くための読みを待つ間に、同じ患者の別の文書の写しの窓を開いた後（%s）：開いている窓の文書・目的を変えず、刷ると窓の文書の写しが出る', async (_v, _n, entry, end) => {
+    const { c, held } = await asking(entry)
+    await selectB()
+    await openCopy()
+    pick('その他')
+    const text = copyText()
+    expect(paperSeen()).toContain('目標の文〔doc-2〕')
+    await end(held)
+    await pause()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(copyText()).toBe(text)
+    expect(purposes()).toEqual(['その他'])
+    await sendCopy()
+    await waitFor(() => expect(printed.map((p) => p.papers)).toEqual([['doc-2-v1#1']]))
+    expect(c.of(copyPost).map((k) => [k.path, k.body.versionId])).toEqual([['/api/documents/doc-2/prints', 'doc-2-v1']])
+  })
+
+  it.each(lateReads)('(c) %sの窓を開くための読みを待つ間に、ロックして画面が消えた後（%s）：窓・氏名・文書の中身・知らせを出さず、続きの要求を1つも送らない', async (_v, _n, entry, end) => {
+    const { c, held } = await asking(entry)
+    press('ロック')
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: '業務の行き先' })).toBeNull())
+    await pause()
+    const sent = business(c)
+    await end(held)
+    await pause(100)
+    expect(business(c)).toBe(sent)
+    expect(copyWin()).toBeNull()
+    for (const t of ['架空春子', 'カクウハルコ', '0000101', A, '目標の文', 'LDL', UNREAD]) expect(page(), t).not.toContain(t)
+    nothingOut()
+  })
+
+  it.each(moves)('409 の後の読み直しが、窓を閉じて%s後に届く：前の窓の中身を今の画面に当てない', async (_n, mine, go) => {
     const c = await start()
     await readyCopy()
     sourceOf(c, 'a-cre').state = 'unlinked'
@@ -155,21 +241,19 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     fireEvent.click(runCopy()!)
     await waitFor(() => expect(held.arrived(), '409 の後に読み直していない').toBe(true))
     await shut(copyWin())
-    if (other !== null) await openSelected(c, other, haruko2)
-    else {
-      await openCopy()
-      pick('その他')
-    }
-    const before = [copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length]
+    await go(c)
+    const before = [copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length, detailText()]
+    const focus = document.activeElement
     await held.release()
     await pause()
-    expect([copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length]).toEqual(before)
-    if (other !== null) for (const t of ['目標の文〔doc-1〕', 'LDL', '刷る内容が変わりました']) expect(page(), t).not.toContain(t)
+    expect([copyText(), checks(copyWin()).length, chosen(copyWin() ?? document.body).length, detailText()]).toEqual(before)
+    expect(document.activeElement).toBe(focus)
+    if (mine !== null) nothingOfA(mine, '刷る内容が変わりました')
     nothingOut()
     expect(c.of(copyPost)).toHaveLength(1)
   })
 
-  it.each([['別の患者を開いた', Z], ['同じ文書の窓を開き直した', null]] as const)('窓で見ていない印の紙が返った後の読み直しが、窓を閉じて%s後に届く：前の窓の中身も「印が変わった」の知らせも、今の画面に当てない', async (_n, other) => {
+  it.each(moves)('窓で見ていない印の紙が返った後の読み直しが、窓を閉じて%s後に届く：前の窓の中身も「印が変わった」の知らせも、今の画面に当てない', async (_n, mine, go) => {
     const c = await start()
     await readyCopy()
     sourceOf(c, 'a-cre').state = 'withdrawn'
@@ -178,18 +262,14 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     await waitFor(() => expect(held.arrived(), '紙の印が変わった後に読み直していない').toBe(true))
     nothingOut()
     await shut(copyWin())
-    if (other !== null) await openSelected(c, other, haruko2)
-    else {
-      await openCopy()
-      pick('その他')
-    }
+    await go(c)
     const before = [copyText(), checks(copyWin()).length, documentsLabel(), detailText()]
     const focus = document.activeElement
     await held.release()
     await pause()
     expect([copyText(), checks(copyWin()).length, documentsLabel(), detailText()]).toEqual(before)
     expect(document.activeElement).toBe(focus)
-    if (other !== null) for (const t of ['目標の文〔doc-1〕', 'LDL', squeeze(MARKED)]) expect(page(), t).not.toContain(t)
+    if (mine !== null) nothingOfA(mine, MARKED)
     else expect(purposes()).toEqual(['その他'])
     nothingOut()
     expect(c.of(copyPost)).toHaveLength(1)
