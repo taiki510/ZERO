@@ -6,6 +6,7 @@ import { fetchVersions as fetchRxVersions, type RxVersions } from '../prescripti
 import { dispensingText, whoWhen } from '../prescriptions/correctionText'
 import { RxLines, Versions, VersionsButton, type ReadVersions, type VersionsRefused, type VersionWords } from '../prescriptions/RxCards'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
+import type { VersionsPlace } from '../prescriptions/VersionsPlace'
 import { ForbiddenError, staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatTime, visitKindLabels } from '../reception/format'
@@ -51,6 +52,9 @@ type Context = {
   readonly loaded: PreviousLoaded
   readonly withReason: WithReason
   readonly onOpenLabReport?: (reportId: string) => void
+  /** 面全体を読み直し、フォーカスを先頭の［読み直す］へ移す（押したボタンは、読み直すと消えるため）。 */
+  readonly rereadAll: () => void
+  readonly rereading: boolean
 }
 export type PreviousUse = {
   readonly reader: PreviousReader
@@ -80,7 +84,7 @@ function ReadHead({ reader }: { reader: PreviousReader }) {
         <span>{loaded !== null && `${formatTime(loaded.first.readAt)} 時点の内容`}</span>
         {stale && <Mark kind="caution">古い表示</Mark>}
         <span className={styles.spacer} />
-        <Button variant="quiet" aria-disabled={reading || undefined} onClick={reader.reread}>
+        <Button ref={reader.headRef} variant="quiet" aria-disabled={reading || undefined} onClick={reader.reread}>
           読み直す
         </Button>
       </p>
@@ -111,12 +115,21 @@ function InProgressLine({ row }: { row: Pick<PastRecord, 'correctionInProgress'>
   )
 }
 
+/** ［古い版を見る］の知らせの置き場（見出しのすぐ下）と、押したボタン。 */
+function useVersionsPlace({ rereadAll, rereading }: Context) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const place: VersionsPlace = { slot, toggle, rereadAll, rereading }
+  return { place, slotElement: <div ref={setSlot} />, toggle }
+}
+
 const VersionLabel = ({ n }: { n: number }) => (n > 1 ? <StateLabel kind="corrected">{`訂正あり（第${n}版）`}</StateLabel> : <StateLabel kind="confirmed" />)
 
 /** 処方の1件。薬は、過去の記録の画面と同じ文で全部の行を出す。版が替わったら作り直す（key は版のID。開いていた古い版を閉じる）。 */
 function PrescriptionBlock({ rx, heading, children, context }: { rx: PastPrescription; heading: string; children?: ReactNode; context: Context }) {
   const [open, setOpen] = useState(false)
   const failure = useFailureText()
+  const { place, slotElement, toggle } = useVersionsPlace(context)
   const { patient, withReason } = context
   // 開いている間に読む口を作り直さない（作り直すと、版の一覧が読み直されて閲覧の記録が増える）
   const [read] = useState<ReadVersions>(() => async (id: string): Promise<RxVersions | VersionsRefused | null> => {
@@ -137,13 +150,14 @@ function PrescriptionBlock({ rx, heading, children, context }: { rx: PastPrescri
       <div className={styles.head}>
         <h4>{heading}</h4>
         <VersionLabel n={rx.versionNumber} />
-        {rx.versionNumber > 1 && <VersionsButton open={open} onToggle={() => setOpen((o) => !o)} />}
+        {rx.versionNumber > 1 && <VersionsButton ref={toggle} open={open} onToggle={() => setOpen((o) => !o)} />}
       </div>
+      {slotElement}
       {children}
       <InProgressLine row={rx} />
       <p className={styles.by}>{`${dispensingText(rx.dispensing)}　確定：${whoWhen(rx.finalizedBy, rx.finalizedAt)}`}</p>
       <RxLines lines={rx.lines} className={styles.rx} />
-      {open && <Versions prescriptionId={rx.prescriptionId} read={read} words={rxWords} />}
+      {open && <Versions prescriptionId={rx.prescriptionId} read={read} words={rxWords} place={place} />}
     </>
   )
 }
@@ -199,6 +213,7 @@ function AddendumBlock({ addendum, original, context }: { addendum: PastAddendum
 function RecordBlock({ record, heading, full, children, context }: { record: PastRecord; heading: string; full: boolean; children?: ReactNode; context: Context }) {
   const [open, setOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
+  const { place, slotElement, toggle } = useVersionsPlace(context)
   const badge = liveAddendaBadge(record.addenda)
   return (
     <>
@@ -208,8 +223,9 @@ function RecordBlock({ record, heading, full, children, context }: { record: Pas
         {badge !== null && <StateLabel kind="plain">{badge}</StateLabel>}
         {record.voidedAddendumCount > 0 && <span className={styles.sub}>{`取消した追記 ${record.voidedAddendumCount}件`}</span>}
         {record.rewritten && <span className={styles.sub}>書き直し（取消した記録から写した）</span>}
-        {record.versionNumber > 1 && <VersionsButton open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />}
+        {record.versionNumber > 1 && <VersionsButton ref={toggle} open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />}
       </div>
+      {slotElement}
       {children}
       <InProgressLine row={record} />
       <p className={styles.by}>{`書いた職員：${staffName(record.author)}　確定：${whoWhen(record.finalizedBy, record.finalizedAt)}`}</p>
@@ -232,7 +248,7 @@ function RecordBlock({ record, heading, full, children, context }: { record: Pas
           onClose={() => setVersionsOpen(false)}
           place="other"
           onOpenLabReport={context.onOpenLabReport}
-          pane={{ withReason: context.withReason, shownVersionId: record.versionId, changedText: versionChangedText('records'), reasonText: versionsReasonText }}
+          pane={{ withReason: context.withReason, shownVersionId: record.versionId, changedText: versionChangedText('records'), reasonText: versionsReasonText, place }}
         />
       )}
     </>
@@ -276,7 +292,14 @@ function VisitContents({ visit, subject, heading, full, context }: { visit: Past
   })
 }
 
-const contextOf = ({ reader, patient, withReason, onOpenLabReport }: PreviousUse): Context | null => (reader.view.loaded === null ? null : { patient, loaded: reader.view.loaded, withReason, onOpenLabReport })
+const contextOf = ({ reader, patient, withReason, onOpenLabReport }: PreviousUse): Context | null => {
+  if (reader.view.loaded === null) return null
+  const rereadAll = () => {
+    reader.headRef.current?.focus()
+    reader.reread()
+  }
+  return { patient, loaded: reader.view.loaded, withReason, onOpenLabReport, rereadAll, rereading: reader.view.reading }
+}
 const earlyVisits = (data: PreviousVisits): PastVisit[] => data.visits.filter((v) => v.serviceDate === data.serviceDate)
 const omitted = (data: PreviousVisits): boolean => data.previous !== null && data.previous.prescriptions === null
 
@@ -366,6 +389,12 @@ export function PastVisits({ receptionText, ...props }: PreviousUse & { /** こ�
     const row = [...(listRef.current?.children ?? [])].find((li) => (li as HTMLElement).dataset.visit === view.arrived?.encounterId) as HTMLElement | undefined
     ;(row?.querySelector<HTMLElement>('button[aria-expanded]') ?? row)?.focus()
   }, [view.arrived])
+  // 続きの読みの失敗は、押したボタンの下に出す（上に出すと、名指しするボタンを面の外へ押し下げる）。知らせの下の端まで送る（UI-6-2・UI-6-9。PV-31）
+  const moreFailed = view.more === 'failed'
+  const failedRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (moreFailed) failedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [moreFailed])
   if (context === null)
     return (
       <div className={styles.scope}>
@@ -412,13 +441,17 @@ export function PastVisits({ receptionText, ...props }: PreviousUse & { /** こ�
           })}
         </ol>
       )}
-      {view.more === 'failed' && <Notice kind="error">{moreFailedText}</Notice>}
       {nextBefore !== null && (
         <p className={styles.text}>
           <Button ref={moreRef} aria-disabled={view.more === 'reading' || view.reading || undefined} onClick={readMore}>
             これより前の受診を出す
           </Button>
         </p>
+      )}
+      {moreFailed && (
+        <div ref={failedRef}>
+          <Notice kind="error">{moreFailedText}</Notice>
+        </div>
       )}
       {nextBefore === null && visits.length > 0 && <p className={styles.text}>{noMoreText}</p>}
       <p className={styles.sub}>予診・検査結果・栄養指導は、ここには出していません。左の列の［過去の記録］で、まとめて見られます。</p>

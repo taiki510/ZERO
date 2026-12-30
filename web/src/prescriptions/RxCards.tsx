@@ -1,11 +1,12 @@
 // 確定した処方のカード・取消した処方のカード・版の一覧（docs/specs/prescriptions-ui.md 14.3・14.8、PU-10・PU-13）。
 // 取消した処方・古い版・訂正中の処方の中身を出す場所には、必ず同じ所に状態の文字を出す（HZ-139・HZ-141）。
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { staffName } from '../patients/api'
 import type { EncounterStatus } from '../reception/api'
 import { Button, Mark, Notice, StateLabel } from '../ui'
 import type { CancelledRx, FinalizedRx, RxLine, RxVersions } from './api'
 import { causeLabels, copiedFromText, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
+import { AtHead, TroubleAtHead, type VersionsPlace } from './VersionsPlace'
 import styles from './RxCards.module.css'
 
 /** 版の一覧を出さない理由。reason：開く理由を選んでいない（［読み直す］を出す）、changed：出している版が替わった・取消された（参照の面。record-history.md 6.5）。 */
@@ -146,9 +147,9 @@ export function CancelledCard({ rx, readVersions }: { rx: CancelledRx; readVersi
   )
 }
 
-export function VersionsButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export function VersionsButton({ open, onToggle, ref }: { open: boolean; onToggle: () => void; ref?: Ref<HTMLButtonElement> }) {
   return (
-    <Button className={styles.small} aria-expanded={open} onClick={onToggle}>
+    <Button ref={ref} className={styles.small} aria-expanded={open} onClick={onToggle}>
       {open ? '古い版を閉じる' : '古い版を見る'}
     </Button>
   )
@@ -156,8 +157,8 @@ export function VersionsButton({ open, onToggle }: { open: boolean; onToggle: ()
 
 type VersionsView = { phase: 'loading' } | { phase: 'failed' } | { phase: 'refused'; why: VersionsRefused } | { phase: 'ok'; data: RxVersions }
 
-/** 版の一覧（新しい順）。カードの中に開く。離れた後に届いた応答は捨てる（PU-10）。 */
-export function Versions({ prescriptionId, read, words = paneWords }: { prescriptionId: string; read: ReadVersions; words?: VersionWords }) {
+/** 版の一覧（新しい順）。カードの中に開く。離れた後に届いた応答は捨てる（PU-10）。place は参照の面だけが渡す（読めない・替わったときの知らせを見出しの下に出す）。 */
+export function Versions({ prescriptionId, read, words = paneWords, place }: { prescriptionId: string; read: ReadVersions; words?: VersionWords; place?: VersionsPlace }) {
   const [view, setView] = useState<VersionsView>({ phase: 'loading' })
   const [round, setRound] = useState(0)
   const [opened, setOpened] = useState<readonly number[]>([])
@@ -175,25 +176,44 @@ export function Versions({ prescriptionId, read, words = paneWords }: { prescrip
   useEffect(() => {
     if (view.phase === 'ok') newest.current?.scrollIntoView?.({ block: 'nearest' })
   }, [view.phase])
-  if (view.phase === 'loading') return <p role="status">版を読み込んでいます…</p>
-  if (view.phase === 'refused' && view.why.refused === 'changed') return <Notice kind="warning">{view.why.text}</Notice>
-  if (view.phase !== 'ok')
+  if (view.phase === 'loading') {
+    const loading = <p role="status">版を読み込んでいます…</p>
+    // 知らせの［読み直す］を押した後は、知らせのあった所に出す
+    return place !== undefined && round > 0 ? <AtHead key="loading" place={place}>{loading}</AtHead> : loading
+  }
+  if (view.phase === 'refused' && view.why.refused === 'changed') {
+    const changed = <Notice kind="warning">{view.why.text}</Notice>
+    if (place === undefined) return changed
+    return (
+      <TroubleAtHead key="changed" place={place} busy={place.rereading} onReread={place.rereadAll}>
+        {changed}
+      </TroubleAtHead>
+    )
+  }
+  if (view.phase !== 'ok') {
+    const again = () => {
+      setView({ phase: 'loading' })
+      setRound((n) => n + 1)
+    }
+    const text =
+      view.phase === 'refused' ? <p className={styles.text}>{view.why.text}</p> : <Notice kind="error">古い版を読み込めませんでした。［読み直す］を押してください（古い版がないという意味ではありません）。</Notice>
+    if (place !== undefined)
+      return (
+        <TroubleAtHead key="failed" place={place} onReread={again}>
+          {text}
+        </TroubleAtHead>
+      )
     return (
       <div className={styles.stage}>
-        {view.phase === 'refused' ? <p className={styles.text}>{view.why.text}</p> : <Notice kind="error">古い版を読み込めませんでした。［読み直す］を押してください（古い版がないという意味ではありません）。</Notice>}
+        {text}
         <div className={styles.ops}>
-          <Button
-            className={styles.small}
-            onClick={() => {
-              setView({ phase: 'loading' })
-              setRound((n) => n + 1)
-            }}
-          >
+          <Button className={styles.small} onClick={again}>
             読み直す
           </Button>
         </div>
       </div>
     )
+  }
   const { versions, cancellation } = view.data
   const latest = Math.max(...versions.map((v) => v.versionNumber))
   return (

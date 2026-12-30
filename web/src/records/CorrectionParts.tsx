@@ -12,6 +12,7 @@ import { formText, minutesText, readStateText, requestText } from '../nutritionR
 import { Button, Dialog, formatTime, Notice, StateLabel } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { ReasonDeclinedError, useAlive, type WithReason } from '../prescriptions/slipFlow'
+import { AtHead, TroubleAtHead, type VersionsPlace } from '../prescriptions/VersionsPlace'
 import { FinalizedQuotations } from './QuotationParts'
 import { RecordPrintDialog, type PrintUse } from './RecordPrintDialog'
 import { purposeText, type PrintPurpose } from './recordPrintApi'
@@ -79,6 +80,8 @@ export type VersionsPane = {
   readonly shownVersionId: string
   readonly changedText: string
   readonly reasonText: string
+  /** 読めなかった・替わったときの知らせの置き場（記録の見出しのすぐ下）。 */
+  readonly place: VersionsPlace
 }
 
 /**
@@ -179,9 +182,17 @@ export function VersionsPanel({
     if (withReason === undefined) headingRef.current?.focus()
   }, [withReason])
   const inPane = pane !== undefined
+  /** 参照の面で、一覧が開いたことと最初の版が見えるまで面を送る。 */
+  const newestRef = useRef<HTMLLIElement>(null)
   useEffect(() => {
-    if (inPane && state.kind === 'ok') headingRef.current?.scrollIntoView?.({ block: 'nearest' })
+    if (inPane && state.kind === 'ok') newestRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [inPane, state.kind])
+  /** 開いた版の中身か、読めなかった知らせ。一覧の下に出るので、参照の面では見えるまで送る。 */
+  const openedRef = useRef<HTMLDivElement>(null)
+  const openedShown = opened !== null && (opened.content !== null || opened.message !== null) ? opened : null
+  useEffect(() => {
+    if (inPane && openedShown !== null) openedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [inPane, openedShown])
 
   const open = async (v: VersionRow, usedReason: string | null) => {
     const mine = ++openRound.current
@@ -208,6 +219,35 @@ export function VersionsPanel({
     }
   }
 
+  if (pane !== undefined) {
+    const { place } = pane
+    if (state.kind === 'changed')
+      return (
+        <TroubleAtHead key="changed" place={place} busy={place.rereading} onReread={place.rereadAll}>
+          <Notice kind="warning">{pane.changedText}</Notice>
+        </TroubleAtHead>
+      )
+    if (state.kind === 'failed' || state.kind === 'declined')
+      return (
+        <TroubleAtHead
+          key="failed"
+          place={place}
+          onReread={() => {
+            setState({ kind: 'loading' })
+            setRound((n) => n + 1)
+          }}
+        >
+          {state.kind === 'declined' ? <p>{pane.reasonText}</p> : state.message !== '' && <Notice kind="error">{state.message}</Notice>}
+        </TroubleAtHead>
+      )
+    // 知らせの［読み直す］を押した後は、知らせのあった所に出す
+    if (state.kind === 'loading' && round > 0)
+      return (
+        <AtHead key="loading" place={place}>
+          <p role="status">版の一覧を読み込んでいます…</p>
+        </AtHead>
+      )
+  }
   return (
     <section className="versions-panel" aria-labelledby={`versions-${recordId}`}>
       <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef}>
@@ -222,21 +262,6 @@ export function VersionsPanel({
       </h5>
       {state.kind === 'loading' && <p role="status">版の一覧を読み込んでいます…</p>}
       {state.kind === 'failed' && state.message !== '' && <Notice kind="error">{state.message}</Notice>}
-      {state.kind === 'changed' && pane !== undefined && <Notice kind="warning">{pane.changedText}</Notice>}
-      {inPane && (state.kind === 'declined' || state.kind === 'failed') && (
-        <>
-          {state.kind === 'declined' && <p>{pane.reasonText}</p>}
-          <Button
-            variant="quiet"
-            onClick={() => {
-              setState({ kind: 'loading' })
-              setRound((n) => n + 1)
-            }}
-          >
-            読み直す
-          </Button>
-        </>
-      )}
       {state.kind === 'reason' && (
         <ReasonDialog
           identity={`患者ID ${formatPatientNumber(patient.patientNumber)}　${patient.name}`}
@@ -258,8 +283,8 @@ export function VersionsPanel({
           )}
           {inPane ? (
             <ul className={styles.paneVersions} aria-label="版の一覧（新しい順）">
-              {state.data.versions.map((v) => (
-                <li key={v.versionId}>
+              {state.data.versions.map((v, i) => (
+                <li key={v.versionId} ref={i === 0 ? newestRef : undefined}>
                   <div className={styles.paneVersionHead}>
                     <strong>第{v.versionNumber}版</strong>
                     <StateLabel kind={v.status === 'current' ? 'confirmed' : 'superseded'}>{versionStatusText(v, state.data.versions)}</StateLabel>
@@ -307,7 +332,7 @@ export function VersionsPanel({
           </table>
           )}
           {opened !== null && (
-            <div className={opened.content?.status === 'current' ? 'version-content' : 'version-content old-version'}>
+            <div ref={openedRef} className={opened.content?.status === 'current' ? 'version-content' : 'version-content old-version'}>
               {opened.message !== null && <Notice kind="error">{opened.message}</Notice>}
               {opened.content === null && opened.message === null && <p role="status">版を読み込んでいます…</p>}
               {opened.content !== null && (

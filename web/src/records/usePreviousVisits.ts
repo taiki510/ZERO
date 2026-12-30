@@ -35,6 +35,8 @@ export type PreviousView = {
 
 export type PreviousReader = {
   readonly view: PreviousView
+  /** 出しているタブの先頭の［読み直す］（どの状態でも残る。知らせの中の［読み直す］を押した後のフォーカスの行き先）。 */
+  readonly headRef: RefObject<HTMLButtonElement | null>
   readonly reread: () => void
   readonly readMore: () => void
 }
@@ -158,7 +160,8 @@ export function usePreviousVisits({ encounterId, patientId, ready, withReason, a
     reread()
   }, [ready, reread])
 
-  return { view, reread, readMore }
+  const headRef = useRef<HTMLButtonElement>(null)
+  return { view, headRef, reread, readMore }
 }
 
 /**
