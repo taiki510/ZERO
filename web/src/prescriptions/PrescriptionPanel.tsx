@@ -2121,7 +2121,7 @@ function DraftCard({
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
       {!correction && heldNote}
       {!closed && (
-        <div className={correction ? cardStyles.ops : 'form-actions'}>
+        <div className={correction ? cardStyles.ops : unpicked.length > 0 ? `form-actions ${styles.wrapped}` : 'form-actions'}>
           {correction && (
             <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
               薬を足す

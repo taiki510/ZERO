@@ -67,3 +67,8 @@
 .notSaved {
   margin-inline-start: var(--zero-space-2);
 }
+
+/* その文が出ている間、幅の狭い面（1920 の3列の器）で操作のボタンが1字ずつの縦書きにつぶれないよう、折り返す */
+.wrapped {
+  flex-wrap: wrap;
+}

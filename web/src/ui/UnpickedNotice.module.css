@@ -1,6 +1,7 @@
 /* 候補から選んでいない文字の印（注意の見た目。visual-design.md 5.4節の caution と同じ枠・色）。
-   長い薬の名前が入るので折り返す。欄の列の幅を広げない。 */
+   長い薬の名前が入るので折り返す。幅は置いた所に合わせ、文の長さで表の列を広げない（contain）。 */
 .box {
+  contain: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

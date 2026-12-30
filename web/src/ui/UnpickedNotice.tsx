@@ -1,5 +1,5 @@
-import type { MouseEventHandler } from 'react'
 import { Button } from './Button'
+import { holdRepress } from './holdRepress'
 import styles from './UnpickedNotice.module.css'
 
 type Props = {
@@ -10,7 +10,8 @@ type Props = {
   /** 戻すボタンの文字（［元の薬に戻す］［打った文字を消す］）。 */
   action: string
   disabled: boolean
-  onAction: MouseEventHandler<HTMLButtonElement>
+  /** 打った文字を捨てて戻す（フォーカスは欄に置く）。押すとこの印ごと消えるので、2度押しの2回目は、下から詰まってきた欄に渡さない。 */
+  onAction: () => void
 }
 
 /** 打って探して選ぶ欄に、候補から選んでいない文字が残っている間の印と、戻すボタン（#1475、ui-guidelines.md 4節）。欄のすぐ下、候補の一覧の上に置く。 */
@@ -20,7 +21,14 @@ export function UnpickedNotice({ id, text, action, disabled, onAction }: Props) 
       <span id={id} className={styles.text}>
         {text}
       </span>
-      <Button className={styles.action} disabled={disabled} onClick={onAction}>
+      <Button
+        className={styles.action}
+        disabled={disabled}
+        onClick={(e) => {
+          holdRepress(e)
+          onAction()
+        }}
+      >
         {action}
       </Button>
     </span>
