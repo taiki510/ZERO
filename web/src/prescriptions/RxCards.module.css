@@ -40,6 +40,7 @@
   margin: 0;
   padding-left: var(--zero-space-5);
   line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
 }
 
 .text {
@@ -74,18 +75,26 @@
 /* 古い版・取消した中身・元の版を、その場で開いた所 */
 .stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--zero-space-1);
   padding: var(--zero-space-2);
   border: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-voided-subtle);
 }
 
+/* 列の幅を面に合わせる（決めないと、途中に空白のない長い文で列が広がり、面から横にはみ出す。参照の面は約420px） */
 .versions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--zero-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 補足の改行を保つ（UI-8-10） */
+.versions .lines li {
+  white-space: pre-wrap;
 }
 
 .warning {
