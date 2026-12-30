@@ -99,6 +99,8 @@ describe('DOC-V23・HZ-599・HZ-600 X を開いただけでは、患者の文書
     const failed = [...screen.getByRole('region', { name: '参照' }).querySelectorAll<HTMLElement>('*')].filter((e) => squeeze(e.textContent).includes(FAILED)).at(-1)
     expect(failed, '直前の交付の行がない').toBeDefined()
     expect(within(failed!).queryByRole('button', { name: '読み直す' })).toBeNull()
+    // 行の外にも足していない：参照の面の［読み直す］は、前回の記録と処方の1つだけ
+    expect(within(screen.getByRole('region', { name: '参照' })).getAllByRole('button', { name: '読み直す' })).toHaveLength(1)
     fireEvent.click(orderTab(/^検査/))
     fireEvent.click(orderTab(/^処方/))
     await pause()

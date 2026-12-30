@@ -272,6 +272,8 @@ afterEach(() => {
 
 describe('REQ-302-5・#1364 受入条件1・PV-1・PV-2：「本日と前回」に、前回の処方と記録の計画が、受付の日付と職員つきで出る', () => {
   it('訂正して今日確定した処方も、見出しは受付の日（前回 2026/11/14）で、確定の日時は「確定：」の後にだけ出る。P は全文、S・O・A は1手で出る', async () => {
+    // 偽の応答の S・O・A は「架空計画いち（改行）2行目の計画のS」の形。出ていない・出ているの両方を、この全文で照らす（一部だけだと、出ていても気づかない）
+    const soa = ['S', 'O', 'A'].map((f) => `${PLAN}2行目の計画の${f}`)
     new Server(previousVisits([
       { ...last, records: (o) => [soapRow(o, 'r-last', `${PLAN}\n2行目の計画`)], rx: (o) => [rxRow(o, 'x-last', DRUG, { versionId: 'x-last-v2', versionNumber: 2, finalizedAt: jst(TODAY, '09:01') })] },
       older,
@@ -287,17 +289,16 @@ describe('REQ-302-5・#1364 受入条件1・PV-1・PV-2：「本日と前回」�
     expect(text).toContain('28日')
     expect(text).toContain(`${PLAN}2行目の計画`)
     expect(text).not.toContain(squeeze('前回（2026/12/12）'))
-    expect(text).not.toContain(`${PLAN}のS`)
+    for (const f of soa) expect(text).not.toContain(f)
     expect(text).not.toContain(OLD_PLAN)
     expect(text).toContain('10:12時点の内容')
     expect(text).not.toContain('まだ出していません') // 仮の文が残っていない
     await press(/S・O・A も見る/)
-    await seen(`${PLAN}のS`)
-    expect(panelText()).toContain('2行目の計画のO')
-    expect(panelText()).toContain('2行目の計画のA')
+    for (const f of soa) await seen(f)
     await press(/P だけにする/)
     await settle()
-    expect(panelText()).not.toContain(`${PLAN}のS`)
+    for (const f of soa) expect(panelText()).not.toContain(f)
+    expect(panelText()).toContain(`${PLAN}2行目の計画`) // P は残る
   })
 
   it('同じ日の先の受付は「本日」の組に「本日 先の受付（09:10 内科）」と出て、「前回」には入らない', async () => {
@@ -925,8 +926,12 @@ describe('PV-23・PV-25：開く理由とセッションの失効を取り違え
     const server = make()
     show('visit_preparation')
     await seen(PLAN)
+    // 処方、記録の順（6.3）。押したボタンは［古い版を閉じる］に替わるので、処方を開いた後に残る［古い版を見る］は記録の1つだけ
     await old(0)
-    await old(1)
+    await seen('この処方の最新の版')
+    expect(within(panel()).getAllByRole('button', { name: /古い版を見る/ })).toHaveLength(1)
+    await old(0)
+    await seen('訂正済み')
     await openPast()
     await press(/^これより前の受診を出す/)
     await seen('2026/10/17（土）')
