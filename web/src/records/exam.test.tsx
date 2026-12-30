@@ -106,6 +106,15 @@ function fakeServer(server: Server = {}) {
       created = true
       return json({ recordId: 'r-1', revision: 1 }, 201)
     }
+    // 参照の面の、この受付より前の受診（#1364。前の受診のない患者）
+    const previous = /^\/api\/encounters\/([^/]+)\/previous-visits$/.exec(url)
+    if (previous) {
+      const none = { serviceDate: null, encounterIds: [], skippedEncounterCount: 0 }
+      return json({
+        encounterId: previous[1], patientId: previous[1] === 'e-1' ? (server.encounterPatient ?? 'p-1') : 'p-2', serviceDate: '2026-12-04', serviceDateIsToday: true, readAt: '2026-12-04T01:20:00Z', hasLaterVisits: false, omittedItemTypes: [],
+        previous: { visit: none, records: none, prescriptions: none }, visits: [], referencedVisits: [], nextBefore: null,
+      })
+    }
     if (url === '/api/encounters/e-1/start-examination') return json({ encounterId: 'e-1', status: 'in_examination', startedNow: true, startedBy: doctor, startedAt: '2026-12-04T01:00:00Z' })
     if (url === '/api/records/r-1/draft' && method === 'PUT') {
       const next = server.saves?.shift()
