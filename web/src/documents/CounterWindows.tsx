@@ -90,9 +90,12 @@ function PrintDialog({ session, w }: { session: CounterSession; w: PrintWindow }
       {!over && (
         <>
           <p className={styles.flat}>次の文書を印刷します（A4 で{w.paper.length}枚）。印刷は記録に残ります。渡したことは、印刷の後に別に記録します。</p>
-          <NameChange session={session} w={w} />
+          {/* 氏名の表とチェックは、刷る内容と一緒に送る：低い画面で、刷る内容の高さがなくなる（1366×660） */}
           <DialogBody label="印刷する内容">
-            <PaperView pages={w.paper} />
+            <div className={styles.dialogBody}>
+              <NameChange session={session} w={w} />
+              <PaperView pages={w.paper} />
+            </div>
           </DialogBody>
         </>
       )}

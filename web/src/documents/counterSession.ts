@@ -109,6 +109,10 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
   private focusCount = 0
   private started = false
   private recorded: Recorded | null = null
+  /** 1度でも文書を選んだ。外した選択を、後から届いた一覧で自動に戻さない（20.9。HZ-590）。 */
+  private everChose: boolean
+  /** 結果が分からないまま窓を閉じた、手元の紙の版。読み直して版が替わっていたら、選択を外す。 */
+  private closedUnsure: Pick<PrintWindow | HandoverWindow, 'doc' | 'version'> | null = null
   readonly patientId: PatientDetail['patientId']
   readonly physician: boolean
   private readonly counts: CountsBoard
@@ -125,6 +129,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
       accessReason,
     )
     this.focusCount = 1
+    this.everChose = start !== null
     this.patientId = patientId
     this.counts = counts
     this.physician = counts.physician
@@ -195,7 +200,7 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
       if (!out.value.documents.some((d) => d.documentId === selected.documentId && d.status !== 'discarded')) this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
       return out.value
     }
-    if (!first) return out.value
+    if (!first || this.everChose) return out.value
     // 最初に選ぶのは、本日の受付の全部を合わせて未交付が1つのときだけ（別の文書を刷らせない。20.6）
     const waiting = out.value.documents.filter((d) => d.encounter.isToday && C.isUndelivered(d))
     if (waiting.length === 1) this.choose(waiting[0]!)
@@ -206,6 +211,8 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
 
   private choose(d: DocumentRow): void {
     this.openToken++
+    this.everChose = true
+    this.closedUnsure = null
     this.set({ selected: { documentId: d.documentId, title: d.title, target: this.targetOf(d) }, shown: { kind: 'loading' }, opening: null, acks: noAcks })
     void this.loadShown()
   }
@@ -231,7 +238,10 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const round = ++this.shownRound
     const out = await this.readDocument(selected.documentId, selected.target)
     if (!this.alive || round !== this.shownRound || this.s.selected !== selected) return
-    if (out.kind === 'ok') return this.showDocument(out.value)
+    if (out.kind === 'ok') {
+      this.showDocument(out.value)
+      return this.afterUnsure(out.value)
+    }
     this.set({ shown: { kind: out.kind === 'problem' && out.problem.type === MISMATCH ? 'mismatch' : 'failed' }, acks: noAcks })
   }
 
@@ -348,13 +358,26 @@ export class CounterSession extends SessionBase<CounterState, CounterEnv> {
     const { shown } = this.s
     if ((w.kind === 'print' || w.kind === 'handover') && w.phase === 'stopped' && shown.kind === 'ok' && shown.doc.current !== null && shown.doc.current.versionId !== w.version.versionId) {
       // 手元の紙と違う版に置き換わった：新しい版をそのまま刷らせず、選び直してもらう
-      this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
-      this.notify('warning', `${w.doc.title}は、新しい版（第${shown.doc.current.versionNumber}版）に置き換わりました。一覧から選び直してください。`)
+      this.replaced(w.doc.title, shown.doc.current.versionNumber, '')
       return void this.loadList()
     }
+    if ((w.kind === 'print' || w.kind === 'handover') && (w.phase === 'sending' || w.phase === 'retry')) this.closedUnsure = w
     // 送った後・断られた後に閉じたら、一覧の今の状態を見せる
     if (w.kind === 'copy' ? w.touched : w.phase !== 'confirm' && w.phase !== 'printing') void this.reloadNow()
     if ((w.kind === 'print' || w.kind === 'copy') && w.phase === 'other') this.focusOn('detail', true)
+  }
+
+  /** 手元の紙と違う版に置き換わった：新しい版を選んだままにしない。 */
+  private replaced(title: string, versionNumber: number, stop: string): void {
+    this.set({ selected: null, shown: { kind: 'idle' }, acks: noAcks })
+    this.notify('warning', `${title}は、新しい版（第${versionNumber}版）に置き換わりました。${stop}一覧から選び直してください。`)
+  }
+  /** 結果が分からないまま窓を閉じた後の読み直し。断られて閉じたとき（closeWindow）と同じに扱う。 */
+  private afterUnsure(doc: CounterDocument): void {
+    const w = this.closedUnsure
+    if (w === null || w.doc.documentId !== doc.documentId || this.s.window !== null || this.s.opening !== null) return
+    this.closedUnsure = null
+    if (doc.current !== null && doc.current.versionId !== w.version.versionId) this.replaced(w.doc.title, doc.current.versionNumber, C.DO_NOT_HAND)
   }
 
   readonly checkName = (on: boolean): void => {

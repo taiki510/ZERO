@@ -149,9 +149,24 @@ test('DOC-V6・V10・V11（HZ-104・HZ-588・HZ-590 のうち、この流れだ�
   // 刷った後に氏名が訂正された（DOC-V10 の (b)）
   const now = await apiOk(m, 'GET', `/api/patients/${v.patientId}`)
   const renamed = '架空 改姓春子左衛門尉子'
+  await button(m, PRINT).click()
+  await expect(printWindow(m)).toBeVisible()
   await apiOk(m, 'POST', `/api/patients/${v.patientId}/demographics-versions`, {
     expectedVersionId: (now.demographicsVersion as Json).versionId, reason: '架空の改姓', name: renamed, nameKana: now.nameKana, birthDate: now.birthDate, sex: now.sex, postalCode: now.postalCode, address: now.address, phone: now.phone,
   })
+  // 印刷の窓を開いた後に氏名が変わって断られた：低い画面でも、刷る内容が見える高さがある（PR #1374 の画面 R6）
+  await button(printWindow(m), '印刷する').click()
+  await expect(printWindow(m)).toContainText('この紙の氏名は前のものです。')
+  const content = printWindow(m).getByRole('region', { name: '印刷する内容' })
+  for (const size of SIZES) {
+    await m.setViewportSize(size)
+    const at = `氏名の変更で断られた印刷の窓 ${size.height}：`
+    expect.soft(await content.evaluate((e) => e.clientHeight), `${at}刷る内容の高さ`).toBeGreaterThanOrEqual(96)
+    await expectSeen(at, [...patientOf(printWindow(m), renamed, v.number, LONG_BIRTH), ['印刷できない理由', printWindow(m).getByText(/^印刷できない理由：/)], ...buttonsOf(printWindow(m), /^やめる$/, '印刷する')])
+  }
+  await snap(m, 'document-print-renamed')
+  await button(printWindow(m), 'やめる').click()
+
   await openCounter(m, v)
   await button(m, HANDOVER).click()
   const dialog = handoverWindow(m)
