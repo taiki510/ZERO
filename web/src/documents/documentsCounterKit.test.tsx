@@ -75,8 +75,8 @@ export class Counter extends Desk {
     super()
     this.session = session
   }
-  private tick = () => later(this.minute++)
-  private get physician() {
+  protected tick = () => later(this.minute++)
+  protected get physician() {
     return this.session.permissions.includes('document.write.view')
   }
   private get prints() {
@@ -115,7 +115,7 @@ export class Counter extends Desk {
   titleOf = (d: Doc) => this.fact(d).title
   latest = (d: Doc) => this.fact(d).versions.at(-1)?.number ?? 0
   private handedCount = (d: Doc, n: number) => this.fact(d).handovers.filter((h) => h.version === n).length
-  private visit = (d: Doc) => this.visits.find((v) => v.encounterId === d.encounterId)!
+  protected visit = (d: Doc) => this.visits.find((v) => v.encounterId === d.encounterId)!
 
   /** 台帳に文書を足す。 */
   put(d: Doc, more: Omit<Extra, keyof Doc> = {}) {
@@ -152,10 +152,13 @@ export class Counter extends Desk {
 
   // ---- 渡せない理由・知らせ・紙（6.7・6.8） ----
 
-  private used = (d: Doc): Source[] => Object.values(this.now(d).cells).flatMap((c) => this.sources.filter((s) => s.sourceId === c.source))
-  private now = (d: Doc): Doc => this.fixedOf(d)
-  private unacknowledged = (d: Doc) => this.notices(this.now(d)).filter((n) => !this.fact(d).acknowledged.includes(noticeKey(n)))
-  private changed = (d: Doc, n = this.latest(d)) => {
+  /** 版（指定しなければ今の版）に差し込んだ値の元。 */
+  protected used(d: Doc, cells: Record<string, Cell> = this.now(d).cells): Source[] {
+    return Object.values(cells).flatMap((c) => this.sources.filter((s) => s.sourceId === c.source))
+  }
+  protected now = (d: Doc): Doc => this.fixedOf(d)
+  protected unacknowledged = (d: Doc) => this.notices(this.now(d)).filter((n) => !this.fact(d).acknowledged.includes(noticeKey(n)))
+  protected changed = (d: Doc, n = this.latest(d)) => {
     const v = this.fact(d).versions.find((x) => x.number === n)!
     const p = this.people[d.patient.patientId]!
     return [...(v.name === p.name ? [] : ['name']), ...(v.birthDate === p.birthDate ? [] : ['birth_date'])]
@@ -207,7 +210,7 @@ export class Counter extends Desk {
       ...(this.physician ? { needsAttention: this.attention(d) } : {}),
     }
   }
-  private one(d: Doc, v: Finalized): Json {
+  protected one(d: Doc, v: Finalized): Json {
     const f = this.fact(d)
     const last = v.number === this.latest(d)
     const handed = f.handovers.filter((h) => h.version === v.number)
@@ -219,13 +222,13 @@ export class Counter extends Desk {
       handovers: handed.map(({ handedAt, handedByName, methodLabel }) => ({ handedAt, handedByName, methodLabel })),
     }
   }
-  private marks = (d: Doc, v: Finalized): Json => ({
+  protected marks = (d: Doc, v: Finalized): Json => ({
     correctionReason: v.reason, copies: [],
-    sources: Object.entries(v.cells).flatMap(([fieldKey, c]) => this.sources.filter((s) => s.sourceId === c.source).map((s) => ({ fieldKey, sourceId: s.sourceId, sourceState: s.state, blockedCorrection: s.blocked !== null, linkReviewMissing: s.linkReviewMissing }))),
+    sources: this.used(d, v.cells).map((s) => ({ fieldKey: Object.entries(v.cells).find(([, c]) => c.source === s.sourceId)?.[0] ?? 'labs', sourceId: s.sourceId, sourceState: s.state, blockedCorrection: s.blocked !== null, linkReviewMissing: s.linkReviewMissing })),
     notices: this.unacknowledged(d),
   })
-  private rows = (d: Doc) => [...this.fact(d).versions].reverse().map((v) => ({ ...this.one(d, v), ...(this.physician ? this.marks(d, v) : {}) }))
-  private content = (d: Doc, v: Finalized): Json => ({ ...this.one(d, v), correctionReason: v.reason, copies: [], physicianName: d.author.name, fields: this.fields({ ...d, cells: v.cells }), notices: this.unacknowledged(d), acknowledgements: this.fact(d).acknowledged.map((k) => ({ fieldKey: k.split('/')[0], kind: k.split('/')[1], observedId: k.split('/')[2], acknowledgedByName: '架空 一郎', acknowledgedAt: NOW })) })
+  protected rows = (d: Doc) => [...this.fact(d).versions].reverse().map((v) => ({ ...this.one(d, v), ...(this.physician ? this.marks(d, v) : {}) }))
+  protected content = (d: Doc, v: Finalized): Json => ({ ...this.one(d, v), correctionReason: v.reason, copies: [], physicianName: d.author.name, fields: this.fields({ ...d, cells: v.cells }), notices: this.unacknowledged(d), acknowledgements: this.fact(d).acknowledged.map((k) => ({ fieldKey: k.split('/')[0], kind: k.split('/')[1], observedId: k.split('/')[2], acknowledgedByName: '架空 一郎', acknowledgedAt: NOW })) })
 
   override document(d: Doc): Json {
     const f = this.fact(d)
@@ -259,7 +262,7 @@ export class Counter extends Desk {
 
   // ---- 口 ----
 
-  private refused(call: Call): Response | null {
+  protected refused(call: Call): Response | null {
     const reason = call.method === 'GET' ? call.params.get('accessReason') : call.body.accessReason
     if (!this.prints) return problem(403, 'permission-denied')
     return this.reasonNeeded && (call.method === 'GET' || call.path.endsWith('/prints')) && reason == null ? problem(403, 'access-reason-required') : null
@@ -361,7 +364,7 @@ export class Counter extends Desk {
     d.status = 'cancelled'
     return reply({ documentId: d.documentId, versionId: currentId }, 200)
   }
-  private stopped = (b: Block) => problem(b === 'document-source-unreadable' ? 503 : 409, b)
+  protected stopped = (b: Block) => problem(b === 'document-source-unreadable' ? 503 : 409, b)
 
   /** ログイン・受付・患者・会計連携・処方箋（文書のほかは、今の API の形のまま）。 */
   protected override exam(call: Call): Response {
@@ -442,10 +445,10 @@ export const papersOnPage = () => [...new Set([...(document.body.textContent ?? 
 /** 出力日時の入った紙を置いている要素。 */
 export const paperElement = () => [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => /出力 [^〔]*〔/.test(e.textContent ?? '')).at(-1) ?? null
 
-export function open(docs: Doc[], session: Session, prepare: (c: Counter) => void = () => undefined): Counter {
+export function open(docs: Doc[], session: Session, prepare: (c: Counter) => void = () => undefined, make: (s: Session) => Counter = (s) => new Counter(s)): Counter {
   configure({ asyncUtilTimeout: 5000 })
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
-  const desk = new Counter(session)
+  const desk = make(session)
   for (const d of docs) desk.put(d)
   prepare(desk)
   printed = []
