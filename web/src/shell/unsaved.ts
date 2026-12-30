@@ -1,6 +1,8 @@
 // 失うと困る入力があるか（docs/specs/web-shell.md 2.2。#1363、UI-3-8・UI-6-3、HZ-110）。
 // 画面の中の移動を止める確かめ（Workspace の guard）と、再読み込み・閉じる・戻るのブラウザの確かめが、同じ1つの答えを使う。
 // 入力のある画面を足したら、ここに足す（片方だけ直して、もう片方で黙って消えないように）。
+// 印を消すのは、入力を持つ画面の側だけ（入力がなくなったときと、画面が消えたとき）。枠は、職員が［入力を捨てて移る］を選んだだけでは消さない：
+// 開く理由の窓の［やめる］・読み込みの失敗・ログアウトの失敗で画面に残ると、入力があるのに次の確かめが出なくなる（#1386、HZ-110）。
 import { createContext, useContext, useLayoutEffect } from 'react'
 
 /** 枠が知っている、画面ごとの入力の印。 */
@@ -22,17 +24,26 @@ export type InputMarks = {
   readonly documentSettings: boolean
   /** 職員の管理（窓の理由・本人確認の方法・登録の欄）。 */
   readonly staff: boolean
+  /** 会計連携・受付の状態の名前・医療機関の情報の設定（一度に1つだけ出る）。 */
+  readonly settingForm: boolean
+  /** 継続管理の作業の、連絡の記録の書式。作業の患者のもので、開いている患者（帯2）はいない。 */
+  readonly careContact: boolean
   readonly preinterview: boolean
   /** 患者の基本情報の画面の入力（直す・受付・予約の段）。 */
   readonly patient: boolean
+  /** アレルギー・既往歴・他院の処方薬の記録・訂正の段（基本情報の画面と診察画面）。 */
+  readonly background: boolean
   /** 保険・資格確認の入力。段の入力は、同じ患者のまま別の画面へ移っても残る。 */
   readonly insurance: boolean
 }
 
-export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'preinterview' | 'patient'
+export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'careContact' | 'preinterview' | 'patient' | 'background' | 'insurance'
 
 /** 職員の管理の、入力のある画面。 */
 const staffViews: readonly string[] = ['staffList', 'staffDetail', 'staffRegister', 'staffChanges']
+
+/** 入力のある、設定の画面のうち、同じ印（settingForm）を使うもの。 */
+const settingFormViews: readonly string[] = ['billingSettings', 'statusLabelSettings', 'facilityProfile']
 
 /** 離れると失われる入力。どれか1つでもあれば、離れる前に確かめる。 */
 export function unsavedInputs(m: InputMarks): ReadonlySet<UnsavedKind> {
@@ -45,12 +56,21 @@ export function unsavedInputs(m: InputMarks): ReadonlySet<UnsavedKind> {
     ['history', m.view === 'history' && m.history && m.hasPatient],
     ['questionnaire', m.view === 'questionnaire' && m.questionnaire && m.hasPatient],
     ['followUp', m.view === 'labFollowUps' && m.followUp && m.hasPatient],
-    ['settings', ((m.view === 'recordTemplates' || m.view === 'facilityTemplates') && m.templates) || (m.view === 'questionnaireItems' && m.questionnaireItems) || (m.view === 'documentSettings' && m.documentSettings) || (staffViews.includes(m.view) && m.staff)],
+    ['settings', ((m.view === 'recordTemplates' || m.view === 'facilityTemplates') && m.templates) || (m.view === 'questionnaireItems' && m.questionnaireItems) || (m.view === 'documentSettings' && m.documentSettings) || (staffViews.includes(m.view) && m.staff) || (settingFormViews.includes(m.view) && m.settingForm)],
     ['measurementItems', m.view === 'measurementItems' && m.measurementItems],
+    ['careContact', m.view === 'careTask' && m.careContact],
     ['preinterview', m.view === 'preinterview' && m.preinterview && m.hasPatient],
-    ['patient', (m.patient || m.insurance) && m.hasPatient],
+    ['patient', m.patient && m.hasPatient],
+    ['background', m.background && m.hasPatient],
+    ['insurance', m.insurance && m.hasPatient],
   ]
   return new Set(found.filter(([, on]) => on).map(([kind]) => kind))
+}
+
+/** 画面の入力の印を枠に知らせ、画面が消えたら外す（描画と同じ確定の中で知らせ、表示と確かめが食い違う間を作らない）。 */
+export function useReportUnsaved<T>(report: ((mark: T) => void) | undefined, mark: T, none: T): void {
+  useLayoutEffect(() => report?.(mark), [report, mark])
+  useLayoutEffect(() => () => report?.(none), [report, none])
 }
 
 /** 窓の中の入力を枠に知らせる口。返した関数で、入力がなくなったことを伝える。 */

@@ -3,6 +3,7 @@
 // 設定のモジュール（ADR-0014）の画面ができるまでの仮の置き場所。変えるのは管理者（settings.update）で、理由を残す。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFailureText } from '../patients/env'
+import { useReportUnsaved } from '../shell/unsaved'
 import { Button, Notice, Panel, TextArea, ZeroLook } from '../ui'
 import styles from './BillingSettingsScreen.module.css'
 import { focusLost } from './focus'
@@ -27,7 +28,8 @@ function Frame({ children }: { children: ReactNode }) {
   )
 }
 
-export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
+/** onDirtyChange：保存していない入力（変える先・変える理由）があるか（UI-3-8。#1386）。 */
+export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const failureText = useFailureText()
   const [settings, setSettings] = useState<BillingSettings | 'loading' | { error: string }>('loading')
   const [n, setN] = useState(0)
@@ -57,6 +59,9 @@ export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
       live = false
     }
   }, [n, failureText])
+
+  const shown = typeof settings === 'object' && !('error' in settings) ? settings : null
+  useReportUnsaved(onDirtyChange, shown !== null && ((choice !== null && choice !== shown.receiptVisitOwner) || reason !== ''), false)
 
   if (settings === 'loading') {
     return (

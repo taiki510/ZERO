@@ -139,6 +139,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   useEffect(() => {
     onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentDirty)
   }, [mode, acceptDirty, createAppointmentDirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   // ほかの所へ移っていれば奪わない。窓の後片付け（開く前の場所へ戻す）の後に見るため、useEffect に置く。
   useEffect(() => {
