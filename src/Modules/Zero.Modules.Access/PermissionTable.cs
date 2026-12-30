@@ -94,6 +94,7 @@ internal static class PermissionTable
         new(Operation.StaffManage, Operation.StaffRead, X, X, X, X, O), // 利用停止・解除・無効化と履歴（#84、staff-administration.md 6.1）
         new(Operation.StaffApprove, null, X, X, X, X, O), // 申請の承認・却下（#84、同上。閲覧は staff.read）
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),
+        new(Operation.SecurityReviewConfirm, null, X, X, X, X, O), // 安全設定の差を確かめた記録（#84、同 11章。閲覧は settings.read と staff.read）
         new(Operation.UserCredentialsUpdate, null, X, X, X, X, O),
         new(Operation.AuditVerify, Operation.AuditRead, X, X, X, X, O), // 監査ログ（NFR-017 の2。#86）
         new(Operation.BillingMappingManage, null, X, X, X, X, O), // 会計連携の医師・診療科の対応表（billing-link-m3.md 6.1。#427。閲覧は billing.operate.view）

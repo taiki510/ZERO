@@ -81,7 +81,7 @@ public sealed class Issue541SlipWaiverTests : Issue541SlipTestBase
         var (_, v2, _) = await PendingAsync(w, at);
         var nurse = await LoginAsync(w.Tenant, "test-user-21", "架空 看護一", Role.Nurse);
         var dietitian = await LoginAsync(w.Tenant, "test-user-31", "架空 栄養一", Role.Dietitian);
-        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(w.Admin, "staff.prescription_print_roles", NurseOnly)).StatusCode); // 印刷を許しても、この記録は許されない
+        await LetNursesPrintAsync(w); // 印刷を許しても、この記録は許されない
         var rows = await SlipRowsAsync(w.Tenant);
         var mismatches = await MismatchDenialsAsync(w.Tenant);
         foreach (var browser in new[] { w.Clerk, nurse, dietitian })

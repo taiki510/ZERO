@@ -88,7 +88,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 **「使っていない医師」を今の仕組みで見分けられる範囲**（PR #826 の臨床安全レビューの必須2）：
 
 - この設計を決めたときは、利用者の無効化（#84）がまだなく、`IStaffDirectory.IsActivePhysicianAsync` は医師の職種を持つ職員をすべて「使っている」と返した。これだけで「使っていない医師が確認する結果」を決めると、一覧はいつも空になり、HZ-527 の対策として働かない。
-- 決めたときに見分けられたのは、職種の変更（`access.staff_role_change`。REQ-701 の3）で医師の職種を外された職員だけ（`GetStaffOperationStatesAsync(…, lab_result.confirm)` が偽）。退職した医師の職種を外す運用なら、その医師の結果は `reviewerActive = false` になる。#84 の実装Aから、利用停止・無効にした職員もこの読みで偽になる（Orders は変えずに済んだ。`Issue84StoppedReviewerTests` が確かめる）。
+- 決めたときに見分けられたのは、職種の変更（`access.staff_role_change`。REQ-701 の3）で医師の職種を外された職員だけ（`GetStaffOperationStatesAsync(…, lab_result.confirm)` が偽）。退職した医師の職種を外す運用なら、その医師の結果は `reviewerActive = false` になる。#84 の実装Aから、利用停止・無効にした職員もこの読みで偽になる（Orders は変えずに済んだ。`Issue84StoppedReviewerTests` が確かめる）。#84 の実装Eから、医師の職種があって有効でも、**今ログインできない医師**（資格情報が未発行・再発行待ち、2つ目の要素の鍵を外された、仮のパスワードの期限が切れた）は `reviewerActive = false` にする。確認はログインできないと行えないため（`staff-administration.md` 15節。`Issue84ReviewerWhoCannotLogInTests`）。失敗によるロックは短いので見ない。
 - **休み**（一時的に使っていない医師）：長い休みは、#84 の利用停止にすれば `reviewerActive = false` になる（その間はログインできない。`staff-administration.md` 4.1・15節）。数日の休みは表せない。休みだけの状態を足すかは、確認の引継ぎ（REQ-604 の3）で決める。
 - このため、`reviewerActive` だけに頼らず、`scope=all`（確認する医師によらない全部の未確認）を医師なら誰でも開けるようにし、`pendingDays`・`overdue`（設定 `orders.lab_review.highlight_after_days`）で古いものを目立たせる。休みの医師の結果は「確認する医師は使っている」と読まれたまま、`scope=all` の古い順の並びと日数で見つける形になる。設定の既定は値なし（REQ-604 の5）で、既定のままでは目立たせないので、ほかの医師が `scope=all` を開かない限り見つからない。これは残る危険として HZ-527 の「まだ確かめていないこと」に載せる（15節）。左の列に `scope=all` の件数を出す（7.4）ことで、開かなくても件数の増えに気づけるようにする。
 
@@ -327,7 +327,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 生きている結び付けの `reviewer_staff_id` が D
 - 同じ生きている結び付けで、D が確認したことがある（訂正で未確認に戻った結果を、前に確認した医師の一覧に再び出す。REQ-604 の6）
 
-「確認する医師によらない全部の未確認」（`scope=all`。3.3）は、医療機関の、生きている結び付けのある報告のうち、確認の状態が未確認・未確認（訂正あり）のもの、または取り込めていない訂正の印（6.10）のあるもの（確認済みでも出す）。医師なら誰でも見られる（HZ-527）。行ごとに確認する医師（表示の名前）と `reviewerActive`（その医師が今 `lab_result.confirm` を持つか。`IStaffDirectory.GetStaffOperationStatesAsync` でまとめて引く。職種の変更で医師を外した職員と、利用停止・無効の職員（#84）が偽。数日の休みは表せない。3.3）を出す。
+「確認する医師によらない全部の未確認」（`scope=all`。3.3）は、医療機関の、生きている結び付けのある報告のうち、確認の状態が未確認・未確認（訂正あり）のもの、または取り込めていない訂正の印（6.10）のあるもの（確認済みでも出す）。医師なら誰でも見られる（HZ-527）。行ごとに確認する医師（表示の名前）と `reviewerActive`（その医師が今 `lab_result.confirm` を持ち、かつ今ログインできるか。`IStaffDirectory.GetStaffOperationStatesAsync` と `GetLoginStatesAsync` でまとめて引く。職種の変更で医師を外した職員、利用停止・無効の職員、資格情報がそろっていない職員（#84）が偽。数日の休みは表せない。3.3）を出す。
 
 - 「使っていない医師が確認する結果」の数（`reviewerInactiveCount`）は、`scope=all` の行のうち `reviewerActive = false` の数。`scope=inactive-reviewer` は作らない（ほぼいつも空になる一覧を対策と見せないため）。
 - `scope=all` の並びは、緊急の印 → `reviewerActive = false` → 取り込めていない訂正の印 → `pendingSince` の古い順。
@@ -486,7 +486,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 | O欄への引用（M3-06） | 引用の候補は 6.3 の `CurrentPatientLabValues` だけ（生きている結び付けの今の値）。引用は値 ID（版の行）と結び付け ID を持つ。引用した後に訂正が入ったら、引用した値は古い版を指したまま記録に残る（記録は追記だけ）。M3-06 の設計で、引用の印に「この値は訂正された」を出すか（引用の値 ID の版より大きい版があるかで決まる）、書き手に知らせるかを、結び付けの取消（取り込みメモ 11節）と一緒に決める。Records が定める読みの口の型は M3-06 で決める。引用の候補には `blockedCorrection`（6.10）も渡し、取り込めていない訂正のある値を引用するときに書き手に見えるようにする（出し方は M3-06 で決める）。**M3-06（#535）で作った**：口は `IQuotableLabValues`（`record-quotations.md` 4.2）、訂正・取消・取り込めていない訂正の印は同 6.5・14.7、書き手への知らせは作らず本番前の後続チケット（同 15節の1） |
 | 結果への対応（M3-07） | （#536 で設計した：`lab-result-followups.md`、ADR-0057。取消の知らせ（6.7）の相手に、取り消した結び付けに対応を指示した医師を足し、既読の 403 の条件を広げる。同メモ 6.7）対応は結び付けの行を `(tenant_id, link_id, patient_id)` で指し（取り込みメモ 11節）、加えて「どの確認に基づくか」を `(tenant_id, review_id, link_id, patient_id)` で指せる（5.4 の一意）。「結果が訂正された」の印は、対応が指す確認の項目の版より大きい版が同じ報告にあるかで決まる（REQ-604 の6 の後半。結び付けが生きている指示だけ。取り消した結び付けの指示には、結び付け直した先の訂正を出さない。同メモ 6.6）。取消の知らせ（6.7）に対応の担当と対応を指示した医師を足すときは、知らせを「取消の行＋知らせる相手の決まり＋既読の行」の形のまま、相手の決まりを足す（`lab_result_unlink_ack` の主キーは職員ごとなので、表を変えずに使える） |
 | 確認の引継ぎ（REQ-604 の3） | 確認する医師の付け替えは、結び付けを `(tenant_id, link_id, patient_id)` で指す別の追記だけの表（新しい確認する医師、理由、職員、日時）に持つ。今の確認する医師は「付け替えの最後の行、なければ結び付けの `reviewer_staff_id`」と読み、6.6 の `scope=mine` の条件と `scope=all` の確認する医師・`reviewerActive` の `reviewer_staff_id` をこの読みに置き換える。休みを表すなら、このチケットか職員の管理の要求で職員の状態として決め、`reviewerActive` の読みに足す（3.3）。確認の表は変えない |
-| 職員の無効化（#84） | `reviewerActive` は `IStaffDirectory.GetStaffOperationStatesAsync` を通して読むので、#84 の実装Aで利用停止・無効の職員が偽になり、Orders は変えずに働く。LV-10 の利用停止・無効の場合は `Issue84StoppedReviewerTests` に足した |
+| 職員の無効化（#84） | `reviewerActive` は `IStaffDirectory.GetStaffOperationStatesAsync` を通して読むので、#84 の実装Aで利用停止・無効の職員が偽になり、Orders は変えずに働く。実装Eで、今ログインできない職員も偽にした（3.3）。LV-10 の利用停止・無効の場合は `Issue84StoppedReviewerTests` に足した |
 | 拒んだ訂正の片付け（14節の3） | 印（6.10）は拒んだ訂正の子の行（5.7）から読むので、片付け（報告の取消と入れ直し、または印を理由つきで閉じる）は、子の行を指す追記の行を足し、6.10 の1の条件に「片付けの行がない」を足す形で入る。子の行と既読の表は変えない |
 | 紙の結果（REQ-601 の4） | 紙の結果の値も `lab_result` の行で、確認・訂正（紙の再入力）・系列は同じ規則。系列の鍵の検査会社は、紙の結果の出どころを `lab_result_source` に登録して持つか、紙の結果の設計で決める |
 | 検査会社をまたぐ項目の対応（JLAC10。#64） | 系列の鍵に「ZERO の項目の符号」を足し、対応表がある項目は検査会社をまたいでつなぐ。単位の違う値を同じ列に混ぜない規則は変えない（鍵に単位を残す） |

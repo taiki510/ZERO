@@ -378,12 +378,22 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         (await QueryAsync($"SELECT {VersionColumns} FROM orders.prescription_version v WHERE v.finalized_by = @b AND v.finalize_request_id = @q", MapVersion, ct,
             ("b", finalizedBy), ("q", requestId))).SingleOrDefault();
 
+    /// <summary>訂正の版に指されていない版（取消を問わない）。</summary>
+    private const string LatestVersionCondition =
+        "NOT EXISTS (SELECT 1 FROM orders.prescription_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)";
+
+    /// <summary>処方を最初に確定した順（版1の確定の時刻）。訂正の確定で、処方の順と番号が入れ替わらない（HZ-136）。</summary>
+    private const string FirstFinalizedOrder = """
+        (SELECT f.finalized_at FROM orders.prescription_version f
+         WHERE f.tenant_id = v.tenant_id AND f.prescription_id = v.prescription_id AND f.version_number = 1), v.prescription_id
+        """;
+
     /// <summary>
     /// 今の確定版（訂正の版に指されていない版で、その処方に取消の行がないもの。15.5）。写す元の候補・一覧・時系列・BL-4・IEncounterPrescriptionFacts のすべてが
     /// この照会を使う（5.3節の CurrentFinalizedVersions。別に書かない）。
     /// </summary>
-    private const string CurrentVersionCondition = """
-        NOT EXISTS (SELECT 1 FROM orders.prescription_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)
+    private const string CurrentVersionCondition = LatestVersionCondition + """
+
         AND NOT EXISTS (SELECT 1 FROM orders.prescription_cancellation c WHERE c.tenant_id = v.tenant_id AND c.prescription_id = v.prescription_id)
         """;
 
@@ -401,23 +411,13 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         QueryAsync($"SELECT DISTINCT ON (v.prescription_id) {VersionColumns} FROM orders.prescription_version v WHERE v.prescription_id = ANY(@p) ORDER BY v.prescription_id, v.version_number DESC",
             MapVersion, ct, ("p", prescriptions.Distinct().ToArray()));
 
-    /// <summary>取消した処方の、取消した版（受付の一覧の cancelled・時系列の includeVoided。15.7）。</summary>
+    /// <summary>取消した処方の、取消した版（受付の一覧の cancelled。15.7）。</summary>
     public Task<List<VersionRow>> CancelledVersionsOfPrescriptionsAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken ct) =>
         QueryAsync($"""
             SELECT {VersionColumns} FROM orders.prescription_version v
             JOIN orders.prescription_cancellation c ON c.tenant_id = v.tenant_id AND c.prescription_id = v.prescription_id AND c.cancelled_version_id = v.id
             WHERE v.prescription_id = ANY(@p) ORDER BY c.cancelled_at, v.id
             """, MapVersion, ct, ("p", prescriptions.ToArray()));
-
-    /// <summary>患者の、取消した処方の取消した版（確定の時刻が from 以上・before 未満。新しい順。時系列の includeVoided。15.7）。</summary>
-    public Task<List<VersionRow>> CancelledVersionsOfPatientAsync(Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, CancellationToken ct) =>
-        QueryAsync($"""
-            SELECT {VersionColumns} FROM orders.prescription_version v
-            JOIN orders.prescription_cancellation c ON c.tenant_id = v.tenant_id AND c.prescription_id = v.prescription_id AND c.cancelled_version_id = v.id
-            WHERE v.patient_id = @p
-              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
-            ORDER BY v.finalized_at DESC, v.id LIMIT {limit}
-            """, MapVersion, ct, ("p", patient), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime));
 
     private const string CancellationColumns = """
         prescription_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id
@@ -451,21 +451,19 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         QueryAsync($"""
             SELECT {VersionColumns} FROM orders.prescription_version v
             WHERE v.prescription_id = ANY(@p) AND {CurrentVersionCondition}
-            ORDER BY (SELECT f.finalized_at FROM orders.prescription_version f
-                      WHERE f.tenant_id = v.tenant_id AND f.prescription_id = v.prescription_id AND f.version_number = 1), v.prescription_id
+            ORDER BY {FirstFinalizedOrder}
             """, MapVersion, ct, ("p", prescriptions.ToArray()));
 
-    public Task<List<VersionRow>> CurrentVersionsOfPatientAsync(Guid patient, int limit, CancellationToken ct) =>
-        CurrentVersionsOfPatientAsync(patient, null, null, limit, ct);
-
-    /// <summary>今の確定版（患者の）。確定の時刻が <paramref name="from"/> 以上・<paramref name="before"/> 未満のものだけ（null なら絞らない）。新しい順。</summary>
-    public Task<List<VersionRow>> CurrentVersionsOfPatientAsync(Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, CancellationToken ct) =>
+    /// <summary>
+    /// 患者の今の確定版のすべて（処方を最初に確定した順）。<paramref name="includeCancelled"/> なら、取消した処方の取消した版も（時系列の includeVoided。15.7）。
+    /// 受診の順に並べる・期間で絞る・件数で切るのは <see cref="OrderVisits.NewestVisitFirstAsync"/>（ここで確定の時刻で切ると、前回の受診の処方が落ちる。#1397）。
+    /// </summary>
+    public Task<List<VersionRow>> VersionsOfPatientAsync(Guid patient, bool includeCancelled, CancellationToken ct) =>
         QueryAsync($"""
             SELECT {VersionColumns} FROM orders.prescription_version v
-            WHERE v.patient_id = @p AND {CurrentVersionCondition}
-              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
-            ORDER BY v.finalized_at DESC, v.id LIMIT {limit}
-            """, MapVersion, ct, ("p", patient), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime));
+            WHERE v.patient_id = @p AND (({CurrentVersionCondition}) OR (@inc AND {LatestVersionCondition}))
+            ORDER BY {FirstFinalizedOrder}
+            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled));
 
     public async Task<bool> IsCurrentVersionAsync(Guid version, CancellationToken ct) =>
         (await QueryAsync($"SELECT count(*) FROM orders.prescription_version v WHERE v.id = @v AND {CurrentVersionCondition}", r => r.GetInt64(0), ct, ("v", version)))

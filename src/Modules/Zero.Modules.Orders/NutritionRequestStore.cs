@@ -229,16 +229,17 @@ internal sealed class NutritionRequestStore(PrescriptionStore db) : IEncounterRe
             ORDER BY v.finalized_at DESC, v.id
             """, MapVersion, ct, ("p", patient), ("e", encounter));
 
-    /// <summary>患者の時系列に出す依頼の確定した版（7.7節）。確定の新しい順に上限まで。取消した依頼は <paramref name="includeCancelled"/> のときだけ。</summary>
-    public Task<List<NutritionVersionRow>> VersionsOfPatientAsync(
-        Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, bool includeCancelled, CancellationToken ct) =>
+    /// <summary>
+    /// 患者の時系列に出す依頼の確定した版のすべて（7.7節。確定した順）。取消した依頼は <paramref name="includeCancelled"/> のときだけ。
+    /// 受診の順に並べる・期間で絞る・件数で切るのは <see cref="OrderVisits.NewestVisitFirstAsync"/>（#1397）。
+    /// </summary>
+    public Task<List<NutritionVersionRow>> VersionsOfPatientAsync(Guid patient, bool includeCancelled, CancellationToken ct) =>
         db.QueryAsync($"""
             SELECT {VersionColumns} FROM orders.nutrition_request_version v
             WHERE v.patient_id = @p AND {LatestVersionCondition}
               AND (@inc OR NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation x WHERE x.tenant_id = v.tenant_id AND x.nutrition_request_id = v.nutrition_request_id))
-              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
-            ORDER BY v.finalized_at DESC, v.id LIMIT @limit
-            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime), ("limit", limit));
+            ORDER BY v.finalized_at, v.id
+            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled));
 
     // ---- 取消の確かめ（nutrition-records.md 5.5） ----
 

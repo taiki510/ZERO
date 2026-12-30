@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -90,9 +91,16 @@ internal sealed class AdminOperationGuard(
 
     /// <inheritdoc cref="UsableAdmins()"/>
     internal static IQueryable<UserAccount> UsableAdmins(AccessDbContext db, DateTimeOffset now) =>
-        CountedAdmins(db).Where(u =>
-            u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
-            && (u.TemporaryUntil == null || u.TemporaryUntil > now));
+        CountedAdmins(db).Where(CanLogIn(now));
+
+    /// <summary>
+    /// 今ログインできる利用者：利用状態が有効で、資格情報がそろい、仮のパスワードの期限が切れていない。使える管理者（4.2）と、検査結果の確認者
+    /// （15節。<see cref="StaffDirectory"/>）が同じ条件を使う。失敗によるロックの間の人は「できる」に数える（時間がたてば戻る。だれかの打ち間違いで、
+    /// 管理者の数や確認者が変わらないように）。
+    /// </summary>
+    internal static Expression<Func<UserAccount, bool>> CanLogIn(DateTimeOffset now) => u =>
+        u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
+        && (u.TemporaryUntil == null || u.TemporaryUntil > now);
 
     /// <summary>
     /// 「数える管理者」（4.2）：管理者の職種があり、無効でも未発行でもない利用者。停止した人、仮のパスワードの期限が切れた人、再発行を待つ人（取り込んだ人）も数える：
@@ -178,6 +186,10 @@ internal static class StaffProblems
     public static IResult AlreadyDecided(StaffChangeService.DecisionView decision) => Problem(
         StatusCodes.Status409Conflict, "already-decided", "この申請は、すでに決まっています。", ("decision", decision));
 
+    /// <summary>安全設定の差の一覧：画面が見た写しと、今の値が違う（11.2）。</summary>
+    public static IResult SnapshotChanged() => Problem(
+        StatusCodes.Status409Conflict, "snapshot-changed", "一覧を開いた後に、設定か職種が変わっています。読み直して、差を確かめてください。");
+
     /// <summary>申請を承認できない理由（<see cref="StaffChangeBlocks"/>）の応答。申請の状態は、状態の名前をそのまま符号にする（6.4）。</summary>
     public static IResult Blocked(string block) => block switch
     {
@@ -185,10 +197,9 @@ internal static class StaffProblems
         StaffChangeBlocks.LastAdmin => LastAdmin("適用すると、使える管理者がいなくなるため、承認できません。"),
         StaffChangeBlocks.StaffDisabled => StaffDisabled(),
         StaffChangeBlocks.Expired => Problem(StatusCodes.Status409Conflict, block, "申請から7日が過ぎています。要るなら、申請し直してください。"),
-        StaffChangeBlocks.Stale => Problem(StatusCodes.Status409Conflict, block, "申請の後に、対象の職種や利用状態が変わっています。取り下げるか却下して、要るなら申請し直してください。"),
+        StaffChangeBlocks.Stale => Problem(StatusCodes.Status409Conflict, block, "申請の後に、対象の職種・利用状態・設定のどれかが変わっています。取り下げるか却下して、要るなら申請し直してください。"),
         StaffChangeBlocks.RequesterChanged => Problem(
             StatusCodes.Status409Conflict, block, "申請の後に、申請した人の職種・利用状態・ログインに使うものが変わっています。取り下げるか却下して、要るなら申請し直してください。"),
-        StaffChangeBlocks.NotSupported => Problem(StatusCodes.Status409Conflict, "not-supported", "この種類の申請は、まだ承認できません。"),
         _ => throw new ArgumentOutOfRangeException(nameof(block), block, null),
     };
 

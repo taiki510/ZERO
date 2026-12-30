@@ -32,7 +32,8 @@ export function openWorkKindName(kind: string): string {
 
 /** 片付けるときの画面（下書きは「破棄」、確定は「取消」、医師の記録の確定は「取消・訂正」）。 */
 export function openWorkCleanup(item: OpenWorkItem): string {
-  const pane = kindPanes[item.kind] ?? 'その種類の画面'
+  // 確定した文書の取消は、文書の一覧（左の列の「文書」）で行う（documents.md 20.8）
+  const pane = item.kind === 'document' && item.state === 'finalized' ? '左の列の「文書」' : (kindPanes[item.kind] ?? 'その種類の画面')
   const how = item.state === 'draft' ? '破棄' : item.kind === 'clinical_record' ? '取消・訂正' : '取消'
   return `${pane}（${how}）`
 }

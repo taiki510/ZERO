@@ -112,7 +112,7 @@ test('DOC-V21（紙。診察の記録と栄養指導の記録の第1版だけ）
     for (const p of paper.pages) for (const words of [p.pageText, p.issuedText, p.referenceText, p.copyText, ...p.lines.map((l) => l.text)]) expect(text, `${title}：紙に「${String(words)}」がない`).toContain(squeeze(String(words)))
     expect(text).toContain(squeeze(v.name))
     await expect(m.locator('#root')).toBeHidden()
-    expect(text, 'アプリの画面が紙に写る').not.toMatch(/ログアウト|この版を印刷する|この画面は処方箋ではありません/)
+    expect(text, 'アプリの画面が紙に写る').not.toMatch(/ログアウト|この版を印刷する|この画面は、渡すための紙ではありません/)
     const pdf = (await m.pdf({ preferCSSPageSize: true })).toString('latin1')
     expect(pdf.match(/\/Type\s*\/Page[^s]/g), `${title}：紙の枚数`).toHaveLength(paper.pageCount)
     const [, width, height] = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf)!

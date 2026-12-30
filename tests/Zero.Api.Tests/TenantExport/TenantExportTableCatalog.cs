@@ -64,12 +64,15 @@ internal static class TenantExportTableCatalog
         // #84 の実装C。書き出さない。鍵は持たず、認証の出来事の履歴（性格「確定版・保存期間あり」）なので、範囲の外として目録に見せる（staff-administration.md 14節、tenant-export.md 35節）
         ["access.second_factor_change"] = Excluded("auth_history"),
         ["access.operator_account_action"] = Excluded("auth_history"), // #84 の実装D。運用者の操作の理由と認めた接続元（staff-administration.md 14節）
+        ["access.user_notice_ack"] = Excluded("auth_history"), // #84 の実装E。本人が知らせを確かめた記録。知らせのもと（再設定・2つ目の要素・運用者の操作）も書き出さない（staff-administration.md 14節）
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
         ["access.approval_policy"] = Excluded("settings"), // #84。取り込んだ先は「兼務を認めない」から始める（staff-administration.md 14節）
         ["access.approval_policy_change"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
+        ["access.auth_setting_change"] = Excluded("settings"), // #84 の実装F。認証の設定の変更の履歴。今の値（access.auth_setting）も書き出さない（staff-administration.md 14節）
+        ["access.security_review"] = Excluded("settings"), // #84 の実装F。確かめた記録は書き出さない設定の写しなので、移した先では一度も確かめていないことにする（同）
         // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。
         ["access.facility_profile_version"] = Same("access.facility_profile_version"),
 

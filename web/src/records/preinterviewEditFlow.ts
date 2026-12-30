@@ -10,6 +10,7 @@ import type { NoticeKind } from '../ui'
 import { fetchPreinterviewVersions, type PreinterviewRow } from './preinterview'
 import type { EditTarget, Outcome } from './preinterviewEdit'
 import { useEntryListName } from './preinterviewEntry'
+import { usePressGuard } from './pressGuard'
 
 export type EditMessage = { readonly kind: NoticeKind; readonly text: string }
 
@@ -18,12 +19,6 @@ export type EditMessage = { readonly kind: NoticeKind; readonly text: string }
  * rereading：今の版を読み直している。unread：今の版を読めなかった。ended：もう送れない（［閉じる］だけ）。
  */
 export type Phase = 'edit' | 'sending' | 'unknown' | 'resending' | 'rereading' | 'unread' | 'ended'
-
-/**
- * 窓の中身を今の版に替えてから（その後に受けなかった押しがあれば、最後のその押しから）、マウス・指の押しを受けるまでの長さ（ミリ秒）。替わった中身を読む前に届いた押し（2度押しの2回目）を受けない。
- * click の detail だけで見分けないのは、間が OS の2度押しの長さ（およそ500ミリ秒）を超えた2回目が、1回目の押しとして届くため。
- */
-const replacedGuardMs = 1000
 
 const words = {
   correct: {
@@ -67,8 +62,8 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
   const conflictAgain = useRef(false)
   /** 409 で、窓を開いたときより新しい版があると分かったか（分かった後は、記録せずに閉じても並びを読み直す）。 */
   const outdated = useRef(false)
-  /** 続けての押しを数え始める時：窓の中身を今の版に替えた時か、その後で受けなかった最後の押しの時（替えていなければ null）。 */
-  const replacedAt = useRef<number | null>(null)
+  /** 続けての押しの守り。窓の中身を今の版に替えた時から数える。 */
+  const presses = usePressGuard()
 
   const end = (m: EditMessage, outcome: Outcome) => {
     ending.current = outcome
@@ -101,7 +96,7 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
       const m = await onLatest(latest, again)
       if (!alive.current || m === 'ended') return
       if (m === 'unread') return failed('予診を読み込めませんでした。')
-      replacedAt.current = performance.now()
+      presses.arm()
       setMessage(m)
       setPhase('edit')
     } catch (error) {
@@ -164,27 +159,18 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
     }
   }
 
-  /**
-   * ［訂正を記録する］［取消にする］の押しを受けてよいか。同じ場所の同じボタンが、409 の後にまた押せるようになるので、
-   * 替わった中身を見る前の続けての押しでは送らない（UI-5-2・UI-5-6、15.6）。受けなかったときは、窓・入力・知らせをそのまま残す。
-   * 受けなかった押しからも数え直す：連打の間隔が短ければ、何回目でも送らない（替わった時から数えるだけだと、約600ミリ秒おきの3回目が通る）。
-   * clicks は click の detail。キーボードは0で、409 の後はフォーカスが窓へ移っているので、Enter の続けての押しは届かない。
-   */
-  const takesPress = (clicks: number): boolean => {
-    if (clicks === 0 || replacedAt.current === null) return true
-    const now = performance.now()
-    if (clicks === 1 && now - replacedAt.current >= replacedGuardMs) return true
-    replacedAt.current = now
-    return false
-  }
   /** 何も記録せずに閉じる。 */
   const leave = () => onClose({ kind: outdated.current ? 'outdated' : 'close' })
 
   return {
     phase,
     message,
+    /**
+     * ［訂正を記録する］［取消にする］。同じ場所の同じボタンが、409 の後にまた押せるようになるので、
+     * 替わった中身を見る前の続けての押しでは送らない（UI-5-2・UI-5-6、15.6）。受けなかったときは、窓・入力・知らせをそのまま残す。
+     */
     submit: (body: B, clicks: number) => {
-      if (takesPress(clicks)) void run(body, false)
+      if (presses.takes(clicks)) void run(body, false)
     },
     /** 同じ本文・同じ requestId で送り直す。 */
     resend: () => {

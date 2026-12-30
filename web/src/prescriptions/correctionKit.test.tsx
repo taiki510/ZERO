@@ -169,11 +169,17 @@ const department = { id: 'dep-1', code: '03', name: '糖尿病内科' }
 
 const correction = (r: Rx) => (r.draft !== null && r.draft.versionNumber > 1 ? { author: r.author, versionNumber: r.draft.versionNumber } : null)
 
+/** 処方の元の受診の受付の値（写す元の候補と copiedFrom に付く。#1397）。 */
+function visitJson(w: World, r: Rx): Json {
+  const v = w.visits.find((x) => x.encounterId === r.encounterId)!
+  return { serviceDate: v.serviceDate, acceptedAt: `${v.serviceDate}T${v.acceptedAt}:00Z`, department }
+}
+
 function copiedFromJson(w: World, versionId: string | null) {
   if (versionId === null) return null
   const source = w.rxs.find((r) => r.versions.some((v) => v.versionId === versionId))!
   const v = source.versions.find((x) => x.versionId === versionId)!
-  return { versionId, versionNumber: v.versionNumber, finalizedAt: v.finalizedAt, finalizedBy: v.finalizedBy, dispensing: v.dispensing, lines: v.lines, correctionInProgress: correction(source) }
+  return { versionId, versionNumber: v.versionNumber, finalizedAt: v.finalizedAt, finalizedBy: v.finalizedBy, dispensing: v.dispensing, lines: v.lines, correctionInProgress: correction(source), ...visitJson(w, source) }
 }
 
 const finalizedJson = (w: World, r: Rx, v = latest(r)): Json => ({
@@ -303,7 +309,7 @@ function answer(w: World, c: Call): Response {
     if (enc[2] === 'prescription-sources') {
       if (readsReason(w, v.who, c, true)) return problem(403, 'access-reason-required')
       const same = w.rxs.filter((r) => r.versions.length > 0 && r.cancellation === null && w.visits.find((x) => x.encounterId === r.encounterId)!.who.patientId === v.who.patientId)
-      return json({ encounterId: v.encounterId, patientId: v.who.patientId, items: same.map((r) => finalizedJson(w, r)) })
+      return json({ encounterId: v.encounterId, patientId: v.who.patientId, items: same.map((r) => ({ ...finalizedJson(w, r), ...visitJson(w, r) })) })
     }
     // 処方箋の画面の一覧（prescription-slips.md 8.1）。画面が開くことだけを見るので、刷れない1件の形で返す
     if (enc[2] === 'prescription-slips' && method === 'GET')

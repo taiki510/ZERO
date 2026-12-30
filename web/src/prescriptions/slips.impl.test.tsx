@@ -2,6 +2,7 @@
 // 応答の形は受入テストの偽の API と同じ（src/Modules/Zero.Modules.Orders/PrescriptionSlipReader.cs の 8.1）。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CountsBoard } from '../documents/documentCounts'
 import type { PatientDetail } from '../patients/api'
 import { PatientSlipsScreen } from './SlipLists'
 import { SlipPaper } from './SlipPaper'
@@ -326,5 +327,36 @@ describe('REQ-511 #996 紙を渡してよいかの知らせを落とさない', 
     show({ slips: () => json(body([rx({ slipStatus: 'printed', slips: [slip({ insuranceChangedSincePrint })] })])) })
     await screen.findByRole('button', { name: '渡したと記録する' })
     expect(screen.queryAllByText('第1回の紙を刷った後に、紙の保険が直されたか取り消されています。紙の保険を、今の保険と見比べてください。')).toHaveLength(count)
+  })
+})
+
+describe('REQ-332 HZ-599 処方箋を印刷した後の窓に、渡していない文書の件数の1行を出す（documents.md 20.6 の2）', () => {
+  const issued = () => json({ prescriptionId: 'rx-1', patientId: 'p-1', encounterId: 'e-1', slipId: 'slip-1', issueNumber: 1, slipDate: '2026-12-15', usePeriodElapsed: false, insuranceOutOfPeriod: false, document: { schema: 1, formEdition: '2026-06-01', slipLabel: '3F9A21C0-1', issueNumber: 1, ...preview } }, 201)
+  /** 印刷の後の窓を出す。 */
+  const afterPrint = async (counts: CountsBoard, onOpen = vi.fn()) => {
+    show({ post: issued }, { documents: { counts, onOpen } })
+    fireEvent.click(await screen.findByRole('button', { name: '内容を確かめて印刷する' }))
+    const dialog = await screen.findByRole('dialog', { name: '処方箋を印刷する' })
+    await within(dialog).findByText(/令和8年12月15日/)
+    fireEvent.click(within(dialog).getByRole('button', { name: '印刷する' }))
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1))
+    fireEvent(window, new Event('afterprint'))
+    return { done: await screen.findByRole('dialog', { name: '処方箋を印刷しました' }), onOpen }
+  }
+  it('渡していない文書があれば、件数と［文書を開く］を出す', async () => {
+    const counts = new CountsBoard('p-1', null, false)
+    counts.settle(counts.begin(), { counts: { undelivered: 2, undeliveredPreviousEncounters: 1, inProgress: 0, needsAttention: undefined, draftsByEncounter: [], review: null } })
+    const { done, onOpen } = await afterPrint(counts)
+    expect(done.textContent).toContain('この患者に、渡していない文書が2件あります（うち前の受付 1件）。')
+    fireEvent.click(within(done).getByRole('button', { name: '文書を開く' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+  it('件数を読めなければ「ありません」と書かず、［読み直す］を出す', async () => {
+    const counts = new CountsBoard('p-1', null, false)
+    counts.settle(counts.begin(), 'failed')
+    const { done } = await afterPrint(counts)
+    expect(done.textContent).toContain('渡す文書：読み込めませんでした。ないとは限りません。')
+    expect(done.textContent).not.toContain('ありません（')
+    expect(within(done).getByRole('button', { name: '読み直す' })).toBeTruthy()
   })
 })

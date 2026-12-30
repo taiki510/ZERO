@@ -2,7 +2,7 @@
 // 下見は billing-medical-data.md 6.1 の GET medical-data-preview。応答は使う項目だけを確かめて型にし、形が違えば UnexpectedResponseError にする（読めない内容を「送るものがない」と読ませない）。
 // 栄養指導の記録の中身・記録の ID、請求用コードの値は持たない（14.3。REQ-701・HZ-169）。
 import { UnexpectedResponseError } from '../auth/session'
-import type { MedicalDataView } from '../reception/api'
+import type { MedicalDataView, receiptVisitStop } from '../reception/api'
 
 // ---- 下見の形 ----
 
@@ -259,6 +259,70 @@ export function unreadCaution(md: MedicalDataView | null): { readonly about: 'se
       return send('最後に読めたときは「送信中」で、レセコンに入ったかどうかは分かりません。')
     case 'conflict':
       return send('最後に読めたときは「相違」で、レセコンに内容の違う中途データがありました。')
+    default:
+      return null
+  }
+}
+
+const visitUnsettledEnding = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（取り消す受付に入るおそれがあります）。'
+const mixupEnding = 'レセコンにも入れないで、管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。'
+
+/** visit は取り消す受付に、mixup は別の患者の会計に入れてしまうおそれ（送信・削除の結果が分からないこととは、起きる害が違う）。 */
+export type UnreadCaution = { readonly about: 'send' | 'deletion' | 'visit' | 'mixup'; readonly text: string }
+
+/**
+ * 台帳を読み直せない間に節 3 に残す注意の全体（14.5。#1330）：unreadCaution に、最後に読めたときに出していた「レセコンに入れないで」の2つ
+ * （レセコンの受付の取消が結果待ち、患者番号の対応が変わった）を足す。読めている間に知らせを出していなかった受付では残さない（HZ-106・HZ-107）。
+ */
+export function heldCaution(
+  md: MedicalDataView | null,
+  seen: {
+    readonly visitStop: ReturnType<typeof receiptVisitStop>
+    /** 最後に読めた下見に patient-link-changed があった。 */
+    readonly linkChanged: boolean
+  },
+): UnreadCaution | null {
+  const pending = unreadCaution(md)
+  // 知らせ（14.4）は送る番の受付でだけ出す。取消の結果待ちと重なったら、取消の文だけにする（読めている間と同じ）
+  const linkChanged = seen.linkChanged && seen.visitStop === null && md !== null && sendTurnOf(md) !== null
+  if (pending !== null)
+    return linkChanged
+      ? { about: 'mixup', text: `${pending.text}レセコンの患者番号の対応も変わっていました。管理者に知らせてください。患者番号が、別の患者のものになっているおそれがあります。` }
+      : pending
+  if (seen.visitStop === 'unsettled')
+    return { about: 'visit', text: `中途データの状態を読み直せていません。最後に読めたときは、レセコンの受付の取消の結果がまだ分かっていませんでした。${visitUnsettledEnding}` }
+  if (linkChanged) return { about: 'mixup', text: `中途データの状態を読み直せていません。最後に読めたときは、結び付けの後に、レセコンの患者番号の対応が変わっていました。${mixupEnding}` }
+  return null
+}
+
+/**
+ * 送信が 409 で断られ、台帳も読み直せない間に残す文（14.5。#1330）。サーバーの答えは、最後に読めた台帳より新しい。「入れないで」に当たらない符号では null。
+ * どれも「1つも送っていません」と書かない（続けて読めない間に、ほかの職員が送ることがある。HZ-107）。
+ */
+export function refusedUnreadText(type: string, replacing: boolean): string | null {
+  const unread = '中途データの状態も読み直せていません。'
+  switch (type) {
+    case 'visit-cancellation-unsettled':
+      return `レセコンの受付の取消の結果がまだ分かっていないため、中途データを送れませんでした（ここからは送っていません）。${unread}${visitUnsettledEnding}`
+    case 'patient-link-changed':
+      // 「確かめるまで」と書かない（読み直しても片付かず、管理者の確かめが要る。HZ-106）
+      return `結び付けの後に、レセコンの患者番号の対応が変わったため、中途データを送れませんでした（ここからは送っていません）。${unread}${mixupEnding}`
+    case 'already-submitted':
+    case 'submission-in-progress':
+    case 'already-accepted':
+    case 'inquiry-required':
+    case 'not-latest-generation':
+    case 'partial-needs-manual-fix':
+      return `中途データは既に送られているため、この操作は受け付けられませんでした（ここからは送っていません）。${unread}${notEnterText}`
+    case 'replace-not-allowed':
+      return `この操作は受け付けられませんでした（ここからは送っていません）。レセコンに、前に送った中途データが残っているかもしれません。${unread}${notEnterText}`
+    case 'receipt-medical-data-exists': {
+      const lead = replacing
+        ? 'レセコンに、削除したはずの中途データが残っています。送り直していません。'
+        : 'レセコンに、この患者・この日・この診療科の中途データが既にあります（ZERO から送ったものではありません）。二重にしないよう、ここからは送っていません。'
+      // 台帳を読み直せても「未送信」としか分からないので、確かめる先はレセコン
+      return `${lead}${unread}レセコンで中身を確かめるまで、レセコンに手で入れないでください（二重になります）。`
+    }
     default:
       return null
   }

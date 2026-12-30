@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, describe, expect, it as vitestIt, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { expectAsks, expectNoAsk } from "../testing/leaveSite.test";
 import { settleTestBody, trackTestBody } from '../testing/leftoverTestBody'
 
 /** 本体を trackTestBody で包む it。時間切れになった本体が、後の試験の画面と act に残らないようにする（#707。afterEach で終わりを待つ）。 */
@@ -147,6 +148,9 @@ function fakeServer(server: Server = {}) {
     if (url.startsWith('/api/appointments')) return (server.daily ?? (() => json(listBody([]))))()
     const pa = /^\/api\/patients\/([^/?]+)\/appointments/.exec(url)
     if (pa) return (server.patientAppointments ?? (() => json({ serverToday: '2026-12-06', items: [] })))(pa[1])
+    // 患者の本日の受付（#1302）。0件
+    const today = /^\/api\/patients\/([^/?]+)\/encounters\/today/.exec(url)
+    if (today) return json({ patientId: today[1], serviceDate: '2026-12-06', items: [] })
     if (url.startsWith('/api/encounters')) return json({ serviceDate: '2026-12-06', serverNow: '2026-12-06T01:42:00Z', items: server.encounters ?? [] })
     const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
     if (m) {
@@ -1047,6 +1051,26 @@ describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.
     expect(
       posts(calls).filter((c) => c.url === "/api/appointments"),
     ).toHaveLength(0);
+  });
+
+  it("#1363 受入条件1・2・HZ-110：［予約を作る］の段に入力があるあいだだけ、再読み込み・閉じる・戻るでブラウザの確かめが出る（段を開いただけ・捨てて移った後は出ない）", async () => {
+    fakeServer();
+    renderWorkspace();
+    await openByNumber(taro);
+    click("予約を作る");
+    const step = await screen.findByRole("region", { name: /予約を作る/ });
+    await expectNoAsk("予約を作る段を開いただけ");
+    fireEvent.change(within(step).getByLabelText(/開始/), {
+      target: { value: "10:00" },
+    });
+    await expectAsks("予約を作る段の入力");
+    nav(/患者を探す/);
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "入力を捨てて移る",
+      }),
+    );
+    await expectNoAsk("捨てて移った後");
   });
 
   it("13.2・UI-3-8（#387 で足した）：［予約を作る］の段を開いただけで何も入れていなければ、知らせを出さずに別の患者に切り替わり、段は閉じる", async () => {

@@ -512,8 +512,8 @@ describe('15.3・15.6：欄の誤りと、新規の予診で応答がないと�
       return answer()
     })
     type(within(form).getByLabelText(/^脈拍/), '68')
-    press(form, '予診を記録する')
-    await expectSays('予診を記録できたか、確かめられませんでした。上の並びに、今の予診があるかを確かめてください。')
+    press(document.body, '予診を記録する') // ボタンは form の外の、下に留めた帯にある（#1362）
+    await expectSays('予診を記録できたか、確かめられませんでした。［もう一度送って確かめる］を押してください。同じ内容を送るので、二重には記録しません。')
     expect(wholeText()).not.toMatch(denies)
     await waitFor(() => expect(textOf(card('pi-new'))).toContain('68回/分'))
   })
@@ -523,8 +523,8 @@ describe('15.3・15.6：欄の誤りと、新規の予診で応答がないと�
     const form = screen.getByRole('form', { name: '予診を記録する' })
     once(kit.server, 'POST', createPath, () => reply({ title: 'x', status: 400, errors: { interview: ['使えない文字が含まれています'] } }, 400))
     type(within(form).getByLabelText(/^聞き取り/), '架空の聞き取り')
-    press(form, '予診を記録する')
-    await expectSays('使えない文字が含まれています', form)
+    press(document.body, '予診を記録する') // ボタンは form の外の、下に留めた帯にある（#1362）
+    await expectSays('使えない文字が含まれています')
     expect(within(form).getByLabelText<HTMLTextAreaElement>(/^聞き取り/).value).toBe('架空の聞き取り')
   })
 })

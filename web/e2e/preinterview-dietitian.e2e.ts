@@ -34,19 +34,19 @@ test('V-PI-17（HZ-006・HZ-131）：管理栄養士が、栄養指導の一覧�
     await openPreinterview(page, first)
     const form = page.getByRole('form', { name: '予診を記録する' })
     await expect(form.locator('input, textarea')).toHaveCount(3) // 身長・体重・測った日時
-    for (const item of [form.getByLabel(/^身長/), form.getByLabel(/^体重/), form.getByLabel('測った日時'), button(form, '予診を記録する')]) await expect(item).toBeInViewport({ ratio: 0.99 })
+    for (const item of [form.getByLabel(/^身長/), form.getByLabel(/^体重/), form.getByLabel('測った日時'), button(page, '予診を記録する')]) await expect(item).toBeInViewport({ ratio: 0.99 })
     await expectText(page, '身長・体重のほかの値と聞き取りは、この画面では扱いません。')
     await snap(page, 'dietitian-preinterview')
     await form.getByLabel(/^身長/).fill('158.2')
     await form.getByLabel(/^体重/).fill('58.4')
-    await button(form, '予診を記録する').click()
+    await button(page, '予診を記録する').click()
     await expectText(page, '予診を記録しました。受付の状態：受付済み')
 
     await button(main(page), '栄養指導の一覧に戻る').click()
     await openPreinterview(page, second)
     await expectText(page, 'この受付に、身長・体重の記録はまだありません。')
     await form.getByLabel(/^体重/).fill('71.2')
-    await button(form, '予診を記録する').click()
+    await button(page, '予診を記録する').click()
     await expectText(page, '予診を記録しました。受付の状態：受付済み')
 
     // 保存された中身は、絞られずに全部を読む医師で照らす（管理栄養士の読みには聞き取りの項目がない。8節）

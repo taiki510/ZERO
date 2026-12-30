@@ -402,6 +402,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction StaffRolesChanged = Define("staff.roles_changed", ChainKind.Audit);
     // 職員の登録（#84 の実装C、docs/specs/staff-administration.md 13節）。対象は職員。氏名・利用者ID・理由は入れない。
     public static readonly AuditAction StaffRegistered = Define("staff.registered", ChainKind.Audit);
+    // 職員・管理者権限の一覧の読みと、その CSV の出力（#84 の実装E、同13節。NFR-010 の3・4）。対象は医療機関。だれの行が入っていたかは入れない（全員）。
+    public static readonly AuditAction StaffListed = Define("staff.listed", ChainKind.Audit);
+    public static readonly AuditAction StaffExported = Define("staff.exported", ChainKind.Audit);
     // 利用状態の変更（#84、docs/specs/staff-administration.md 13節）。対象は変更の行 access.user_usage_change。理由・前後の状態は入れない。
     public static readonly AuditAction StaffSuspended = Define("staff.suspended", ChainKind.Audit);
     public static readonly AuditAction StaffResumed = Define("staff.resumed", ChainKind.Audit);
@@ -419,6 +422,8 @@ public sealed partial class AuditAction
     public static readonly AuditAction UserSourceTrustedByOperator = Define("user.source_trusted_by_operator", ChainKind.Audit);
     public static readonly AuditAction AdminRecovered = Define("admin.recovered", ChainKind.Audit);
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
+    // 安全設定の差の一覧を確かめた（#84 の実装F、同11・13節）。対象は access.security_review の行。写しの中身は入れない。
+    public static readonly AuditAction SecurityReviewed = Define("settings.security_reviewed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
     // ---- 医療機関単位の書き出しと取り込み（#274、docs/specs/tenant-export.md 6.1・6.2・6.3.2節。操作した者は system。audit の連鎖） ----
@@ -485,6 +490,9 @@ public sealed class AuditTargetType
     public static readonly AuditTargetType User = new("user");
     public static readonly AuditTargetType Staff = new("staff");
 
+    /// <summary>医療機関（tenancy.tenant の行。職員の全員の一覧・出力のように、1人を指せない操作の対象。#84 の実装E、docs/specs/staff-administration.md 13節）。</summary>
+    public static readonly AuditTargetType Tenant = new("tenant");
+
     /// <summary>職員の利用状態の変更（access.user_usage_change の行。#84、docs/specs/staff-administration.md 13節）。</summary>
     public static readonly AuditTargetType UserUsageChange = new("user_usage_change");
 
@@ -496,6 +504,13 @@ public sealed class AuditTargetType
 
     /// <summary>運用者がアカウントに行ったこと（access.operator_account_action の行。#84 の実装D、同13節）。</summary>
     public static readonly AuditTargetType OperatorAccountAction = new("operator_account_action");
+
+    /// <summary>認証の設定（auth.*）の変更（access.auth_setting_change の行。#84 の実装F、同11.1・13節）。</summary>
+    public static readonly AuditTargetType AuthSettingChange = new("auth_setting_change");
+
+    /// <summary>安全設定を確かめた記録（access.security_review の行。#84 の実装F、同11.2・13節）。</summary>
+    public static readonly AuditTargetType SecurityReview = new("security_review");
+
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>
@@ -750,6 +765,9 @@ public sealed class AuditTargetType
     public static readonly AuditTargetType QuestionnaireHistory = new("questionnaire_history");
     public static readonly AuditTargetType QuestionnaireList = new("questionnaire_list");
 
+    /// <summary>閲覧（patient.viewed）の対象の種類：患者ごとの今日の受付（ID は患者ID。#1302、docs/specs/patient-today-encounters.md 5節）。</summary>
+    public static readonly AuditTargetType PatientTodayEncounters = new("patient_today_encounters");
+
     private AuditTargetType(string code) => Code = code;
 
     public string Code { get; }
@@ -776,6 +794,8 @@ public sealed record AuditTarget(AuditTargetType Type, AuditTargetId Id)
     public static AuditTarget OfUser(UserId user) => new(AuditTargetType.User, new AuditTargetId(user.Value));
 
     public static AuditTarget OfStaff(StaffId staff) => new(AuditTargetType.Staff, new AuditTargetId(staff.Value));
+
+    public static AuditTarget OfTenant(TenantId tenant) => new(AuditTargetType.Tenant, new AuditTargetId(tenant.Value));
 
     public static AuditTarget OfPatient(PatientId patient) => new(AuditTargetType.Patient, new AuditTargetId(patient.Value));
 

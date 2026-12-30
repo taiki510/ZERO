@@ -219,7 +219,7 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
 
     private static IResult Current(UserAccount user) => Results.Ok(new { usageStatus = user.UsageStatus, usageRevision = user.UsageRevision });
 
-    private static AuditAction ActionOf(UserUsageChange change) => change.StatusAfter switch
+    internal static AuditAction ActionOf(UserUsageChange change) => change.StatusAfter switch
     {
         UsageStatuses.Suspended => AuditAction.StaffSuspended,
         UsageStatuses.Disabled => AuditAction.StaffDisabled,

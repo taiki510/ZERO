@@ -442,3 +442,79 @@ test('#1327・HZ-111：［レセコンで直した］の窓を開いている間
   await dietitian.context().close()
   await doctor.context().close()
 })
+
+// #1330（画面の設計の6節）：送信が 409 で断られ、台帳も読み直せないとき。受付・患者は本物で、断りの答えと台帳の読みの失敗だけをブラウザの側で差し替える（何も送らない）。
+// 画面の試験（jsdom）では分からない、見える位置（UI-6-2）と、本物のブラウザのフォーカス（押せなくなったボタンから外れる。UI-7-6）を確かめる。
+test('#1330・HZ-107・UI-6-2・UI-7-6：1366×660 と 1366×768 で、断られた後に台帳を読めなくても、いちばん長い注意の全体と［状態を読み直す］がスクロールせずに見え、フォーカスは注意に置く。注意のない受付では［状態を読み直す］に置き、窓を開いている間の照会は窓の後ろへ奪わない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.goto('/')
+  const v = await prepareAcceptedVisit(page, '試験 長い名前の太郎左衛門之助輔', uniqueKana('ナガイナマエノタロウザエモンノスケ'), ['架空の病名'])
+  const ledger = `**/api/encounters/${v.encounterId}/billing-submissions`
+  const failLedger = () => page.route(ledger, (route) => route.fulfill({ status: 500, contentType: 'text/html', body: '' }))
+  const reload = page.getByRole('button', { name: '状態を読み直す' })
+  const loadFailed = page.getByText('会計連携の状態を読み込めませんでした。少し待ってから、［状態を読み直す］を押してください。')
+  let sent = 0
+  await page.route('**/medical-data-submissions', async (route) => {
+    sent++
+    await failLedger()
+    await route.fulfill({ status: 409, contentType: 'application/problem+json', body: JSON.stringify({ type: 'urn:zero:problem:receipt-medical-data-exists', title: 'x', status: 409 }) })
+  })
+
+  for (const height of [660, 768]) {
+    await page.setViewportSize({ width: 1366, height })
+    const at = `1366×${height}`
+    await openBilling(page, v)
+
+    // 注意のない受付（未送信）：読み直しに失敗したら［状態を読み直す］に、読み直せたら画面の中に置く
+    await expect(sendButton(page)).toBeFocused()
+    await failLedger()
+    await reload.click()
+    await expect(loadFailed).toBeVisible()
+    await expect(section(page)).toHaveCount(0)
+    await expect(reload).toBeFocused()
+    await page.unroute(ledger)
+    await page.keyboard.press('Enter')
+    await expect(sendButton(page)).toBeFocused()
+
+    // 窓を開いている間に会計の結果の照会の答えが届いても、フォーカスは窓の中
+    let answer: () => void = () => undefined
+    const waiting = new Promise<void>((r) => (answer = r))
+    await page.route('**/settlement-inquiries', async (route) => {
+      await waiting
+      await route.fulfill({ status: 503, contentType: 'text/html', body: '' })
+    })
+    await page.getByRole('button', { name: '会計の結果を照会する' }).click()
+    await sendButton(page).click()
+    const d = page.getByRole('dialog', { name: '中途データを送る' })
+    await d.getByRole('button', { name: 'やめる' }).focus()
+    answer()
+    await expect(page.getByText(/照会できませんでした。会計の結果を読み直しました。/)).toBeAttached()
+    await expect(d.getByRole('button', { name: 'やめる' })).toBeFocused()
+    await page.unroute('**/settlement-inquiries')
+
+    // 断られて、台帳も読めない
+    await d.getByRole('button', { name: '中途データを送る' }).click()
+    await expect(d).toHaveCount(0)
+    const caution = section(page).getByText(/中途データが既にあります（ZERO から送ったものではありません）。二重にしないよう、ここからは送っていません。中途データの状態も読み直せていません。レセコンで中身を確かめるまで、レセコンに手で入れないでください（二重になります）。$/)
+    for (const when of ['断られた直後', '続けて失敗'] as const) {
+      await expect(loadFailed).toBeVisible()
+      await expect(reload).toBeEnabled()
+      await expect(caution, `${at} ${when}`).toBeFocused()
+      await wholeInView([['注意の全体', caution], ['状態の文字', section(page).getByText('状態を読めません')], ['読み込みの失敗', loadFailed], ['状態を読み直す', reload]], `${at} ${when}`)
+      await expect(section(page).getByRole('table')).toHaveCount(0)
+      await expect(page.getByText('未送信')).toHaveCount(0)
+      if (when === '断られた直後') {
+        if (height === 768) await snap(page, 'refused-ledger-unread')
+        await reload.click()
+      }
+    }
+
+    // 読み直せたら、台帳の状態に替わる
+    await page.unroute(ledger)
+    await reload.click()
+    await expect(section(page).getByText('未送信', { exact: true })).toBeVisible()
+    await expect(section(page).getByText(/1つも送っていません。レセコンで中身を確かめてください。$/)).toBeFocused()
+    await page.getByRole('button', { name: '受付一覧に戻る' }).click()
+  }
+  expect(sent).toBe(2)
+})
