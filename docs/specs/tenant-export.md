@@ -2255,7 +2255,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **古い版**：版21以下の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは出さない。版21以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
 
-**試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。往復と、細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は `Issue538NutritionRecordExportTests`（テスト担当が書いた。依頼の受付の診療日の規則 `orders.nutrition_record_before_request` の細工はまだない）。記録の作成と受け付けが同時に送られても、作った記録がこの規則に反しないことは `Issue538NutritionReviewFixTests`。
+**試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。往復と、細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は `Issue538NutritionRecordExportTests`（テスト担当が書いた。依頼の受付の診療日の規則 `orders.nutrition_record_before_request` は、受付を1つだけ前の日にずらした場面で `NG14_import_refuses_a_record_of_an_earlier_day_than_its_requests_encounter_and_accepts_the_opposite_order` が確かめる。#929）。記録の作成と受け付けが同時に送られても、作った記録がこの規則に反しないことは `Issue538NutritionReviewFixTests`。
 ## 24. 問診を範囲に足す（#546。`questionnaire-intake.md` 11節）
 
 問診の取り込みと確認（M3-17）の Reception の13表のうち、`questionnaire_state` を除く12表を範囲に入れた。`questionnaire_state`（今の変更の番号）は書き出さず、取り込み先で問診ごとの変更の最大の番号から作り直す（`appointment_state` と同じ）。
