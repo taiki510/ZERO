@@ -9,9 +9,6 @@ import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { LabOrderPanel } from './LabOrderPanel'
 
-/** Status=Pending：実装がまだないので落ちる試験の印。実装のPRで、この行を消して pending( と pending.each( を it( と it.each( に替える。 */
-const pending = it
-
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
@@ -162,7 +159,7 @@ async function cancel(kind: Kind, first: Special) {
 }
 
 describe('#1508 受入条件1：検査の指示の取消が 5xx（終わったかどうか分からない）', () => {
-  pending.each(failures)('%s：「取消できませんでした」と言い切らず、確かめられないことを出す。窓は閉じず、［取消されたか確かめる］は同じ requestId・同じ本文で送る（二重に取消さない）', async (_, answer) => {
+  it.each(failures)('%s：「取消できませんでした」と言い切らず、確かめられないことを出す。窓は閉じず、［取消されたか確かめる］は同じ requestId・同じ本文で送る（二重に取消さない）', async (_, answer) => {
     const { server } = await cancel('この受付の指示', { wrote: true, answer })
     expect(pageText()).toMatch(cannotTellCancel)
     expectNotDenied()
@@ -179,7 +176,7 @@ describe('#1508 受入条件1：検査の指示の取消が 5xx（終わった�
   describe.each(['この受付の指示', '前の受付の指示'] as const)('%s', (kind) => {
     const answers = [failures[0], ['503（commit-outcome-unknown）', () => problem(503, 'commit-outcome-unknown')], ['応答がない', lost]] as const
 
-    pending.each(answers)('%s のまま［やめる］で閉じた。サーバーでは取消が終わっていた：一覧を読み直し、有効な指示として残さず、取消の結果か「確かめられない」ことを知らせる', async (_, answer) => {
+    it.each(answers)('%s のまま［やめる］で閉じた。サーバーでは取消が終わっていた：一覧を読み直し、有効な指示として残さず、取消の結果か「確かめられない」ことを知らせる', async (_, answer) => {
       const { server } = await cancel(kind, { wrote: true, answer })
       const before = server.reads.count
       await press(inDialog('やめる'))
@@ -192,7 +189,7 @@ describe('#1508 受入条件1：検査の指示の取消が 5xx（終わった�
       notOnBody()
     })
 
-    pending.each(answers)('%s のまま［やめる］で閉じた。サーバーでは取消が始まっていなかった：一覧を読み直し、有効な指示のまま見せ、取消されたと書かず、もう一度取消せる', async (_, answer) => {
+    it.each(answers)('%s のまま［やめる］で閉じた。サーバーでは取消が始まっていなかった：一覧を読み直し、有効な指示のまま見せ、取消されたと書かず、もう一度取消せる', async (_, answer) => {
       const { server } = await cancel(kind, { wrote: false, answer })
       const before = server.reads.count
       await press(inDialog('やめる'))
@@ -211,7 +208,7 @@ describe('#1508 受入条件1：検査の指示の取消が 5xx（終わった�
     })
   })
 
-  pending('［やめる］の後の読み直しも失敗した：「確かめられませんでした」が残り、取消できた・できなかったのどちらとも書かない。［読み直す］で今の状態が出る', async () => {
+  it('［やめる］の後の読み直しも失敗した：「確かめられませんでした」が残り、取消できた・できなかったのどちらとも書かない。［読み直す］で今の状態が出る', async () => {
     const { server } = await cancel('この受付の指示', { wrote: true, answer: failures[0][1] })
     server.lists.push(failures[0][1])
     await press(inDialog('やめる'))
@@ -224,7 +221,7 @@ describe('#1508 受入条件1：検査の指示の取消が 5xx（終わった�
     expectNotDenied()
   })
 
-  pending.each([
+  it.each([
     ['403', () => problem(403, 'forbidden')],
     ['404', () => problem(404, null)],
     ['400（符号なし）', () => problem(400, null)],
@@ -266,7 +263,7 @@ describe('#1508 受入条件1：検査の指示の作成が 5xx（終わった�
   const drafts = () => screen.queryAllByRole('article', { name: /^検査の指示\d　下書き/ })
   const answers = [...failures, ['503（commit-outcome-unknown）', () => problem(503, 'commit-outcome-unknown')] as const, ['応答がない', lost] as const]
 
-  pending.each(answers)('%s。サーバーでは作れていた：一覧を読み直して、できている下書きを1つだけ見せ、「作れませんでした」と言い切らない', async (_, answer) => {
+  it.each(answers)('%s。サーバーでは作れていた：一覧を読み直して、できている下書きを1つだけ見せ、「作れませんでした」と言い切らない', async (_, answer) => {
     const { server } = await open()
     const before = server.reads.count
     server.next.push({ wrote: true, answer })
@@ -278,7 +275,7 @@ describe('#1508 受入条件1：検査の指示の作成が 5xx（終わった�
     expect(server.creates).toHaveLength(1)
   })
 
-  pending.each(answers)('%s。一覧を読み直しても下書きがない：作れたか確かめられないことを出す。もう一度押すと同じ requestId で送る（遅れて届いた1回目と合わせて2件にならない）', async (_, answer) => {
+  it.each(answers)('%s。一覧を読み直しても下書きがない：作れたか確かめられないことを出す。もう一度押すと同じ requestId で送る（遅れて届いた1回目と合わせて2件にならない）', async (_, answer) => {
     const { server } = await open()
     const before = server.reads.count
     server.next.push({ wrote: false, answer })
@@ -296,7 +293,7 @@ describe('#1508 受入条件1：検査の指示の作成が 5xx（終わった�
     expect(pageText(), '作れたら、前の知らせを残さない（UI-4-7）').not.toMatch(cannotTellCreate)
   })
 
-  pending('一覧の読み直しも失敗した：「作れたか確かめられませんでした」が残る。［読み直す］で、できている下書きが出る', async () => {
+  it('一覧の読み直しも失敗した：「作れたか確かめられませんでした」が残る。［読み直す］で、できている下書きが出る', async () => {
     const { server } = await open()
     server.next.push({ wrote: true, answer: failures[0][1] })
     server.lists.push(failures[0][1])
