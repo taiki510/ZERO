@@ -32,19 +32,24 @@ unset ZERO_HEAVY_SLOTS ZERO_HEAVY_WAIT_UNTIL
 export ZERO_HEAVY_WAIT_MAX=60
 
 # 枠を取って、合図のファイルができるまで持ち続けるプロセスを裏で動かす（$1：名前。残りは環境変数の指定。HOLD_DIR：動かす場所）
-# 取った順を order に書く
+# 取った順を order に書く。
+# 枠を持つ間は子を作らずに待つ（空の名前付きパイプを、時間を区切って読む）。sleep を子で動かすと、9>&- を付けていても、fork してから
+# 9 を閉じるまでの間は子も枠を持つ。その間に親が SIGKILL されると、親が終わった後も枠が一瞬残り、3 が落ちた（#714）
 hold() {
   local name="$1"; shift
   env "$@" bash -c '
     cd "${HOLD_DIR:-.}" || exit 1
     source "$1/scripts/heavy-slot.sh"
+    mkfifo "$3/$2.idle" && exec 8<>"$3/$2.idle" || exit 1
     heavy_slot_acquire "持ち主 $2" >"$3/$2.out" 2>&1 || exit 1
     echo "$2" >>"$3/order"
-    touch "$3/$2.got"
-    while [[ ! -e "$3/$2.release" ]]; do sleep 0.2 9>&-; done
+    : >"$3/$2.got"
+    while [[ ! -e "$3/$2.release" ]]; do read -r -t 0.2 -u 8; done
   ' _ "$src" "$name" "$T" &
   pids+=($!)
 }
+# 裏で動かした子（$1）が sleep になるのを待つ。リダイレクトは exec の前に済むので、sleep になっていれば 9>&- も済んでいる（#714）
+wait_sleep() { local i; for ((i = 0; i < 100; i++)); do [[ "$(cat "/proc/$1/comm" 2>/dev/null)" == sleep ]] && return 0; sleep 0.1; done; return 1; }
 wait_for() { local i; for ((i = 0; i < 100; i++)); do [[ -e "$1" ]] && return 0; sleep 0.1; done; return 1; }
 acquire_once() { timeout 30 bash -c 'source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "試し"' _ "$src"; }
 
@@ -93,8 +98,9 @@ bash -c 'source "$1/scripts/heavy-slot.sh"; ZERO_HEAVY_SLOTS=1 heavy_slot_acquir
   sleep 30 9>&- >/dev/null 2>&1 &
   echo $! >"$2/child1.pid"' _ "$src" "$T"
 pids+=("$(cat "$T/child1.pid")")
+wait_sleep "$(cat "$T/child1.pid")"; r7w=$?
 out7="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r7=$?
-check "9>&- を付けて動かした子が残っても、親が終われば枠は外れる" '[[ $r7 == 0 ]]'
+check "9>&- を付けて動かした子が残っても、親が終われば枠は外れる" '[[ $r7w == 0 && $r7 == 0 ]]'
 bash -c 'source "$1/scripts/heavy-slot.sh"; ZERO_HEAVY_SLOTS=1 heavy_slot_acquire "子を残す" >/dev/null
   sleep 30 >/dev/null 2>&1 &
   echo $! >"$2/child2.pid"' _ "$src" "$T"

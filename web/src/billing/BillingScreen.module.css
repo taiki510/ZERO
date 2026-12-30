@@ -1,26 +1,324 @@
-/* 会計連携（画面B）の見出しの行。#666 で index.css の診察画面の .exam-header から移した（見た目は変えない。器への載せ替えは段2の4）。 */
-.header p {
+/*
+ * 会計連携（画面B。#822 の画面の設計2節。作業の型・2面）。見出しの行を留め、左（来院と会計）と右（中途データ）の面を、それぞれ縦にスクロールする。
+ * 操作を帯に集めない：すぐ上の「止まる理由」「すすめない文」から離れ、理由を読まずに押せるため（UI-5-7）。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* 見出しの行 */
+.head {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-half);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head p {
+  margin: 0;
+}
+
+.headLine {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--zero-space-4);
+}
+
+.headLine > :last-child {
+  flex: none;
+}
+
+.head h1 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.head h1:focus-visible,
+.part h3:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 読み込み中・失敗（見出しの下） */
+.loadState {
+  flex: none;
+  display: grid;
+  justify-items: start;
+  gap: var(--zero-space-2);
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+.loadState p {
+  margin: 0;
+}
+
+/* 2つの面 */
+.panes {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--zero-space-2);
+  min-height: 0;
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 面の枠を、面の高さいっぱいにする（中身が短いとき） */
+.pane > section {
+  box-sizing: border-box;
+  min-height: 100%;
+}
+
+/* 左の面の中の節：線で区切る。節は縮ませない（縮むと文字が重なる） */
+.part {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.part + .part {
+  border-top: var(--zero-border-width) solid var(--zero-color-border-strong);
+}
+
+.part1 {
+  padding-top: 0;
+}
+
+.part > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.part p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.part h3 {
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 見出しの中の状態は、見出しと1つの文として読み上げる（枠のある文字のまま、行の中に置く） */
+.part h3 > span {
+  display: inline;
+  white-space: normal;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.messages {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.ops {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-2);
-  margin: var(--zero-space-1) 0;
 }
 
-.header h2 {
+/* 相違の2つ目の操作（送り直し）。重い方を間を空けて後ろに置く（billing-link-m3-ui.md 6.2、UI-2-6） */
+.apart {
+  margin-left: var(--zero-space-5);
+}
+
+.number,
+.externalNumber,
+.numberLarge {
+  font-family: var(--zero-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.externalNumber {
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 対応づけの確かめでは、レセコンの患者番号を大きく ID の字体で出す（0とO、1とl を見分ける。UI-8-5） */
+.numberLarge {
+  font-size: var(--zero-font-size-patient-name);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/*
+ * 会計の結果の伝票：列の見出しも伝票も、1段目に番号の2つ、2段目に金額の3つ（左の面の幅に5列は入らない）。
+ * 金額は右に揃え、桁の幅をそろえる（UI-8-5）。
+ */
+.invoices {
+  display: block;
+  width: 100%;
+}
+
+.invoices thead,
+.invoices tbody {
+  display: block;
+}
+
+.invoices tr {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  column-gap: var(--zero-space-1);
+  padding: var(--zero-space-half) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.invoices th,
+.invoices td {
+  grid-column: span 2;
+  padding: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.invoices th {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.invoices th:nth-child(-n + 2),
+.invoices td:nth-child(-n + 2) {
+  grid-column: span 3;
+  text-align: left;
+}
+
+.invoices td [data-mark] {
+  padding: 0;
+}
+
+.invoiceList {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+}
+
+/* 来院の送信の記録（列は変えない。14px） */
+.records {
+  overflow-x: auto;
+}
+
+.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--zero-font-size-sub);
+}
+
+.ledger th,
+.ledger td {
+  padding: var(--zero-space-half) var(--zero-space-1);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ledger th {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 確かめの窓の中 */
+.stack {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.stack > p,
+.line {
   margin: 0;
 }
 
-/* 「1. レセコンの患者番号」「2. 来院」：見出しと文を1行に並べ、入りきらなければ折り返す（見本 md-ready.html の md-line）。
-   下の「3. 中途データ」の送る操作・依頼の知らせ・送らない検査を、開いた直後に見せるため（billing-link-m3-ui.md 14.12 の MD-V1）。 */
-.part {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--zero-space-1) var(--zero-space-3);
-  align-items: baseline;
-  margin-top: var(--zero-space-2);
+@media (min-width: 1600px) {
+  .panes:not(.single) {
+    grid-template-columns: 480px minmax(0, 1fr);
+  }
 }
 
-.part > * {
-  margin: 0;
+/* 高さの低い画面：見出しの行と面の余白を詰めて、面の中身へ回す */
+@media (max-height: 800px) {
+  .head {
+    gap: 0;
+    padding-block: var(--zero-space-half);
+  }
+
+  .panes {
+    gap: var(--zero-space-1);
+    padding-block: var(--zero-space-1);
+  }
+
+  .part {
+    padding-block: var(--zero-space-1);
+  }
+}
+
+/* 狭い幅：1列に戻し、節の番号の順（1→5）に並べて全体を送る（UI-8-6）。左の面の枠をほどき、中途データを来院の後に置く */
+@media (max-width: 1199px) {
+  .panes {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .pane {
+    flex: none;
+    overflow: visible;
+  }
+
+  .left,
+  .left > section,
+  .left > section > div:last-child {
+    display: contents;
+  }
+
+  .part {
+    flex: none;
+    padding: var(--zero-space-2) var(--zero-space-3);
+    border: var(--zero-border-width) solid var(--zero-color-border);
+    border-radius: var(--zero-radius-panel);
+    background: var(--zero-color-surface);
+  }
+
+  .part1 {
+    order: 1;
+  }
+
+  .part2 {
+    order: 2;
+  }
+
+  .right {
+    order: 3;
+  }
+
+  .part4 {
+    order: 4;
+  }
+
+  .part5 {
+    order: 5;
+  }
 }
