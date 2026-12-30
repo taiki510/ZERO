@@ -16,6 +16,8 @@ export type FailureHandling = {
   readonly field?: 'attemptedAt'
   /** 閉じ方の選択だけを外す（outcome-not-allowed）。 */
   readonly clearOutcome?: boolean
+  /** 記録できたか分からない（応答が届かない・サーバーの失敗）。同じ操作として送り直せば、二重には記録されない。 */
+  readonly unclear?: boolean
 }
 
 function lastChangeText(body: Record<string, unknown>): string {
@@ -106,7 +108,7 @@ export function describeFailure(problem: Problem, button: string, patient: CareP
       break
   }
   if (problem.status >= 500)
-    return { action: 'keep', kind: 'error', reload: false, message: `記録できませんでした。入力は残っています。通信を確かめて、もう一度［${button}］を押してください。` }
+    return { action: 'keep', kind: 'error', reload: false, unclear: true, message: `記録できませんでした。入力は残っています。通信を確かめて、もう一度［${button}］を押してください。` }
   if (problem.status === 400) {
     const fields = Object.values(problem.errors)
     return { action: 'keep', kind: 'error', reload: false, message: `記録しませんでした（入力を確かめてください${fields.length > 0 ? `：${fields.join('・')}` : ''}）。` }
@@ -115,5 +117,5 @@ export function describeFailure(problem: Problem, button: string, patient: CareP
 }
 
 export function networkFailure(button: string): FailureHandling {
-  return { action: 'keep', kind: 'error', reload: false, message: `記録できませんでした。入力は残っています。通信を確かめて、もう一度［${button}］を押してください。` }
+  return { action: 'keep', kind: 'error', reload: false, unclear: true, message: `記録できませんでした。入力は残っています。通信を確かめて、もう一度［${button}］を押してください。` }
 }

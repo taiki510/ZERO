@@ -1373,20 +1373,31 @@ function DraftCard({
   )
 }
 
-/** 検査を探す入力つきの一覧（4.2）。1文字から探す。日本語の変換の Enter では選ばない。選んだら欄を空にし、フォーカスを残す。 */
+/**
+ * 検査を探す入力つきの一覧（4.2）。1文字から探す。日本語の変換の Enter では選ばない。選んだら欄を空にし、フォーカスを残す。
+ * 候補（options）は、いつも今の文字で探したもの。文字を変えたら、その場で前の候補を消す（#1484。前の文字の候補を Enter や押しで入れない）。
+ */
 function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readOnly: boolean; masterText: string; onPick: (t: LabTest) => void }) {
   const [typed, setTyped] = useState('')
   const [options, setOptions] = useState<readonly LabTest[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [active, setActive] = useState(0)
+  /** 前の候補を消して次を待つ間、一覧の場所を同じ高さで残す（下の操作の位置を動かさない）。待っていなければ null。 */
+  const [heldHeight, setHeldHeight] = useState<number | null>(null)
+  const list = useRef<HTMLUListElement>(null)
   const seq = useRef(0)
   const listId = useId()
+  const q = typed.trim()
+  const change = (value: string) => {
+    setTyped(value)
+    // 前後の空白だけの違いは、同じ文字とみなす
+    if (value.trim() === q) return
+    seq.current += 1
+    setOptions(null)
+    setHeldHeight(value.trim() === '' ? null : (list.current?.offsetHeight ?? null))
+  }
   useEffect(() => {
-    const q = typed.trim()
-    if (q.length < 1) {
-      seq.current += 1
-      return
-    }
+    if (q === '') return
     const mine = ++seq.current
     const timer = window.setTimeout(() => {
       void searchLabTests(q)
@@ -1396,17 +1407,17 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
           setFailed(!r.ok)
           setOptions(r.ok ? r.value : [])
           setActive(0)
+          setHeldHeight(null)
         })
         .catch(() => {
           if (mine !== seq.current) return
           setFailed(true)
           setOptions([])
+          setHeldHeight(null)
         })
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [typed])
-  // 欄が空なら候補を出さない（前の候補を残さない）。
-  const shown = typed.trim() === '' ? null : options
+  }, [q])
   const pick = (t: LabTest) => {
     // 候補を出したまま読むだけになった（確定へ進む準備を待つ間など）。候補は消さず（下の操作の位置を動かさない）、選べなくする（#1460）
     if (readOnly) return
@@ -1421,33 +1432,34 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
       <input
         id={id}
         role="combobox"
-        aria-expanded={shown !== null}
+        aria-expanded={options !== null}
         aria-controls={listId}
         aria-autocomplete="list"
         placeholder="かな・名前・符号で探す"
         value={typed}
         readOnly={readOnly}
-        onChange={(e) => setTyped(e.target.value)}
+        onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
-          if (shown === null || shown.length === 0) return
+          if (options === null || options.length === 0) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
-            setActive((a) => Math.min(a + 1, shown.length - 1))
+            setActive((a) => Math.min(a + 1, options.length - 1))
           } else if (e.key === 'ArrowUp') {
             e.preventDefault()
             setActive((a) => Math.max(a - 1, 0))
           } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            pick(shown[Math.min(active, shown.length - 1)])
+            pick(options[Math.min(active, options.length - 1)])
           } else if (e.key === 'Escape') {
             setOptions(null)
           }
         }}
       />
-      {shown !== null && (
-        <ul role="listbox" id={listId} className={`drug-options ${styles.options}`}>
-          {shown.length === 0 && <li>{failed ? '検査を探せませんでした。もう一度打ち直してください' : `該当する検査はありません（今の一覧：${masterText}）`}</li>}
-          {shown.map((t, i) => (
+      {(options !== null || heldHeight !== null) && (
+        <ul ref={list} role="listbox" id={listId} className={`drug-options ${styles.options}`} style={options !== null || heldHeight === null ? undefined : { minHeight: heldHeight }}>
+          {options === null && <li>探しています…</li>}
+          {options?.length === 0 && <li>{failed ? '検査を探せませんでした。もう一度打ち直してください' : `該当する検査はありません（今の一覧：${masterText}）`}</li>}
+          {options?.map((t, i) => (
             <li key={`${t.releaseId}:${t.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(t)}>
               {t.name}　{specimenText(t.specimen)}　{t.code}
             </li>

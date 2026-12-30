@@ -30,6 +30,8 @@ import { LabResultsExam } from '../labResults/LabResultsExam'
 import type { FollowUpUse } from '../labResults/useReportWindows'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
+import { EarlierToday, LastVisit, LaterVisitsNotice, PastVisits, type PreviousUse } from './PreviousVisits'
+import { usePreviousVisits, useShiftGuard } from './usePreviousVisits'
 import type { Target as QuestionnaireTarget } from '../questionnaires/api'
 import { DeclaredAllergy, QuestionnaireSummary } from '../questionnaires/QuestionnaireExam'
 import { navText } from '../questionnaires/text'
@@ -124,6 +126,8 @@ type Props = {
   registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
+  /** 節K2 に、記録していない入力があるか。診察画面の下書きの保存では残せない（#1386）。 */
+  backgroundInput?: boolean
   /** 参照の面の［検査結果］のタブ（LX。lab-results-review.md 13.3）を出すか（7.1 を読む権限 record.history.read.view）と、［確認済みにする］を出すか（lab_result.confirm。医師だけ）。表示の補助で、許可はサーバー。 */
   labResults?: { canConfirm: boolean; /** 結果への対応（報告の「対応」の欄・確認の続き・受診時に説明の件数。lab-result-followups.md 13.7）を使う職種に渡す。 */ followUps?: FollowUpUse; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
@@ -268,6 +272,10 @@ function sameSoap(a: Soap, b: Soap): boolean {
   return soapFields.every((f) => a[f] === b[f])
 }
 
+/** 節K2 の書きかけがある間は、画面を開き直す操作（状態を戻す）・別の画面へ移る操作へ進まない（#1386、HZ-110）。 */
+const BACKGROUND_INPUT = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
+const notRevertedForBackground = `${BACKGROUND_INPUT}状態を戻していません。記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
+
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
 export type ExamFlushResult = readonly ExamLeft[]
 
@@ -366,7 +374,7 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = false, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -779,6 +787,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     setTemplateStatus('')
   }, [changePending, clearSaveFailure])
 
+  // ---- 前回の記録・処方（#1364。record-history.md 6節）。2つのタブが同じ読みの結果を使う ----
+  const previousReader = usePreviousVisits({ encounterId, patientId: patient.patientId, ready: encounter !== null, withReason, alive })
+  const previousUse: PreviousUse = { reader: previousReader, patient, withReason, onOpenLabReport }
+  const rereadPrevious = previousReader.reread
+  const takesReferencePress = useShiftGuard(previousReader.view)
+
   useEffect(() => {
     let alive = true
     void (async () => {
@@ -848,6 +862,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     guideDirtyRef.current = guideDirty
     onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0)
   }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, kept, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   const changeKept = useCallback((next: readonly KeptInput[]) => {
     keptRef.current = next
@@ -1191,6 +1206,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     registerFlush(saveBoth)
     return () => registerFlush(null)
   }, [registerFlush, saveBoth])
+
+  // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
+  if (message === notRevertedForBackground && !backgroundInput) setMessage(null)
+  const backgroundInputNow = useRef(backgroundInput)
+  useLayoutEffect(() => {
+    backgroundInputNow.current = backgroundInput
+  }, [backgroundInput])
 
   // 自動の保存：最後の入力から3秒たったとき（14.6節）。読むだけのとき・確定の確かめの間・破棄の窓を開いている間（record-corrections.md 16.6）は止める。
   const discarding = discardOpen !== null
@@ -1904,6 +1926,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         onSelect={(id) => {
           if (id === 'lab' && refTab !== 'lab') setLabOpenCount((n) => n + 1)
           if (id === 'nutrition' && refTab !== 'nutrition') setNutritionOpenCount((n) => n + 1)
+          if (id === 'past' && refTab !== 'past' && encounter !== null) rereadPrevious()
           setRefTab(id as RefTab)
         }}
         keepMounted
@@ -2045,6 +2068,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
    * 押せる形のまま押したときに確かめる（#666 の受入条件3。PR #924 の CI）。
    */
   const pressRevert = async (): Promise<void> => {
+    if (backgroundInput) {
+      setMessage(notRevertedForBackground)
+      return
+    }
     if (!anyDirty) {
       setRevertOpen(true)
       return
@@ -2056,6 +2083,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       if (saved.length === 0) {
         // 待つ間に離れようとした・確定の窓などが出た：窓を重ねない（UI-5-11。#1296）
         if (!mayOpen()) return
+        // 待つ間に既往歴などを書き始めた：戻すと画面を開き直すので、窓を開かない
+        if (backgroundInputNow.current) {
+          setMessage(notRevertedForBackground)
+          return
+        }
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
         // 先に押せる形に戻してフォーカスを［状態を戻す］に置き直してから開く（UI-7-6。PR #924 の動作確認の Q3）
         flushSync(() => setRevertSaving(false))
@@ -2208,9 +2240,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             : null
 
   const todayPanel = (
-    <>
+    <div
+      onClickCapture={(e) => {
+        if (takesReferencePress(e.detail)) return
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+    >
       {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
       <h3 className={styles.group}>{isToday ? `本日（${formatDate(encounter.serviceDate)}）` : `受付日（${formatDate(encounter.serviceDate)}。本日ではありません）`}</h3>
+      <LaterVisitsNotice reader={previousReader} />
       {questionnaireTarget !== null && (
         <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
       )}
@@ -2224,16 +2263,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       ) : (
         <p className={styles.paneNote}>予診は、この職種では表示しません。</p>
       )}
+      <EarlierToday {...previousUse} />
       <h3 className={styles.group}>前回から（{isToday ? '本日でない' : '受付日より前'}）</h3>
       {canReadPreinterview && <PreviousPreinterview serviceDate={encounter.serviceDate} />}
       {documents !== undefined && <CarePlanReviewLine counts={examDocuments.counts} onReread={examDocuments.reloadCounts} />}
-      {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
-      <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
-    </>
+      <LastVisit {...previousUse} labTab={labResults !== undefined} />
+    </div>
   )
-  const pastPanel = (
-    <p className={styles.paneNote}>前回までの確定した記録と処方を受診ごとに並べる面は、まだできていません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
-  )
+  const pastPanel = <PastVisits {...previousUse} receptionText={formatTime(encounter.acceptedAt)} />
   const backgroundPanel = (
     <>
       {background}
@@ -2289,7 +2326,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   /** 文書を書く画面へ移る前の保存。残ったものがあれば、移らずにその文を出す（documents.md 20.3）。 */
   const saveBeforeDocument = async (): Promise<string | null> => {
     const left = await saveBoth()
-    if (left.length === 0) return null
+    // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
+    if (left.length === 0) return backgroundInputNow.current ? `${BACKGROUND_INPUT}文書を書く画面へは移っていません。` : null
     return left.includes('unsaved') ? EXAM_UNSAVED : `${left.map((x) => examLeftHeads[x]).join('')}文書を書く画面へは移っていません。`
   }
   const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)

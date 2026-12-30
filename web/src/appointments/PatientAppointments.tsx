@@ -15,6 +15,7 @@ import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { GuideAndBooked, GuideSourceFrame } from '../nextVisit/GuideSourceParts'
 import { setGuideOf, useGuideSource, type GuideSource } from '../nextVisit/useGuideSource'
+import type { BackgroundInput } from '../shell/unsaved'
 import { createAppointment, type AppointmentKind, type AppointmentRow, type CreateAppointmentBody } from './api'
 import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogOutcome, type DialogTarget, type LateFailure } from './AppointmentDialogs'
 import { actionsOf } from './patientActions'
@@ -36,7 +37,7 @@ type SectionProps = {
   /** 予約を作る段を開いているか（開いている間は、主な操作を［予約する］だけにする。VD-2-1）。 */
   onCreatingChange?: (creating: boolean) => void
   /** 予約を作る段に、職員が入れた入力があるか（UI-3-8・13.2。画面Cが別の患者を開く前の知らせに使う）。 */
-  onCreateDirtyChange: (dirty: boolean) => void
+  onCreateDirtyChange: (input: BackgroundInput) => void
   /** 受付一覧・「次回の目安・予約なし」の一覧の［次の予約を取る］で開いた回の、もとの受付（next-visit-guide.md 14.5）。段を開いた状態で出す。 */
   guideSource?: GuideSource | null
   /** 目安から開いた段を閉じた（やめた・予約した）。枠が、もとの受付を忘れる。 */
@@ -320,7 +321,7 @@ type CreateProps = {
   onCreated: (created: Created) => void
   /** 次回の目安から開いたときの、もとの受付（なければ null）。 */
   source: GuideSource | null
-  onDirtyChange: (dirty: boolean) => void
+  onDirtyChange: (input: BackgroundInput) => void
 }
 
 type Phase = 'input' | 'sending' | 'unknown'
@@ -391,10 +392,12 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     memo !== '' ||
     acknowledged ||
     phase === 'unknown'
+  // 送っている間と、結果が分からない間は「分からない」（登録の照らし合わせの段が、記録していないと言い切らないように。#1386）
+  const input: BackgroundInput = !dirty ? 'none' : phase === 'input' ? 'input' : 'unclear'
   useEffect(() => {
-    onDirtyChange(dirty)
-  }, [dirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+    onDirtyChange(input)
+  }, [input, onDirtyChange])
+  useEffect(() => () => onDirtyChange('none'), [onDirtyChange])
 
   useEffect(() => {
     let live = true

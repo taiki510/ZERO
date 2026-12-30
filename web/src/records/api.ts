@@ -5,7 +5,7 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
-import { isEncounterStatus, type EncounterStatus } from '../reception/api'
+import { isEncounterStatus, type EncounterStatus, type VisitKind } from '../reception/api'
 import { parseVisit, type VisitValues } from '../reception/visit'
 import { parseGuidance, parseRequestLink, type RequestLink } from '../nutritionRecords/api'
 import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
@@ -947,6 +947,177 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           addendumOfRecordId: typeof o.addendumOfRecordId === 'string' ? o.addendumOfRecordId : null,
         }
       }),
+    }
+  })
+}
+
+// ---- この受付より前の受診（#1364。docs/specs/record-history.md 7節） ----
+
+/** 訂正の下書きがある（書いている職員と、書いている版の番号だけ。中身は返らない）。 */
+export type InProgress = { readonly author: StaffRef; readonly versionNumber: number }
+/** まだ一度も確定していない下書き（書き手だけ）。 */
+export type PastDraft = { readonly author: StaffRef; readonly mine: boolean }
+
+export type PastAddendum = AddendumEntry & { readonly patientId: string; readonly correctionInProgress: InProgress | null }
+
+export type PastRecord = Soap & {
+  readonly patientId: string
+  readonly encounterId: string
+  readonly recordId: string
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly author: StaffRef
+  readonly finalizedAt: string
+  readonly finalizedBy: StaffRef
+  readonly quotations: readonly Quotation[]
+  /** 取消した記録から写して書き直したもの。 */
+  readonly rewritten: boolean
+  readonly correctionInProgress: InProgress | null
+  readonly addenda: readonly PastAddendum[]
+  readonly voidedAddendumCount: number
+}
+
+export type PastPrescription = {
+  readonly patientId: string
+  readonly encounterId: string
+  readonly prescriptionId: string
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly finalizedAt: string
+  readonly finalizedBy: StaffRef
+  readonly dispensing: string
+  readonly lines: readonly RxLine[]
+  readonly correctionInProgress: InProgress | null
+}
+
+/** 前の受診の1件。処方を読めない職種には、処方の3つが null（「ない」と「読めない」を分ける）。 */
+export type PastVisit = VisitValues & {
+  readonly encounterId: string
+  readonly patientId: string
+  readonly attendingPhysician: StaffRef
+  readonly visitKind: VisitKind
+  readonly records: readonly PastRecord[]
+  readonly voidedRecordCount: number
+  readonly recordDrafts: readonly PastDraft[]
+  readonly prescriptions: readonly PastPrescription[] | null
+  readonly cancelledPrescriptionCount: number | null
+  readonly prescriptionDrafts: readonly PastDraft[] | null
+}
+
+/** 「前回」の指定（7.4。サーバーが決める）。serviceDate が null なら、当たる受診がない。 */
+export type PastDay = { readonly serviceDate: string | null; readonly encounterIds: readonly string[] }
+export type PickedDay = PastDay & { readonly skippedEncounterCount: number }
+
+export type PreviousVisits = {
+  readonly encounterId: string
+  readonly patientId: string
+  readonly serviceDate: string
+  readonly serviceDateIsToday: boolean
+  readonly readAt: string
+  readonly hasLaterVisits: boolean
+  /** 続きの読みでは null。 */
+  readonly previous: { readonly visit: PastDay; readonly records: PickedDay; readonly prescriptions: PickedDay | null } | null
+  readonly visits: readonly PastVisit[]
+  readonly referencedVisits: readonly PastVisit[]
+  readonly nextBefore: string | null
+}
+
+function flag(value: unknown, what: string): boolean {
+  if (typeof value !== 'boolean') throw new UnexpectedResponseError(`${what} の形が違います`)
+  return value
+}
+
+function inProgress(value: unknown): InProgress | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return { author: staffRef(r.author), versionNumber: num(r.versionNumber, '訂正の下書きの版の番号') }
+}
+
+const pastDrafts = (value: unknown): PastDraft[] =>
+  list(value).map((x) => {
+    const d = rec(x)
+    return { author: staffRef(d.author), mine: d.mine === true }
+  })
+
+function pastRecord(value: unknown): PastRecord {
+  const r = rec(value)
+  return {
+    ...soap(r),
+    patientId: str(r.patientId, '記録の患者ID'),
+    encounterId: str(r.encounterId, '記録の受付ID'),
+    recordId: str(r.recordId, '記録ID'),
+    versionId: str(r.versionId, '版ID'),
+    versionNumber: num(r.versionNumber, '版の番号'),
+    author: staffRef(r.author),
+    finalizedAt: str(r.finalizedAt, '確定日時'),
+    finalizedBy: staffRef(r.finalizedBy),
+    quotations: parseQuotations(r.quotations),
+    rewritten: r.rewriteOf !== null && r.rewriteOf !== undefined,
+    correctionInProgress: inProgress(r.correctionInProgress),
+    addenda: list(r.addenda).map((x) => ({ ...addendumEntry(x), patientId: str(rec(x).patientId, '追記の患者ID'), correctionInProgress: inProgress(rec(x).correctionInProgress) })),
+    voidedAddendumCount: num(r.voidedAddendumCount, '取消した追記の件数'),
+  }
+}
+
+function pastPrescription(value: unknown): PastPrescription {
+  const r = rec(value)
+  return {
+    patientId: str(r.patientId, '処方の患者ID'),
+    encounterId: str(r.encounterId, '処方の受付ID'),
+    prescriptionId: str(r.prescriptionId, '処方ID'),
+    versionId: str(r.versionId, '処方の版ID'),
+    versionNumber: num(r.versionNumber, '処方の版の番号'),
+    finalizedAt: str(r.finalizedAt, '処方の確定日時'),
+    finalizedBy: staffRef(r.finalizedBy),
+    dispensing: str(r.dispensing, '院外・院内'),
+    lines: list(r.lines).map(parseRxLine),
+    correctionInProgress: inProgress(r.correctionInProgress),
+  }
+}
+
+function pastVisit(value: unknown): PastVisit {
+  const v = rec(value)
+  if (v.visitKind !== 'first' && v.visitKind !== 'return') throw new UnexpectedResponseError('来院の種類の形が違います')
+  return {
+    ...parseVisit(v),
+    encounterId: str(v.encounterId, '受付ID'),
+    patientId: str(v.patientId, '受診の患者ID'),
+    attendingPhysician: staffRef(v.attendingPhysician),
+    visitKind: v.visitKind,
+    records: list(v.records).map(pastRecord),
+    voidedRecordCount: num(v.voidedRecordCount, '取消した記録の件数'),
+    recordDrafts: pastDrafts(v.recordDrafts),
+    prescriptions: v.prescriptions === null ? null : list(v.prescriptions).map(pastPrescription),
+    cancelledPrescriptionCount: v.cancelledPrescriptionCount === null ? null : num(v.cancelledPrescriptionCount, '取消した処方の件数'),
+    prescriptionDrafts: v.prescriptionDrafts === null ? null : pastDrafts(v.prescriptionDrafts),
+  }
+}
+
+function pastDay(value: unknown): PastDay {
+  const d = rec(value)
+  return { serviceDate: d.serviceDate === null ? null : str(d.serviceDate, '前回の診療日'), encounterIds: list(d.encounterIds).map((id) => str(id, '前回の受付ID')) }
+}
+
+const pickedDay = (value: unknown): PickedDay => ({ ...pastDay(value), skippedEncounterCount: num(rec(value).skippedEncounterCount, '間の受付の件数') })
+
+/** この受付より前の受診と、「前回」の指定。before は続きの位置（前の応答の nextBefore）。 */
+export function fetchPreviousVisits(encounterId: string, accessReason: string | null, before: string | null = null): Promise<ApiResult<PreviousVisits>> {
+  const query = [...(accessReason === null ? [] : [`accessReason=${encodeURIComponent(accessReason)}`]), ...(before === null ? [] : [`before=${encodeURIComponent(before)}`])].join('&')
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/previous-visits${query === '' ? '' : `?${query}`}`, (v) => {
+    const r = rec(v)
+    const p = r.previous === null ? null : rec(r.previous)
+    if (p === null && before === null) throw new UnexpectedResponseError('前回の指定がありません')
+    return {
+      encounterId: str(r.encounterId, '受付ID'),
+      patientId: str(r.patientId, '患者ID'),
+      serviceDate: str(r.serviceDate, '診療日'),
+      serviceDateIsToday: flag(r.serviceDateIsToday, '今日の受付か'),
+      readAt: str(r.readAt, '読んだ時刻'),
+      hasLaterVisits: flag(r.hasLaterVisits, '後の受診があるか'),
+      previous: p === null ? null : { visit: pastDay(p.visit), records: pickedDay(p.records), prescriptions: p.prescriptions === null ? null : pickedDay(p.prescriptions) },
+      visits: list(r.visits).map(pastVisit),
+      referencedVisits: list(r.referencedVisits).map(pastVisit),
+      nextBefore: r.nextBefore === null ? null : str(r.nextBefore, '続きの位置'),
     }
   })
 }

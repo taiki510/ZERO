@@ -2,6 +2,7 @@
 // 処方箋に刷る名称・所在地・電話番号・都道府県番号・医療機関コード。保存は新しい版を足すだけで、刷った処方箋は変わらないので、確かめの窓は置かない。
 import { useEffect, useRef, useState } from 'react'
 import { useFailureText } from '../patients/env'
+import { useReportUnsaved } from '../shell/unsaved'
 import { Button, formatDateTime, formatTime, Mark, Notice, Panel, TextField, ZeroLook } from '../ui'
 import { facilityKeys, getFacilityProfile, saveFacilityProfile, type FacilityKey, type FacilityProfile, type FacilityValues } from './api'
 import styles from './FacilityProfileScreen.module.css'
@@ -19,7 +20,8 @@ const UNKNOWN = '保存できたかどうか確かめられませんでした。
 
 type Message = { kind: 'done' | 'warning' | 'error'; text: string }
 
-export function FacilityProfileScreen({ canUpdate }: { canUpdate: boolean }) {
+/** onDirtyChange：保存していない入力があるか（UI-3-8。#1386）。 */
+export function FacilityProfileScreen({ canUpdate, onDirtyChange }: { canUpdate: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const failureText = useFailureText()
   /** profile が null なら、まだ登録されていない。 */
   const [load, setLoad] = useState<{ kind: 'loading' } | { kind: 'failed' } | { kind: 'ok'; profile: FacilityProfile | null }>({ kind: 'loading' })
@@ -56,6 +58,8 @@ export function FacilityProfileScreen({ canUpdate }: { canUpdate: boolean }) {
   const profile = load.kind === 'ok' ? load.profile : null
   const saved = profile?.values ?? empty
   const changed = (key: FacilityKey) => values !== null && values[key] !== saved[key]
+  // 欄に値があるのに今の内容を読めていないのは、409 の後の読み直しの間・失敗だけ。入力は残っている
+  useReportUnsaved(onDirtyChange, values !== null && (load.kind !== 'ok' || facilityKeys.some(changed)), false)
   const next = (profile?.version ?? 0) + 1
   const missing = values === null ? [] : fields.filter((f) => f.key !== 'phone' && values[f.key].trim() === '')
   const cannot =

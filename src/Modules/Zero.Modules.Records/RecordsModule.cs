@@ -120,6 +120,12 @@ public static class RecordsModule
         {
             throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IQuotableLabValues)} の実装が登録されていません（record-quotations.md 4.2節）。");
         }
+
+        // 前の受診の処方の読みに要る（record-history.md 7.5）。なければ処方が黙って出ず「処方なし」と読まれるので止める。
+        if (!services.IsService(typeof(IVisitPrescriptions)))
+        {
+            throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IVisitPrescriptions)} の実装が登録されていません（record-history.md 7.5節）。");
+        }
     }
 
     /// <summary>記録のAPIを足す（/api の下に）。</summary>
