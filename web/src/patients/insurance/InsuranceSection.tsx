@@ -317,6 +317,8 @@ type Props = {
   readonly view: InsuranceView
   /** 書く権限（insurance.record）。医師・看護師には操作を出さない（13.4節）。 */
   readonly canWrite: boolean
+  /** 今は記録・変更させない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。書き込みの操作を出さず、書ける職員に理由を出す。 */
+  readonly blockedReason?: string
   /** この職員の表示名（version-conflict・確かめ終わりの 200 で「あなた」かを見分ける）。 */
   readonly myName: string
   readonly onReread: () => Promise<InsuranceList | null>
@@ -337,7 +339,8 @@ const whoText = (who: InsuranceWho) => `${who.name}（患者ID ${formatPatientNu
 
 /** 画面Cの節I（13.4節）。 */
 export function InsuranceSection(props: Props) {
-  const { who, view, canWrite, myName, onReread, onDirtyChange, onReviewRecorded, onUnauthorized, focus, onFocusDone } = props
+  const { who, view, blockedReason, myName, onReread, onDirtyChange, onReviewRecorded, onUnauthorized, focus, onFocusDone } = props
+  const canWrite = props.canWrite && blockedReason === undefined
   const stageState = props.stage
   const setStage = props.onStageChange
   // 読み直した後、有効でなくなった件の段（直す・資格確認）は出さない（取り消された件に入力を残さない。13.10節の insurance-retracted）。
@@ -399,11 +402,13 @@ export function InsuranceSection(props: Props) {
 
   const time = view.phase === 'ok' ? `（${formatTime(view.at)} 時点）` : ''
   const title = `保険・資格確認${time}`
+  const blocked = blockedReason !== undefined && props.canWrite && <p className={styles.text}>{blockedReason}</p>
 
   if (view.phase !== 'ok') {
     return (
       <div ref={rootRef}>
         <Panel title={title}>
+          {blocked}
           {view.phase === 'loading' ? (
             <p role="status">保険を読み込んでいます…</p>
           ) : (
@@ -754,6 +759,7 @@ export function InsuranceSection(props: Props) {
           </Button>
         }
       >
+        {blocked}
         {view.rereadFailed && <Notice kind="error">保険を読み直せませんでした。表示は前に読んだ内容です。［履歴を表示］の右の時点を確かめ、もう一度操作してから読み直してください。</Notice>}
         {message !== null && (
           <div ref={messageRef} tabIndex={-1} className={styles.message}>

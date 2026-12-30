@@ -37,7 +37,7 @@ type Props = {
   detail: PatientDetail
   /** 基本情報と帯2を読み直す（帯2には、自分の訂正でなく「変わっていた」と出す）。 */
   reloadPatient: () => Promise<void>
-  /** 登録を押せない理由（重複の疑いを確かめている途中など）。 */
+  /** 台帳の書き込み（登録・主担当の変更・登録の終了）を押せない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。 */
   blockedReason?: string
 }
 
@@ -216,6 +216,8 @@ function Card({ detail, reloadPatient, blockedReason }: Props) {
                     ref={(el) => {
                       buttons.current.primary = el
                     }}
+                    disabled={blockedReason !== undefined}
+                    disabledReason={blockedReason}
                     onClick={() => start({ kind: 'primary', entry: active })}
                   >
                     主担当を変える
@@ -226,6 +228,8 @@ function Card({ detail, reloadPatient, blockedReason }: Props) {
                       buttons.current.end = el
                     }}
                     variant="heavy"
+                    disabled={blockedReason !== undefined}
+                    disabledReason={blockedReason}
                     onClick={() => start({ kind: 'end', entry: active })}
                   >
                     登録を終える

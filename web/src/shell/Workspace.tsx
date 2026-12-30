@@ -15,6 +15,7 @@ import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type Access
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
 import { PatientScreen, type ReloadPatient } from '../patients/PatientScreen'
+import { RECORDING_BLOCKED } from '../patients/compareStep'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
@@ -1281,7 +1282,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         askFirst({
           action,
           message: compare ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
-          // 照らし合わせのために開いた患者の記録に書きかけがあれば、続けて確かめる。登録の入力は、すべての確かめに答えてから捨てる
+          // 開いている患者の記録に書きかけがあれば、続けて確かめる（照らし合わせの段の間は書けないので、ない。#1499）。登録の入力は、すべての確かめに答えてから捨てる
           proceed: () => leaveRest(askNext),
         })
         return
@@ -2055,15 +2056,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           const { body } = validateForm(reg.form)
           if (body === null) return null
           const candidate = opened.detail
-          const insuranceInput: BackgroundInput = !insuranceDirty ? 'none' : openedStage !== null && openedStage.phase !== 'input' ? 'unclear' : 'input'
           return {
             input: body,
-            // 登録に戻ると開いた患者を閉じるので、その患者の書きかけが消える。登録の入力は残すので、捨てる確かめ（guard）は通さず、進まずに知らせる（#1386）
-            unsaved: [
-              { section: 'アレルギー', input: allergyInput, reread: () => allergy.reread('retry') },
-              { section: '既往歴・他院の処方薬', input: medicalInput, reread: () => medical.reread('retry') },
-              { section: '保険・資格確認', input: insuranceInput, reread: () => void insurance.reread() },
-            ],
             onDifferent: () => {
               setReg((s) => (s === null ? s : { ...s, phase: 'candidates', checkedDifferent: [...s.checkedDifferent, candidate.patientId] }))
               setCompare(false)
@@ -2089,6 +2083,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           }
         })()
       : null
+  /** 照らし合わせの段の間は、候補の患者の節K1・K2・節Iを読むだけにする（来院した人の情報を、別人の記録に入れない。#1499・HZ-005）。 */
+  const recordingBlocked = compare ? RECORDING_BLOCKED : undefined
 
   /** 職員の画面・申請の画面を開く（一覧・窓の［職員を開く］［申請を見る］）。書きかけがあれば確かめてから移る。 */
   const showStaff = useCallback(
@@ -2937,6 +2933,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     }}
                     view={insurance.view}
                     canWrite={can(PERM.insuranceRecord)}
+                    blockedReason={recordingBlocked}
                     myName={session.displayName}
                     onReread={insurance.reread}
                     onRetry={insurance.retry}
@@ -2957,6 +2954,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       view={allergy.view}
                       onEditingChange={setAllergyEditing}
                       onInputChange={setAllergyInput}
+                      blockedReason={recordingBlocked}
                       onWritten={() => allergy.reread('R3')}
                       onReread={() => allergy.reread('retry')}
                       onUnauthorized={onUnauthorized}
@@ -2966,6 +2964,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       view={medical.view}
                       onEditingChange={setMedicalEditing}
                       onInputChange={setMedicalInput}
+                      blockedReason={recordingBlocked}
                       hidden={!can(PERM.allergy)}
                       onWritten={() => medical.reread('R3')}
                       onReread={() => medical.reread('retry')}
