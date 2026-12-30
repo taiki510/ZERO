@@ -5,7 +5,7 @@
 import { act, cleanup, configure, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { expectNeverShown, expectNeverStacked, expectOnly, startWatching, stopWatching } from '../shell/windowWatch.test'
-import { addendum, button, correcting, dialog, draftCard, field, json, newDraft, noDialog, press, problem, settle, type } from './addendumTestkit.test'
+import { addendum, button, correcting, dialog, draftCard, field, json, newDraft, noDialog, press, problem, settle, type, type Addendum } from './addendumTestkit.test'
 import { all, banner, confirmAgain, expectNeverConfirmed, goList, kinds, leaveTitle, logout, logoutTitle, open, openHistory, openOther, openTab, orders, pane, stay, toConfirm, waiting, written, type Desk } from './confirmOverlapKit.test'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -311,7 +311,7 @@ describe('#1322 離れる前の確かめ：出ている間に、保存してい�
     }
   }
   /** 追記の訂正 a-2 を確定し、確定の後の一覧の読み直しを待たせる。その間に a-1 を書く（保存しない）。 */
-  async function rereading(start: typeof open, what: RegExp, reply: () => Response | undefined, more: string[] = []) {
+  async function rereading(start: (addenda: Addendum[]) => Promise<Desk>, what: RegExp, reply: () => Response | undefined, more: string[] = []) {
     const s = await start([...['a-1', ...more].map((id) => newDraft(id, { objective: '前の所見' })), correcting(addendum('a-2', { objective: '別の所見' }), { reason: '架空の理由' })])
     await press(button(draftCard('a-2')!, '内容を確かめて訂正を確定する'))
     const read = holdRead(s, what, reply)
