@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 処方の古い版の読みの「開く理由」の決め方（7.6 の表。PV-23）。前提は <see cref="Issue1364TestBase"/>。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364AccessAcceptanceTests : Issue1364TestBase
 {
     private const string Reason = "result_followup";

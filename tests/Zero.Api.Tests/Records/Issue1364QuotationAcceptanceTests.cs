@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Records;
 /// 前の受診は、同じ日の先の受付で作る（行の形は、前の日の受付と同じ。日の決め方は <see cref="Issue1364PreviousVisitsAcceptanceTests"/>）。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364QuotationAcceptanceTests : Issue535QuotationTestBase
 {
     /// <summary>P1 の先の受付に、体重と HbA1c を引用した記録と、HbA1c を引用した追記を確定する。読むのは、同じ日の後の受付から。</summary>

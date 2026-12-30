@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Records;
 /// 件数の切り方と続きは <see cref="Issue1364PagingAcceptanceTests"/>、権限と閲覧の記録は <see cref="Issue1364AccessAcceptanceTests"/>。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364PreviousVisitsAcceptanceTests : Issue1364TestBase
 {
     [Fact]

@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Records;
 /// 同じ読みの2人の患者に、受付・確定・訂正・取消・下書き・受付の取消を並べ、応答を、試験が持つ「あるべき姿」と全部の受付で比べる。前提は <see cref="Issue1364TestBase"/>。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364OrderIndependenceTests : Issue1364TestBase
 {
     private const int Steps = 45;

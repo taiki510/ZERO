@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Records;
 /// 中身のない受付をたくさん作るときは、API で作った受付の行を写して過去の日に置く（<see cref="CopyVisitsAsync"/>）。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364PagingAcceptanceTests : Issue1364TestBase
 {
     private const int PageSize = 20; // 7.2：1回に20件の受診

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 読みの途中に確定が入った場合。前提は <see cref="Issue1364TestBase"/>、口の呼び方と差し替えは <see cref="VisitPrescriptionsProbe"/>。
 /// </summary>
 [Trait("Issue", "1364")]
-[Trait("Status", "Pending")]
 public sealed class Issue1364VisitPrescriptionsAcceptanceTests : Issue1364TestBase
 {
     private readonly VisitPrescriptionsProbe _probe = new();
