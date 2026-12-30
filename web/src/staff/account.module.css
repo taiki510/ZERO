@@ -126,3 +126,20 @@
 .spacer {
   flex: 1;
 }
+
+/* 低い画面（1366×660）でも、最も長い失敗の文が出たまま、注意から［変える］までが送らずに見えるよう、節の中だけ間を詰める */
+@media (max-height: 700px) {
+  .password,
+  .form {
+    gap: var(--zero-space-1);
+  }
+
+  .content .password [data-kind] {
+    padding-top: var(--zero-space-half);
+    padding-bottom: var(--zero-space-half);
+  }
+
+  .check {
+    min-height: var(--zero-space-5);
+  }
+}
