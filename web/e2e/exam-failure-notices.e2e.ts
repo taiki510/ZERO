@@ -1,0 +1,171 @@
+// #1508（リスクA）の画面の通し試験（開発担当）：保存・確定・検査の取消が断られた・結果が分からないときの知らせと、記録の衝突の見比べ。
+// 画面の試験（web/src/records/examFailures.acceptance.test.tsx・web/src/labOrders/labOutcomeUnknown.acceptance.test.tsx）で見られないものだけを見る：
+//   本物のブラウザの Enter の2回押しで欄に改行が入らないこと、サーバーに残った値、知らせが面の中に見えること（1366×660・1366×768）。
+// 失敗は、要求を本物のサーバーに届けた後に、応答だけを 500 などに替えて起こす。架空の患者だけを使う。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-failure-notices
+import type { Page, Route } from '@playwright/test'
+import { snap } from './support/album.ts'
+import { layoutSettled } from './support/layout.ts'
+import { apiOk, button, field, main, openExam, orders, own, prepareVisit, recordBody, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { expect, test } from './support/test.ts'
+import { unseen } from './support/visible.ts'
+
+type DraftRow = { recordId: string; versionNumber: number; attemptNumber: number; revision: number; clinicalAt: string; subjective: string; objective: string; assessment: string; plan: string; quotations: { itemName: string; value: string }[] }
+const recordsOf = async (page: Page, v: Visit) => (await apiOk(page, 'GET', `/api/encounters/${v.encounterId}/records`)) as unknown as { myDrafts: DraftRow[]; finalizedVersions: Json[] }
+const draftOf = async (page: Page, v: Visit) => (await recordsOf(page, v)).myDrafts[0]!
+const pane = (page: Page) => page.getByRole('region', { name: '記録（SOAP）' })
+const state = (page: Page) => page.locator('footer .save-state')
+const saved = /^保存しました（\d\d:\d\d）$/
+const draftUrl = '**/api/records/*/draft'
+/** 別の画面（同じ医師）の保存。 */
+const otherScreen = async (page: Page, v: Visit, over: Partial<DraftRow>) => {
+  const d = { ...(await draftOf(page, v)), ...over }
+  await apiOk(page, 'PUT', `/api/records/${d.recordId}/draft`, {
+    ...own(v), versionNumber: d.versionNumber, attemptNumber: d.attemptNumber, expectedRevision: d.revision, clinicalAt: d.clinicalAt, subjective: d.subjective, objective: d.objective, assessment: d.assessment, plan: d.plan,
+  })
+}
+const problem = (status: number, type: string) => ({ status, contentType: 'application/problem+json', body: JSON.stringify({ type: `urn:zero:problem:${type}`, title: 'x', status }) })
+/** サーバーでは終わらせてから、応答だけを 500 に替える。 */
+const doneThen500 = async (route: Route) => {
+  await route.fetch()
+  await route.fulfill(problem(500, 'internal-error'))
+}
+
+for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
+  test(`#1508 受入条件2・3・7・8・9（${size.width}×${size.height}）：保存の失敗、日時と引用の違う衝突の見比べ、Enter の2回押しでの切り替え、確定の 403 の知らせが見え、サーバーに見せたとおりの値が残る`, async ({ browser, page: timer }) => {
+    await sameDay(timer, 240_000)
+    const clerk = await staffPage(browser, 'dev-clerk')
+    const visit = await prepareVisit(clerk.page, '架空 長名前春子左衛門尉子', '1958-03-14', uniqueKana(9))
+    await clerk.close()
+    const nurse = await staffPage(browser, 'dev-nurse')
+    await recordBody(nurse.page, visit, { body_height: '158.2', body_weight: '64.2' })
+    await nurse.close()
+    const { page, close } = await staffPage(browser, 'dev-doctor')
+    await startExamination(page, visit)
+    await page.setViewportSize(size)
+    await openExam(page, visit)
+    const save = button(page, '下書きを保存する')
+
+    await test.step('保存が 500：保存できたか確かめられないこと・入力が残ること・押すボタンが、面の中に全部見える', async () => {
+      await field(page, 'S').fill('架空の訴え')
+      await save.click()
+      await expect(state(page)).toHaveText(saved)
+      await page.route(draftUrl, (route) => route.fulfill(problem(500, 'internal-error')))
+      await field(page, 'A').fill('架空の評価')
+      await save.click()
+      const text = '保存できたか確かめられませんでした。入力は残っています。もう一度［下書きを保存する］を押してください。'
+      await expect(pane(page).getByText(text)).toBeVisible()
+      await layoutSettled(page)
+      expect(await unseen(pane(page), text)).toBeNull()
+      if (size.height === 768) await snap(page, 'save-500')
+      await page.unroute(draftUrl)
+      await save.click()
+      await expect(state(page)).toHaveText(saved)
+      await expect(pane(page).getByText(text)).toHaveCount(0)
+    })
+
+    await test.step('体重を引用し、O に文を書かない：確定の窓の O は「（文はありません。引用した値だけです）」', async () => {
+      await main(page).getByRole('button', { name: /^O欄に引用\s体重/ }).click()
+      await expect(pane(page).getByRole('group', { name: 'O欄に引用した値' }).getByRole('listitem')).toHaveCount(1)
+      await button(page, '内容を確かめて確定する').click()
+      const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+      await expect(dialog.getByText('（文はありません。引用した値だけです）')).toBeVisible()
+      if (size.height === 768) await snap(page, 'confirm-only-quotes')
+      await dialog.getByRole('button', { name: 'やめる' }).click()
+    })
+
+    const before = await draftOf(page, visit)
+    const earlier = new Date(Date.parse(before.clinicalAt) - 60_000).toISOString()
+
+    await test.step('別の画面が日時と S を直していた：見比べに日時の行が出る。［入力を捨てて切り替える］を Enter で続けて2回押しても、S に空の行が入らず、別の画面の内容が残る', async () => {
+      await otherScreen(page, visit, { clinicalAt: earlier, subjective: '別の画面の訴え' })
+      await field(page, 'S').fill('この画面の訴え')
+      await save.click()
+      const swap = button(page, '保存されている内容に切り替える')
+      await expect(swap).toBeVisible()
+      await expect(pane(page).getByText('診療の日時', { exact: true })).toHaveCount(2)
+      await layoutSettled(page)
+      expect(await unseen(pane(page), 'この下書きは、別の画面であなたが')).toBeNull()
+      if (size.height === 768) await snap(page, 'conflict')
+      await swap.click()
+      const go = page.getByRole('dialog').getByRole('button', { name: '入力を捨てて切り替える' })
+      await go.focus()
+      await page.keyboard.press('Enter')
+      await expect(field(page, 'S')).toBeFocused()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+      expect(await field(page, 'S').inputValue()).toBe('別の画面の訴え')
+      // 書き始めたら、Enter は普通に改行になる
+      await page.keyboard.press('End')
+      await page.keyboard.type('と続き')
+      await page.keyboard.press('Enter')
+      await page.keyboard.type('次の行')
+      expect(await field(page, 'S').inputValue()).toBe('別の画面の訴えと続き\n次の行')
+      await save.click()
+      await expect(state(page)).toHaveText(saved)
+      expect(await draftOf(page, visit)).toMatchObject({ subjective: '別の画面の訴えと続き\n次の行', quotations: [{ itemName: '体重' }] })
+      expect(Date.parse((await draftOf(page, visit)).clinicalAt)).toBe(Date.parse(earlier))
+    })
+
+    await test.step('もう一度衝突した：［この画面の入力で保存する］では、「この画面の入力」に見せた日時・引用がサーバーに残る', async () => {
+      const mine = await draftOf(page, visit)
+      await otherScreen(page, visit, { clinicalAt: before.clinicalAt, assessment: '別の画面の評価' })
+      await field(page, 'P').fill('この画面の計画')
+      await save.click()
+      await button(page, 'この画面の入力で保存する').click()
+      await expect(state(page)).toHaveText(saved)
+      const after = await draftOf(page, visit)
+      expect(after).toMatchObject({ assessment: mine.assessment, plan: 'この画面の計画', quotations: [{ itemName: '体重' }] })
+      expect(Date.parse(after.clinicalAt)).toBe(Date.parse(earlier))
+    })
+
+    await test.step('確定が 403：確定していないことと権限がないことが、面の中に全部見え、入力はまた書ける', async () => {
+      await page.route('**/api/records/*/finalize', (route) => route.fulfill(problem(403, 'forbidden')))
+      await button(page, '内容を確かめて確定する').click()
+      await page.getByRole('dialog', { name: '記録を確定する' }).getByRole('button', { name: '確定する', exact: true }).click()
+      const text = '記録は確定していません。この操作をする権限がありません。'
+      await expect(pane(page).getByText(text)).toBeVisible()
+      await layoutSettled(page)
+      expect(await unseen(pane(page), text)).toBeNull()
+      await expect(page.locator(':focus')).toHaveCount(1)
+      await expect(field(page, 'S')).toBeEditable()
+      if (size.height === 768) await snap(page, 'finalize-403')
+      expect((await recordsOf(page, visit)).finalizedVersions).toHaveLength(0)
+    })
+    await close()
+  })
+}
+
+test('#1508 受入条件1（1366×768）：検査の指示の取消が、サーバーでは終わったのに 500 で返った。［やめる］で閉じると、取消されていたことを読み直して知らせ、知らせが面の中に見える', async ({ browser, page: timer }) => {
+  await sameDay(timer, 180_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const visit = await prepareVisit(clerk.page, '架空 秋子', '1961-10-04', uniqueKana(9))
+  await clerk.close()
+  const { page, close } = await staffPage(browser, 'dev-doctor')
+  await startExamination(page, visit)
+  const tests = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string }[]
+  const lab = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
+  const id = String(lab.labOrderId)
+  const drafted = await apiOk(page, 'PUT', `/api/lab-orders/${id}/draft`, { ...own(visit), expectedRevision: lab.revision, timing: 'same_day', destination: 'outside', items: [{ itemNo: 1, testReleaseId: tests[0]!.releaseId, testCode: tests[0]!.code }] })
+  await apiOk(page, 'POST', `/api/lab-orders/${id}/finalize`, { requestId: crypto.randomUUID(), ...own(visit), expectedRevision: drafted.revision })
+
+  await openExam(page, visit)
+  await orders(page).getByRole('tab', { name: /^検査（/ }).click()
+  const panel = orders(page).getByRole('tabpanel')
+  await button(panel, '取消にする').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio').nth(1).check()
+  await dialog.getByLabel(/取消の理由/).fill('架空の理由')
+  await page.route('**/api/lab-orders/*/cancel*', doneThen500)
+  await button(dialog, '取消にする').click()
+  await expect(dialog.getByText(/取消できたか確かめられませんでした。/)).toBeVisible()
+  await snap(page, 'lab-cancel-unknown')
+  await button(dialog, 'やめる').click()
+  await expect(panel.getByText(/検査の指示は取消されていました（\d\d:\d\d）。/)).toBeVisible()
+  await layoutSettled(page)
+  expect(await unseen(panel, /検査の指示は取消されていました（\d+:\d+）。/)).toBeNull()
+  await expect(page.locator(':focus').getByText(/検査の指示は取消されていました/)).toHaveCount(1)
+  await expect(button(panel, '取消にする')).toHaveCount(0)
+  await snap(page, 'lab-cancel-found')
+  await close()
+})
