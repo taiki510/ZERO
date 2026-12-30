@@ -1,15 +1,26 @@
 // 職員の管理の画面・窓で共通の部品（docs/specs/staff-administration.md 20.6・20.12）。
 import { useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, formatDateTime, formatTime, Mark, Notice, StateLabel, TextArea } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, formatDateTime, formatTime, Mark, Notice, StateLabel, TextArea, type NoticeKind } from '../ui'
 import { getUsageHistory, type StaffList, type StaffRow, type Submitted, type UsageChange } from './api'
 import { candidates, hasRole, sameNames, temporaryExpired, hasOnlyThem, onlyThem } from './rules'
 import styles from './staff.module.css'
-import { anotherAdmin, changeName, operatorName, rolesLine, selfApprovalWarning, sessionTextAt, stampFull, usageText, who, whoSan } from './text'
+import { anotherAdmin, changeName, changeStateText, operatorName, rolesLine, selfApprovalWarning, sessionTextAt, stampFull, usageText, who, whoSan } from './text'
 import { BeforeSendContext, StaffEnvContext, useAttempt, type FlashState } from './use'
 
 /** 利用の状態のラベル。無効と利用停止中は、色でなく文字と形で見分ける。 */
 export function UsageLabel({ status }: { status: string }) {
-  return status === 'active' || status === 'disabled' ? <StateLabel kind="plain">{usageText(status)}</StateLabel> : <StateLabel kind="unconfirmed">{usageText(status)}</StateLabel>
+  return <StateLabel kind={status === 'active' ? 'plain' : status === 'disabled' ? 'voided' : 'unconfirmed'}>{usageText(status)}</StateLabel>
+}
+
+const notApplied: readonly string[] = ['rejected', 'withdrawn', 'expired', 'stale', 'requester_changed']
+/** 申請の状態のラベル（ui-guidelines.md 4節）。変わらなかった・承認できない申請は灰系の地にし、「承認済み」と見分ける。 */
+export function ChangeStateLabel({ status }: { status: string }) {
+  return <StateLabel kind={status === 'pending' ? 'unconfirmed' : notApplied.includes(status) ? 'voided' : 'plain'}>{changeStateText(status)}</StateLabel>
+}
+
+/** 書かれた理由。改行を保って出し（UI-8-10）、改行があれば次の行から始める（文の途中に続けると、1行目だけが離れて見える）。 */
+export function Reason({ text }: { text: string }) {
+  return <span className={text.includes('\n') ? `${styles.reason} ${styles.reasonLines}` : styles.reason}>{text}</span>
 }
 
 /** 対象の職員の枠（患者の枠の代わり）。氏名は 20px、利用者ID・職種・利用・ログイン中かを必ず並べる。 */
@@ -63,7 +74,15 @@ function CandidateLine({ row, asOf }: { row: StaffRow; asOf: string }) {
   if (suspended)
     return (
       <p>
-        {head}利用停止中です{stop !== null && stop.statusAfter === 'suspended' && `（${stampFull(stop.changedAt, stop.byOperator ? null : stop.changedBy)}「${stop.reason}」）`}。
+        {head}利用停止中です
+        {stop !== null && stop.statusAfter === 'suspended' ? (
+          <>
+            （{stampFull(stop.changedAt, stop.byOperator ? null : stop.changedBy)}
+            <Reason text={`「${stop.reason}」）。`} />
+          </>
+        ) : (
+          '。'
+        )}
         <strong>承認のためだけに、停止を解除しないでください。</strong>
         本人がまた使うときは、停止を解除すると承認できます。端末をなくした・だれかに使われたおそれで止めたときは、先に仮のパスワードと認証アプリを替えてください。戻らないときは、運用者に伝えてください。
       </p>
@@ -187,9 +206,10 @@ export function Notices({ flash, selfApproval, children }: { flash: FlashState; 
 
 // ---- 確かめの窓の組み立て ----
 
-export type WindowMessage = { readonly body: ReactNode; readonly actions?: ReactNode } | null
+/** 窓の中の知らせ。断られた・できなかったは error、先に変わった・結果が分からないは warning（見本 sm-states.html）。 */
+export type WindowMessage = { readonly kind: Extract<NoticeKind, 'error' | 'warning'>; readonly body: ReactNode; readonly actions?: ReactNode } | null
 
-/** 窓の中の知らせ（結果が分からない・先に変わった・断られた）。押せない理由と同じ場所に、スクロールさせずに出す。 */
+/** 窓の中の知らせ（結果が分からない・先に変わった・断られた）。押せない理由と同じ場所に、スクロールさせずに出す。窓に並ぶ注意の文と、見出しの文字で見分ける。 */
 function MessageLine({ message }: { message: NonNullable<WindowMessage> }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -198,9 +218,13 @@ function MessageLine({ message }: { message: NonNullable<WindowMessage> }) {
     if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) ref.current?.focus()
   }, [message])
   return (
-    <div ref={ref} tabIndex={-1} className={styles.windowMessage} role="status">
-      {message.body}
-      {message.actions}
+    <div ref={ref} tabIndex={-1} className={styles.windowMessage}>
+      <Notice kind={message.kind}>
+        <div className={styles.line}>
+          <div>{message.body}</div>
+          {message.actions}
+        </div>
+      </Notice>
     </div>
   )
 }

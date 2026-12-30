@@ -6,9 +6,9 @@ import { Button, formatDateTime, formatTime, Mark, Notice, Panel, StateLabel } f
 import { getRolesHistory, getUsageHistory, type Issued, type Person, type RolesChange, type StaffList, type StaffRow, type UsageChange } from './api'
 import { BlockedReason } from './ChangeDialogs'
 import { IssueDialog, ValueDialog, type IssuedValue } from './CredentialDialogs'
-import { Notices, UsageLabel } from './parts'
+import { ChangeStateLabel, Notices, Reason, UsageLabel } from './parts'
 import { RolesDialog } from './RolesDialog'
-import { appliesNow, guardsRoles, isKnownRole, isLockedOut, otherApprovers, temporaryExpired, usageBlocked, type UsageOp } from './rules'
+import { appliesNow, guardsRoles, isKnownRole, hasRole, isLockedOut, otherApprovers, otherIssuers, temporaryExpired, usageBlocked, type UsageOp } from './rules'
 import styles from './staff.module.css'
 import { changeStateText, changeSummary, names, operatorName, rolesDiff, rolesLine, sessionText, stampFull, usageOpName, usageText, who, credentialLabel, credentialBlocked, type CredentialKind } from './text'
 import { UsageDialog, type Finish } from './UsageDialog'
@@ -169,6 +169,9 @@ function FirstLogin({ row, list, stale, onIssue }: { row: StaffRow; list: StaffL
   if (row.usageStatus === 'disabled' || (credentials.status === 'active' && row.lastLoginAt !== null && row.roles.length > 0)) return null
   const admins = otherApprovers(list, row.staffId)
   const adminNames = admins.length === 0 ? '別の管理者' : names(admins)
+  // もう片方を出せる人。対象の本人しかいなければ、運用者に頼む（needsAnother と同じ分け方）。
+  const issuers = otherIssuers(list, row.staffId)
+  const issuerNames = issuers.length > 0 ? names(issuers) : hasRole(row.roles, 'admin') ? operatorName : '別の管理者'
 
   /** 手順2・3の「誰の番か」。サーバーの credentialActions だけで決める。 */
   const turn = (kind: CredentialKind) => {
@@ -182,7 +185,7 @@ function FirstLogin({ row, list, stale, onIssue }: { row: StaffRow; list: StaffL
           </Button>
         </>
       )
-    if (state === 'needs_another_admin') return <span>{`${adminNames}（${kind === 'password' ? '3' : '2'}をあなたが行ったため）`}</span>
+    if (state === 'needs_another_admin') return <span>{`${issuerNames}（${kind === 'password' ? '3' : '2'}をあなたが行ったため）`}</span>
     return <span>{state === 'self_target' ? `${adminNames}（自分のものは、自分では変えられないため）` : credentialBlocked(kind, row, list)}</span>
   }
 
@@ -241,7 +244,7 @@ function rolesStep(row: StaffRow, list: StaffList, openChanges: (id: string) => 
   const last = row.lastRolesRequest
   if (last === null) return row.roles.length > 0 ? { state: `済み（${rolesLine(row.roles)}）`, turn: '済み' } : { state: 'まだ（申請がありません）', turn: 'あなた（［職種を変える］で申請を出してください）' }
   const what = rolesDiff(last.before.roles ?? [], last.after.roles ?? []).join('・')
-  const label = <StateLabel kind={last.status === 'pending' ? 'unconfirmed' : 'plain'}>{changeStateText(last.status)}</StateLabel>
+  const label = <ChangeStateLabel status={last.status} />
   const see = <Button onClick={() => openChanges(last.id)}>申請を見る</Button>
   const requested = `${what}（申請：${last.requester.displayName} ${formatDateTime(last.requestedAt)}）`
   if (last.status === 'pending') {
@@ -271,7 +274,12 @@ function rolesStep(row: StaffRow, list: StaffList, openChanges: (id: string) => 
       {decided !== null && (
         <span className={styles.breakAll}>
           {changeStateText(last.status)}：{stampFull(decided.decidedAt, decided.decidedBy)}
-          {decided.reason !== null && `。理由：${decided.reason}`}
+          {decided.reason !== null && (
+            <>
+              。理由：
+              <Reason text={decided.reason} />
+            </>
+          )}
         </span>
       )}
       {decided === null && last.status !== 'approved' && (
@@ -360,7 +368,8 @@ function UsageCard({ row, histories, stale, onOpen }: { row: StaffRow; histories
         </div>
         {last !== undefined && (
           <p className={styles.breakAll}>
-            最後の変更：{usageText(last.statusBefore)} → {usageText(last.statusAfter)}（{formatDateTime(last.changedAt)} {last.byOperator || last.changedBy === null ? operatorName : last.changedBy.displayName}）。理由：{last.reason}
+            最後の変更：{usageText(last.statusBefore)} → {usageText(last.statusAfter)}（{formatDateTime(last.changedAt)} {last.byOperator || last.changedBy === null ? operatorName : last.changedBy.displayName}）。理由：
+            <Reason text={last.reason} />
           </p>
         )}
         {firstBlocked !== null && (
@@ -482,7 +491,9 @@ function HistoryCard({ row, histories }: { row: StaffRow; histories: Histories |
                 <td>{formatDateTime(e.at)}</td>
                 <td>{e.what}</td>
                 <td className={styles.lines}>{e.by}</td>
-                <td className={styles.breakAll}>{e.reason}</td>
+                <td>
+                  <Reason text={e.reason} />
+                </td>
               </tr>
             ))}
           </tbody>

@@ -354,6 +354,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [lostNotice, setLostNotice] = useState(questionnaireLost)
   const [documentLostSeen, setDocumentLostSeen] = useState(false)
   const [staffValueSeen, setStaffValueSeen] = useState(false)
+  /** ロックを解いた後は職員の画面でなく職種の入口の画面に戻るので、伝え終えていないことに気づけるよう、フォーカスがどこにもなければこの知らせに移す（UI-7-6。staff-administration.md 20.8）。 */
+  const staffValueNotice = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) staffValueNotice.current?.focus()
+  }, [])
   const setView = useCallback((next: View) => {
     if (next === 'questionnaire') setLostNotice(false)
     if (!labMatchingViews.includes(next)) {
@@ -2477,9 +2482,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </Notice>
             )}
             {staffValueLost !== null && !staffValueSeen && (
-              <Notice kind="warning">
-                {valueLostText(staffValueLost)} <Button onClick={() => closeLate(() => setStaffValueSeen(true))}>この知らせを閉じる</Button>
-              </Notice>
+              <div ref={staffValueNotice} tabIndex={-1}>
+                <Notice kind="warning">
+                  {valueLostText(staffValueLost)} <Button onClick={() => closeLate(() => setStaffValueSeen(true))}>この知らせを閉じる</Button>
+                </Notice>
+              </div>
             )}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
             {view === 'reception' &&

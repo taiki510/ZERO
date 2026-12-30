@@ -1,13 +1,13 @@
 // ログインに使うもの（P6）の窓（docs/specs/staff-administration.md 20.8）：出す前の確かめと、出した値を1度だけ見せる窓。
 // 値（仮のパスワード・認証アプリの鍵）は、この窓を開いている部品の状態だけに持つ。閉じる・離れる・ロックで部品ごと消え、枠・保存領域・URL・題名のどこにも渡さない。
-import { Fragment, useContext, useMemo, useRef, useState } from 'react'
-import { Button, Dialog, DialogActions, DialogBody, formatDateTime, Notice, TextField } from '../ui'
+import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Button, Dialog, DialogActions, DialogBody, formatDateTime, formatTime, Notice, TextField } from '../ui'
 import { postPasswordReset, putSecondFactor, type StaffList, type StaffRow } from './api'
 import { CheckLine, LoggedInWarning, OperationDialog, SameName, TargetBox, type WindowMessage } from './parts'
 import { qrModules } from './qr'
 import { identityMax, sentLength } from './rules'
 import styles from './staff.module.css'
-import { forbiddenText, needsAnother, whoSan, credentialLabel, type CredentialKind } from './text'
+import { credentialBlocked, forbiddenText, isLoggedIn, needsAnother, whoSan, credentialLabel, type CredentialKind } from './text'
 import { StaffEnvContext, useAttempt, useHold, useBusy } from './use'
 
 export type IssuedValue = { readonly kind: 'password'; readonly code: string; readonly expiresAt: string } | { readonly kind: 'authenticator'; readonly secret: string; readonly otpauthUri: string }
@@ -26,9 +26,28 @@ export function IssueDialog({ kind, opened, list, reload, onIssued, onGone, onCa
   const env = useContext(StaffEnvContext)
   const attempt = useAttempt()
   const row = list.staff.find((s) => s.staffId === opened.staffId) ?? opened
-  // 窓の名前は、開いたときのまま（読み直しで「登録する」が「登録し直す」に替わると、読み上げと押すボタンが途中で変わる）。
-  const label = credentialLabel(kind, opened)
-  const again = kind === 'authenticator' && opened.credentials.hasSecondFactor
+  // 開いたときに1回読み直す（20.6）。職員の画面を開いた後にログインした人を「ログインしていない」と出さず、別の管理者が先に登録した認証アプリを知らずに替えないため。
+  const [opening, setOpening] = useState<'reading' | 'failed' | { readonly row: StaffRow; readonly list: StaffList }>('reading')
+  const first = useRef<Promise<StaffList | null> | null>(null)
+  const readAgain = useEffectEvent(reload)
+  useEffect(() => {
+    let mine = true
+    const reading = readAgain()
+    first.current = reading
+    void reading.then((fresh) => {
+      if (!mine) return
+      const now = fresh?.staff.find((s) => s.staffId === opened.staffId)
+      setOpening(fresh === null ? 'failed' : { row: now ?? opened, list: fresh })
+    })
+    return () => {
+      mine = false
+    }
+    // 開いたときに1回だけ読み直す。
+  }, [opened])
+  // 窓の名前は、開いて読み直したときのまま（送った後の読み直しで「登録する」が「登録し直す」に替わると、読み上げと押すボタンが途中で変わる）。
+  const known = typeof opening === 'string' ? { row: opened, list } : opening
+  const label = credentialLabel(kind, known.row)
+  const again = kind === 'authenticator' && known.row.credentials.hasSecondFactor
   const [method, setMethod] = useState('')
   const [message, setMessage] = useState<WindowMessage>(null)
   const { busy, once } = useBusy()
@@ -36,6 +55,14 @@ export function IssueDialog({ kind, opened, list, reload, onIssued, onGone, onCa
 
   async function run() {
     setMessage(null)
+    if (opening === 'reading') {
+      // 読み直しより先に押された。職員がまだ見ていないことが分かったら、送らずに見せる。
+      const fresh = await first.current
+      if (fresh === null) return setMessage({ kind: 'warning', body: `まだ何も行っていません。本人に確かめてから、もう一度［${label}］を押してください。` })
+      const now = fresh.staff.find((s) => s.staffId === opened.staffId)
+      if (now !== undefined && ((isLoggedIn(now) && !isLoggedIn(row)) || credentialLabel(kind, now) !== label || credentialBlocked(kind, now, fresh) !== null))
+        return setMessage({ kind: 'warning', body: `窓を開いた後に読み直すと、内容が変わっていました。まだ何も行っていません。今の内容を確かめて、もう一度［${credentialLabel(kind, now)}］を押してください。` })
+    }
     const send = async (): Promise<Awaited<ReturnType<typeof postPasswordReset>> | Awaited<ReturnType<typeof putSecondFactor>>> => (kind === 'password' ? postPasswordReset(opened.userId, method.trim()) : putSecondFactor(opened.userId, method.trim()))
     const got = await attempt<{ code: string; expiresAt: string } | { secret: string; otpauthUri: string }>(send)
     if (got.kind === 'gone') return
@@ -43,10 +70,11 @@ export function IssueDialog({ kind, opened, list, reload, onIssued, onGone, onCa
       env.onChanged()
       return onIssued('code' in got.value ? { kind: 'password', ...got.value } : { kind: 'authenticator', ...got.value })
     }
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     if (got.kind === 'unknown') {
       void reload()
       return setMessage({
+        kind: 'warning',
         body:
           kind === 'password'
             ? `仮のパスワードを出せたか、確かめられませんでした。前のパスワードは、もう使えないかもしれません。もう一度［${label}］を押すと、新しいものが出ます。`
@@ -57,14 +85,14 @@ export function IssueDialog({ kind, opened, list, reload, onIssued, onGone, onCa
     if (status === 404) return onGone()
     const fresh = await reload()
     const current = fresh ?? list
-    if (type === 'needs-another-admin') return setMessage({ body: needsAnother(kind, row, current) })
-    if (type === 'self-target') return setMessage({ body: '自分のものは、ここでは変えられません。' })
-    if (type === 'user-disabled' || type === 'staff-disabled') return setMessage({ body: '無効の職員です。' })
-    setMessage({ body: `${kind === 'password' ? '仮のパスワードを出せませんでした。' : '認証アプリを登録できませんでした。'}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
+    if (type === 'needs-another-admin') return setMessage({ kind: 'error', body: needsAnother(kind, row, current) })
+    if (type === 'self-target') return setMessage({ kind: 'error', body: '自分のものは、ここでは変えられません。' })
+    if (type === 'user-disabled' || type === 'staff-disabled') return setMessage({ kind: 'error', body: '無効の職員です。' })
+    setMessage({ kind: 'error', body: `${kind === 'password' ? '仮のパスワードを出せませんでした。' : '認証アプリを登録できませんでした。'}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
   }
 
   const length = sentLength(method)
-  const cannot = length === 0 ? `本人確認の方法を入れると［${label}］を押せます。` : length > identityMax ? `本人確認の方法は ${identityMax}文字までで入れてください（今 ${length}文字）。` : null
+  const cannot = credentialBlocked(kind, known.row, known.list) ?? (length === 0 ? `本人確認の方法を入れると［${label}］を押せます。` : length > identityMax ? `本人確認の方法は ${identityMax}文字までで入れてください（今 ${length}文字）。` : null)
   return (
     <OperationDialog
       title={label}
@@ -90,6 +118,7 @@ export function IssueDialog({ kind, opened, list, reload, onIssued, onGone, onCa
       onRun={() => void once(run)}
       onCancel={onCancel}
     >
+      {opening === 'failed' && <Notice kind="warning">今の状態を読み込めませんでした。上は {formatTime(list.asOf)} 時点の内容です。今ログイン中でないか、診察中でないかを、本人に確かめてください。</Notice>}
       <LoggedInWarning row={row} />
       {row.ownPendingRequests > 0 && <Notice kind="warning">この人が出した承認待ちの申請（{row.ownPendingRequests}件）は、承認できなくなります。</Notice>}
       <TextField label="本人確認の方法（必須）" fill value={method} onChange={(e) => setMethod(e.target.value)} hint="例：本人が目の前にいて、顔を知っている。身分証の番号は書かないでください。" />

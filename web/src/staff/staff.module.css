@@ -46,6 +46,16 @@
   overflow-wrap: anywhere;
 }
 
+/* 書かれた理由。改行を保つ（UI-8-10） */
+.reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reasonLines {
+  display: block;
+}
+
 .sub {
   color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);
@@ -175,6 +185,17 @@
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
   line-height: var(--zero-line-height-dense);
+}
+
+/* 申請の帯：行の多い理由で帯が伸びても、操作を上の端に留める（送った先に隠れない） */
+.bandLong {
+  align-items: flex-start;
+}
+
+.bandLong .bandActions,
+.bandLong .bandHeavy {
+  position: sticky;
+  top: 0;
 }
 
 .bandText {
@@ -381,16 +402,11 @@
   line-height: var(--zero-line-height-dense);
 }
 
-.windowMessage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--zero-space-1) var(--zero-space-3);
-  padding: var(--zero-space-1) var(--zero-space-2);
-  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
-  border-radius: var(--zero-radius-control);
-  background: var(--zero-color-caution-subtle);
-  font-weight: var(--zero-font-weight-bold);
+/* 窓の中の知らせ（共通の Notice）。低い画面で実行のボタンが切れないよう、上下を詰める */
+.windowMessage.windowMessage > * {
+  margin: 0;
+  padding-top: var(--zero-space-1);
+  padding-bottom: var(--zero-space-1);
   line-height: var(--zero-line-height-dense);
 }
 

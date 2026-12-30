@@ -54,7 +54,7 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
     const fresh = await reload()
     const now = fresh?.staff.find((s) => s.staffId === opened.staffId)
     if (fresh === null || now === undefined) {
-      setMessage({ body: `${uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(() => settle(before, wanted))}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: `${uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(() => settle(before, wanted))}>読み直す</Button> })
       return
     }
     setList(fresh)
@@ -79,7 +79,7 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
       return
     }
     const again = sameRoles(now.roles, before) ? `もう一度［${runLabel}］を押してください。` : '今の内容を確かめてください。'
-    setMessage({ body: `${uncertain}一覧を読み直したところ、今の職種は${rolesLine(now.roles)}です。${again}` })
+    setMessage({ kind: 'warning', body: `${uncertain}一覧を読み直したところ、今の職種は${rolesLine(now.roles)}です。${again}` })
   }
 
   async function conflict() {
@@ -88,12 +88,12 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
     const now = fresh?.staff.find((s) => s.staffId === opened.staffId)
     const last = history.kind === 'ok' ? history.value[0] : undefined
     if (fresh === null || now === undefined || last === undefined) {
-      setMessage({ body: 'この職員は、先に変更されています。あなたの操作は行っていません。理由の入力は残っています。［読み直す］を押して確かめてください。', actions: <Button onClick={() => void once(conflict)}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: 'この職員は、先に変更されています。あなたの操作は行っていません。理由の入力は残っています。［読み直す］を押して確かめてください。', actions: <Button onClick={() => void once(conflict)}>読み直す</Button> })
       return
     }
     setList(fresh)
     revision.current = now.rolesRevision
-    setMessage({ body: changedFirst(lastRoles(last), env.myUserId, '理由の入力は残っています。今の内容を確かめてください。') })
+    setMessage({ kind: 'warning', body: changedFirst(lastRoles(last), env.myUserId, '理由の入力は残っています。今の内容を確かめてください。') })
   }
 
   async function pendingFound(changeId: string | null) {
@@ -102,6 +102,7 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
     const pending = fresh?.staff.find((s) => s.staffId === opened.staffId)?.pendingChanges.find((c) => changeId === null || c.id === changeId)
     const id = pending?.id ?? changeId
     setMessage({
+      kind: 'error',
       body: `この職員には、承認待ちの申請があります${pending === undefined ? '' : `（${pending.requester.displayName}、${formatTime(pending.requestedAt)}）`}。あなたの申請は出していません。`,
       actions: id === null ? undefined : seeRequest(id),
     })
@@ -112,7 +113,7 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
     const [before, wanted] = [row.roles, next]
     const got = await attempt(() => putRoles(opened.staffId, { roles: wanted, reason: reason.trim(), rolesRevision: revision.current }))
     if (got.kind === 'gone') return
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     if (got.kind === 'unknown') return settle(before, wanted)
     if (got.kind === 'ok') {
       env.onChanged()
@@ -124,13 +125,13 @@ export function RolesDialog({ opened, openedList, reload, reloadLabel, onFinish,
     if (status === 404) return onFinish({ kind: 'error', body: `この職員が見つかりません。［${reloadLabel}］を押してください。`, fromDialog: true })
     if (type === 'revision-mismatch') return conflict()
     if (type === 'change-pending') return pendingFound(typeof body.changeId === 'string' ? body.changeId : null)
-    if (type === 'last-admin') return setMessage({ body: '職種を変えられませんでした。ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。' })
+    if (type === 'last-admin') return setMessage({ kind: 'error', body: '職種を変えられませんでした。ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。' })
     if (type === 'user-disabled' || type === 'staff-disabled') {
       const fresh = await reload()
       if (fresh !== null) setList(fresh)
-      return setMessage({ body: '無効の職員です。先に、無効から戻してください。' })
+      return setMessage({ kind: 'error', body: '無効の職員です。先に、無効から戻してください。' })
     }
-    setMessage({ body: `職種を変えられませんでした。${Object.values(errors)[0] ?? 'もう一度押しても続くときは、管理者に伝えてください。'}` })
+    setMessage({ kind: 'error', body: `職種を変えられませんでした。${Object.values(errors)[0] ?? 'もう一度押しても続くときは、管理者に伝えてください。'}` })
   }
 
   const cannot = blocked()

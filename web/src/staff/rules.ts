@@ -51,6 +51,9 @@ export function otherApprovers(list: StaffList, targetId: string | null): readon
   return notTarget.length > 0 ? notTarget : others
 }
 
+/** 仮のパスワード・認証アプリのもう片方を出せる、ほかの管理者。対象の本人は、自分の分を出せないので入れない（20.8）。 */
+export const otherIssuers = (list: StaffList, targetId: string): readonly StaffRow[] => list.staff.filter((s) => s.usableAdmin && !s.isMe && s.staffId !== targetId)
+
 /** 承認できるようになりうる人：自分でも、この申請の対象でもない、無効でない管理者（準備中の人も入れる）。 */
 export const candidates = (list: StaffList, targetId: string | null) =>
   sortStaff(list.staff.filter((s) => !s.isMe && s.staffId !== targetId && s.usageStatus !== 'disabled' && hasRole(s.roles, 'admin') && !s.usableAdmin))
@@ -129,8 +132,11 @@ const permissionSettings: Readonly<Record<string, { readonly name: string; reado
 export const settingName = (key: string | null) => (key !== null && Object.hasOwn(permissionSettings, key) ? permissionSettings[key].name : null)
 export const isDelegated = (key: string | null) => key !== null && Object.hasOwn(permissionSettings, key) && permissionSettings[key].delegated
 export const alwaysAllowed = (key: string | null) => (key !== null && Object.hasOwn(permissionSettings, key) ? permissionSettings[key].always : [])
-/** 設定の値が、画面の知っている職種の並びなら返す。ほかの形・知らない職種なら null（何ができるようになるかを出せない）。 */
-export const settingRoles = (value: unknown): readonly string[] | null => (Array.isArray(value) && value.every((v) => typeof v === 'string' && isKnownRole(v)) ? (value as string[]) : null)
+/**
+ * 設定の値が、画面の知っている職種の並びなら返す。ほかの形・知らない職種なら null（何ができるようになるかを出せない）。
+ * サーバーは既定の値（だれにも広げない）を null で返す（一度も変えていない設定の前の値と、既定に戻す申請の後の値）ので、空の並びとして読む。
+ */
+export const settingRoles = (value: unknown): readonly string[] | null => (value === null ? [] : Array.isArray(value) && value.every((v) => typeof v === 'string' && isKnownRole(v)) ? (value as string[]) : null)
 
 /** この画面が、承認すると何が起きるかを全部出せる申請か。出せないものは承認させない（知らない種類・設定・職種）。 */
 export function understood(change: Change): boolean {

@@ -1,10 +1,10 @@
 // 申請の一覧と承認（SM4。docs/specs/staff-administration.md 20.7・20.12。見本 design/mocks/sm-changes.html）。一覧の型。
 import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useArrivalFocus } from '../labMatching/reader'
-import { Button, formatDateTime, Notice, StateLabel, Table, type Column } from '../ui'
+import { Button, formatDateTime, Notice, Table, type Column } from '../ui'
 import { getChanges, getPolicy, type Change, type ChangeList, type Policy } from './api'
 import { BlockedReason, DecisionDialog, PolicyDialog, type Action } from './ChangeDialogs'
-import { Notices } from './parts'
+import { ChangeStateLabel, Notices, Reason } from './parts'
 import { changeMatches, sortChanges, type ChangeFilter } from './rules'
 import styles from './staff.module.css'
 import { approvalPolicyText, changeName, changeStateText, changeSummary, rolesLine, stampFull, usageText, who, unknownText } from './text'
@@ -142,7 +142,7 @@ export function StaffChangesScreen({ initialId, onInitialUsed, onBack }: {
             />
           )}
         </div>
-        <section className={styles.band} aria-label="選んだ行の操作">
+        <section className={`${styles.band} ${styles.bandLong}`} aria-label="選んだ行の操作">
           {change === null ? <span className={styles.sub}>行を選ぶと、ここに操作が出ます。</span> : <Band change={change} stale={failed} list={staff.list} approvable={approvable(change)} onOpenStaff={env.openStaff} onStart={(action) => start(action, change)} />}
         </section>
       </div>
@@ -191,12 +191,18 @@ function Band({ change, stale, list, approvable, onOpenStaff, onStart }: {
           </span>
         </span>
         <span className={styles.breakAll}>
-          申請：{who(change.requester)}。理由：{change.reason}
+          申請：{who(change.requester)}。理由：
+          <Reason text={change.reason} />
         </span>
         {decision !== null && (
           <span className={styles.breakAll}>
             {changeStateText(change.status)}：{stampFull(decision.decidedAt, decision.decidedBy)}
-            {decision.reason !== null && `。理由：${decision.reason}`}
+            {decision.reason !== null && (
+              <>
+                。理由：
+                <Reason text={decision.reason} />
+              </>
+            )}
           </span>
         )}
         {!decided && unknown !== null && <span>{unknown}</span>}
@@ -234,7 +240,7 @@ function Band({ change, stale, list, approvable, onOpenStaff, onStart }: {
 }
 
 const columns: readonly Column<Change>[] = [
-  { key: 'state', header: '状態', cell: (c) => <StateLabel kind={c.status === 'pending' ? 'unconfirmed' : 'plain'}>{changeStateText(c.status)}</StateLabel> },
+  { key: 'state', header: '状態', cell: (c) => <ChangeStateLabel status={c.status} /> },
   {
     key: 'what',
     header: '申請の中身',

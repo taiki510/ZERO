@@ -3,7 +3,7 @@
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, formatDateTime, formatTime, Notice } from '../ui'
 import { getUsageHistory, postUsage, type StaffList, type StaffRow, type UsageChange } from './api'
-import { CheckLine, comeBackCheck, ComeBackWarning, LoggedInWarning, NoApprover, OnlyThem, OperationDialog, ReasonField, resultsLeft, SameName, SubmittedBody, FlashLine, TargetBox, type WindowMessage } from './parts'
+import { CheckLine, comeBackCheck, ComeBackWarning, LoggedInWarning, NoApprover, OnlyThem, OperationDialog, Reason, ReasonField, resultsLeft, SameName, SubmittedBody, FlashLine, TargetBox, type WindowMessage } from './parts'
 import { appliesNow, guardsUsage, hasRole, otherApprovers, usageAfter, usageBlocked, type UsageOp, reasonProblem, hasOnlyThem } from './rules'
 import styles from './staff.module.css'
 import { anotherAdmin, changedFirst, forbiddenText, lastUsage, operatorName, rolesLine, stamp, usageDone, usageFailed, usageOpName, usageText, usageUncertain, whoSan } from './text'
@@ -63,7 +63,7 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
     const fresh = await reload()
     const now = fresh?.staff.find((s) => s.staffId === opened.staffId)
     if (fresh === null || now === undefined) {
-      setMessage({ body: `${usageUncertain[op]}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(() => settle(before))}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: `${usageUncertain[op]}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(() => settle(before))}>読み直す</Button> })
       return
     }
     setList(fresh)
@@ -88,7 +88,7 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
       return
     }
     const state = usageText(now.usageStatus)
-    setMessage({ body: `${usageUncertain[op]}一覧を読み直したところ、${now.usageStatus === before ? `まだ${state}です。もう一度［${runLabel}］を押してください。` : `今は${state}です。`}` })
+    setMessage({ kind: 'warning', body: `${usageUncertain[op]}一覧を読み直したところ、${now.usageStatus === before ? `まだ${state}です。もう一度［${runLabel}］を押してください。` : `今は${state}です。`}` })
   }
 
   /** 先に変わっていた：履歴の最後の変更と今の値を出し、版番号を今のものに替える。 */
@@ -98,19 +98,19 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
     const now = fresh?.staff.find((s) => s.staffId === opened.staffId)
     const last = history.kind === 'ok' ? history.value[0] : undefined
     if (fresh === null || now === undefined || last === undefined) {
-      setMessage({ body: 'この職員は、先に変更されています。あなたの操作は行っていません。理由の入力は残っています。［読み直す］を押して確かめてください。', actions: <Button onClick={() => void once(conflict)}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: 'この職員は、先に変更されています。あなたの操作は行っていません。理由の入力は残っています。［読み直す］を押して確かめてください。', actions: <Button onClick={() => void once(conflict)}>読み直す</Button> })
       return
     }
     setList(fresh)
     setChecked(false)
     revision.current = now.usageRevision
-    setMessage({ body: changedFirst(lastUsage(last), env.myUserId, '理由の入力は残っています。今の内容を確かめてください。') })
+    setMessage({ kind: 'warning', body: changedFirst(lastUsage(last), env.myUserId, '理由の入力は残っています。今の内容を確かめてください。') })
   }
 
   async function refresh(body: string) {
     const fresh = await reload()
     if (fresh !== null) setList(fresh)
-    setMessage({ body })
+    setMessage({ kind: 'error', body })
   }
 
   async function run() {
@@ -118,7 +118,7 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
     const before = row.usageStatus
     const got = await attempt(() => postUsage(opened.staffId, { status: usageAfter[op], reason: reason.trim(), usageRevision: revision.current }))
     if (got.kind === 'gone') return
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     if (got.kind === 'unknown') return settle(before)
     if (got.kind === 'ok') {
       env.onChanged()
@@ -129,11 +129,11 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
     if (status === 404) return onFinish({ kind: 'error', body: `この職員が見つかりません。［${reloadLabel}］を押してください。`, fromDialog: true })
     if (type === 'revision-mismatch') return conflict()
     if (type === 'change-pending') return pendingFound(typeof body.changeId === 'string' ? body.changeId : null)
-    if (type === 'last-admin') return setMessage({ body: `${usageFailed[op]}ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。` })
+    if (type === 'last-admin') return setMessage({ kind: 'error', body: `${usageFailed[op]}ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。` })
     if (type === 'self-target') return refresh('自分の利用は停止できません。')
     if (type === 'user-disabled' || type === 'staff-disabled') return refresh('無効の職員です。')
     if (type === 'suspend-first') return refresh('先に利用を停止すると、無効にできます。')
-    setMessage({ body: `${usageFailed[op]}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、管理者に伝えてください。'}` })
+    setMessage({ kind: 'error', body: `${usageFailed[op]}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、管理者に伝えてください。'}` })
   }
 
   async function pendingFound(changeId: string | null) {
@@ -142,6 +142,7 @@ export function UsageDialog({ op, opened, openedList, reload, reloadLabel, onFin
     const pending = fresh?.staff.find((s) => s.staffId === opened.staffId)?.pendingChanges.find((c) => changeId === null || c.id === changeId)
     const id = pending?.id ?? changeId
     setMessage({
+      kind: 'error',
       body: `この職員には、承認待ちの申請があります${pending === undefined ? '' : `（${pending.requester.displayName}、${formatTime(pending.requestedAt)}）`}。あなたの申請は出していません。`,
       actions: id === null ? undefined : seeRequest(id),
     })
@@ -251,7 +252,9 @@ function LastStop({ staffId }: { staffId: string }) {
         {formatDateTime(read.stop.changedAt)} {by}
       </dd>
       <dt>そのときの理由</dt>
-      <dd>{read.stop.reason}</dd>
+      <dd>
+        <Reason text={read.stop.reason} />
+      </dd>
     </dl>
   )
 }

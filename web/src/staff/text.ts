@@ -3,7 +3,7 @@ import { roleLabel, rolesText } from '../auth/roles'
 import { formatDateTime, formatTime } from '../ui'
 import { decisionIn, type Change, type Decision, type Person, type RolesChange, type StaffRow, type UsageChange, type StaffList } from './api'
 import type { ShownValue } from './use'
-import { added, inRoleOrder, removed, settingName, settingRoles, type UsageOp, otherApprovers, understood } from './rules'
+import { added, inRoleOrder, removed, settingName, settingRoles, type UsageOp, otherIssuers, understood, hasRole } from './rules'
 
 /** 氏名（利用者ID）。同じ氏名の人がいるので、知らせの文でもいつも並べる。 */
 export const who = (p: Person) => `${p.displayName}（${p.userId}）`
@@ -202,6 +202,12 @@ export function credentialBlocked(kind: CredentialKind, row: StaffRow, list: Sta
   return `今は出せません（${state}）。`
 }
 export function needsAnother(kind: CredentialKind, row: StaffRow, list: StaffList) {
-  const admin = anotherAdmin(otherApprovers(list, row.staffId))
+  const issuers = otherIssuers(list, row.staffId)
+  // 対象の本人のほかに管理者がいない（管理者が2人の医療機関）。本人は自分の分を出せないので、名前を出すと行き止まりになる。
+  if (issuers.length === 0 && hasRole(row.roles, 'admin'))
+    return kind === 'password'
+      ? `認証アプリをあなたが登録したので、仮のパスワードをあなたは出せません。ほかに出せる管理者がいないので、${operatorName}に頼んでください。`
+      : `仮のパスワードをあなたが出したので、認証アプリをあなたは登録できません。ほかに登録できる管理者がいないので、${operatorName}に頼んでください。`
+  const admin = anotherAdmin(issuers)
   return kind === 'password' ? `認証アプリをあなたが登録したので、仮のパスワードは${admin}が出します。` : `仮のパスワードをあなたが出したので、認証アプリは${admin}が登録します。`
 }

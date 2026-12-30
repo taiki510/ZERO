@@ -4,7 +4,7 @@ import { useContext, useRef, useState, type ReactNode } from 'react'
 import { roleLabel } from '../auth/roles'
 import { Button, formatDateTime, formatTime, Notice } from '../ui'
 import { postDecision, putPolicy, type Change, type ChangeList, type Person, type Policy, type StaffList } from './api'
-import { BeforeAfter, CheckLine, comeBackCheck, ComeBackWarning, Diff, NoApprover, OnlyThem, OperationDialog, ReasonField, resultsLeft, RolesWarnings, SameName, SubmittedBody, TargetBox, type WindowMessage } from './parts'
+import { BeforeAfter, CheckLine, comeBackCheck, ComeBackWarning, Diff, NoApprover, OnlyThem, OperationDialog, Reason, ReasonField, resultsLeft, RolesWarnings, SameName, SubmittedBody, TargetBox, type WindowMessage } from './parts'
 import { alwaysAllowed, hasRole, inRoleOrder, isDelegated, otherApprovers, settingName, settingRoles, rowOf, reasonProblem, hasOnlyThem } from './rules'
 import styles from './staff.module.css'
 import { alreadyDecidedState, anotherAdmin, approvalPolicyText, changeName, changeSummary, decidedByOther, decidedText, forbiddenText, operatorName, rolesDiff, rolesLine, settingDiff, usageText, who, unknownText } from './text'
@@ -66,7 +66,9 @@ function Requested({ change }: { change: Change }) {
         {formatDateTime(change.requestedAt)}（期限 {formatDateTime(change.expiresAt)}）
       </dd>
       <dt>申請の理由</dt>
-      <dd>{change.reason}</dd>
+      <dd>
+        <Reason text={change.reason} />
+      </dd>
     </dl>
   )
 }
@@ -156,7 +158,7 @@ export function DecisionDialog({ action, change, list, reloadStaff, reloadChange
     const fresh = await reloadChanges()
     const mine = fresh?.changes.find((c) => c.id === change.id)
     if (mine === undefined) {
-      setMessage({ body: `${words.uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(settle)}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: `${words.uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(settle)}>読み直す</Button> })
       return
     }
     if (mine.decision !== null) {
@@ -164,6 +166,7 @@ export function DecisionDialog({ action, change, list, reloadStaff, reloadChange
       return onFinish({ kind: 'info', body: alreadyDecidedState(mine), fromDialog: true })
     }
     setMessage({
+      kind: 'warning',
       body:
         mine.status === 'pending' ? (
           `${words.uncertain}申請を読み直したところ、まだ決まっていません。もう一度［${words.run}］を押してください。`
@@ -179,7 +182,7 @@ export function DecisionDialog({ action, change, list, reloadStaff, reloadChange
     setMessage(null)
     const got = await attempt(() => postDecision(change.id, action, action === 'reject' ? { reason: reason.trim() } : {}))
     if (got.kind === 'gone') return
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     if (got.kind === 'unknown') return settle()
     if (got.kind === 'ok') {
       env.onChanged()
@@ -206,7 +209,7 @@ export function DecisionDialog({ action, change, list, reloadStaff, reloadChange
         fromDialog: true,
       })
     }
-    setMessage({ body: `${words.failed}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
+    setMessage({ kind: 'error', body: `${words.failed}${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
   }
 
   const cannot =
@@ -275,7 +278,7 @@ export function PolicyDialog({ policy, list, reloadChanges, reloadPolicy, onFini
   async function settle() {
     const [fresh, changes] = await Promise.all([reloadPolicy(), wanted ? reloadChanges() : null])
     if (fresh === null || (wanted && changes === null)) {
-      setMessage({ body: `${uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(settle)}>読み直す</Button> })
+      setMessage({ kind: 'warning', body: `${uncertain}入力は残っています。［読み直す］を押して確かめてください。`, actions: <Button onClick={() => void once(settle)}>読み直す</Button> })
       return
     }
     env.onChanged()
@@ -286,14 +289,14 @@ export function PolicyDialog({ policy, list, reloadChanges, reloadPolicy, onFini
     }
     const pending = changes?.changes.find((c) => c.kind === 'self_approval' && c.status === 'pending')
     if (pending !== undefined) return onFinish({ kind: 'info', body: `${changeName(pending)}が、承認待ちです（${formatTime(pending.requestedAt)} ${pending.requester.displayName}）。まだ変わっていません。`, fromDialog: true })
-    setMessage({ body: `${uncertain}読み直したところ、今の決まりは「${approvalPolicyText(from)}」です。もう一度［${runLabel}］を押してください。` })
+    setMessage({ kind: 'warning', body: `${uncertain}読み直したところ、今の決まりは「${approvalPolicyText(from)}」です。もう一度［${runLabel}］を押してください。` })
   }
 
   async function run() {
     setMessage(null)
     const got = await attempt(() => putPolicy({ selfApproval: wanted, reason: reason.trim(), revision: opened.current.revision }))
     if (got.kind === 'gone') return
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     if (got.kind === 'unknown') return settle()
     if (got.kind === 'ok') {
       env.onChanged()
@@ -310,9 +313,9 @@ export function PolicyDialog({ policy, list, reloadChanges, reloadPolicy, onFini
     if (type === 'change-pending') {
       const id = typeof body.changeId === 'string' ? body.changeId : null
       void reloadChanges()
-      return setMessage({ body: 'この決まりには、承認待ちの申請があります。あなたの申請は出していません。', actions: id === null ? undefined : <Button onClick={() => env.openChanges(id)}>申請を見る</Button> })
+      return setMessage({ kind: 'error', body: 'この決まりには、承認待ちの申請があります。あなたの申請は出していません。', actions: id === null ? undefined : <Button onClick={() => env.openChanges(id)}>申請を見る</Button> })
     }
-    setMessage({ body: `決まりを変えられませんでした。${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
+    setMessage({ kind: 'error', body: `決まりを変えられませんでした。${Object.values(errors)[0] ?? 'もう一度押しても続くときは、別の管理者に伝えてください。'}` })
   }
 
   return (

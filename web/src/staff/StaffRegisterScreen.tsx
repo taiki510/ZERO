@@ -4,7 +4,7 @@ import { useContext, useRef, useState } from 'react'
 import { useArrivalFocus } from '../labMatching/reader'
 import { Button, formatTime, Notice, Panel, TextField } from '../ui'
 import { postStaff, type Registration, type StaffList } from './api'
-import { FlashLine, Notices, OperationDialog, ReasonField, SameName, type WindowMessage } from './parts'
+import { FlashLine, Notices, OperationDialog, Reason, ReasonField, SameName, type WindowMessage } from './parts'
 import { RoleChoices } from './RolesDialog'
 import { appliesNow, guardsRoles, hasUnseen, nameLength, nameMax, reasonMax, sentLength, userIdForm } from './rules'
 import styles from './staff.module.css'
@@ -101,9 +101,9 @@ export function StaffRegisterScreen({ onRegistered, onCancel }: { onRegistered: 
     const uncertain = '登録できたか、確かめられませんでした。入力は残っています。［登録できたか確かめる］を押してください。同じ人を2人登録することはありません。'
     if (got.kind === 'unknown') {
       setUnsure(body)
-      return setMessage({ body: uncertain })
+      return setMessage({ kind: 'warning', body: uncertain })
     }
-    if (got.kind === 'forbidden') return setMessage({ body: forbiddenText })
+    if (got.kind === 'forbidden') return setMessage({ kind: 'error', body: forbiddenText })
     const { type, errors: sent } = got.problem
     setOpen(null)
     if (type === 'login-id-taken') {
@@ -240,7 +240,9 @@ export function StaffRegisterScreen({ onRegistered, onCancel }: { onRegistered: 
             <dt>職種</dt>
             <dd>{rolesLine(open.body.roles)}</dd>
             <dt>理由</dt>
-            <dd>{open.body.reason}</dd>
+            <dd>
+              <Reason text={open.body.reason} />
+            </dd>
           </dl>
         </OperationDialog>
       )}
