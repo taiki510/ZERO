@@ -35,6 +35,9 @@
 #          … コード・セキュリティ・臨床安全
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
 #          （完了の定義 docs/process/definition-of-done.md も関門のファイルに入る。オーナーの承認は要らない。#173）
+#        別のリポジトリ（フォーク）からのPR … コード・セキュリティ（触ったファイルやリスクによらない。どちらにも、最後の中身の
+#          あるコミットのハッシュを求め、文書だけの衝突の解消も中身のあるコミットに数える。どのリポジトリからか
+#          分からないPRも同じに扱う。#1060）
 #        Dependabot のPR ……………………………………………………… 保守
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
 #        リスクC 以外で、それ以外の文書に触る ………………………… コード・セキュリティ・臨床安全・設計・保守のどれか1つ
@@ -103,6 +106,9 @@ jq -e '.commits[-1].oid == .headRefOid' >/dev/null 2>&1 <<<"$info" \
 
 ng=()
 ok=()
+# 別のリポジトリ（フォーク）からのPRか。同じリポジトリだと確かめられたときだけ false にする（分からなければ厳しい側）
+cross=true
+jq -e '.isCrossRepository == false' >/dev/null 2>&1 <<<"$info" && cross=false
 
 # ---- ラベル（PR と、PRが閉じるIssue と、PRの本文で Refs #N と書いたIssue） ----
 # リスクの区分は、PRが閉じるIssueのラベルも見る（厳しい側に倒すため）。承認のラベル（gate-change-approved・
@@ -112,7 +118,7 @@ labels="$pr_labels"
 for issue in $(jq -r '.closingIssuesReferences[]?.number' <<<"$info"); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "Issue #$issue のラベルを読めません"
   # 別のリポジトリからのPRでは、閉じるIssueの risk:C を数えない（外の人が Closes #N と書くだけで区分を緩められないように。ADR-0061）
-  jq -e '.isCrossRepository == false' >/dev/null 2>&1 <<<"$info" || il="$(grep -vxF risk:C <<<"$il" || true)"
+  [[ "$cross" == false ]] || il="$(grep -vxF risk:C <<<"$il" || true)"
   labels+=$'\n'"$il"
 done
 # 設計メモ・実装前の受入テストのPRは、実装のチケットを閉じないよう「Refs #N」で参照する（#170）。閉じるIssueに
@@ -148,6 +154,8 @@ if touches "$protected_regex"; then
   touches_gate=true
   required+=(コード セキュリティ)
 fi
+# 別のリポジトリからのPRは、書いた人がこのリポジトリの決まりの外にいるので、触ったファイルやリスクによらず両方に見てもらう（#1060）
+[[ "$cross" == true ]] && required+=(コード セキュリティ)
 if jq -e '(.author.is_bot // false) or (.author.login | test("dependabot"))' >/dev/null <<<"$info"; then
   required+=(保守)
 fi
@@ -229,7 +237,8 @@ while :; do
   reviewable+=("$oid")
   [[ "$strict" == true ]] && label_ok+=("$oid")
   if clean_main_merge "$oid"; then :
-  elif docs_only_main_merge "$oid"; then strict=false
+  # 別のリポジトリからのPRでは、文書だけの衝突の解消も外の人が書いた中身なので、読み飛ばさない（#1060）
+  elif [[ "$cross" == false ]] && docs_only_main_merge "$oid"; then strict=false
   else break; fi
   oid="$(git -C "$git_dir" rev-parse --verify -q "$oid^1" 2>/dev/null)" || break
   # 1つ目の親がPRのコミットでなければ（main のコミットなど）、取り込みそのものを中身のあるコミットとして数える（厳しい側）
@@ -265,7 +274,7 @@ pr_activity=""
 load_activity() {
   [[ -n "$pr_activity" ]] && return 0
   local branch head ev
-  jq -e '.isCrossRepository == false' >/dev/null 2>&1 <<<"$info" \
+  [[ "$cross" == false ]] \
     || cannot "PR #$pr は別のリポジトリからのPRなので、ブランチへのプッシュの記録を読めない（承認のラベルの後に先端が動いていないかを確かめられない）"
   branch="$(jq -r '.headRefName // ""' <<<"$info")"
   [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != *..* ]] || cannot "PR #$pr のブランチ名を読めません（$branch）"
@@ -467,9 +476,11 @@ for role in "${required[@]}"; do
   seen[$role]=1
   req_roles+=("$role")
   if fresh_approval "$role"; then ok+=("$role：承認（${latest_time[$role]}、先端を見た）"); fresh_roles+=("$role")
-  elif [[ "$touches_gate" == true && ( "$role" == コード || "$role" == セキュリティ ) && "${latest_verdict[$role]:-}" == 承認 ]]; then
+  elif [[ ( "$touches_gate" == true || "$cross" == true ) && ( "$role" == コード || "$role" == セキュリティ ) && "${latest_verdict[$role]:-}" == 承認 ]]; then
     # 関門のファイルに触るPRは、今までどおりコードとセキュリティの両方に先端の承認を求める（PR #750 のセキュリティのレビュー）
-    ng+=("関門のファイルに触るPRなので、$role の承認（${latest_time[$role]}）に、最後の中身のあるコミット $short のハッシュが要る。足したコミットを $role に見てもらい、ハッシュを書いた承認をもらう")
+    # 別のリポジトリからのPRも同じ（承認の後に外の人が足したコミットを、見ないまま取り込まない。#1060）
+    if [[ "$cross" == true ]]; then strict_why="別のリポジトリからのPR"; else strict_why="関門のファイルに触るPR"; fi
+    ng+=("${strict_why}なので、$role の承認（${latest_time[$role]}）に、最後の中身のあるコミット $short のハッシュが要る。足したコミットを $role に見てもらい、ハッシュを書いた承認をもらう")
   elif [[ "${latest_verdict[$role]:-}" == 承認 ]]; then
     # 承認の後に中身のあるコミットが足された。差分がこの役割の観点に触れないとPMが決めたなら、承認はそのまま有効（#745）。
     # ただし、承認がこのPRのコミット（強制プッシュで消えていないもの）を名指していて、要修正を書いた役割なら、

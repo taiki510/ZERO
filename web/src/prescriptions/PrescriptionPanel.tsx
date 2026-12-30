@@ -2360,6 +2360,8 @@ function DrugPicker({ value, readOnly, onPick }: { value: LineForm['drug']; read
   }, [typed])
   const open = typed !== null
   const pick = (d: Drug) => {
+    // 候補を出したまま読むだけになった（確定へ進む準備を待つ間など）。候補は消さず（下の操作の位置を動かさない）、選べなくする（#1460）
+    if (readOnly) return
     onPick(d)
     setTyped(null)
     setOptions(null)
@@ -2390,10 +2392,10 @@ function DrugPicker({ value, readOnly, onPick }: { value: LineForm['drug']; read
         }}
       />
       {open && options !== null && (
-        <ul role="listbox" id={listId} className="drug-options">
+        <ul role="listbox" id={listId} className={`drug-options ${styles.options}`}>
           {options.length === 0 && <li>該当する薬はありません</li>}
           {options.map((d, i) => (
-            <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
+            <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
               {d.name}　{d.strength !== null && `${d.strength.amount}${d.strength.unit}／`}
               {d.units.find((u) => u.code === d.productUnit)?.label ?? d.productUnit}　{d.route === 'oral' ? '内服' : d.route === 'injection' ? '注射' : '外用'}　{d.code}
             </li>
