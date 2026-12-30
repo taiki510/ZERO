@@ -6,9 +6,10 @@
   min-width: 0;
 }
 
-/* 留めた見出し（組の見出し・受診の行。2行に折れた形まで）に、フォーカスの当たった要素を隠さない（6.8） */
+/* 留めた見出し（組の見出し・受診の行。2行に折れた形まで）に、フォーカスの当たった要素を隠さない（6.8）。
+   下は、知らせの［読み直す］まで送ったときに、フォーカスの印を面の端で切らない幅（PV-30） */
 :global([role='tabpanel']):has(> .scope, > * > .scope) {
-  scroll-padding-block-start: calc(2 * var(--zero-control-height));
+  scroll-padding-block: calc(2 * var(--zero-control-height)) var(--zero-space-2);
 }
 
 /* いつの時点の内容かと［読み直す］ */

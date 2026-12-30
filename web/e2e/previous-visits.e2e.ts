@@ -532,6 +532,13 @@ test('PV-30（1366×660・1366×768。本日の問診なし）・#1364 受入条
             expect.soft(await unseen(panel, text), `${when}：知らせの全文が見えない`).toBeNull()
             expect.soft(await hiddenBecause(named), `${when}：知らせの［読み直す］が見えない`).toBeNull()
             expect.soft(await hiddenBecause(close), `${when}：押したボタンが見えない`).toBeNull()
+            // フォーカスの印（ボタンの外側の線）の下が、面の端で切れない
+            const room = await named.evaluate((el) => {
+              const s = getComputedStyle(document.documentElement)
+              const ring = parseFloat(s.getPropertyValue('--zero-focus-width')) + parseFloat(s.getPropertyValue('--zero-focus-offset'))
+              return el.closest('[role="tabpanel"]')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom - ring
+            })
+            expect.soft(room, `${when}：［読み直す］のフォーカスの印が切れる`).toBeGreaterThanOrEqual(0)
           }
           await close.click()
         }
