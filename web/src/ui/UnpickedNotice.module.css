@@ -1,0 +1,27 @@
+/* 候補から選んでいない文字の印（注意の見た目。visual-design.md 5.4節の caution と同じ枠・色）。
+   長い薬の名前が入るので折り返す。欄の列の幅を広げない。 */
+.box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  box-sizing: border-box;
+  margin: var(--zero-space-1) 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.text {
+  font-weight: var(--zero-font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.action {
+  min-height: var(--zero-control-height-small);
+  font-size: var(--zero-font-size-sub);
+}

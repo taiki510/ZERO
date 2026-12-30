@@ -62,3 +62,8 @@
   color: var(--zero-color-disabled-text);
   cursor: not-allowed;
 }
+
+/* 保存の状態の文に続ける「行1の薬の欄の文字は保存していません」（#1475） */
+.notSaved {
+  margin-inline-start: var(--zero-space-2);
+}
