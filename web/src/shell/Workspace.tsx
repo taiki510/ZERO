@@ -967,7 +967,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     loadNoticeCounts()
     const timer = window.setInterval(loadNoticeCounts, 60_000)
     return () => window.clearInterval(timer)
-  }, [view, loadNoticeCounts])
+  }, [loadNoticeCounts])
 
   /** 対応待ちの一覧と左の列の項目を出す職種（13.2：看護師・医事職員・医師）。管理栄養士は読む権限を持つが担当にならないので、職種でも絞る（許可の判断はサーバー）。 */
   const showsFollowUpList = can(PERM.labFollowUps) && session.roles.some((r) => r === 'nurse' || r === 'clerk' || r === 'physician')
