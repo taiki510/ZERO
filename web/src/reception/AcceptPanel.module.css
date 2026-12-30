@@ -24,6 +24,34 @@
   align-items: flex-start;
 }
 
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 本日の受付の知らせの場所。読み込み中から1行分を取り、何も出さないときも空けておく（後から届いても、上の欄の位置を動かさない） */
+.today {
+  min-height: calc(var(--zero-font-size-body) * var(--zero-line-height-body));
+  /* 見える所へ送るとき、フォーカスの印が面の端で切れないように、印の分だけ余らせる */
+  scroll-margin-block: calc(var(--zero-focus-width) + var(--zero-focus-offset));
+}
+
+/* 読む前の押しを受けなかったときに、ここへフォーカスを移す。マウスで押したときも、どこへ移ったかを見せる */
+.today:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.today > * {
+  margin: 0;
+}
+
+.todayList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .reason {
   flex: 1 1 auto;
   min-width: 0;

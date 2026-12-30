@@ -26,13 +26,21 @@ async function register(page: Page, kana: string): Promise<string> {
   return (await notice.locator('.patient-number').innerText()).trim()
 }
 
-async function accept(page: Page, department: string): Promise<void> {
-  await page.getByRole('button', { name: '受付する', exact: true }).click()
+/** 段の中の「本日の受付が…あります」の知らせが出た直後の1秒は、送信の押しも Enter も受けない（#1302。patient-today-encounters.md 9.5）。人が読む間に当たる分を待つ。 */
+async function readTodaysNotice(page: Page, count: number): Promise<void> {
+  await expect(page.getByRole('region', { name: /受付を作る/ }).getByText(`この患者には、本日の受付が${count}件あります。`)).toBeVisible()
+  await page.waitForTimeout(1_200)
+}
+
+/** existing は、この患者に既にある本日の受付の数（札のボタンの名前が変わる。#1302）。 */
+async function accept(page: Page, department: string, existing: number): Promise<void> {
+  await page.getByRole('button', { name: existing === 0 ? '受付する' : '受付をもう1つ作る', exact: true }).click()
   const panel = page.getByRole('region', { name: /受付を作る/ })
   await panel.getByRole('radio', { name: department, exact: true }).check()
   await panel.getByLabel('担当医*').selectOption({ index: 1 })
   await panel.getByRole('radio', { name: '再診' }).check()
-  // この患者の本日の予約を読み終えるまで、段は Enter を受け付けない（［受付する］も押せない。AcceptPanel の todaysLoading）。押せるようになってから Enter を押す（#714）
+  if (existing > 0) await readTodaysNotice(page, existing)
+  // この患者の本日の予約と受付を読み終えるまで、段は Enter を受け付けない（［受付する］も押せない。AcceptPanel の todaysLoading・checking）。押せるようになってから Enter を押す（#714）
   await expect(panel.getByRole('button', { name: '受付する', exact: true })).toBeEnabled()
   await panel.getByRole('radio', { name: '再診' }).press('Enter')
 }
@@ -44,17 +52,24 @@ test('REQ-103・REQ-105-1：受付を作り、同じ日・同じ診療科の二�
   const number = await register(page, kana)
 
   // 受付を作る（REQ-103 の2・3）。作った後は、患者と受付の中身が残る知らせに出る。
-  await accept(page, '内科')
+  await accept(page, '内科', 0)
   await expect(page.getByText(new RegExp(`受付しました：患者ID ${number} 架空　受付　内科　担当 .+　再診　\\d\\d:\\d\\d`))).toBeVisible()
 
+  // 札に、いま作った受付が出る（#1302）
+  const card = page.getByRole('region', { name: /^本日 / })
+  await expect(card.getByText('本日の受付が1件あります。')).toBeVisible()
+  await expect(card.getByRole('table', { name: '本日の受付（受付時刻の順）' }).getByRole('row').filter({ hasText: '内科' })).toContainText('受付済み')
+
   // 同じ日・同じ診療科の二つ目は、理由がなければ作らない（REQ-103 の4）。
-  await accept(page, '内科')
+  await accept(page, '内科', 1)
   const panel = page.getByRole('region', { name: /受付を作る/ })
   await expect(panel.getByText(/本日すでに同じ診療科（内科）の受付があります/)).toBeVisible()
   await expect(panel.getByRole('button', { name: '理由を付けて受付する' })).toBeDisabled()
   await panel.getByLabel(/二つ目の受付を作るときは/).fill('試験：別の症状で再来院')
+  await readTodaysNotice(page, 1) // 409 の後に読み直した知らせ
   await panel.getByRole('button', { name: '理由を付けて受付する' }).click()
   await expect(page.getByText(/受付しました/)).toBeVisible()
+  await expect(card.getByText('本日の受付が2件あります。')).toBeVisible()
 
   // 受付一覧に、この患者の受付が2行、受付済みで出る（REQ-105 の1）。
   await page.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()

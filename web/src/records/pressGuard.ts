@@ -6,7 +6,7 @@ import { useMemo, useRef } from 'react'
  * 答えが届いてから（その後に受けなかった押しがあれば、最後のその押しから）、マウス・指の押しを受けるまでの長さ（ミリ秒）。
  * click の detail だけで見分けないのは、間が OS の2度押しの長さ（およそ500ミリ秒）を超えた2回目が、1回目の押しとして届くため。
  */
-const guardMs = 1000
+export const guardMs = 1000
 
 export type PressGuard = {
   /** 同じ場所のボタンの働きが替わった・もう一度押せるようになった時に呼ぶ。ここから続けての押しを数え始める。 */

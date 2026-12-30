@@ -22,6 +22,7 @@ import {
   type PreinterviewRow,
 } from './preinterview'
 import { isHeightOrWeight } from './preinterviewEdit'
+import { shownWithoutScroll } from './shownWithoutScroll'
 import styles from './PreinterviewPanel.module.css'
 import { At, PreinterviewView } from './PreinterviewView'
 import { useEntryListName, useHeightWeightOnly } from './preinterviewEntry'
@@ -63,20 +64,6 @@ type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind
 /** datetime-local の欄の値（日本時間。端末の時間帯で出さない。UW-4-2、#664）。 */
 function localNow(): string {
   return toClinicInputValue(new Date()) ?? ''
-}
-
-/** 面を送らなくても、要素の上から下までが見えているか（スクロールする区画と画面の中に入っているか）。 */
-function shownWithoutScroll(el: HTMLElement): boolean {
-  const box = el.getBoundingClientRect()
-  let top = 0
-  let bottom = window.innerHeight
-  for (let p = el.parentElement; p !== null; p = p.parentElement) {
-    if (getComputedStyle(p).overflowY === 'visible') continue
-    const clip = p.getBoundingClientRect()
-    top = Math.max(top, clip.top)
-    bottom = Math.min(bottom, clip.bottom)
-  }
-  return box.top >= top - 1 && box.bottom <= bottom + 1
 }
 
 /** 受付の予診の面。 */
