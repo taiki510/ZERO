@@ -564,7 +564,7 @@ function HistoryItem({
         書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
         {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
       </p>
-      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} /> : <SoapView soap={row} />}
+      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} quoted={row.quotationCount > 0} /> : <SoapView soap={row} quoted={row.quotationCount > 0} />}
       {/* 引用は件数だけ（値は版の中身で見る）。確かめられないだけのものも含むので「変わった」と言い切らない（record-quotations.md 14.7） */}
       {row.quotationCount > 0 && (
         <p>

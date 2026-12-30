@@ -458,6 +458,7 @@ function PrintContent({ shown, checked, locked, onCheck, openResult }: { shown: 
       )}
       <SoapView
         soap={content}
+        quoted={groups.length > 0}
         labels={recordType === 'nutrition_guidance' ? nutritionFieldLabels : undefined}
         quotations={
           groups.length > 0 && (

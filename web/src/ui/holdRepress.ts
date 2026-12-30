@@ -27,3 +27,30 @@ export function holdRepress(first: { readonly detail: number; readonly clientX: 
   for (const kind of kinds) document.addEventListener(kind, hold, true)
   wait()
 }
+
+/**
+ * キーボードで押したボタンが消えて、フォーカスを書ける欄へ移すときに呼ぶ。続けての Enter・空白キーを受けない（欄に空の行や空白が入るのを防ぐ。#1508、UI-5-6）。
+ * ほかのキーを打ったら、職員が欄に書き始めたものとして、そこで止めるのをやめる（日本語入力の確定の Enter も止めない）。
+ */
+export function holdRepressKey(): void {
+  let timer = 0
+  const release = () => {
+    window.clearTimeout(timer)
+    document.removeEventListener('keydown', hold, true)
+  }
+  const wait = () => {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(release, repressMs)
+  }
+  function hold(e: KeyboardEvent) {
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) {
+      release()
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    wait() // 押し続け・3回目以降も、続いている間は受けない
+  }
+  document.addEventListener('keydown', hold, true)
+  wait()
+}

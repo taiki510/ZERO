@@ -62,6 +62,12 @@ export const soapLabels: Record<SoapField, string> = {
 /** 4欄の字数の上限（visit-flow.md 5.2節）。 */
 export const fieldMaxLength = 20000
 
+/** 読むだけの表示に出す1欄の文。quoted：この欄（O）に引用した値がある（文がなくても、記録が空ではない。#1508）。 */
+export function soapText(text: string, quoted = false): string {
+  if (text.trim() !== '') return text
+  return quoted ? '（文はありません。引用した値だけです）' : '（空）'
+}
+
 export function allBlank(soap: Soap): boolean {
   return soapFields.every((f) => soap[f].trim() === '')
 }

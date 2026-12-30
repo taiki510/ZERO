@@ -8,9 +8,6 @@ import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { ExamScreen } from './ExamScreen'
 
-/** Status=Pending：実装がまだないので落ちる試験の印。実装のPRで、この行を消して pending( と pending.each( を it( と it.each( に替える。 */
-const pending = it
-
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })
 afterEach(() => {
@@ -224,7 +221,7 @@ const saveFailures = [
 const written: Soap = { ...before, subjective: '架空の訴え', plan: '架空の方針' }
 
 describe('#1508 受入条件2：記録の保存が 5xx・429 のとき、入力が残ることと次の操作が分かる', () => {
-  pending.each(saveFailures)('下書きの保存が %s：決めた文が出て、4欄は残って書け、保存していない入力として数える。文のとおり押し直すと保存でき、知らせが消える', async (_, answer, notice) => {
+  it.each(saveFailures)('下書きの保存が %s：決めた文が出て、4欄は残って書け、保存していない入力として数える。文のとおり押し直すと保存でき、知らせが消える', async (_, answer, notice) => {
     const { server, onDirtyChange } = await open()
     type('subjective', written.subjective)
     type('plan', written.plan)
@@ -241,7 +238,7 @@ describe('#1508 受入条件2：記録の保存が 5xx・429 のとき、入力�
     expect(shows(notice)).toBe(false)
   })
 
-  pending.each([saveFailures[0], saveFailures[4]])('最初の保存（記録を作る）が %s：同じ文が出て、入力は残る。押し直しは同じ requestId で作る（二重に作らない）', async (_, answer, notice) => {
+  it.each([saveFailures[0], saveFailures[4]])('最初の保存（記録を作る）が %s：同じ文が出て、入力は残る。押し直しは同じ requestId で作る（二重に作らない）', async (_, answer, notice) => {
     const { server } = await open({ draft: null })
     type('subjective', '初めての訴え')
     server.plans.create.push({ answer })
@@ -256,7 +253,7 @@ describe('#1508 受入条件2：記録の保存が 5xx・429 のとき、入力�
     expect(shows(notice)).toBe(false)
   })
 
-  pending.each([saveFailures[0], saveFailures[4]])('訂正の下書きの保存が %s：同じ文が出て、4欄が残る', async (_, answer, notice) => {
+  it.each([saveFailures[0], saveFailures[4]])('訂正の下書きの保存が %s：同じ文が出て、4欄が残る', async (_, answer, notice) => {
     const { server } = await open({ correction: true })
     type('subjective', '直した訴え')
     server.plans.put.push({ answer })
@@ -266,7 +263,7 @@ describe('#1508 受入条件2：記録の保存が 5xx・429 のとき、入力�
     expect(server.state.draft!.reason).toBe('前の理由')
   })
 
-  pending.each([saveFailures[0], saveFailures[4]])('確定へ進む前の保存が %s：確定の窓を開かず、確定も送らず、同じ文を出す', async (_, answer, notice) => {
+  it.each([saveFailures[0], saveFailures[4]])('確定へ進む前の保存が %s：確定の窓を開かず、確定も送らず、同じ文を出す', async (_, answer, notice) => {
     const { server } = await open()
     type('subjective', written.subjective)
     server.plans.put.push({ answer })
@@ -277,7 +274,7 @@ describe('#1508 受入条件2：記録の保存が 5xx・429 のとき、入力�
     expect(field('subjective').readOnly).toBe(false)
   })
 
-  pending('サーバーでは保存が終わってから 500 を返した：「保存できませんでした」と言い切らず、文のとおり押し直しても入力を失わない', async () => {
+  it('サーバーでは保存が終わってから 500 を返した：「保存できませんでした」と言い切らず、文のとおり押し直しても入力を失わない', async () => {
     const { server } = await open()
     type('subjective', written.subjective)
     server.plans.put.push({ wrote: true, answer: fail500 })
@@ -314,7 +311,7 @@ describe('#1508 受入条件3：記録の確定が 403', () => {
     expect(sent).toHaveLength(before + 1)
   }
 
-  pending.each([['記録', false], ['訂正', true]] as const)('%sの確定が 403：セッションを問い直し（ロックならロック画面へ。UI-6-6）、確定していないことと権限がないことを出す。窓は閉じ、入力は残って書ける', async (_, correction) => {
+  it.each([['記録', false], ['訂正', true]] as const)('%sの確定が 403：セッションを問い直し（ロックならロック画面へ。UI-6-6）、確定していないことと権限がないことを出す。窓は閉じ、入力は残って書ける', async (_, correction) => {
     const { server, onForbidden } = await open({ correction })
     type('subjective', written.subjective)
     await openConfirm()
@@ -350,7 +347,7 @@ describe('#1508 受入条件3：記録の確定が 403', () => {
 // ---- 受入条件4 ----
 
 describe('#1508 受入条件4：引用元を読めず確定できない（503）', () => {
-  pending('窓の文に「検査結果の引用を外せば確定できます。」が出て、そのとおり［やめる］→［外す］→ 確定できる。4欄は残る', async () => {
+  it('窓の文に「検査結果の引用を外せば確定できます。」が出て、そのとおり［やめる］→［外す］→ 確定できる。4欄は残る', async () => {
     const { server } = await open({ quotations: [lab] })
     type('objective', '架空の所見')
     const window = await openConfirm()
@@ -391,7 +388,7 @@ async function withUnsentQuote() {
 }
 
 describe('#1508 受入条件5：引用が断られた回は、確定の窓を開かない', () => {
-  pending.each(refusals)('確定へ進む保存で、残っていた引用が %s で断られた：4欄は保存されるが窓は開かず、引用が入っていないことを出す。読んでもう一度押すと、引用のない内容で窓が開く', async (_, refuse) => {
+  it.each(refusals)('確定へ進む保存で、残っていた引用が %s で断られた：4欄は保存されるが窓は開かず、引用が入っていないことを出す。読んでもう一度押すと、引用のない内容で窓が開く', async (_, refuse) => {
     const { server } = await withUnsentQuote()
     type('objective', '架空の所見')
     server.plans.put.push({ answer: refuse })
@@ -407,7 +404,7 @@ describe('#1508 受入条件5：引用が断られた回は、確定の窓を開
     expect(text(window)).not.toContain('体重 64.2')
   })
 
-  pending('引用の保存を待つ間に［内容を確かめて確定する］を押し、その引用が断られた：窓を開かず、引用が入っていないことを出す', async () => {
+  it('引用の保存を待つ間に［内容を確かめて確定する］を押し、その引用が断られた：窓を開かず、引用が入っていないことを出す', async () => {
     const { server } = await open()
     const release = server.hold('put', notCurrent)
     await press(await screen.findByRole('button', { name: quoteWeight }))
@@ -444,7 +441,7 @@ describe('#1508 受入条件5：引用が入っていない知らせは、送り
     expect(server.state.draft).toMatchObject({ quotations: [], soap: { objective: '架空の所見' } })
   }
   const kept = '引用が入っていないことが残り、「ほかの入力は保存しました」とは書かない。引用は待ちに戻らず、次の保存でも送らない。4欄は残る'
-  pending.each([
+  it.each([
     ['応答がない', lost],
     ['403', forbidden],
   ] as const)(`引用が断られ、引用を除いた送り直しが %s：${kept}`, (_, answer) => resendFails(answer))
@@ -453,7 +450,7 @@ describe('#1508 受入条件5：引用が入っていない知らせは、送り
     ['429', fail429],
   ] as const)(`引用が断られ、引用を除いた送り直しが %s：${kept}（今も通る）`, (_, answer) => resendFails(answer))
 
-  pending('確定へ進む保存で引用が断られ、送り直しも失敗した：窓を開かず、引用が入っていないことと保存の失敗の両方が残る', async () => {
+  it('確定へ進む保存で引用が断られ、送り直しも失敗した：窓を開かず、引用が入っていないことと保存の失敗の両方が残る', async () => {
     const { server } = await withUnsentQuote()
     server.plans.put.push({ answer: notCurrent }, { answer: fail500 })
     await press(button(toConfirm))
@@ -462,7 +459,7 @@ describe('#1508 受入条件5：引用が入っていない知らせは、送り
     expect(shows(cannotTellSaved)).toBe(true)
   })
 
-  pending('引用が断られ、送り直しが衝突した（別の画面が保存していた）：衝突を見比べている間も、［この画面の入力で保存する］の後も、引用が入っていないことが残る', async () => {
+  it('引用が断られ、送り直しが衝突した（別の画面が保存していた）：衝突を見比べている間も、［この画面の入力で保存する］の後も、引用が入っていないことが残る', async () => {
     const { server } = await open()
     type('objective', '架空の所見')
     const release = server.hold('put', notCurrent)
@@ -484,7 +481,7 @@ describe('#1508 受入条件6：続けて引用し直したとき、O の文を�
   const requote = (what: string) => press(button(new RegExp(`^今の値で引用し直す　${what}`)))
   const check = 'O欄の文に前の値を書いていないか確かめてください'
 
-  pending('2件を続けて引用し直した：1件目（体重 63.8）と2件目（脈拍 76）の両方が、O の文を確かめる知らせに残る', async () => {
+  it('2件を続けて引用し直した：1件目（体重 63.8）と2件目（脈拍 76）の両方が、O の文を確かめる知らせに残る', async () => {
     const { server } = await open({ quotations: two, candidates: ['m-weight-2', 'm-pulse-2'] })
     type('objective', '体重 64.2 kg、脈拍 72')
     await requote('体重')
@@ -496,7 +493,7 @@ describe('#1508 受入条件6：続けて引用し直したとき、O の文を�
     expect(shows(check)).toBe(true)
   })
 
-  pending('1件目は引用し直せ、2件目は断られた：1件目の O の文を確かめる知らせも、2件目が入っていない知らせも出ている', async () => {
+  it('1件目は引用し直せ、2件目は断られた：1件目の O の文を確かめる知らせも、2件目が入っていない知らせも出ている', async () => {
     const { server } = await open({ quotations: two, candidates: ['m-weight-2', 'm-pulse-2'] })
     await requote('体重')
     server.plans.put.push({ answer: () => problem(409, 'quotation-source-not-current', { items: [{ position: 2, state: 'superseded' }] }) })
@@ -534,7 +531,7 @@ const rowWords = ['診療の日時', '訂正の理由', '引用'] as const
 describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時・訂正の理由・引用のうち違うものの行が出る', () => {
   const later = '2026-12-12T01:20:00Z' // 10:20（日本時間）
 
-  pending('診療の日時だけが違う：両方の日時が出て、訂正の理由・引用の行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の入力として見せた日時', async () => {
+  it('診療の日時だけが違う：両方の日時が出て、訂正の理由・引用の行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の入力として見せた日時', async () => {
     const { server, view } = await conflict({}, { clinicalAt: later })
     expect(text(view)).toContain('診療の日時')
     expect(text(view)).toContain('09:55')
@@ -547,7 +544,7 @@ describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時
     expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse(acceptedAt))
   })
 
-  pending('訂正の理由だけが違う：両方の理由が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の理由', async () => {
+  it('訂正の理由だけが違う：両方の理由が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の理由', async () => {
     const { server, view } = await conflict({ correction: true }, { reason: '別の画面で直した理由' })
     expect(text(view)).toContain('訂正の理由')
     expect(text(view)).toContain('前の理由')
@@ -559,7 +556,7 @@ describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時
     expect(server.state.draft!.reason).toBe('前の理由')
   })
 
-  pending('引用だけが違う：両方の引用の値が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の引用', async () => {
+  it('引用だけが違う：両方の引用の値が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の引用', async () => {
     const { server, view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [quotation('m-pulse')] })
     expect(text(view)).toContain('体重 64.2')
     expect(text(view)).toContain('脈拍 72')
@@ -570,13 +567,13 @@ describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時
     expect(server.state.draft!.quotations.map((q) => q.sourceId)).toEqual(['m-weight'])
   })
 
-  pending('別の画面で引用を外していた：引用の行が出て、この画面にだけ引用があることが分かる', async () => {
+  it('別の画面で引用を外していた：引用の行が出て、この画面にだけ引用があることが分かる', async () => {
     const { view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [] })
     expect(text(view)).toContain('引用')
     expect(text(view)).toContain('体重 64.2')
   })
 
-  pending('3つとも違う：3つの行が全部出る。［保存されている内容に切り替える］と、別の画面の内容（日時・理由・引用を含む）がそのまま残る', async () => {
+  it('3つとも違う：3つの行が全部出る。［保存されている内容に切り替える］と、別の画面の内容（日時・理由・引用を含む）がそのまま残る', async () => {
     const { server, view } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, { clinicalAt: later, reason: '別の画面で直した理由', quotations: [quotation('m-pulse')] })
     for (const word of rowWords) expect(text(view)).toContain(word)
     for (const value of ['09:55', '10:20', '前の理由', '別の画面で直した理由', '体重 64.2', '脈拍 72']) expect(text(view)).toContain(value)
@@ -605,7 +602,7 @@ describe('#1508 受入条件7：この画面で入れて、まだ保存してい
     expect(server.state.draft!.soap).toEqual({ ...theirs, subjective: mineS })
   }
 
-  pending.each([
+  it.each([
     ['別の画面は理由を変えていない', undefined, '前の理由'],
     ['別の画面も理由を変えていた', '別の画面で直した理由', '別の画面で直した理由'],
   ] as const)('訂正の理由を書き換えて衝突した（%s）：書き換えた理由と、保存されている理由の両方が出て、書き換えた理由が保存される', async (_, reason, stored) => {
@@ -622,7 +619,7 @@ describe('#1508 受入条件7：この画面で入れて、まだ保存してい
     expect(server.state.draft!.reason).toBe('この画面で書き換えた理由')
   })
 
-  pending.each([
+  it.each([
     ['ほかに引用はない', [], [], ['m-weight']],
     ['前からの引用を、別の画面が外していた', ['m-pulse'], [], ['m-pulse', 'm-weight']],
     ['別の画面が、別の引用を足していた', [], ['m-pulse'], ['m-weight']],
@@ -642,7 +639,7 @@ describe('#1508 受入条件7：この画面で入れて、まだ保存してい
     expect(text()).not.toContain('保存していない引用')
   })
 
-  pending.each([
+  it.each([
     ['別の画面は引用を変えていない', ['m-weight']],
     ['別の画面が、別の引用を足していた', ['m-weight', 'm-pulse']],
   ] as const)('引用を［外す］保存が衝突した（%s）：引用の行が出て、外した引用は保存されている側にだけ出る。この画面の入力で保存すると、外れている', async (_, stored) => {
@@ -673,7 +670,7 @@ describe('#1508 受入条件7・5：［この画面の入力で保存する］�
   }
   const saved: Soap = { ...before, subjective: mineS, objective: '架空の所見' }
 
-  pending.each([
+  it.each([
     ['引用はそれだけ', ['m-weight'], [], []],
     ['断られない引用もある', ['m-weight', 'm-pulse'], ['m-pulse'], ['m-pulse']],
     ['断られない引用もあり、別の画面は両方を外していた', ['m-weight', 'm-pulse'], [], ['m-pulse']],
@@ -694,7 +691,7 @@ describe('#1508 受入条件7・5：［この画面の入力で保存する］�
     expect(server.state.draft!.soap).toEqual({ ...saved, plan: '架空の方針' })
   })
 
-  pending('［この画面の入力で保存する］の後、応答を待たずに［内容を確かめて確定する］を押した：4欄は保存されるが窓は開かず、引用が入っていないことを出す', async () => {
+  it('［この画面の入力で保存する］の後、応答を待たずに［内容を確かめて確定する］を押した：4欄は保存されるが窓は開かず、引用が入っていないことを出す', async () => {
     const server = await withdrawnElsewhere(['m-weight'], [])
     fireEvent.click(button('この画面の入力で保存する'))
     await press(button(toConfirm))
@@ -730,7 +727,7 @@ describe('#1508 受入条件8：［入力を捨てて切り替える］の後の
     return opened
   }
 
-  pending.each([0, 150, 400])('Enter で切り替え、%d ミリ秒後にもう一度 Enter：S にも、ほかの欄にも空の行が入らず、改行の入った保存も送らない。フォーカスは body に落ちない', async (ms) => {
+  it.each([0, 150, 400])('Enter で切り替え、%d ミリ秒後にもう一度 Enter：S にも、ほかの欄にも空の行が入らず、改行の入った保存も送らない。フォーカスは body に落ちない', async (ms) => {
     const { server } = await switched()
     await wait(ms)
     await pressEnter()
@@ -757,7 +754,7 @@ const empty = '（空）'
 const count = (whole: string, part: string) => whole.split(part).length - 1
 
 describe('#1508 受入条件9：引用だけで文のない O の書き方', () => {
-  pending.each([['文なし', ''], ['空白と改行だけ', ' \n ']])('確定の窓：O が%sで引用がある → 「（文はありません。引用した値だけです）」。「（空）」は、引用もない P だけに出る', async (_, objective) => {
+  it.each([['文なし', ''], ['空白と改行だけ', ' \n ']])('確定の窓：O が%sで引用がある → 「（文はありません。引用した値だけです）」。「（空）」は、引用もない P だけに出る', async (_, objective) => {
     await open({ draft: { soap: { ...before, objective } }, quotations: [quotation('m-weight')] })
     const window = await openConfirm()
     expect(count(text(window), onlyQuotes)).toBe(1)
@@ -765,7 +762,7 @@ describe('#1508 受入条件9：引用だけで文のない O の書き方', () 
     expect(count(text(window), empty)).toBe(1)
   })
 
-  pending('確定した記録：O に文がなく引用がある → 「（文はありません。引用した値だけです）」。「（空）」は、引用もない P だけに出る', async () => {
+  it('確定した記録：O に文がなく引用がある → 「（文はありません。引用した値だけです）」。「（空）」は、引用もない P だけに出る', async () => {
     await open({ quotations: [quotation('m-weight')] })
     await openConfirm()
     await sendFinalize()
@@ -784,7 +781,7 @@ describe('#1508 受入条件9：引用だけで文のない O の書き方', () 
     expect(count(text(), empty)).toBe(2) // O と P
   })
 
-  pending('衝突の見比べ：引用のある側の O だけに「（文はありません。引用した値だけです）」が出て、引用のない側の O は「（空）」', async () => {
+  it('衝突の見比べ：引用のある側の O だけに「（文はありません。引用した値だけです）」が出て、引用のない側の O は「（空）」', async () => {
     const { view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [] })
     expect(count(text(view), onlyQuotes)).toBe(1)
     expect(count(text(view), empty)).toBe(3) // 引用のない側の O と、両方の P
