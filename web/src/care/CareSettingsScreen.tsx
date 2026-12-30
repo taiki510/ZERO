@@ -6,7 +6,7 @@ import { useFailureText } from '../patients/env'
 import { ForbiddenError } from '../patients/api'
 import { UnauthorizedError } from '../auth/session'
 import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, Panel, TextArea, TextField } from '../ui'
-import { fetchCareDaySettings, labOverdueKey, nextVisitOverdueKey, putCareDaySetting, repickKey, type CareDayKey, type CareDaySetting, type CareDaySettings } from './settingsApi'
+import { careDayTitles, fetchCareDaySettings, labOverdueKey, nextVisitOverdueKey, putCareDaySetting, repickKey, type CareDayKey, type CareDaySetting, type CareDaySettings } from './settingsApi'
 import styles from './CareSettingsScreen.module.css'
 
 const REASON_MAX = 500
@@ -22,7 +22,7 @@ type CardText = {
 
 const cards: Readonly<Record<CareDayKey, CardText>> = {
   [nextVisitOverdueKey]: {
-    title: '次回の目安を過ぎた患者を拾う日数',
+    title: careDayTitles[nextVisitOverdueKey],
     description: [
       '医師が記録した次回の目安の日から、この日数以上たっても、目安の後の予約がない患者を拾います。日数は医師が決めてください。1〜365日。使わないときは「使わない」を選びます。',
       '継続管理の台帳の患者だけに効きます。本体の「次回の目安・予約なし」の一覧の印には効きません。',
@@ -34,7 +34,7 @@ const cards: Readonly<Record<CareDayKey, CardText>> = {
     },
   },
   [labOverdueKey]: {
-    title: '検査の結果がない指示を拾う日数',
+    title: careDayTitles[labOverdueKey],
     description: [
       '検査会社から結果が届くまでの日数より短くすると、結果を待っている指示も拾います。日数は医師が決めてください。1〜180日。使わないときは「使わない」を選びます。',
       '検査が済んでいても、結果が「照合できなかった結果」に残っている患者は拾います。患者に連絡する前に、その一覧を確かめる必要があります。',
@@ -48,7 +48,7 @@ const cards: Readonly<Record<CareDayKey, CardText>> = {
     },
   },
   [repickKey]: {
-    title: '対応済みにした後の拾い直しの日数',
+    title: careDayTitles[repickKey],
     description: [
       '対応済みで閉じた作業の患者が条件に当たり続けているとき、閉じてから何日たったら、もう一度拾うかを決めます。受診中断と検査の結果なしの両方に効きます。日数は医師が決めてください。1〜365日。',
       '「使わない」では、日数がたっただけでは拾い直しません。「閉じた後も残っている患者」に出ます。',

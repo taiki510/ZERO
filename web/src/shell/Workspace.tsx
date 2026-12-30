@@ -107,6 +107,7 @@ import { lostOnLockText } from '../questionnaires/text'
 import { AccountDialog } from '../staff/AccountDialog'
 import { getNoticeCounts, type NoticeCounts } from '../staff/api'
 import { PrivilegesScreen } from '../staff/PrivilegesScreen'
+import { SecurityReviewScreen } from '../staff/SecurityReviewScreen'
 import type { StaffFilter } from '../staff/rules'
 import { StaffChangesScreen } from '../staff/StaffChangesScreen'
 import { StaffDetailScreen } from '../staff/StaffDetailScreen'
@@ -199,6 +200,7 @@ type View =
   | 'staffRegister'
   | 'staffChanges'
   | 'privileges'
+  | 'securityReview'
 
 /** 今出ている画面をもう一度選んでも、開き直さずにそのままにする画面（入力を持つもの）。過去の記録・新しい患者の登録などは開き直すので、入れない（確かめてから捨てる）。 */
 const staysWhenPressedAgain: readonly View[] = [
@@ -1406,8 +1408,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           setSearchPrefill(null)
         }
         if (next !== 'search') setSearchNotice(null)
-        // 行き先の列から職員の管理・申請・権限の一覧をもう一度押したら、読み直す。
-        if (next === 'staffList' || next === 'privileges') setStaffRound((n) => n + 1)
+        // 行き先の列から職員の管理・申請・権限の一覧・安全設定の確かめをもう一度押したら、読み直す。
+        if (next === 'staffList' || next === 'privileges' || next === 'securityReview') setStaffRound((n) => n + 1)
         if (next === 'staffChanges') setStaffChange((c) => ({ id: null, n: c.n + 1 }))
         if (next === 'reception' && view !== 'reception') setReceptionSelect((r) => ({ id: null, n: r.n }))
         // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
@@ -2441,6 +2443,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </ul>
                   </li>
                 )}
+                {/* 安全設定の確かめ（SM6）：設定と職員の両方の中身を出すので、両方を読める人だけ */}
+                {canSeeStaff && navItem('securityReview', '安全設定の確かめ', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：呼び出す画面のある職種（医師・看護師・管理栄養士）に。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
               </ul>
@@ -2548,7 +2552,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -3224,8 +3228,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'questionnaireItems' && (can(PERM.settingsRead) ? <QuestionnaireItemsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setQuestionnaireItemsDirty} /> : denied)}
             {view === 'measurementItems' && (can(PERM.settingsRead) ? <MeasurementItemsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setMeasurementItemsDirty} /> : denied)}
             {view === 'documentSettings' && (can(PERM.settingsRead) ? <DocumentSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setDocumentSettingsDirty} /> : denied)}
-            {(staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges') &&
-              (canSeeStaff ? (
+            {(staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview') &&
+              (canSeeStaff && (view !== 'securityReview' || can(PERM.settingsRead)) ? (
                 <StaffEnvContext value={staffEnv}>
                   <ZeroLook>
                     {view === 'staffList' && <StaffListScreen key={staffRound} filter={staffFilter} onFilter={setStaffFilter} selectedId={staffSelected} onSelect={setStaffSelected} onOpen={staffEnv.openStaff} onRegister={() => go('staffRegister')} />}
@@ -3235,6 +3239,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     {view === 'staffRegister' && <StaffRegisterScreen onRegistered={showStaff} onCancel={() => go('staffList')} />}
                     {view === 'staffChanges' && <StaffChangesScreen key={staffChange.n} initialId={staffChange.id} onInitialUsed={() => setStaffChange((c) => (c.id === null ? c : { ...c, id: null }))} onBack={() => go('staffList')} />}
                     {view === 'privileges' && <PrivilegesScreen key={staffRound} />}
+                    {view === 'securityReview' && <SecurityReviewScreen key={staffRound} />}
                   </ZeroLook>
                 </StaffEnvContext>
               ) : (
