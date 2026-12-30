@@ -1,5 +1,7 @@
+using System.Net;
 using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Auth;
+using Zero.Modules.Records;
 
 namespace Zero.Api.Tests.Records;
 
@@ -67,6 +69,44 @@ public sealed class Issue1364ImplementationTests : Issue1364TestBase
         Assert.Contains("甲の計画の目印", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("乙の計画の目印", raw, StringComparison.Ordinal);
         Assert.DoesNotContain(other.RecordId, raw, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-302-1")]
+    [Trait("Hazard", "HZ-113")]
+    [InlineData("患者だけが違う")]
+    [InlineData("受付だけが違う")]
+    [InlineData("頼んだ版が欠けている")]
+    public async Task PV16_an_answer_that_differs_only_in_the_patient_the_visit_or_a_missing_version_fails_the_whole_read(string broken)
+    {
+        // 受入テストの PV-16 は患者・受付・版が一度に違う答えなので、照らしのどれか1つを外しても残りで止まる。ここでは1つだけをずらす。
+        var (s, m, p) = await OnePatientAsync();
+        var other = (await RegisterOkAsync(s.Clerk, Person(2))).Id;
+        var (e1, e2) = (await VisitAsync(s, p), await VisitAsync(s, p, diabetes: true));
+        await FinalizedRxAsync(s, m, p, e1);
+        await FinalizedRxAsync(s, m, p, e2);
+        await AgeAsync(s.Tenant, 28);
+        var today = await VisitAsync(s, p);
+        _probe.Hook = (method, args, original) => method == "ContentsAsync" ? BreakAsync((Task<IReadOnlyList<VisitPrescriptionItem>>)original(args)!) : original(args);
+
+        using var response = await s.Physician.GetAsync($"/api/encounters/{today}/previous-visits");
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+
+        _probe.Hook = null; // 準備の確かめ：ずらさなければ読める
+        using var whole = await s.Physician.GetAsync($"/api/encounters/{today}/previous-visits");
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+
+        async Task<IReadOnlyList<VisitPrescriptionItem>> BreakAsync(Task<IReadOnlyList<VisitPrescriptionItem>> reading)
+        {
+            var items = (await reading).ToList();
+            Assert.Equal(2, items.Count);
+            return broken switch
+            {
+                "患者だけが違う" => [items[0] with { Patient = VisitPrescriptionsProbe.Patient(other) }, items[1]],
+                "受付だけが違う" => [items[0] with { Encounter = items[1].Encounter }, items[1]],
+                _ => [items[0]],
+            };
+        }
     }
 
     private static async Task<int> StatesAsync(Browser browser, string patient, string encounter, string version) =>
