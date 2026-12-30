@@ -132,10 +132,9 @@ describe('#819 受入条件：ログインの直後の行き先（experience-des
     renderAfterLogin(session(['clerk'], [P.read, P.reception, 'appointment.manage']))
     await screen.findByRole('heading', { name: /^受付一覧$/ })
     const banner = screen.getByRole('banner')
-    const buttons = within(banner).getAllByRole('button').map((b) => b.textContent)
-    const statusIndex = buttons.indexOf('システムの状態')
-    expect(statusIndex).toBeGreaterThanOrEqual(0)
-    expect(buttons[statusIndex + 1]).toBe('ロック')
+    // 並びは［システムの状態］［自分のアカウント］［ロック］［ログアウト］（［自分のアカウント］は #84。staff-administration.md 20.2。件数が添うので、名前の始まりで照らす）
+    const buttons = within(banner).getAllByRole('button').map((b) => (b.textContent ?? '').trim().replace(/（.*）$/, ''))
+    expect(buttons).toEqual(['システムの状態', '自分のアカウント', 'ロック', 'ログアウト'])
     fireEvent.click(within(banner).getByRole('button', { name: 'システムの状態' }))
     expect(await screen.findByRole('heading', { name: /^システム状態$/ })).toBeTruthy()
     await act(async () => {})

@@ -96,7 +96,7 @@ function fakeServer({ owner = 'zero', countsFail = false }: Server): void {
     '/api/nutrition-records/unread/count': { count: 8 },
     '/api/prescription-slips/attention/count': { count: 9 },
     '/api/patients/correction-reviews/count': { count: 10 },
-    '/api/auth/notices/count': { pendingApprovals: 11 },
+    '/api/auth/notices/count': { unacknowledged: 0, pendingApprovals: 11 },
   }
   vi.stubGlobal(
     'fetch',
