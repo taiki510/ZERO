@@ -296,14 +296,15 @@ describe('#1386・HZ-110：設定の書きかけに答えた後も、開いて�
 
 describe('#1386 受入条件1・HZ-110：登録の照らし合わせで開いた患者の書きかけ', () => {
   const candidate = '患者ID 0000101 を開いて確かめる（まだ登録しません）'
-  /** 登録の候補から P1 を開き、薬のアレルギーを書きかける。 */
-  const compareAndWrite = async (): Promise<Server> => {
+  /** 登録の候補から P1 を開く。 */
+  const openCandidateWith = async (permissions: readonly string[], answer: Server['first'] = () => undefined): Promise<Server> => {
     const { server } = serveClinic()
+    before(server, answer)
     before(server, (c) =>
       c.method === 'POST' && c.path === '/api/patients'
         ? problem(409, 'duplicate-candidates', { candidates: [{ ...people['p-1'], hasActiveIdentityLink: false, lastVisitDate: null }], truncated: false, visitInfoAvailable: false })
         : undefined)
-    show(clinicNurse)
+    show({ ...clinicNurse, permissions: [...clinicNurse.permissions, ...permissions] })
     fireEvent.click(navButton(/患者を登録/))
     change(await screen.findByLabelText('氏名（漢字またはアルファベット）*'), '架空　春子')
     change(screen.getByLabelText('氏名（カナ）*'), 'カクウ　ハルコ')
@@ -313,17 +314,41 @@ describe('#1386 受入条件1・HZ-110：登録の照らし合わせで開いた
     click('登録する')
     fireEvent.click(await screen.findByRole('button', { name: candidate }))
     await screen.findByRole('region', { name: /登録の途中です/ })
-    fireEvent.click(await screen.findByRole('button', { name: '＋薬のアレルギーを記録する' }))
+    await screen.findByRole('button', { name: '＋薬のアレルギーを記録する' })
+    return server
+  }
+  const openCandidate = () => openCandidateWith([])
+  const writeAllergy = () => {
+    click('＋薬のアレルギーを記録する')
     change(text(/^原因/, allergy()), typed)
+  }
+  const compareAndWrite = async (): Promise<Server> => {
+    const server = await openCandidate()
+    writeAllergy()
     return server
   }
   const comparing = () => screen.getByRole('region', { name: /登録の途中です/ })
-  const stopped = /架空\s春子さんのアレルギーに、記録していない入力があります.*登録には戻っていません/
+  const whose = '開いている患者（患者ID 0000101 架空　春子さん）の'
+  const stopped = /アレルギーに、記録していない入力があります.*登録には戻っていません/
+  const back = () => within(comparing()).getByRole('button', { name: '別の人だった：登録に戻る' })
+  const notices = () => comparing().textContent
+  /** 照らし合わせの段が閉じ、登録の候補の段に戻った（見出しの「まだ登録していません」は照らし合わせの段にもあるので、段がないことも見る）。 */
+  const atRegister = async () => {
+    await waitFor(() => expect(screen.queryByRole('region', { name: /登録の途中です/ })).toBeNull())
+    expect(screen.getByRole('heading', { name: /まだ登録していません/ })).toBeTruthy()
+    expect(banner().textContent).toContain('新しい患者を登録しています')
+  }
+  /** 記録できたか分からないときの、確かめ方（別人の記録に入っていないかを一覧で確かめ、入っていたら元に戻す）。 */
+  const checkIt = '開いている患者にはもう一度記録せずに、来院した人から聞いた内容が一覧に入っていないかを確かめ、入っていたら、取り消すか直すかして元に戻してください。'
 
   it('［別の人だった：登録に戻る］：戻らずに知らせ、入力が残る。やめれば知らせは消え、登録に戻れる', async () => {
     await compareAndWrite()
     click('別の人だった：登録に戻る')
-    expect(within(comparing()).getByText(stopped)).toBeTruthy()
+    // どの患者の話かを患者IDで見分けられ、別人と判断した患者への記録を勧めない（PR #1489 の臨床安全 S2。HZ-005）
+    const said = within(comparing()).getByText(stopped).textContent
+    expect(said).toContain(`${whose}アレルギーに`)
+    expect(said).toContain('ここでは記録せずに［やめる］を押してから登録に戻り、登録した後に、その人の記録として入れ直してください')
+    expect(said).not.toMatch(/記録するか|［記録する］/)
     expect(text(/^原因/, allergy()).value).toBe(typed)
     expect(banner().textContent).toContain('0000101')
     click('やめる', allergy())
@@ -334,7 +359,131 @@ describe('#1386 受入条件1・HZ-110：登録の照らし合わせで開いた
     expect(within(comparing()).queryByText(stopped)).toBeNull()
     click('やめる', allergy())
     click('別の人だった：登録に戻る')
-    await screen.findByRole('heading', { name: /まだ登録していません/ })
+    await atRegister()
+  })
+
+  /** 記録したが応答は 500（サーバーには入っている）。 */
+  const failAfterWrite = (server: Server, path: RegExp) => {
+    const answer = server.first
+    let failed = false
+    before(server, (c) => {
+      if (failed || c.method !== 'POST' || !path.test(c.path)) return undefined
+      failed = true
+      answer(c)
+      return problem(500, 'internal-error')
+    })
+  }
+
+  it.each<[string, () => HTMLElement, RegExp, () => void]>([
+    ['アレルギー', allergy, /\/allergies\/entries$/, writeAllergy],
+    ['既往歴・他院の処方薬', medical, /\/medical-history\/entries$/, () => {
+      click('＋既往を記録する')
+      change(text(/^病名/, medical()), typed)
+      change(within(medical()).getByRole('combobox', { name: /^出どころ/ }), 'self_report')
+    }],
+  ])('%s を記録できたか分からない：「記録していない」と言い切らず、一覧で確かめるよう知らせる。続けての押しでは戻らず、間を置いて押せば戻る', async (name, section, path, write) => {
+    const server = await openCandidate()
+    failAfterWrite(server, path)
+    write()
+    click('記録する', section())
+    await waitFor(() => expect(writes(server).some((w) => path.test(w))).toBe(true))
+    await settle()
+    const sent = writes(server).length
+    fireEvent.click(back(), { detail: 1 })
+    expect(notices()).toContain(`${whose}${name}を記録できたか分かっていません。登録には戻っていません。${checkIt}`)
+    expect(notices()).not.toMatch(/記録していない入力/)
+    // 確かめられるように、入ってしまった件が一覧に出ている
+    await waitFor(() => expect(section().textContent).toContain(typed))
+    fireEvent.click(back(), { detail: 2 })
+    back().focus()
+    pressEnter()
+    expect(comparing()).toBeTruthy()
+    expect(banner().textContent).toContain('0000101')
+    await pause(1100)
+    fireEvent.click(back(), { detail: 1 })
+    await atRegister()
+    expect(writes(server)).toHaveLength(sent)
+  })
+
+  it('知らせの後に段を片付けても「一覧で確かめて」は残る。次に書き始めた入力は、記録していないものとして別に止める', async () => {
+    const server = await openCandidate()
+    failAfterWrite(server, /\/allergies\/entries$/)
+    writeAllergy()
+    click('記録する', allergy())
+    await settle()
+    click('別の人だった：登録に戻る')
+    click('やめる', allergy())
+    const left = `${whose}アレルギーに、送った内容が記録されたかもしれません。${checkIt}`
+    expect(notices()).toContain(left)
+    expect(notices()).not.toContain('分かっていません')
+    writeAllergy()
+    expect(notices()).toContain(left)
+    expect(notices()).not.toMatch(stopped)
+    await pause(1100)
+    click('別の人だった：登録に戻る')
+    expect(notices()).toMatch(stopped)
+    click('やめる', allergy())
+    click('別の人だった：登録に戻る')
+    await atRegister()
+  })
+
+  it('送っている間に押し、その後に記録できた：開いている患者に記録されたことを見落とさないよう、知らせが残る', async () => {
+    const server = await openCandidate()
+    const answer = server.first
+    let release: () => void = () => undefined
+    before(server, (c) => (c.method === 'POST' && c.path.endsWith('/allergies/entries') ? new Promise<Response>((ok) => { release = () => ok(answer(c)!) }) : undefined))
+    writeAllergy()
+    click('記録する', allergy())
+    click('別の人だった：登録に戻る')
+    expect(notices()).toContain(`${whose}アレルギーを記録できたか分かっていません`)
+    release()
+    await within(allergy()).findByText(/アレルギーを記録しました/)
+    expect(notices()).toContain(`${whose}アレルギーに、送った内容が記録されたかもしれません。${checkIt}`)
+  })
+
+  it('保険を記録できたか分からない（段に［やめる］がない）：送り直さずに、読み直した一覧で確かめ、登録に戻れる', async () => {
+    const server = await openCandidateWith(['insurance.record', 'insurance.record.view'], (c) =>
+      c.path !== '/api/patients/p-1/insurances' ? undefined : c.method === 'POST' ? problem(500, 'internal-error') : reply({ patientId: 'p-1', insurances: [] }))
+    const reads = () => server.calls.filter((c) => c.method === 'GET' && c.path === '/api/patients/p-1/insurances').length
+    const section = () => sectionOf(/^保険・資格確認/)
+    fireEvent.click(await screen.findByRole('button', { name: '主保険を記録する' }))
+    for (const [name, value] of [[/^保険者番号/, '06000003'], [/^記号/, 'カクウ２'], [/^番号/, '0042']] as const) change(text(name, section()), value)
+    fireEvent.click(within(section()).getByRole('radio', { name: '家族' }))
+    click('記録する', section())
+    await screen.findByRole('button', { name: '記録されたか確かめる' })
+    const before500 = reads()
+    click('別の人だった：登録に戻る')
+    expect(notices()).toContain(`${whose}保険・資格確認を記録できたか分かっていません。登録には戻っていません。${checkIt}`)
+    await waitFor(() => expect(reads()).toBe(before500 + 1))
+    await pause(1100)
+    click('別の人だった：登録に戻る')
+    await atRegister()
+    expect(writes(server).filter((w) => w === 'POST /api/patients/p-1/insurances')).toHaveLength(1)
+  })
+
+  it('予約できたか分からない：入力の間は「記録していない」、送った後は「分かっていません」。一覧を読み直して確かめ、登録に戻れる', async () => {
+    const server = await openCandidateWith(['appointment.manage', 'appointment.manage.view'], (c) => {
+      if (c.path === '/api/patients/p-1/appointments') return reply({ serverToday: '2026-12-17', items: [] })
+      if (c.path === '/api/reception/options') return reply({ departments: [{ id: 'dep-1', code: '01', name: '内科' }], physicians: [] })
+      return c.path === '/api/appointments' && c.method === 'POST' ? problem(500, 'internal-error') : undefined
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '予約を作る' }))
+    const step = await screen.findByRole('region', { name: /^予約を作る/ })
+    change(await within(step).findByLabelText(/^予約の日/), '20261224')
+    click('別の人だった：登録に戻る')
+    expect(notices()).toContain(`${whose}予約に、記録していない入力があります`)
+    for (const [name, value] of [[/^開始/, '10:00'], [/^長さ/, '15'], [/聞いた生年月日/, '19580314']] as const) for (const field of within(step).queryAllByLabelText(name)) change(field, value)
+    for (const name of [/で予約する$/, '内科', '診察']) for (const choice of within(step).queryAllByLabelText(name)) fireEvent.click(choice)
+    const reads = () => server.calls.filter((c) => c.method === 'GET' && c.path === '/api/patients/p-1/appointments').length
+    const beforeSend = reads()
+    click('予約する', step)
+    await within(step).findByRole('button', { name: '予約されたか確かめる' })
+    expect(notices()).toContain(`${whose}予約を記録できたか分かっていません。登録には戻っていません。${checkIt}`)
+    await waitFor(() => expect(reads()).toBe(beforeSend + 1))
+    await pause(1100)
+    click('別の人だった：登録に戻る')
+    await atRegister()
+    expect(writes(server).filter((w) => w === 'POST /api/appointments')).toHaveLength(1)
   })
 
   it('左の列で移る：登録の後に、患者の氏名つきでアレルギーの書きかけを確かめる。2度押しでは抜けず、残れば登録の途中も入力も残る。どちらにも答えれば移る', async () => {

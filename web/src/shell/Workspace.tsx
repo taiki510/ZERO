@@ -2055,14 +2055,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           const { body } = validateForm(reg.form)
           if (body === null) return null
           const candidate = opened.detail
+          const insuranceInput: BackgroundInput = !insuranceDirty ? 'none' : openedStage !== null && openedStage.phase !== 'input' ? 'unclear' : 'input'
           return {
             input: body,
             // 登録に戻ると開いた患者を閉じるので、その患者の書きかけが消える。登録の入力は残すので、捨てる確かめ（guard）は通さず、進まずに知らせる（#1386）
             unsaved: [
-              ...(allergyInput !== 'none' ? ['アレルギー'] : []),
-              ...(medicalInput !== 'none' ? ['既往歴・他院の処方薬'] : []),
-              ...(insuranceDirty ? ['保険・資格確認'] : []),
-              ...(patientDirty ? ['受付・予約'] : []),
+              { section: 'アレルギー', input: allergyInput, reread: () => allergy.reread('retry') },
+              { section: '既往歴・他院の処方薬', input: medicalInput, reread: () => medical.reread('retry') },
+              { section: '保険・資格確認', input: insuranceInput, reread: () => void insurance.reread() },
             ],
             onDifferent: () => {
               setReg((s) => (s === null ? s : { ...s, phase: 'candidates', checkedDifferent: [...s.checkedDifferent, candidate.patientId] }))
