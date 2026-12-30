@@ -157,7 +157,12 @@ export class Counter extends Desk {
     return Object.values(cells).flatMap((c) => this.sources.filter((s) => s.sourceId === c.source))
   }
   protected now = (d: Doc): Doc => this.fixedOf(d)
-  protected unacknowledged = (d: Doc) => this.notices(this.now(d)).filter((n) => !this.fact(d).acknowledged.includes(noticeKey(n)))
+  /** その版の中身（指定しなければ今の版）の、まだ確かめていない知らせ。 */
+  protected unacknowledged = (d: Doc, cells: Record<string, Cell> = this.now(d).cells) => this.notices({ ...this.now(d), cells }).filter((n) => !this.fact(d).acknowledged.includes(noticeKey(n)))
+  /** その版の写しを刷った記録（医師だけに返す。この部品の台帳は写しを持たないので空）。 */
+  protected copiesOf(_d: Doc, _version: number): Json[] {
+    return []
+  }
   protected changed = (d: Doc, n = this.latest(d)) => {
     const v = this.fact(d).versions.find((x) => x.number === n)!
     const p = this.people[d.patient.patientId]!
@@ -223,12 +228,12 @@ export class Counter extends Desk {
     }
   }
   protected marks = (d: Doc, v: Finalized): Json => ({
-    correctionReason: v.reason, copies: [],
+    correctionReason: v.reason, copies: this.copiesOf(d, v.number),
     sources: this.used(d, v.cells).map((s) => ({ fieldKey: Object.entries(v.cells).find(([, c]) => c.source === s.sourceId)?.[0] ?? 'labs', sourceId: s.sourceId, sourceState: s.state, blockedCorrection: s.blocked !== null, linkReviewMissing: s.linkReviewMissing })),
-    notices: this.unacknowledged(d),
+    notices: this.unacknowledged(d, v.cells),
   })
   protected rows = (d: Doc) => [...this.fact(d).versions].reverse().map((v) => ({ ...this.one(d, v), ...(this.physician ? this.marks(d, v) : {}) }))
-  protected content = (d: Doc, v: Finalized): Json => ({ ...this.one(d, v), correctionReason: v.reason, copies: [], physicianName: d.author.name, fields: this.fields({ ...d, cells: v.cells }), notices: this.unacknowledged(d), acknowledgements: this.fact(d).acknowledged.map((k) => ({ fieldKey: k.split('/')[0], kind: k.split('/')[1], observedId: k.split('/')[2], acknowledgedByName: '架空 一郎', acknowledgedAt: NOW })) })
+  protected content = (d: Doc, v: Finalized): Json => ({ ...this.one(d, v), correctionReason: v.reason, copies: this.copiesOf(d, v.number), physicianName: d.author.name, fields: this.fields({ ...d, cells: v.cells }), notices: this.unacknowledged(d, v.cells), acknowledgements: this.fact(d).acknowledged.map((k) => ({ fieldKey: k.split('/')[0], kind: k.split('/')[1], observedId: k.split('/')[2], acknowledgedByName: '架空 一郎', acknowledgedAt: NOW })) })
 
   override document(d: Doc): Json {
     const f = this.fact(d)

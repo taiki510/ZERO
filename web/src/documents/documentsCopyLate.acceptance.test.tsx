@@ -1,12 +1,12 @@
 // 文書の写しの窓（#550 の残り）の受入テスト：遅れて届いた応答を別の患者・別の文書・閉じた窓・消えた画面に当てないこと、刷った紙の中身を残さないこと、書き込みの 403、種を固定した順番の試験。実装より先に qa が書いた。
-// 仕様：docs/specs/documents.md 20.8（印刷用の中身）・20.13（遅れて届いた応答）・20.17（DOC-V13・V14 の写しの窓の分）、ui-guidelines.md の UI-6-6。架空の患者・職員・値だけを使う。
+// 仕様：docs/specs/documents.md 20.8（印刷用の中身）・20.13（遅れて届いた応答）・20.17（DOC-V13・V14 の写しの窓の分）、ui-guidelines.md の UI-6-6、#550 の【画面の設計】写しの窓の追補（4・5）と【相談への答え】architect（版の読みの形）。架空の患者・職員・値だけを使う。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, documentRead, documentsLabel, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, mixed, openBilling, openCopy, openCopyDesk, openSelected, page, papersOnPage, pause, physician, pick,
-  press, pressable, printed, problem, PURPOSES, readyCopy, runCopy, select, sendCopy, sentRows, sessionAsked, shut, sourceOf, squeeze, waitPage,
+  afterPrint, button, checkOf, checks, chosen, close, COPY, copyPost, copyText, copyWin, detailText, documentsLabel, focusText, fixedPlan, handoverWin, haruko, haruko2, itemText, json, listRead, LITERAL, MARKED, mixed, openBilling, openCopy, openCopyDesk, openOldCopy, openSelected, page, paperSeen, papersOnPage, pause, physician, pick,
+  press, pressable, printed, problem, PURPOSES, purposes, readyCopy, runCopy, select, sendCopy, sentRows, sessionAsked, shut, sourceOf, squeeze, UNREAD, versionRead, waitPage,
 } from './documentsCopyKit.test'
-import type { Call, CopyDesk, Held } from './documentsCopyKit.test'
+import type { CopyDesk, Held } from './documentsCopyKit.test'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -36,6 +36,8 @@ const begin = async (): Promise<{ c: CopyDesk; held: Held }> => {
 }
 const answers = [['成功', (h: Held) => h.release()], ['失敗（409）', (h: Held) => h.answer(problem(409, 'copy-unlinked-unacknowledged'))], ['応答がない', (h: Held) => h.lose()]] as const
 const DONE = /印刷しました|印刷を記録し|印刷の画面(に送り|を開き)ました/
+/** 同じ患者のままのときの知らせ（追補の4）。「印刷」だけだと、渡すための印刷と読まれる。 */
+const lateText = (title: string, version: number) => squeeze(`${title}（2026/12/12 の受付）の第${version}版の写しの印刷の結果を、画面に出しませんでした。文書を開いて確かめてください。写しの紙は出ていません。`)
 const nothingOut = () => { expect(printed).toEqual([]); expect(papersOnPage()).toEqual([]) }
 const business = (c: CopyDesk) => c.calls.filter((k) => !k.path.startsWith('/api/auth/')).length
 
@@ -52,7 +54,7 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）遅れて届いた印�
     expect([itemText(Z), detailText(), documentsLabel()]).toEqual([list, detail, label])
     expect(document.activeElement).toBe(focus)
     expect(c.writes()).toHaveLength(sent)
-    await waitFor(() => expect(page()).toMatch(/別の患者を開いたため、前の患者の文書の操作（[^）]*印刷[^）]*）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。/))
+    await waitFor(() => expect(page()).toContain('別の患者を開いたため、前の患者の文書の操作（写しの印刷）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。写しの紙は出ていません。'))
     expect(page()).not.toMatch(DONE)
     for (const former of ['架空春子', A, B]) expect(page(), former).not.toContain(former)
   })
@@ -68,8 +70,24 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）遅れて届いた印�
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(detailText()).toContain('目標の文〔doc-2〕')
     expect(detailText()).not.toContain('目標の文〔doc-1〕')
-    await waitFor(() => expect(page()).toMatch(new RegExp(`${A}（2026/12/12の受付）の[^。]*印刷の結果を、画面に出しませんでした。文書を開いて確かめてください。`)))
+    await waitFor(() => expect(page()).toContain(lateText(A, 1)))
     expect(page()).not.toMatch(DONE)
+  })
+
+  it('(b) 前の版（第1版）の写しなら、今の版でなく「第1版の写しの印刷」と名指す', async () => {
+    const c = openCopyDesk(physician, (x) => { world(x); x.corrected('doc-1') })
+    await openSelected(c, A)
+    await openOldCopy(1)
+    pick('その他')
+    for (const x of checks(copyWin())) fireEvent.click(x)
+    const held = c.hold(copyPost)
+    fireEvent.click(runCopy()!)
+    await waitFor(() => expect(held.arrived()).toBe(true))
+    await shut(copyWin())
+    await select(B)
+    await held.release()
+    await waitFor(() => expect(page()).toContain(lateText(A, 1)))
+    nothingOut()
   })
 
   it.each(answers)('(c) ロックして画面が消えた後（%s）：紙も知らせも出さず、続きの要求を1つも送らない', async (_n, end) => {
@@ -95,7 +113,7 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）遅れて届いた印�
     nothingOut()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(page()).not.toMatch(DONE)
-    await waitPage('画面に出しませんでした')
+    await waitFor(() => expect(page()).toContain(lateText(A, 1)))
     await waitFor(() => expect(c.of(listRead).length, '一覧を読み直していない').toBeGreaterThan(reads))
   })
 
@@ -117,11 +135,9 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）遅れて届いた印�
 })
 
 describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための読み', () => {
-  const contentRead = (k: Call) => k.method === 'GET' && /^\/api\/documents\/doc-1(\/versions\/[^/]+)?$/.test(k.path)
-
   it('別の患者を開いた後に届く：前の患者の窓を開かない', async () => {
     const c = await start()
-    const held = c.hold(contentRead)
+    const held = c.hold(versionRead)
     fireEvent.click(button(COPY)!)
     await waitFor(() => expect(held.arrived()).toBe(true))
     await openSelected(c, Z, haruko2)
@@ -135,7 +151,7 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     const c = await start()
     await readyCopy()
     sourceOf(c, 'a-cre').state = 'unlinked'
-    const held = c.hold(contentRead)
+    const held = c.hold(versionRead)
     fireEvent.click(runCopy()!)
     await waitFor(() => expect(held.arrived(), '409 の後に読み直していない').toBe(true))
     await shut(copyWin())
@@ -153,11 +169,57 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
     expect(c.of(copyPost)).toHaveLength(1)
   })
 
-  it.each([['別の患者', 'doc-9'], ['同じ患者の別の文書', 'doc-2']] as const)('%sの文書の応答が返る：窓に出さず、刷らせない', async (_n, id) => {
+  it.each([['別の患者を開いた', Z], ['同じ文書の窓を開き直した', null]] as const)('窓で見ていない印の紙が返った後の読み直しが、窓を閉じて%s後に届く：前の窓の中身も「印が変わった」の知らせも、今の画面に当てない', async (_n, other) => {
     const c = await start()
-    c.answer(contentRead, () => json(c.document(c.find(id))))
+    await readyCopy()
+    sourceOf(c, 'a-cre').state = 'withdrawn'
+    const held = c.hold(versionRead)
+    fireEvent.click(runCopy()!)
+    await waitFor(() => expect(held.arrived(), '紙の印が変わった後に読み直していない').toBe(true))
+    nothingOut()
+    await shut(copyWin())
+    if (other !== null) await openSelected(c, other, haruko2)
+    else {
+      await openCopy()
+      pick('その他')
+    }
+    const before = [copyText(), checks(copyWin()).length, documentsLabel(), detailText()]
+    const focus = document.activeElement
+    await held.release()
+    await pause()
+    expect([copyText(), checks(copyWin()).length, documentsLabel(), detailText()]).toEqual(before)
+    expect(document.activeElement).toBe(focus)
+    if (other !== null) for (const t of ['目標の文〔doc-1〕', 'LDL', squeeze(MARKED)]) expect(page(), t).not.toContain(t)
+    else expect(purposes()).toEqual(['その他'])
+    nothingOut()
+    expect(c.of(copyPost)).toHaveLength(1)
+  })
+
+  it('前の版の窓の読みが、閉じて今の版の窓を開いた後に届く：今の版の窓を、前の版の中身に替えない', async () => {
+    const c = openCopyDesk(physician, (x) => { world(x); x.corrected('doc-1') })
+    await openSelected(c, A)
+    await openOldCopy(1)
+    pick('その他')
+    for (const x of checks(copyWin())) fireEvent.click(x)
+    sourceOf(c, 'a-cre').state = 'withdrawn'
+    const held = c.hold(versionRead)
+    fireEvent.click(runCopy()!)
+    await waitFor(() => expect(held.arrived()).toBe(true))
+    await shut(copyWin())
+    await openCopy()
+    const before = copyText()
+    expect(paperSeen()).toContain('写し最新')
+    await held.release()
+    await pause()
+    expect(copyText()).toBe(before)
+    nothingOut()
+  })
+
+  it.each([['別の患者', 'doc-9'], ['同じ患者の別の文書', 'doc-2']] as const)('%sの文書の版の読みの応答（copyPaper つき）が返る：「この版を読み込めませんでした。」とし、窓に出さず、刷らせない', async (_n, id) => {
+    const c = await start()
+    c.answer(versionRead, () => json(c.versionBody(c.find(id))))
     fireEvent.click(button(COPY)!)
-    await pause(100)
+    await waitPage(UNREAD)
     expect(page()).not.toContain(`目標の文〔${id}〕`)
     if (copyWin() !== null) {
       if (within(copyWin()!).queryAllByRole('radio').length > 0) pick('開示の求め')
@@ -169,11 +231,11 @@ describe('HZ-006・HZ-007 DOC-V13（写しの窓の分）窓を開くための�
 
   it('読めなかった：一覧にある前の内容で窓を開いて刷らせない', async () => {
     const c = await start()
-    c.answer(contentRead, () => json({ status: 500 }, 500), true)
+    c.answer(versionRead, () => json({ status: 500 }, 500), true)
     fireEvent.click(button(COPY)!)
-    await pause(100)
+    await waitPage(UNREAD)
     expect(pressable(runCopy())).toBe(false)
-    expect(c.of(documentRead).length).toBeGreaterThan(1)
+    expect(c.of(versionRead).length).toBeGreaterThan(0)
     expect(c.of(copyPost)).toEqual([])
   })
 })
@@ -224,15 +286,15 @@ const random = (seed: number) => {
   }
 }
 /** 乱数の並びの前に、必ず通す並び（どの種でも、刷る・断られる・遅れて届くが1回は起きるようにする）。 */
-const SCRIPT = ['print', 'changed', 'switch', 'print', 'switch', 'late', 'switch', 'release', 'switch', 'select', 'print', 'half'] as const
-const OPS = ['switch', 'select', 'print', 'print', 'half', 'changed', 'late', 'release', 'elsewhere'] as const
+const SCRIPT = ['print', 'changed', 'marks', 'switch', 'print', 'switch', 'late', 'switch', 'release', 'switch', 'select', 'print', 'half'] as const
+const OPS = ['switch', 'select', 'print', 'print', 'half', 'changed', 'marks', 'late', 'release', 'elsewhere'] as const
 
 describe('HZ-006・HZ-007・HZ-589 主な防御を、順番を変えても成り立つかで確かめる（design-and-verification.md 3.5。種を固定）', () => {
-  it.each([5503, 55031, 550313])('種 %i：患者を替える・文書を選ぶ・目的とチェックを付け外しする・刷る・ほかの職員の操作・遅れた応答を、どの順に並べても、出る写しは開いている患者の選んだ文書のもので、今の別の患者の値を全部確かめたものだけ', { timeout: 120_000 }, async (seed) => {
+  it.each([5503, 55031, 550313])('種 %i：患者を替える・文書を選ぶ・目的とチェックを付け外しする・刷る・ほかの職員の操作・遅れた応答を、どの順に並べても、出る写しは開いている患者の選んだ文書のもので、今の別の患者の値を全部確かめ、紙の印を全部窓で見せたものだけ', { timeout: 120_000 }, async (seed) => {
     const choose = random(seed)
     const c = openCopyDesk(physician, world)
     const steps: string[] = []
-    const done = { switch: 0, select: 0, print: 0, half: 0, changed: 0, late: 0, release: 0, elsewhere: 0 }
+    const done = { switch: 0, select: 0, print: 0, half: 0, changed: 0, marks: 0, late: 0, release: 0, elsewhere: 0 }
     const pending: Held[] = []
     const NAMES: Record<string, string> = { 'a-nov': 'HbA1c', 'a-ldl': 'LDL', 'a-cre': 'クレアチニン', 'a-other': 'HbA1c' }
     const idOf = { [A]: 'doc-1', [B]: 'doc-2', [Z]: 'doc-9' } as Record<string, string>
@@ -287,12 +349,14 @@ describe('HZ-006・HZ-007・HZ-589 主な防御を、順番を変えても成り
           done.select += 1
         } else if (op === 'print') {
           const rows = await fill(true)
+          const seen = paperSeen()
           await sendCopy()
           prints += 1
           await waitFor(() => expect(printed).toHaveLength(prints))
           const n = c.copies.filter((x) => x.documentId === idOf[doc]).length
           expect(printed.at(-1)!.papers).toEqual([`${idOf[doc]}-v1#${n}`])
           expect(sentRows(c.of(copyPost).at(-1)!)).toEqual(rows.map((r) => `row-${r}`).sort())
+          for (const l of c.copyPaper(c.find(idOf[doc]!), 1, null).pages.flatMap((x) => x.lines).filter((x) => x.isState)) expect(seen, '窓で見せていない印の紙が出た').toContain(l.text)
           await afterPrint()
           await waitFor(() => expect(copyWin()).toBeNull())
           expect(handoverWin()).toBeNull()
@@ -315,6 +379,19 @@ describe('HZ-006・HZ-007・HZ-589 主な防御を、順番を変えても成り
           expect(c.copies).toHaveLength(kept)
           await shut(copyWin())
           done.changed += 1
+        } else if (op === 'marks' && doc === A) {
+          // 窓を開いた後に、体重の出所の「※」が付く・消える。記録は残るが、紙は出ない
+          await fill(true)
+          const kept = c.copies.length
+          const weight = sourceOf(c, 'w-today')
+          weight.state = weight.state === 'superseded' ? 'current' : 'superseded'
+          await sendCopy()
+          await waitFor(() => expect(focusText()).toContain(squeeze(MARKED)))
+          await waitFor(() => expect(checks(copyWin()).map((x) => x.checked)).toEqual(strangers().map(() => false)))
+          expect(purposes()).toHaveLength(1)
+          expect(c.copies).toHaveLength(kept + 1)
+          await shut(copyWin())
+          done.marks += 1
         } else if (op === 'late') {
           await fill(true)
           const held = c.hold(copyPost)
