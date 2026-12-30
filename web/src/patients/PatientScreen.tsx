@@ -35,12 +35,23 @@ import type { EncounterScreen } from '../reception/openActions'
 import { Choice } from './Choices'
 import { TodayCard } from './TodayCard'
 import { usePatientToday } from './usePatientToday'
+import { takesPress } from './pressGuard'
+import type { BackgroundInput } from '../shell/unsaved'
 import frame from './PatientFrame.module.css'
 import styles from './PatientScreen.module.css'
+
+export type CompareUnsaved = {
+  readonly section: string
+  readonly input: BackgroundInput
+  /** 節の一覧を読み直す（記録できたか分からないとき、入っていないかを今の内容で確かめるため）。 */
+  readonly reread: () => void
+}
 
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
   input: Demographics
+  /** 開いた患者の記録の、節ごとの書きかけ（登録に戻ると消えるので、あれば戻らずに知らせる。#1386）。予約の段は、この画面が足す。 */
+  unsaved: readonly CompareUnsaved[]
   onDifferent: () => void
   onSame: () => void
 }
@@ -132,7 +143,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   const [acceptDirty, setAcceptDirty] = useState(false)
   /** 予約を作る段（画面AP3）を開いているか、職員が入れた入力があるか（UI-3-8・appointments.md 13.2。別の患者を開く前に知らせる）。 */
   const [creatingAppointment, setCreatingAppointment] = useState(guideSource !== null)
-  const [createAppointmentDirty, setCreateAppointmentDirty] = useState(false)
+  const [createAppointmentInput, setCreateAppointmentInput] = useState<BackgroundInput>('none')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
   const contactRef = useRef<HTMLButtonElement>(null)
@@ -146,8 +157,9 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   }, [detail.patientId])
 
   useEffect(() => {
-    onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentDirty)
-  }, [mode, acceptDirty, createAppointmentDirty, onDirtyChange])
+    onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentInput !== 'none')
+  }, [mode, acceptDirty, createAppointmentInput, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   // ほかの所へ移っていれば奪わない。窓の後片付け（開く前の場所へ戻す）の後に見るため、useEffect に置く。
   useEffect(() => {
@@ -239,7 +251,10 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                 })}
               </Panel>
             )}
-            {compare !== null && <ComparePanel detail={detail} compare={compare} />}
+            {/* 連絡先の変更・訂正と受付の段は、この段の間は開けない（4.3節）。基本情報の入力で残りうるのは予約だけ */}
+            {compare !== null && (
+              <ComparePanel detail={detail} compare={{ ...compare, unsaved: [...compare.unsaved, { section: '予約', input: createAppointmentInput, reread: rereadAppointments }] }} />
+            )}
             <TodayCard
               detail={detail}
               today={today}
@@ -325,7 +340,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                   reload={rereadAppointments}
                   onSearch={() => onSearch?.()}
                   onCreatingChange={setCreatingAppointment}
-                  onCreateDirtyChange={setCreateAppointmentDirty}
+                  onCreateDirtyChange={setCreateAppointmentInput}
                   guideSource={guideSource}
                   onGuideSourceClosed={onGuideSourceClosed}
                 />
@@ -442,6 +457,44 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
     headingRef.current?.focus()
   }, [])
   const { input } = compare
+  const unsaved = compare.unsaved.filter((u) => u.input !== 'none')
+  /** 書きかけがあって、登録に戻らなかったか。片付いたら知らせを捨てる（次に書き始めたときに、また出さない）。 */
+  const [held, setHeld] = useState(false)
+  if (held && unsaved.length === 0) setHeld(false)
+  /**
+   * 記録できたか分からないと知らせた節。別人の記録に入ったかもしれないので、段を片付けた後も、記録できたと分かった後も、
+   * 登録に戻るまで「一覧で確かめて」を残す（HZ-110・HZ-005）。
+   */
+  const [told, setTold] = useState<readonly string[]>([])
+  const fresh = held ? unsaved.filter((u) => u.input === 'unclear' && !told.includes(u.section)) : []
+  if (fresh.length > 0) setTold([...told, ...fresh.map((u) => u.section)])
+  const toldAt = useRef<number | null>(null)
+  const rereadDone = useRef<readonly string[]>([])
+  useLayoutEffect(() => {
+    const now = compare.unsaved.filter((u) => told.includes(u.section) && !rereadDone.current.includes(u.section))
+    if (now.length === 0) return
+    rereadDone.current = told
+    toldAt.current = performance.now()
+    for (const u of now) u.reread()
+  }, [told, compare])
+  /** 記録していない入力は、片付けるまで戻らない。分からないものは、確かめ方を知らせた後の、読まずに続けて押したのでない押しで戻る。 */
+  const goBack = (clicks: number) => {
+    if (unsaved.some((u) => u.input === 'input' || !told.includes(u.section))) return setHeld(true)
+    if (told.length === 0 || takesPress(toldAt, Math.max(clicks, 1))) compare.onDifferent()
+  }
+  const whose = `開いている患者（患者ID ${formatPatientNumber(detail.patientNumber)} ${detail.name}さん）の`
+  const look = '開いている患者にはもう一度記録せずに、来院した人から聞いた内容が一覧に入っていないかを確かめ、入っていたら、取り消すか直すかして元に戻してください。'
+  const again = '登録した後に、その人の記録として入れ直してください。'
+  const heldTexts = [
+    ...(held ? unsaved : []).map((u) =>
+      u.input === 'input'
+        ? `${whose}${u.section}に、記録していない入力があります（自動では記録されません）。登録には戻っていません。来院した人から聞いた内容なら、ここでは記録せずに［やめる］を押してから登録に戻り、${again}`
+        : `${whose}${u.section}を記録できたか分かっていません。登録には戻っていません。${look}もう一度［別の人だった：登録に戻る］を押すと、残っている入力を捨てて戻ります。${again}`,
+    ),
+    ...told
+      .filter((section) => !held || !unsaved.some((u) => u.section === section))
+      .map((section) => `${whose}${section}に、送った内容が記録されたかもしれません。${look}${again}`),
+  ]
   const rows: { label: string; mine: string | null; theirs: string | null; same: boolean }[] = [
     { label: '氏名', mine: input.name, theirs: detail.name, same: sameText(input.name, detail.name) },
     { label: '性別', mine: sexLabels[input.sex], theirs: sexLabels[detail.sex], same: input.sex === detail.sex },
@@ -480,8 +533,13 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
           ? '住所・電話番号などが違います。同じ人かどうかを、診察券、以前に来院したことがあるか、資格確認書などで本人に確かめてください。'
           : '入力した内容と、開いた患者の内容は同じです。本人に確かめてから［同じ人だった：登録をやめる］を押してください。'}
       </p>
+      {heldTexts.map((text) => (
+        <Notice key={text} kind="error">
+          {text}
+        </Notice>
+      ))}
       <div className={styles.actions}>
-        <Button onClick={compare.onDifferent}>別の人だった：登録に戻る</Button>
+        <Button onClick={(e) => goBack(e.detail)}>別の人だった：登録に戻る</Button>
         <span className={styles.spacer} />
         <Button variant="heavy" onClick={compare.onSame}>
           同じ人だった：登録をやめる

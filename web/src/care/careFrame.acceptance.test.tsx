@@ -9,7 +9,7 @@
 // 架空の患者だけを使う。
 import type { ComponentProps } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 
@@ -201,6 +201,11 @@ async function expectFocusOnNotice(text: RegExp) {
     expect(active?.querySelector('h1, h2, table') ?? null, '知らせより大きい区画に置いている').toBeNull()
   })
 }
+
+// 「閉じた日」の初期値は今日（日本時間）の30日前。試験が入れる日（12/01・12/05）が既定の日と重ならないように、今日を固定する（#1504）。
+beforeEach(() => {
+  vi.setSystemTime(new Date('2026-12-28T10:00:00+09:00'))
+})
 
 afterEach(() => {
   cleanup()
