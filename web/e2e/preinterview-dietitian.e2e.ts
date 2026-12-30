@@ -33,8 +33,8 @@ test('V-PI-17（HZ-006・HZ-131）：管理栄養士が、栄養指導の一覧�
     await page.setViewportSize({ width: 1366, height: 660 })
     await openPreinterview(page, first)
     const form = page.getByRole('form', { name: '予診を記録する' })
-    await expect(form.locator('input, textarea')).toHaveCount(3) // 身長・体重・測った日時
-    for (const item of [form.getByLabel(/^身長/), form.getByLabel(/^体重/), form.getByLabel('測った日時'), button(page, '予診を記録する')]) await expect(item).toBeInViewport({ ratio: 0.99 })
+    await expect(form.locator('input, textarea')).toHaveCount(4) // 身長・体重・測った日・時刻
+    for (const item of [form.getByLabel(/^身長/), form.getByLabel(/^体重/), form.getByLabel('測った日', { exact: true }), form.getByLabel('時刻', { exact: true }), button(page, '予診を記録する')]) await expect(item).toBeInViewport({ ratio: 0.99 })
     await expectText(page, '身長・体重のほかの値と聞き取りは、この画面では扱いません。')
     await snap(page, 'dietitian-preinterview')
     await form.getByLabel(/^身長/).fill('158.2')

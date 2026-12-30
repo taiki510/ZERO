@@ -144,7 +144,7 @@ describe('REQ-304・#993：書きかけの予診を離れるとき', () => {
 
   it('TV-15：測定値だけでも出る。測った日時だけを変えても出ない', async () => {
     await openPreinterview(nurse)
-    fireEvent.change(screen.getByLabelText('測った日時'), { target: { value: '2026-12-04T09:00' } })
+    fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '09:00' } })
     fireEvent.click(within(nav()).getByRole('button', { name: '受付一覧' }))
     expect(leaveDialog()).toBeNull()
 

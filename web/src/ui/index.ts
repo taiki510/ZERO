@@ -3,7 +3,8 @@
 // 部品の形と状態の一覧は、開発の環境だけで開ける部品の見本帳（web/ui-book.html。book/UiBook.tsx）にある。
 export { Button, type ButtonVariant } from './Button'
 export { Candidates, type CandidatesStatus } from './Candidates'
-export { Dialog, DialogActions, DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient } from './Dialog'
+export { DateField, DateTimeField } from './DateField'
+export { Dialog, DialogActions,DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient } from './Dialog'
 export { Notice, type NoticeKind } from './Notice'
 export { Panel } from './Panel'
 export { PatientNumber } from './PatientNumber'

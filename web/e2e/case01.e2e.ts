@@ -496,7 +496,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   const interview = preinterviewForm.getByLabel('聞き取り')
   await meter.click(interview)
   await meter.type(interview, p1Interview)
-  const measuredField = await preinterviewForm.getByLabel('測った日時').inputValue()
+  const measuredField = `${await preinterviewForm.getByLabel('測った日', { exact: true }).inputValue()} ${await preinterviewForm.getByLabel('時刻', { exact: true }).inputValue()}`
   await meter.click(page.getByRole('button', { name: '予診を記録する' }))
   await meter.ready(page.getByText('予診を記録しました。受付の状態：予診済み'))
   // R3：P1 の受付に、値と単位・測った日時（欄に出ていた日本時間のまま）・記録した看護師の予診が1件だけ残る。画面にも同じものが出る。
@@ -510,7 +510,7 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
     ['脈拍', '72', '/min'],
     ['体重', '58.4', 'kg'],
   ])
-  expect(`${tokyoDate(p1Preinterview.measuredAt)} ${tokyoTime(p1Preinterview.measuredAt)}`).toBe(measuredField.replaceAll('-', '/').replace('T', ' '))
+  expect(`${tokyoDate(p1Preinterview.measuredAt)} ${tokyoTime(p1Preinterview.measuredAt)}`).toBe(measuredField)
   await expectP1Preinterview(page.getByRole('region', { name: '予診', exact: true }).getByRole('article'), p1Preinterview)
   // 受付一覧に戻ると、P1 の行が「予診済み」になる（次の患者へ進む移り変わりなので、数えない）。P1' の行は無い。
   await nav.getByRole('button', { name: '受付一覧' }).click()
