@@ -1,6 +1,7 @@
 // 画面AP1：予約一覧（docs/specs/appointments.md 13.3・13.4）。日ごとの一覧と、予約日を過ぎて未処理（overdue）の日をまたいだ一覧を切り替える。
 // 行ごとにボタンを並べず、選んだ行の患者と予約を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6、HZ-201）。
 // 選んだ行は予約IDで覚え、読み直した後に同じ予約がなければ選びを外す（添字で覚えると、並びが変わったときに別の予約の操作になる）。
+// 画面の側から行を選ばない（#1409、HZ-015・HZ-001）：開いたとき・日付や担当医や表示を変えたときも、今の時刻に近い予約を選んでおかない。
 // 来院せずにする・戻す・取り消すは、患者を開かずにダイアログで行う（受付の取消 画面R3 と同じ扱い。13.2）。予約から受付は、患者を開いてから画面Cの段で行う。
 // 自動の反映はしない。出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
 // 器は受付一覧と同じ一覧の型（#823 の画面の設計）：①見出しの行 ②日付と担当医の行 ③知らせ ④一覧（ここだけスクロール）⑤選んだ行の帯。
@@ -13,7 +14,7 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Button, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
+import { Button, ListArea, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { fetchAppointments, fetchOverdueAppointments, type AppointmentList, type AppointmentListRow, type AppointmentStatus } from './api'
@@ -38,8 +39,8 @@ type Mode = { view: 'daily'; date: string | null; physician: string | null } | {
 /** 出ている一覧と、それを読んだときの条件。 */
 type Shown = { list: AppointmentList; mode: Mode }
 /**
- * 読み込みの求め。keep：選んでいた予約を選び直す（なければ選びを外す）。偽なら今の時刻に一番近い予約を選ぶ。
- * focus：読んだ後に、選んだ行へフォーカスを移す。origin：求めたときにフォーカスのあった要素（待つ間に職員が別の所へ移っていたら、フォーカスを奪わない）。
+ * 読み込みの求め。keep：選んでいた予約を選び直す（なければ選びを外す）。偽なら（一覧を選び直したとき）、どの行も選ばない。
+ * focus：読んだ後に、選んだ行へフォーカスを移す（一覧を選び直したときは、一覧の区画へ）。origin：求めたときにフォーカスのあった要素（待つ間に職員が別の所へ移っていたら、フォーカスを奪わない）。
  * 画面を開いたときの読み込みでは origin を持たず、いつも移す。
  */
 type Request = { n: number; mode: Mode; keep: boolean; focus: boolean; origin?: Element | null }
@@ -115,17 +116,6 @@ function failureMessage(load: Extract<Load, { kind: 'failed' }>, shown: Shown | 
   return `予約一覧を読み込めませんでした。${how}［一覧を読み直す］を押してください。`
 }
 
-/** 今の時刻に一番近い予約の行（初めに選ぶ行。13.15）。 */
-function nearest(items: readonly AppointmentListRow[], serverNow: string | null): string | null {
-  if (items.length === 0) return null
-  const now = serverNow === null ? null : formatTime(serverNow)
-  if (now === null) return items[0].appointmentId
-  const minutes = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5))
-  let best = items[0]
-  for (const i of items) if (Math.abs(minutes(i.startTime) - minutes(now)) < Math.abs(minutes(best.startTime) - minutes(now))) best = i
-  return best.appointmentId
-}
-
 export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter }: Props) {
   const fullView = useHasPermission(APPOINTMENT_PERM.view)
   const canManageAll = useHasPermission(APPOINTMENT_PERM.manage)
@@ -147,6 +137,8 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
   const [request, setRequest] = useState<Request>({ n: 0, mode: { view: 'daily', date: null, physician: null }, keep: false, focus: true })
   const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
+  /** どの行も選んでいないときに、一覧の区画へフォーカスを移す求めの数（区画では Enter を押しても何も開かない）。 */
+  const [areaFocus, setAreaFocus] = useState(0)
   /** フォーカスを求めた読み込みが終わった回（行へ移せず、押したボタンも消えていれば、見出しへ移す）。 */
   const [settled, setSettled] = useState(0)
   /** 状態の列が右の端に留まっているか（表が知らせる）。留まっていないとき、見出しの行に「右にあります」を出す。 */
@@ -212,7 +204,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
         }
         const items = r.value.items
         const wanted = latest.current.selectedId
-        const chosen = request.keep ? (items.some((i) => i.appointmentId === wanted) ? wanted : null) : nearest(items, r.value.serverNow)
+        const chosen = request.keep && items.some((i) => i.appointmentId === wanted) ? wanted : null
         const active = document.activeElement
         const free = request.origin === undefined || active === null || active === document.body || active === request.origin || listRef.current?.contains(active) === true
         setShown({ list: r.value, mode })
@@ -220,7 +212,10 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
         setSelectedId(chosen)
         setDateError(null)
         if (r.value.date !== null) setDateInput(formatServiceDate(r.value.date).slice(0, 10))
-        if (request.focus && chosen !== null && free) focusRow(chosen)
+        if (request.focus && free) {
+          if (chosen !== null) focusRow(chosen)
+          else if (!request.keep && items.length > 0) setAreaFocus((n) => n + 1)
+        }
         settle()
       })
       .catch((e: unknown) => {
@@ -242,7 +237,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   }, [request, env, focusRow])
 
   // 押したボタンや、フォーカスのあった行が、読んだ結果で消えたとき（0件・［表示する］・来院せずにした行）：body に落とさず、見出しへ移す（UI-7-6）。
-  // 残った別の行へは移さない（行へ移すと、その行の患者が選ばれる。HZ-010）。行へ移すときは、表の部品が先に移し終えている。
+  // 残った別の行へは移さない（行へ移すと、その行の患者が選ばれる。HZ-010）。行や一覧の区画へ移すときは、部品が先に移し終えている。
   useLayoutEffect(() => {
     if (settled > 0 && (document.activeElement === null || document.activeElement === document.body)) titleRef.current?.focus()
   }, [settled])
@@ -527,7 +522,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
           </div>
         )}
         {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
-        <div className={styles.list} ref={listRef}>
+        <ListArea className={styles.list} areaRef={listRef} focusRequest={areaFocus}>
           {list === null && busy && (
             <p role="status" className={styles.message}>
               予約を読み込んでいます…
@@ -563,7 +558,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
               onFocusRequestHandled={() => setFocusTarget(null)}
             />
           )}
-        </div>
+        </ListArea>
         {/* ⑤ 選んだ行の帯（下に留める）。予約が0件の日は出さない */}
         {items.length > 0 && (
           <section aria-label="選んだ行の操作" ref={bandRef} className={styles.band}>
