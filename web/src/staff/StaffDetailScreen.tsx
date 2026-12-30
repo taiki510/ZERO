@@ -395,7 +395,7 @@ function LoginCard({ row, list, stale, unlocking, onIssue, onUnlock }: { row: St
   const [password, app] = [credentialBlocked('password', row, list), credentialBlocked('authenticator', row, list)]
   // 自分の分・無効の人は、3つのボタンに同じ理由を繰り返さず、1つの文にまとめる。
   const reasons = row.isMe
-    ? [`自分のものは、ここでは変えられません。${otherApprovers(list, null).length === 0 ? `認証アプリは、${operatorName}に頼んでください。` : '認証アプリは別の管理者に頼んでください。'}`]
+    ? [`自分のものは、ここでは変えられません。パスワードは帯の［自分のアカウント］で変えます。${otherApprovers(list, null).length === 0 ? `認証アプリは、${operatorName}に頼んでください。` : '認証アプリは別の管理者に頼んでください。'}`]
     : [...new Set([password, app].filter((r): r is string => r !== null))]
   const passwordState = temporaryExpired(row, list.asOf) ? (
     <Mark kind="caution">仮のパスワードの期限切れ</Mark>

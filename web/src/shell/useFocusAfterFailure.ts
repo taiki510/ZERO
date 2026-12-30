@@ -13,14 +13,15 @@ export type FocusAfterFailure = {
 
 /**
  * 失敗の知らせを出すのと同じ更新で呼ぶと、知らせが出てボタンが押せる状態に戻った描画の後に、フォーカスを移す。
- * 待つ間に職員が別の所へ移っていた・消した欄に書き始めていたら、動かさない。
+ * 待つ間に職員が別の所（欄・ボタン）へ移っていた・消した欄に書き始めていたら、動かさない。
  */
 export function useFocusAfterFailure(): (request: FocusAfterFailure) => void {
   const [request, setRequest] = useState<FocusAfterFailure | null>(null)
   useLayoutEffect(() => {
     if (request === null) return
     const active = document.activeElement
-    if (active !== null && active !== document.body && active !== request.origin) return
+    // 対話は、押せなくなったボタンのフォーカスを自分（枠）へ戻す。body と同じく、移す先を含む要素にあるだけなら、別の所へ移ったとみなさない。
+    if (active !== null && active !== request.origin && !active.contains(request.target.current)) return
     if (request.cleared.some((field) => (field.current?.value ?? '') !== '')) return
     request.target.current?.focus()
   }, [request])
