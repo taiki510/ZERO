@@ -7,6 +7,7 @@
 //     「未確認」が「なし」に見えない。確定の確かめ（画面P3）にも、その患者の状態が出る。2つのタブでは、それぞれのタブに自分の患者の状態が出る。
 //   HZ-006・HZ-007・UI-3-7（PU-3・PU-7）：同じタブで P1 の処方の面から P1' に切り替えると、P1 の下書き・写す元の候補・アレルギーの状態が
 //     P1' の画面に出ない。P1 の処方の一覧・写す元の候補・アレルギーの読みの応答を遅らせ、P1' を開いた後に届かせても、P1' の画面に当たらない。
+//   #1475（実装前の受入テスト）：薬の欄を別の薬の名前に打ち替えただけで候補を選んでいない間は、確定へ進めない。選ぶと進め、欄・窓・確定された薬が同じ。
 // 処方の書き込みの API の形は API の受入テスト（tests/Zero.Api.Tests/Orders/）が受け持つ。ここでは「画面から出る要求」と「画面に出るもの」を見る。
 // 架空の患者だけを使う（同じ読みのカナを2人に付け、ほかの試験と重ならないよう毎回ちがう値にする）。画面の大きさは 1366×768。
 // 開発用の架空のマスタ（OrdersModule.SeedDevelopmentMastersAsync。出典 ZERO架空マスタ）の薬・用法を、API（GET /api/order-masters/drugs・usages）で選んで使う。
@@ -491,4 +492,58 @@ test("HZ-007・PU-3：P1 の処方の一覧・写す元の候補・アレルギ�
   await expect(again.getByText(new RegExp(`患者ID ${p1dash.number}.*さんの確定した処方はありません`))).toBeVisible()
   // 遅れた応答で P1 の処方が P1' に写されていない
   expect((await prescriptionsOf(page, p1dash.encounterId)).myDrafts).toHaveLength(0)
+})
+
+test('#1475：薬の欄に別の薬の名前を打って候補を選ばずに離れると、確定へ進めない。候補を選んで量を入れると進め、欄・確定の窓・確定された処方の薬が同じ', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, uniqueKana(), '1975-04-14', '試験 太郎')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const before = await pickDrug(page)
+  const after = await pickDrug(page, [before.code])
+  const usage = await pickUsage(page)
+  await openExam(page, visit)
+  await startExamination(page)
+  const region = await enterLine(page, before, usage, '1')
+  await region.getByRole('button', { name: '下書きを保存する' }).click()
+  const toConfirm = region.getByRole('button', { name: ui.finalizeButton })
+  await expect(region.getByText(/^保存しました/)).toBeVisible()
+  await expect(toConfirm).toBeEnabled() // 打ち替える前は確定へ進める
+
+  // 別の薬の名前を最後まで打ち、候補が出ても選ばずに Tab で離れる
+  const drug = region.getByRole('combobox', { name: ui.drug, exact: true })
+  await drug.fill('')
+  await drug.pressSequentially(after.name)
+  const candidate = region.getByRole('option').filter({ hasText: after.code })
+  await expect(candidate).toBeVisible()
+  await drug.press('Tab')
+  await expect(drug).not.toBeFocused()
+  await expect(drug).toHaveValue(after.name)
+  await expect(toConfirm).toBeDisabled()
+  await expect(region.getByText(`候補から選んでいません。今の薬は「${before.name}」のままです。`)).toBeVisible()
+  await expect(region.getByText('行1：薬を候補から選んでいません')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  // 自動の保存（最後の入力から3秒）を過ぎても、サーバーの下書きは元の薬のまま、止まったまま
+  await page.waitForTimeout(3500)
+  await expect(drug).toHaveValue(after.name)
+  await expect(toConfirm).toBeDisabled()
+  const drafts = (await prescriptionsOf(page, visit.encounterId)).myDrafts as unknown as { lines: { drugCode: string }[] }[]
+  expect(drafts.map((d) => d.lines.map((l) => l.drugCode))).toEqual([[before.code]])
+
+  await candidate.click()
+  await expect(region.getByText(/候補から選んでいません/)).toHaveCount(0)
+  await expect(region.getByLabel(ui.amount, { exact: true })).toHaveValue('') // 元の薬の量を引き継がない
+  await region.getByLabel(ui.amount, { exact: true }).fill('2')
+  await toConfirm.click()
+  const dialog = page.getByRole('dialog', { name: ui.finalizeDialog })
+  await expect(dialog.getByRole('row').filter({ hasText: after.code })).toContainText(after.name)
+  await expect(dialog.getByText(before.code)).toHaveCount(0)
+  await expect(drug).toHaveValue(after.name)
+  await dialog.getByRole('button', { name: ui.confirm }).click()
+  await expect(page.getByText(ui.finalizedNotice)).toBeVisible()
+  const { finalized } = await prescriptionsOf(page, visit.encounterId)
+  expect(finalized.map((f) => f.lines.map((l) => [l.drugCode, Number(l.dose?.amount)]))).toEqual([[[after.code, 2]]])
 })
