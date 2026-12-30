@@ -1,6 +1,6 @@
 // #1476（リスクA）の実装前の受入テスト：応答を待つ間に検索の欄を打ち直したら、前の条件の結果へフォーカスを移さず、続けての Enter で前の条件の患者を開かない（HZ-015・HZ-001）。
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1476 の受入条件、PR #1467 の画面の確認の E2（再現の手順）、patients-ui.md 4.1、experience-design.md 5.3。
-// 応答はすべて試験が手で返す（遅らせる）。名前の頭の【Pending】は、実装がないと落ちる試験。【回帰】は、実装の前から通る試験（#1409 で決めた扱いを変えないことの確かめ）。
+// 応答はすべて試験が手で返す（遅らせる）。名前の頭の【回帰】は、実装の前から通る試験（#1409 で決めた扱いを変えないことの確かめ）。印のないものは、実装がないと落ちる試験（実装の PR で【Pending】の印だけを外した）。
 // 決めていないこと：打ち直した後に届いた前の条件の結果を、一覧に出すか・その1件を選ばれた形にするか。どちらでも通るように、フォーカスと Enter と開いた患者だけを照らす。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -202,7 +202,7 @@ describe('#1476 受入条件1・HZ-015・HZ-001：患者を探すで、応答を
     ['生年月日を', 'birth', '1980/01/01', taro, '1975/05/05', taro2],
     ['電話番号を', 'phone', '0300000001', taro, '0300000002', taro2],
   ]
-  it.each(cases)('【Pending】%s打ち直した後に、前の条件の1件が届いた：フォーカスは打っている欄のまま。Enter は打ち直した条件で探し、前の条件の患者は開かない', async (_, key, first, before, second, after) => {
+  it.each(cases)('%s打ち直した後に、前の条件の1件が届いた：フォーカスは打っている欄のまま。Enter は打ち直した条件で探し、前の条件の患者は開かない', async (_, key, first, before, second, after) => {
     const server = await openSearch()
     type(key, first)
     await enter()
@@ -231,7 +231,7 @@ describe('#1476 受入条件1・HZ-015・HZ-001：患者を探すで、応答を
     }
   })
 
-  it('【Pending】欄を空にした後に、前の条件の1件が届いた：行へフォーカスが移らず、Enter を続けても患者が開かない', async () => {
+  it('欄を空にした後に、前の条件の1件が届いた：行へフォーカスが移らず、Enter を続けても患者が開かない', async () => {
     const server = await openSearch()
     type('number', '1234')
     await enter()
@@ -253,7 +253,7 @@ describe('#1476 受入条件1・HZ-015・HZ-001：患者を探すで、応答を
       type('number', '5679')
       act(() => searchButton().focus())
     }],
-  ])('【Pending】%s後に、前の条件の1件が届いた：フォーカスはその所のまま。Enter は今の欄の条件で探し、前の条件の患者は開かない', async (_, at, retype) => {
+  ])('%s後に、前の条件の1件が届いた：フォーカスはその所のまま。Enter は今の欄の条件で探し、前の条件の患者は開かない', async (_, at, retype) => {
     const server = await openSearch()
     type('number', '1234')
     act(() => at().focus())
@@ -270,7 +270,7 @@ describe('#1476 受入条件1・HZ-015・HZ-001：患者を探すで、応答を
     expect(opened()).toBeNull()
   })
 
-  it('【Pending】打ち直した後に何もない所を押して、フォーカスが body にあるとき、前の条件の1件が届いた：その行へフォーカスが移らず、Enter を続けても患者が開かない', async () => {
+  it('打ち直した後に何もない所を押して、フォーカスが body にあるとき、前の条件の1件が届いた：その行へフォーカスが移らず、Enter を続けても患者が開かない', async () => {
     const server = await openSearch()
     type('number', '1234')
     await enter()
@@ -284,7 +284,7 @@ describe('#1476 受入条件1・HZ-015・HZ-001：患者を探すで、応答を
     expect(opened()).toBeNull()
   })
 
-  it('【Pending】打ち直した後に、前の条件の4件が届いた：一覧の区画へも移らず、続きを打てる。Enter は打ち直した条件で探す', async () => {
+  it('打ち直した後に、前の条件の4件が届いた：一覧の区画へも移らず、続きを打てる。Enter は打ち直した条件で探す', async () => {
     const server = await openSearch()
     type('kana', 'カクウ')
     await enter()
@@ -361,7 +361,7 @@ describe('#1476 受入条件2・#1409：患者を探すで打ち直していな�
     expect(onOpen.mock.calls.map(([row]) => (row as Person).patientId)).toEqual([taro.patientId])
   })
 
-  it('【Pending】ほかの画面から患者IDを渡されて開いたときも、応答の前に打ち直したら、渡された患者の行へ移らず、Enter を続けても開かない', async () => {
+  it('ほかの画面から患者IDを渡されて開いたときも、応答の前に打ち直したら、渡された患者の行へ移らず、Enter を続けても開かない', async () => {
     const server = serve()
     const onOpen = vi.fn()
     render(<main><SearchScreen onOpen={onOpen} focusKey={0} notice={null} initialPatientNumber="0001234" /></main>)
@@ -409,7 +409,7 @@ describe.each([
     }
   }
 
-  it.each(['2026/12/1', '2026/12/16'])('【Pending】待つ間に %s へ打ち直した：届いてもフォーカスは欄のまま。どの行も選ばれず、Enter を続けても患者が開かない', async (retyped) => {
+  it.each(['2026/12/1', '2026/12/16'])('待つ間に %s へ打ち直した：届いてもフォーカスは欄のまま。どの行も選ばれず、Enter を続けても患者が開かない', async (retyped) => {
     const { server, answer } = await ask()
     fireEvent.change(dateField(), { target: { value: retyped } })
     await answer()
@@ -447,7 +447,7 @@ function mulberry32(seed: number): () => number {
 }
 
 describe('#1476・HZ-015・HZ-001：どの順番で打つ・探す・応答が届くをしても、フォーカスが移る行と Enter で開く患者は、今の欄の条件に合うただ1人だけ（乱数の種を固定）', () => {
-  it.each([1476, 1409, 20261230])('【Pending】種 %i', async (seed) => {
+  it.each([1476, 1409, 20261230])('種 %i', async (seed) => {
     const random = mulberry32(seed)
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!
     const server = await openSearch()
