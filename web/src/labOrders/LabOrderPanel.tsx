@@ -177,6 +177,10 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
 /** 確定の確かめ直しでも、最初の確定がなかったと決まる答え（サーバーが、同じ requestId の確定がないことを見た後に返すもの。検査メモ 6.3）。 */
 const firstNotDone: ReadonlySet<string> = new Set(['draft-discarded', 'draft-already-finalized', 'draft-revision-conflict', 'lab-order-incomplete', 'master-entry-unavailable'])
 
+/** 別の画面で保存されていたときの知らせ。unsaved は、この画面に保存していない入力があるか（ないのに「まだ保存されていません」と書かない。#1464）。 */
+const conflictText = (at: string | null, unsaved: boolean): string =>
+  `この下書きは、別の画面で保存されています${at === null ? '' : `（${formatTime(at)}）`}。${unsaved ? 'この画面の入力は、まだ保存されていません。' : ''}［保存されている内容に切り替える］で読み直してください。`
+
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
 // 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
@@ -209,7 +213,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const [settled, setSettled] = useState<readonly string[]>([])
   /** 確定できたか分からないまま窓を閉じた指示。読むだけのままにし、カードの中に確かめる操作を残す（UI-5-10 の(3)、lab-orders-ui.md 7節）。 */
   const [unsure, setUnsure] = useState<readonly Confirm[]>([])
-  /** 確定を断られて窓を閉じた回数。増えるたびに、答えの知らせまで面を送る（UI-6-9。#1460）。 */
+  /** 確定を断られた（確定の準備で別の画面の保存に気づいたときを含む）回数。増えるたびに、答えの知らせまで面を送る（UI-6-9。#1460）。 */
   const [refused, setRefused] = useState<number | null>(null)
   /** 面の上の、答えの知らせの置き場。 */
   const answerRef = useRef<HTMLDivElement>(null)
@@ -396,12 +400,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           setMessage('この検査の指示は、既に確定されています（別の画面で確定した可能性があります）。')
           await reloadAndTake()
           return
-        case 'draft-revision-conflict':
+        case 'draft-revision-conflict': {
+          const card = cardsRef.current.find((c) => c.labOrderId === id)
           if (id !== null) updateCard(id, (c) => ({ ...c, block: 'conflict' }))
-          setMessage(
-            `この下書きは、別の画面で保存されています${typeof p.body.lastDraftedAt === 'string' ? `（${formatTime(p.body.lastDraftedAt)}）` : ''}。この画面の入力は、まだ保存されていません。［保存されている内容に切り替える］で読み直してください。`,
-          )
+          setMessage(conflictText(typeof p.body.lastDraftedAt === 'string' ? p.body.lastDraftedAt : null, card !== undefined && keyOf(card) !== card.savedKey))
           return
+        }
         case 'master-release-changed': {
           setMessage('検査の一覧が新しい版に変わりました。印の付いた行を消して選び直してください。')
           const m = await loadMaster()
@@ -593,13 +597,20 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       setMessage('この下書きが見つかりません。画面を読み直してください。')
       return
     }
+    // 保存の後に別の画面で保存されていたら、版だけを取り込んで続けない（続けると、次の保存がその内容を知らせなく上書きする。処方と同じ。#1464）
+    if (draft.revision !== saved.revision) {
+      await closeRefused(id, () => {
+        updateCard(id, (c) => ({ ...c, block: 'conflict', save: { kind: 'clean' } }))
+        setMessage(conflictText(draft.lastDraftedAt, false)) // 待つ間は書けないので、保存していない入力はない
+      })
+      return
+    }
     const fresh = cardFromDraft(draft)
     // 「日付を決める」で日付が空のまま（送っていない）なら、画面の選びを残して確定させない。
     if (!draft.complete || blockingReasons(fresh).length > 0) {
-      updateCard(id, (c) => ({ ...c, revision: draft.revision, rows: c.rows.map((r, i) => ({ ...r, availability: fresh.rows[i]?.availability ?? r.availability })) }))
+      updateCard(id, (c) => ({ ...c, rows: c.rows.map((r, i) => ({ ...r, availability: fresh.rows[i]?.availability ?? r.availability })) }))
       return
     }
-    updateCard(id, (c) => ({ ...c, revision: draft.revision }))
     // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かない（UI-5-11。#1322）
     if (!mayOpen()) {
       if (!alive.current) return
@@ -612,7 +623,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 
   useReveal(answerRef, refused)
   /**
-   * 確定を断られたとき：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
+   * 確定を断られたとき・確定の準備で別の画面の保存に気づいたとき（窓はまだない）：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
    * 移すのは、フォーカスが失われたか、窓を閉じて押したボタンに戻ったときだけ（UI-7-9）。答えを行や欄の近くに出したときは、そのボタンに残すか、カードの見出しへ。
    */
   const closeRefused = async (id: string, answer: () => Promise<void> | void) => {

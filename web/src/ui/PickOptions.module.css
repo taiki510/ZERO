@@ -1,0 +1,14 @@
+/* 打って探して選ぶ欄の候補の一覧。高さは、2行に折れた薬の候補が2件と少し入る分（続きがあることが、切れた行で分かる）。 */
+.list {
+  box-sizing: border-box;
+  max-height: 8.5rem;
+  overflow-y: auto;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+/* 候補でない行（「該当する薬はありません」「探せませんでした」） */
+.list > li:not([role='option']) {
+  padding: var(--zero-space-1) var(--zero-space-2);
+}

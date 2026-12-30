@@ -1,0 +1,151 @@
+/* 自分のアカウント（SM7。docs/specs/staff-administration.md 20.9。見本 design/mocks/sm-notices.html）。 */
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface-muted);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+}
+
+.intro {
+  line-height: var(--zero-line-height-dense);
+}
+
+.results,
+.content,
+.password,
+.form {
+  display: grid;
+  gap: var(--zero-space-2);
+  min-width: 0;
+}
+
+/* 送る面の端で、フォーカスの枠が切れないだけの余白を置く */
+.content {
+  padding: calc(var(--zero-focus-width) + var(--zero-focus-offset));
+}
+
+.content > *,
+.results p,
+.password > * {
+  margin: 0;
+}
+
+/* 間は gap でそろえる（知らせ自身の上下の余白を足さない）。低い画面でパスワードの節が1度に見えるよう、上下も詰める */
+.results [data-kind],
+.content [data-kind] {
+  margin: 0;
+  padding-top: var(--zero-space-1);
+  padding-bottom: var(--zero-space-1);
+  line-height: var(--zero-line-height-dense);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.heading {
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.heading:focus-visible,
+.result:focus-visible,
+.content > p:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.day {
+  display: grid;
+  gap: var(--zero-space-1);
+  min-width: 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+.dayHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.date {
+  margin: 0;
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.items {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+  overflow-wrap: anywhere;
+}
+
+/* 節は、知らせの下・下の列のすぐ上。上の線で知らせと分ける */
+.password {
+  scroll-margin-block: calc(var(--zero-focus-width) + var(--zero-focus-offset));
+  padding-top: var(--zero-space-2);
+  border-top: var(--zero-border-width) solid var(--zero-color-border-strong);
+}
+
+/* 欄は幅いっぱい */
+.input {
+  flex: 1;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+  min-height: var(--zero-control-height-small);
+}
+
+.passwordActions {
+  display: flex;
+  gap: var(--zero-space-5);
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 低い画面（1366×660）でも、最も長い失敗の文が出たまま、注意から［変える］までが送らずに見えるよう、節の中だけ間を詰める */
+@media (max-height: 700px) {
+  .password,
+  .form {
+    gap: var(--zero-space-1);
+  }
+
+  .content .password [data-kind] {
+    padding-top: var(--zero-space-half);
+    padding-bottom: var(--zero-space-half);
+  }
+
+  .check {
+    min-height: var(--zero-space-5);
+  }
+}

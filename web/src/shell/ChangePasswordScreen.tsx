@@ -6,10 +6,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { askSessionState, changePassword, isAnotherUser, UnauthorizedError, userOf, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
+import { passwordRule } from './passwordRule'
 import { useFocusAfterFailure } from './useFocusAfterFailure'
-
-/** 新しいパスワードの条件（サーバーの PasswordPolicy と同じ。条件の表示と失敗の知らせで同じ文を使う）。 */
-const passwordRule = '8〜128文字で、英字と数字を含み、利用者ID・氏名を含まず、よく使われる単純なものでないこと'
 
 export const changePasswordFailedMessage = `変更できませんでした。いまのパスワードと、新しいパスワードの条件（${passwordRule}）を確かめて、両方を入れ直してください。`
 /** 変更は通ったのに、その後の状態の確かめで失敗したとき。「変更できませんでした」と言うと事実と逆になる。 */
