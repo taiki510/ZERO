@@ -5,12 +5,13 @@
 // 前の日の受付は画面・API から作れないので、前の受診の中身は previous-visits と版の読みの応答だけを差し替える。項目名は 7.2 節と今の版の口の形から写した。
 // 差し替えた応答の形が本物とずれていないかは、本物のサーバーで通す最後の試験が、項目名の集まりで照らす（値の意味は tests/Zero.Api.Tests/Records/Issue1364* が受け持つ）。
 // ここで確かめないこと：前の日の受付の処方を本日訂正した形の通し（PV-1。API の試験と画面の試験が受け持つ）、本日の問診のまとまりがある患者での V-04・V-60〜V-62（このファイルの重い患者は、問診を入れていない）。
+// PV-30・PV-31（知らせが面の中に見えること）は、実装の PR #1459 の画面の確認の指摘から、実装者が最後に足した。
 // 架空の患者・薬・職員だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e previous-visits
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { resizeAndSettle } from './support/layout.ts'
-import { unseen } from './support/visible.ts'
+import { hiddenBecause, unseen } from './support/visible.ts'
 import {
   addAllergy, addEncounter, api, apiOk, button, field, hhmm, main, nav, openExam, physicianDraft, physicianRecord, prepareLongPatient, prepareVisit, referencePanel, rowOf, sameDay, soap,
   startExamination, uniqueKana, type Json, type Visit,
@@ -481,4 +482,92 @@ test('PV-1（同じ日の先の受付の記録だけ。前の日の受付は API
   const refused = await api(page, 'GET', `/api/encounters/${late.encounterId}/previous-visits`)
   expect(refused.status).toBe(403)
   expect(JSON.stringify(refused.json)).not.toContain('架空の先の受付')
+})
+
+// ---------- 知らせが面の中に見えること（実装の PR #1459 の画面の確認 U1・U2。実装者が足した） ----------
+
+/** 記録の版（今の口 /api/records/{id}/versions の形）。取消されていれば voiding が入る。 */
+const recordVersionsOf = (v: Visit, voided: boolean): Json => ({
+  patientId: v.patientId, encounterId: 'v-last', recordId: 'r-v-last', recordType: 'physician_soap', author: writer, addenda: [], nutrition: null,
+  voiding: voided ? { voidedAt: new Date().toISOString(), voidedBy: writer, reason: '架空の取消の理由' } : null,
+  versions: [2, 1].map((n) => ({
+    versionId: `r-v-last-v${n}`, versionNumber: n, status: n === 2 ? 'current' : 'superseded', supersededByVersionId: n === 1 ? 'r-v-last-v2' : null, finalizedAt: at(LAST, `11:0${n}`), finalizedBy: writer,
+    correctionReason: n === 1 ? null : '架空の訂正の理由', clinicalAt: at(LAST, '09:50'),
+  })),
+})
+const cancelledRx = (v: Visit): Json => ({ ...versionsOf(v), cancellation: { cancelledVersionNumber: 2, cancelledAt: new Date().toISOString(), cancelledBy: writer, cause: 'mixup', reason: '架空の取消の理由' } })
+
+test('PV-30（1366×660・1366×768。本日の問診なし）・#1364 受入条件3：前回の処方・記録で［古い版を見る］を押し、読んだ後の取消・読みの失敗が分かったとき、知らせの全文・［読み直す］・押したボタンが、2つのタブのどちらでも面の中に見える。古い版の一覧が開けば、最初の版の行が見える', async ({ page }) => {
+  test.setTimeout(300_000)
+  const v = await heavyPatient(page)
+  const today = await todayOf(page, v)
+  await fake(page, v, async () => firstRead(v, today, heavyVisits(v)))
+  let reply: 'cancelled' | 'broken' | 'listed' = 'cancelled'
+  const answer = (route: Route, body: Json) => (reply === 'broken' ? route.fulfill({ status: 500, body: '' }) : route.fulfill({ json: body }))
+  await page.route('**/api/prescriptions/x-v-last/versions*', (route) => answer(route, reply === 'cancelled' ? cancelledRx(v) : versionsOf(v)))
+  await page.route('**/api/records/r-v-last/versions*', (route) => answer(route, recordVersionsOf(v, reply === 'cancelled')))
+  const panel = referencePanel(page)
+  for (const size of [small, standard]) {
+    await resizeAndSettle(page, size)
+    await openExam(page, v)
+    for (const [tab, open] of [['本日と前回', openToday], ['前回まで', openPast]] as const) {
+      await open(page)
+      await expectInPanel(page, planLines[9]!)
+      for (const [kind, index, failed] of [['処方', 0, '古い版を読み込めませんでした。［読み直す］を押してください（古い版がないという意味ではありません）。'], ['記録', 1, '版の一覧を読み込めませんでした。']] as const) {
+        for (reply of ['cancelled', 'broken', 'listed'] as const) {
+          const when = `${size.width}×${size.height}・${tab}・${kind}・${reply}`
+          const old = button(panel, /^古い版を見る$/).nth(index)
+          // 押したボタンを、面の下の端に置く（知らせが面の外に出やすい位置）
+          await old.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+          await old.click()
+          const close = button(panel, /^古い版を閉じる$/)
+          if (reply === 'listed') {
+            const row = panel.getByRole('list', { name: '版の一覧（新しい順）' }).getByRole('listitem').first()
+            await expect(row).toBeVisible()
+            expect.soft(await hiddenBecause(row), `${when}：最初の版の行が見えない`).toBeNull()
+          } else {
+            const text = reply === 'cancelled' ? `この${kind}は、読んだ後に取消か訂正がされています。［読み直す］を押してください。` : failed
+            await expectInPanel(page, text)
+            const named = panel.locator('div').filter({ hasText: text }).filter({ has: page.getByRole('button', { name: '読み直す', exact: true }) }).last().getByRole('button', { name: '読み直す', exact: true })
+            expect.soft(await unseen(panel, text), `${when}：知らせの全文が見えない`).toBeNull()
+            expect.soft(await hiddenBecause(named), `${when}：知らせの［読み直す］が見えない`).toBeNull()
+            expect.soft(await hiddenBecause(close), `${when}：押したボタンが見えない`).toBeNull()
+          }
+          await close.click()
+        }
+      }
+    }
+  }
+})
+
+test('PV-31（1366×660・1366×768。本日の問診なし）・#1364 受入条件2：面の下の端で［これより前の受診を出す］を押して失敗したとき、知らせの全文と、名指しするボタンが同時に見える。もう一度失敗しても同じ', async ({ page }) => {
+  test.setTimeout(240_000)
+  const v = await heavyPatient(page)
+  const today = await todayOf(page, v)
+  let asked = 0
+  await fake(page, v, async (url) => {
+    if (!url.searchParams.has('before')) return firstRead(v, today, heavyVisits(v), { nextBefore: 'v-older' })
+    asked++
+    return null
+  })
+  const panel = referencePanel(page)
+  const more = button(panel, /^これより前の受診を出す$/)
+  const text = 'これより前の受診を読み込めませんでした。まだ続きがあります。もう一度［これより前の受診を出す］を押してください。'
+  for (const size of [small, standard]) {
+    await resizeAndSettle(page, size)
+    await openExam(page, v)
+    await openPast(page)
+    await expect(more).toBeVisible()
+    await more.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+    for (const time of [1, 2]) {
+      const before = asked
+      await more.click()
+      await expect.poll(() => asked).toBe(before + 1)
+      await expectInPanel(page, text)
+      const when = `${size.width}×${size.height}・${time}回目`
+      expect.soft(await unseen(panel, text), `${when}：知らせの全文が見えない`).toBeNull()
+      expect.soft(await hiddenBecause(more), `${when}：［これより前の受診を出す］が見えない`).toBeNull()
+      await expect(more).toBeFocused()
+    }
+  }
 })

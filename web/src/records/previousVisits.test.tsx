@@ -293,6 +293,122 @@ describe('#1364 受入条件3：記録の古い版', () => {
   })
 })
 
+describe('#1364 PV-30（画面の確認 U1）：［古い版を見る］の知らせは、見出しのすぐ下に、名指しする［読み直す］と一緒に出る', () => {
+  const corrected = (plan = '架空の今の計画') =>
+    answer([visit('v-1', { records: [record('r-1', 'v-1', plan, { versionId: 'r-1-v2', versionNumber: 2 })], prescriptions: [rx('x-1', 'v-1', [line(1, '架空の薬A錠')], { versionId: 'x-1-v2', versionNumber: 2 })] })], both)
+  const rxVersion = (n: number): Json => ({ versionId: `x-1-v${n}`, versionNumber: n, finalizedAt: at(LAST, `10:0${n}`), finalizedBy: me, correctionReason: n === 1 ? null : '架空の理由', dispensing: 'outside', lines: [line(1, '架空の薬A錠')], acknowledgedNoteLines: [] })
+  const rxVersions = (cancelled: boolean): Json => ({
+    patientId: 'p-1', encounterId: 'v-1', prescriptionId: 'x-1', versions: [rxVersion(2), rxVersion(1)],
+    cancellation: cancelled ? { cancelledVersionNumber: 2, cancelledAt: at(TODAY, '10:13'), cancelledBy: me, cause: 'mixup', reason: '架空の取消の理由' } : null,
+  })
+  const version = (n: number): Json => ({ versionId: `r-1-v${n}`, versionNumber: n, status: n === 1 ? 'superseded' : 'current', supersededByVersionId: n === 1 ? 'r-1-v2' : null, finalizedAt: at(LAST, `11:0${n}`), finalizedBy: other, correctionReason: n === 1 ? null : '架空の理由', clinicalAt: at(LAST, '09:50') })
+  const recordVersions = (voided: boolean): Json => ({
+    patientId: 'p-1', encounterId: 'v-1', recordId: 'r-1', recordType: 'physician_soap', author: other, addenda: [], versions: [version(2), version(1)],
+    voiding: voided ? { voidedAt: at(TODAY, '10:13'), voidedBy: other, reason: '架空の取消の理由' } : null,
+  })
+  const kinds = {
+    処方: { path: /prescriptions\/x-1\/versions/, index: 0, content: '架空の薬A錠', body: rxVersions, listed: 'この処方の最新の版' },
+    記録: { path: /records\/r-1\/versions$/, index: -1, content: '架空の今の計画', body: recordVersions, listed: '訂正済み' },
+  } as const
+  type Kind = keyof typeof kinds
+
+  /** 面を送った先の要素。 */
+  let shown: Element[]
+  beforeEach(() => {
+    shown = []
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this) }
+  })
+  afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView })
+  const toggle = () => within(past()).getByRole('button', { name: /^古い版を閉じる$/ })
+  const openVersions = (kind: Kind) => act(async () => { const b = within(past()).getAllByRole('button', { name: /^古い版を見る$/ }).at(kinds[kind].index)!; b.focus(); fireEvent.click(b) })
+  const noticeButton = () => within(past()).getAllByRole('button', { name: /^読み直す$/ })[1]
+  const after = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  /** 知らせと［読み直す］が、押したボタンの後・今の中身の前にあり、その全部が見えるまで面を送った。 */
+  function expectAtHead(kind: Kind, text: string) {
+    const box = noticeButton().parentElement!
+    expect(box.textContent).toContain(text)
+    expect(shown.at(-1)).toBe(box)
+    const content = [...past().querySelectorAll('li, dd')].filter((e) => !e.querySelector('li, dd') && e.textContent?.includes(kinds[kind].content))[0]
+    expect(after(toggle(), box), '押したボタンより前にある').toBe(true)
+    expect(after(box, content), '今の中身より後ろにある').toBe(true)
+  }
+
+  it.each<[Kind]>([['処方'], ['記録']])('%sが取消・訂正されていた：［読み直す］は面の全体を読み直し、フォーカスは先頭に残る［読み直す］へ移る', async (kind) => {
+    serve(first, () => json(corrected()), () => json(corrected('読み直した計画')))
+    serve(kinds[kind].path, () => json(kinds[kind].body(true)))
+    show()
+    await seen(past, '架空の今の計画')
+    await openVersions(kind)
+    await seen(past, `この${kind}は、読んだ後に取消か訂正がされています。［読み直す］を押してください。`)
+    expectAtHead(kind, '読んだ後に取消か訂正がされています')
+    expect(document.activeElement).toBe(toggle())
+    const b = noticeButton()
+    b.focus()
+    await act(async () => { fireEvent.click(b) })
+    await seen(past, '読み直した計画')
+    expect(urls.filter((u) => first.test(u))).toHaveLength(2)
+    expect(document.activeElement).toBe(within(past()).getAllByRole('button', { name: /^読み直す$/ })[0])
+  })
+
+  it.each<[Kind, string, string]>([
+    ['処方', 'server', '古い版を読み込めませんでした。'],
+    ['記録', 'server', '版の一覧を読み込めませんでした。'],
+    ['処方', 'access-reason-required', 'この患者を開く理由を選ぶと、古い版を読めます。'],
+    ['記録', 'access-reason-required', 'この患者を開く理由を選ぶと、古い版を読めます。'],
+  ])('%sの古い版を読めない（%s）：［読み直す］は古い版だけを読み直し、フォーカスは押したボタンに戻る', async (kind, type, text) => {
+    serve(first, () => json(corrected()))
+    serve(kinds[kind].path, () => problem(type === 'server' ? 500 : 403, type), () => json(kinds[kind].body(false)))
+    show()
+    await seen(past, '架空の今の計画')
+    await openVersions(kind)
+    await seen(past, text)
+    expectAtHead(kind, text)
+    const b = noticeButton()
+    b.focus()
+    await act(async () => { fireEvent.click(b) })
+    await seen(past, kinds[kind].listed)
+    expect(past().textContent).not.toContain(text)
+    expect(urls.filter((u) => first.test(u))).toHaveLength(1)
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('一覧を開いた後に、版を開いて取消に気づいた：消えたボタンの代わりに、押した見出しのボタンへフォーカスが戻る', async () => {
+    serve(first, () => json(corrected()))
+    serve(kinds.記録.path, () => json(recordVersions(false)))
+    serve(/\/versions\/r-1-v1/, () => json({ ...version(1), status: 'voided', patientId: 'p-1', encounterId: 'v-1', recordId: 'r-1', recordType: 'physician_soap', subjective: '', objective: '', assessment: '', plan: '架空の古い計画', quotations: [], addendumOf: null, patientDemographicsChanged: null }))
+    show()
+    await seen(past, '架空の今の計画')
+    await openVersions('記録')
+    await seen(past, '訂正済み')
+    const b = within(past()).getAllByRole('button', { name: /^この版を開く$/ })[1]
+    b.focus()
+    await act(async () => { fireEvent.click(b) })
+    await seen(past, 'この記録は、読んだ後に取消か訂正がされています。')
+    expectAtHead('記録', '読んだ後に取消か訂正がされています')
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('PV-31（画面の確認 U2）：続きの読みの失敗は［これより前の受診を出す］の下に出て、知らせの下の端まで面を送る。もう一度押せば読める', async () => {
+    const base = corrected()
+    serve(first, () => json({ ...base, nextBefore: 'v-1' }))
+    serve(/before=/, () => problem(500, 'server'), () => problem(500, 'server'), () => json(answer([visit('v-2', { serviceDate: '2026-10-17', records: [record('r-2', 'v-2', '架空の前々回の計画')] })], both)))
+    show()
+    await seen(past, '架空の今の計画')
+    const more = within(past()).getByRole('button', { name: /^これより前の受診を出す$/ })
+    for (const time of [1, 2]) {
+      shown = []
+      await press(past, /^これより前の受診を出す$/)
+      const notice = await within(past()).findByRole('alert')
+      expect(notice.textContent).toContain('もう一度［これより前の受診を出す］を押してください。')
+      expect(after(more, notice), 'ボタンの上にある').toBe(true)
+      expect(shown.at(-1)?.contains(notice), `${time}回目に、知らせまで送っていない`).toBe(true)
+    }
+    await press(past, /^これより前の受診を出す$/)
+    await seen(past, '2026/10/17')
+    expect(within(past()).queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('#1364 PV-29（PR #1396 の臨床安全 R1）・HZ-104 と同じ形：遅れて入る注意で行が動いた直後の押しを受けない', () => {
   it('13の注意が入った直後のマウスの押しは［O欄に引用］に届かない。キーボードと、1秒たった後の押しは届く', async () => {
     const quote = vi.fn()
