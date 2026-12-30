@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
-import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, isUnpicked, Mark, Notice, PatientNumber, PickOptions, StateLabel, TextArea, UnpickedNotice, useShowPick, ZeroLook } from '../ui'
 import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -113,6 +113,8 @@ type Props = {
   /** タブの名前と記録の確定の止め方に使う件数（2.1・4.6節）。 */
   onSummary: (summary: PrescriptionSummary) => void
   onDirtyChange: (dirty: boolean) => void
+  /** 薬の欄に、候補から選んでいない文字が残っているか（保存されないので、離れる前に保存の失敗とは別の文で知らせる。#1475）。 */
+  onUnpickedChange?: (unpicked: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /**
    * 見出しの［状態を戻す］が押せる形で出ているか（今日の「診察終了」で、会計連携の止めがなく、要る操作を持つとき。14.6・14.8）。
@@ -142,6 +144,8 @@ const toHalfWidth = (s: string) => s.replace(/[０-９．，]/g, (c) => String.f
 type LineForm = {
   key: string
   drug: { releaseId: string; code: string; name: string; units: readonly DrugUnit[] } | null
+  /** 薬の欄に打っている途中の文字（選んだ薬の名前を出しているだけなら null）。保存しない（#1475）。 */
+  typed: string | null
   per: 'once' | 'daily'
   timedMode: boolean
   unit: string
@@ -203,6 +207,7 @@ function emptyLine(): LineForm {
   return {
     key: newKey(),
     drug: null,
+    typed: null,
     per: 'once',
     timedMode: false,
     unit: '',
@@ -231,6 +236,7 @@ function lineFromServer(l: RxLine, usages: readonly Usage[]): LineForm {
       name: l.drugName,
       units: dose === null ? [] : [{ code: dose.unit, label: l.unitLabel ?? dose.unit, substance: dose.substance, decimals: -1 }],
     },
+    typed: null,
     per: dose?.mode === 'uniform' ? dose.per : 'once',
     timedMode: dose?.mode === 'per_timing',
     unit: dose?.unit ?? '',
@@ -251,6 +257,11 @@ function lineFromServer(l: RxLine, usages: readonly Usage[]): LineForm {
     totalUnit: l.total?.unit ?? l.totalUnits[0]?.code ?? '',
   }
 }
+
+/** 薬の欄に、候補から選んでいない文字が残っている行か（欄に見えている薬と、保存・確定される薬が違う。#1475）。 */
+const unpickedLine = (l: LineForm) => isUnpicked(l.typed, l.drug?.name ?? '')
+/** その行の番号（画面の並び）。 */
+const unpickedRows = (c: Card): number[] => c.lines.flatMap((l, i) => (unpickedLine(l) ? [i + 1] : []))
 
 /** 送る行（薬を選んでいない行は送らない。量・用法と日数は揃ったときだけ送る）。行の番号は画面の並びの番号。 */
 function bodyLines(lines: readonly LineForm[]): SaveLine[] {
@@ -369,6 +380,7 @@ export function PrescriptionPanel({
   onRereadAllergy,
   onSummary,
   onDirtyChange,
+  onUnpickedChange,
   registerFlush,
   revertable = false,
   onOpenSlips,
@@ -574,7 +586,7 @@ export function PrescriptionPanel({
     const u = usagesRef.current ?? []
     setCards((current) => {
       const next = data.myDrafts.map((d) => (replace.includes(d.prescriptionId) ? undefined : current.find((c) => !c.closed && draftKey(c) === draftKey(d))) ?? cardFromDraft(d, u))
-      const kept = current.filter((c) => c.closed || (!next.includes(c) && !replace.includes(c.prescriptionId) && (c.block === 'discarded' || c.block === 'rx-cancelled' || cardKey(c) !== c.savedKey)))
+      const kept = current.filter((c) => c.closed || (!next.includes(c) && !replace.includes(c.prescriptionId) && (c.block === 'discarded' || c.block === 'rx-cancelled' || cardKey(c) !== c.savedKey || unpickedRows(c).length > 0)))
       return [...next, ...kept.map((c) => (c.closed ? c : { ...c, closed: true }))]
     })
   }, [])
@@ -644,7 +656,11 @@ export function PrescriptionPanel({
     })()
   }, [focusRequest, list, focusSoon, say])
 
-  const dirty = live.some((c) => c.block === null && cardKey(c) !== c.savedKey)
+  const unpicked = live.some((c) => c.block === null && unpickedRows(c).length > 0)
+  useEffect(() => {
+    onUnpickedChange?.(unpicked)
+  }, [unpicked, onUnpickedChange])
+  const dirty = unpicked || live.some((c) => c.block === null && cardKey(c) !== c.savedKey)
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
@@ -786,20 +802,23 @@ export function PrescriptionPanel({
           const apply = (c: Card): Card => {
             let converted = false
             // 全角を直した値は、送った後に欄が書き換わっていないときだけ入れる（どの入力への答えかを持つ。4.3節）。
-            const sentLines = card.lines.map((l, i) => {
+            const fixes = new Map<string, Partial<LineForm>>()
+            card.lines.forEach((l, i) => {
               const n = r.value.normalized.find((x) => x.lineNo === i + 1)
-              if (n === undefined) return l
+              if (n === undefined) return
               const amount = n.amount !== null && !l.timedMode && l.amount !== n.amount ? n.amount : l.amount
               const days = n.duration !== null && l.days !== n.duration ? n.duration : l.days
               if (amount !== l.amount || days !== l.days) converted = true
               // 投与総量は、直した値を欄に入れ、何をどう直したかを欄の下に出す（prescription-slips.md 17.11）
               const total = n.total !== null && l.totalAmount !== n.total ? n.total : l.totalAmount
               const totalNote = total !== l.totalAmount && toHalfWidth(l.totalAmount) !== l.totalAmount ? `全角の数字を半角に直しました（${l.totalAmount} → ${total}）` : l.totalNote
-              return { ...l, amount, days, totalAmount: total, totalNote }
+              fixes.set(l.key, { amount, days, totalAmount: total, totalNote })
             })
-            const savedKey = keyOf(sentLines, card.dispensing, card.reason)
+            // 直した値だけを今の行に重ねる。送った時点の行で置き換えると、待つ間に薬の欄へ打った文字・足した行（どちらも保存の対象でない）が消える（#1475）
+            const fixed = (lines: readonly LineForm[]) => lines.map((l) => ({ ...l, ...fixes.get(l.key) }))
+            const savedKey = keyOf(fixed(card.lines), card.dispensing, card.reason)
             const unchanged = cardKey(c) === key
-            const lines2 = (unchanged ? sentLines : c.lines).map((l, i) => {
+            const lines2 = (unchanged ? fixed(c.lines) : c.lines).map((l, i) => {
               const a = r.value.availability.find((x) => x.lineNo === i + 1)
               return a === undefined ? l : { ...l, availability: a.availability }
             })
@@ -923,6 +942,8 @@ export function PrescriptionPanel({
   const windowGate = useWindowGate(rootRef)
   const openConfirm = async (id: string) => {
     if (openingRef.current) return // もう進んでいる（窓は1つだけ開く）
+    // 欄に見えている薬と違う薬で確定へ進めない（ボタンを押せなくするだけに頼らない。待つ間は欄を書けない。#1475）
+    if (cardsRef.current.some((c) => isLive(c, id) && unpickedRows(c).length > 0)) return
     openingRef.current = true
     const mayOpen = windowGate()
     clearNotices()
@@ -1948,7 +1969,9 @@ function DraftCard({
   const shown = blockers !== null && blockers.length > 0 ? blockers : reasons
   /** 訂正の理由が足りない（保存を待たずに、入力から分かる）。 */
   const reasonProblem = !correction ? null : blankText(card.reason) ? '訂正の理由が空です' : card.reason.length > reasonMax ? `訂正の理由が${reasonMax}文字を超えています` : null
-  const cannot = [...(reasonProblem === null ? [] : [reasonProblem]), ...(shown === null ? (dirty ? ['保存すると出ます'] : []) : shown)]
+  /** 薬の欄に、候補から選んでいない文字が残っている行（保存を待たずに、入力から分かる）。未保存の変更があるときも確定へ進めない（#1475）。 */
+  const unpicked = unpickedRows(card)
+  const cannot = [...unpicked.map((n) => `行${n}：薬を候補から選んでいません`), ...(reasonProblem === null ? [] : [reasonProblem]), ...(shown === null ? (dirty ? ['保存すると出ます'] : []) : shown)]
   const diffs = correction && base !== null ? diffLines(base.lines.map(viewOfLine), card.lines.map(viewOfForm)) : []
   const diffAt = (i: number): string | null => {
     const d = diffs.find((x) => x.kind !== 'removed' && x.index === i)
@@ -2098,7 +2121,7 @@ function DraftCard({
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
       {!correction && heldNote}
       {!closed && (
-        <div className={correction ? cardStyles.ops : 'form-actions'}>
+        <div className={correction ? cardStyles.ops : unpicked.length > 0 ? `form-actions ${styles.wrapped}` : 'form-actions'}>
           {correction && (
             <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
               薬を足す
@@ -2113,6 +2136,7 @@ function DraftCard({
             {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
             {/* 見える文はカードの下の端に留めた1か所だけ。読み上げはここで行う */}
             {unsaved !== null && <span className="visually-hidden">{unsaved}</span>}
+            {unpicked.length > 0 && <span className={styles.notSaved}>{`${unpicked.map((n) => `行${n}`).join('・')}の薬の欄の文字は保存していません`}</span>}
           </span>
           <Button className={correction ? `${cardStyles.small} ${cardStyles.end}` : cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
             {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
@@ -2120,7 +2144,7 @@ function DraftCard({
           {!correction && (
             <>
               <span className="spacer" />
-              <button type="button" className="primary" disabled={readOnly || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
+              <button type="button" className="primary" disabled={readOnly || unpicked.length > 0 || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
                 内容を確かめて確定する
               </button>
             </>
@@ -2131,7 +2155,7 @@ function DraftCard({
       {correction && !closed && (
         <div className={cardStyles.ops}>
           <p className={cardStyles.text}>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>
-          <Button variant="heavy" className={cardStyles.end} disabled={readOnly || reasonProblem !== null || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
+          <Button variant="heavy" className={cardStyles.end} disabled={readOnly || unpicked.length > 0 || reasonProblem !== null || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
             内容を確かめて訂正を確定する
           </Button>
         </div>
@@ -2166,6 +2190,8 @@ function LineEditor({
   onRemove: () => void
   onBlur: () => void
 }) {
+  /** 候補から選んでいない間は、量と単位を読むだけにする（打った薬のつもりの量が、元の薬に付かないように。#1475）。用法・日数・補足は書ける。 */
+  const doseReadOnly = readOnly || unpickedLine(line)
   const unit = line.drug?.units.find((u) => u.code === line.unit)
   const totalUnit = line.totalUnits.find((u) => u.code === line.totalUnit)
   const errorFor = (prefix: string) => errors.filter((e) => e.field === prefix || e.field.startsWith(`${prefix}.`) || (prefix === 'dose' && e.field.startsWith('doses[')))
@@ -2179,11 +2205,14 @@ function LineEditor({
         <td>
           <DrugPicker
             value={line.drug}
+            typed={line.typed}
             readOnly={readOnly}
+            onType={(typed) => onChange((l) => ({ ...l, typed }))}
             onPick={(d) =>
               onChange((l) => ({
                 ...l,
                 drug: { releaseId: d.releaseId, code: d.code, name: d.name, units: d.units },
+                typed: null,
                 unit: d.units.find((u) => u.code === d.productUnit)?.code ?? d.units[0]?.code ?? '',
                 per: 'once',
                 amount: '',
@@ -2212,7 +2241,7 @@ function LineEditor({
                     inputMode="decimal"
                     size={6}
                     value={line.timed[t] ?? ''}
-                    readOnly={readOnly}
+                    readOnly={doseReadOnly}
                     onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, timed: { ...l.timed, [t]: value } })) }}
                     onBlur={onBlur}
                   />
@@ -2223,15 +2252,15 @@ function LineEditor({
             <span>
               <label>
                 <span className="visually-hidden">量の基準</span>
-                <select aria-label="量の基準" value={line.per} disabled={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, per: value === 'daily' ? 'daily' : 'once' })) }}>
+                <select aria-label="量の基準" value={line.per} disabled={doseReadOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, per: value === 'daily' ? 'daily' : 'once' })) }}>
                   <option value="once">1回量</option>
                   <option value="daily">1日量</option>
                 </select>
               </label>
-              <input aria-label="量" inputMode="decimal" size={8} value={line.amount} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }} onBlur={onBlur} />
+              <input aria-label="量" inputMode="decimal" size={8} value={line.amount} readOnly={doseReadOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }} onBlur={onBlur} />
             </span>
           )}
-          <select aria-label="単位" value={line.unit} disabled={readOnly || line.drug === null} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, unit: value })) }}>
+          <select aria-label="単位" value={line.unit} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, unit: value })) }}>
             {(line.drug?.units ?? []).map((u) => (
               <option key={u.code} value={u.code}>
                 {u.label}（{substanceLabels[u.substance]}）
@@ -2240,7 +2269,7 @@ function LineEditor({
           </select>
           {unit !== undefined && unit.decimals >= 0 && <span className="field-hint">{unit.decimals === 0 ? '整数で' : `小数は${unit.decimals}桁まで`}</span>}
           <label>
-            <input type="checkbox" checked={line.timedMode} disabled={readOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
+            <input type="checkbox" checked={line.timedMode} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
             時点ごとに量を変える
           </label>
           {(line.totalRequired || line.totalAmount !== '') && (
@@ -2252,12 +2281,12 @@ function LineEditor({
                   inputMode="decimal"
                   size={6}
                   value={line.totalAmount}
-                  readOnly={readOnly}
+                  readOnly={doseReadOnly}
                   onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalAmount: value, totalNote: undefined })) }}
                   onBlur={onBlur}
                 />
               </label>
-              <select aria-label="投与総量の単位" value={line.totalUnit} disabled={readOnly || line.totalUnits.length === 0} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalUnit: value })) }}>
+              <select aria-label="投与総量の単位" value={line.totalUnit} disabled={doseReadOnly || line.totalUnits.length === 0} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalUnit: value })) }}>
                 {line.totalUnits.length === 0 && <option value="">（単位がありません）</option>}
                 {line.totalUnits.map((u) => (
                   <option key={u.code} value={u.code}>
@@ -2333,74 +2362,113 @@ function LineEditor({
   )
 }
 
-/** 薬を探す入力つきの一覧（4.2節）。2文字以上で探す。日本語の変換の Enter では選ばない。 */
-function DrugPicker({ value, readOnly, onPick }: { value: LineForm['drug']; readOnly: boolean; onPick: (d: Drug) => void }) {
-  /** 打っている途中の文字（選んだら null に戻し、選んだ薬の名前を出す）。 */
-  const [typed, setTyped] = useState<string | null>(null)
-  const [options, setOptions] = useState<readonly Drug[] | null>(null)
+/** 薬の検索の答え。q は探した文字（今の欄の文字と違えば出さない）。items が null なら探せなかった。 */
+type DrugSearch = { readonly q: string; readonly items: readonly Drug[] | null }
+
+/**
+ * 薬を探す入力つきの一覧（4.2節）。2文字以上で探す。日本語の変換の Enter では選ばない。
+ * 打った文字（typed）は行が持つ：候補から選んでいない文字が残る間、行の量と確定へ進む操作を止めるため（#1475）。
+ */
+function DrugPicker({ value, typed, readOnly, onType, onPick }: { value: LineForm['drug']; typed: string | null; readOnly: boolean; onType: (typed: string | null) => void; onPick: (d: Drug) => void }) {
+  const [found, setFound] = useState<DrugSearch | null>(null)
   const [active, setActive] = useState(0)
   const seq = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
+  const noticeId = useId()
   const text = typed ?? value?.name ?? ''
+  const q = typed === null ? '' : typed.trim()
   useEffect(() => {
-    if (typed === null || typed.trim().length < 2) return
+    // 前の文字の検索の答えは、欄の文字が替わった時点で使わない
     const mine = ++seq.current
+    if (q.length < 2) return
+    const answer = (items: readonly Drug[] | null) => {
+      if (mine !== seq.current) return
+      setFound({ q, items })
+      setActive(0)
+    }
     const timer = window.setTimeout(() => {
-      void searchDrugs(typed.trim())
-        .then((r) => {
-          if (mine !== seq.current) return
-          setOptions(r.ok ? r.value : [])
-          setActive(0)
-        })
-        .catch(() => {
-          if (mine === seq.current) setOptions([])
-        })
+      void searchDrugs(q)
+        .then((r) => answer(r.ok ? r.value : null))
+        .catch(() => answer(null))
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [typed])
-  const open = typed !== null
+  }, [q])
+  // 今の文字で探した候補だけを出し、選べる（打ち直した直後・応答を待つ間に、前の文字の候補を Enter で選ばない。#1475）
+  const shown = q.length >= 2 && found !== null && found.q === q ? found : null
+  const options = shown?.items ?? []
+  const unpicked = isUnpicked(typed, value?.name ?? '')
+  useShowPick(inputRef, shown, active, unpicked)
   const pick = (d: Drug) => {
     // 候補を出したまま読むだけになった（確定へ進む準備を待つ間など）。候補は消さず（下の操作の位置を動かさない）、選べなくする（#1460）
     if (readOnly) return
     onPick(d)
-    setTyped(null)
-    setOptions(null)
+    setFound(null)
+  }
+  /** 打った文字を捨てて、選んでいる薬（なければ空）に戻す。続けて打てるよう、フォーカスは薬の欄に置く。 */
+  const restore = () => {
+    if (readOnly) return
+    onType(null)
+    setFound(null)
+    inputRef.current?.focus()
   }
   return (
     <span className="drug-picker">
       <input
+        ref={inputRef}
+        className={styles.pickField}
         role="combobox"
         aria-label="薬"
-        aria-expanded={open && options !== null}
+        aria-expanded={shown !== null}
         aria-controls={listId}
         aria-autocomplete="list"
+        aria-describedby={unpicked ? noticeId : undefined}
         value={text}
         readOnly={readOnly}
-        onChange={(e) => setTyped(e.target.value)}
+        onChange={(e) => onType(e.target.value)}
         onKeyDown={(e) => {
-          if (options === null || options.length === 0) return
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape' && typed !== null) {
+            e.stopPropagation()
+            restore()
+            return
+          }
+          if (options.length === 0) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
             setActive((a) => Math.min(a + 1, options.length - 1))
           } else if (e.key === 'ArrowUp') {
             e.preventDefault()
             setActive((a) => Math.max(a - 1, 0))
-          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          } else if (e.key === 'Enter') {
             e.preventDefault()
             pick(options[active])
           }
         }}
       />
-      {open && options !== null && (
-        <ul role="listbox" id={listId} className={`drug-options ${styles.options}`}>
-          {options.length === 0 && <li>該当する薬はありません</li>}
+      {shown !== null && (
+        <PickOptions id={listId} className={`drug-options ${styles.options}`}>
+          {shown.items === null ? <li>薬を探せませんでした。もう一度打ち直してください</li> : options.length === 0 && <li>該当する薬はありません</li>}
           {options.map((d, i) => (
             <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
               {d.name}　{d.strength !== null && `${d.strength.amount}${d.strength.unit}／`}
               {d.units.find((u) => u.code === d.productUnit)?.label ?? d.productUnit}　{d.route === 'oral' ? '内服' : d.route === 'injection' ? '注射' : '外用'}　{d.code}
             </li>
           ))}
-        </ul>
+        </PickOptions>
+      )}
+      {unpicked && (
+        <UnpickedNotice
+          id={noticeId}
+          text={
+            value === null
+              ? '候補から選んでいません。この行の薬はまだ空です。'
+              : `${q === '' ? '薬の欄が空です。' : '候補から選んでいません。'}今の薬は「${value.name}」のままです。`
+          }
+          action={value === null ? '打った文字を消す' : '元の薬に戻す'}
+          disabled={readOnly}
+          onAction={restore}
+        />
       )}
     </span>
   )

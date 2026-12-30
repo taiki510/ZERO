@@ -105,7 +105,8 @@ import { MeasurementItemsScreen } from '../records/MeasurementItemsScreen'
 import { DocumentSettingsScreen } from '../documents/DocumentSettingsScreen'
 import { QuestionnaireScreen } from '../questionnaires/QuestionnaireScreen'
 import { lostOnLockText } from '../questionnaires/text'
-import { getPendingApprovals } from '../staff/api'
+import { AccountDialog } from '../staff/AccountDialog'
+import { getNoticeCounts, type NoticeCounts } from '../staff/api'
 import { PrivilegesScreen } from '../staff/PrivilegesScreen'
 import type { StaffFilter } from '../staff/rules'
 import { StaffChangesScreen } from '../staff/StaffChangesScreen'
@@ -513,7 +514,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [staffRound, setStaffRound] = useState(0)
   const [staffChange, setStaffChange] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   const [staffHolds, setStaffHolds] = useState<ReadonlySet<string>>(new Set())
-  const [approvalCount, setApprovalCount] = useState<number | 'failed' | null>(null)
+  const [noticeCounts, setNoticeCounts] = useState<NoticeCounts | 'failed' | null>(null)
+  const approvalCount = noticeCounts === null || noticeCounts === 'failed' ? noticeCounts : (noticeCounts.pendingApprovals ?? 'failed')
+  /** 帯1の［自分のアカウント］（SM7）の対話を開いているか。 */
+  const [accountOpen, setAccountOpen] = useState(false)
   /** 予診の画面（画面P）の、記録していない入力（#993）。面が知らせる。ここで先に「書きかけなし」にはしない。 */
   const [preinterviewDirty, setPreinterviewDirty] = useState(false)
   /** 予診を送って、記録できたか分かっていない（離れる前の確かめの文を替える。#1362）。 */
@@ -958,27 +962,26 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     return () => window.clearInterval(timer)
   }, [view, loadUnmatchedCount])
 
-  /** 左の列の承認待ちの申請の件数（staff-administration.md 20.2）。一覧の口は監査に残り、無操作の時刻を進めるので使わない。後から頼んだ読みだけを当てる。 */
+  /** 帯1の知らせの件数（全職種）と、左の列の承認待ちの申請の件数（staff-administration.md 20.2）。一覧の口は監査に残り、無操作の時刻を進めるので使わない。後から頼んだ読みだけを当てる。 */
   const canSeeStaff = can(PERM.staffRead)
-  const approvalRound = useRef(0)
-  const loadApprovalCount = useCallback(() => {
-    if (!canSeeStaff) return
-    const mine = ++approvalRound.current
-    const settle = (next: number | 'failed') => {
-      if (mine === approvalRound.current) setApprovalCount(next)
+  const noticeRound = useRef(0)
+  const loadNoticeCounts = useCallback(() => {
+    const mine = ++noticeRound.current
+    const settle = (next: NoticeCounts | 'failed') => {
+      if (mine === noticeRound.current) setNoticeCounts(next)
     }
-    getPendingApprovals()
+    getNoticeCounts()
       .then((r) => settle(r.ok ? r.value : 'failed'))
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) onUnauthorized()
         else settle('failed')
       })
-  }, [canSeeStaff, onUnauthorized])
+  }, [onUnauthorized])
   useEffect(() => {
-    loadApprovalCount()
-    const timer = window.setInterval(loadApprovalCount, 60_000)
+    loadNoticeCounts()
+    const timer = window.setInterval(loadNoticeCounts, 60_000)
     return () => window.clearInterval(timer)
-  }, [view, loadApprovalCount])
+  }, [loadNoticeCounts])
 
   /** 対応待ちの一覧と左の列の項目を出す職種（13.2：看護師・医事職員・医師）。管理栄養士は読む権限を持つが担当にならないので、職種でも絞る（許可の判断はサーバー）。 */
   const showsFollowUpList = can(PERM.labFollowUps) && session.roles.some((r) => r === 'nurse' || r === 'clerk' || r === 'physician')
@@ -2117,10 +2120,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           setStaffChange((c) => ({ id, n: c.n + 1 }))
           setView('staffChanges')
         }),
-      onChanged: loadApprovalCount,
+      onChanged: loadNoticeCounts,
       valueShown: reportStaffValue,
     }),
-    [session.userId, holdStaff, guard, showStaff, setView, loadApprovalCount, reportStaffValue],
+    [session.userId, holdStaff, guard, showStaff, setView, loadNoticeCounts, reportStaffValue],
   )
 
   /** 列の現在の項目：照らし合わせの画面（L2）は［レセコンの受付］から入る下の画面なので、その項目を現在にする（V-01。#822）。 */
@@ -2248,6 +2251,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           linkedPatients: opened.detail.identityLinks.flatMap((l) => (l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber }])),
         }
 
+  const unseenNotices = noticeCounts !== null && noticeCounts !== 'failed' && noticeCounts.unacknowledged > 0
+  const accountLabel = `自分のアカウント${noticeCounts === 'failed' ? '（件数を読み込めません）' : unseenNotices ? `（知らせ ${noticeCounts.unacknowledged}件）` : ''}`
+
   const leaveLines = leavePrompt === null ? [] : linesOf(leavePrompt)
 
   return (
@@ -2270,6 +2276,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               {/* システムの状態は、ログインの直後の画面から外したので、帯1から開く（experience-design.md 3.5。#819）。左の列の項目は選ばれていない形になる */}
               <button type="button" onClick={() => go('home')}>
                 システムの状態
+              </button>
+              {/* 自分のアカウント（SM7）。ログインの直後に自動では開かず、件数と形で気づかせる（staff-administration.md 20.2・20.9） */}
+              <button type="button" className={unseenNotices ? styles.hasNotice : undefined} onClick={() => setAccountOpen(true)}>
+                {accountLabel}
               </button>
               {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
               <button type="button" onClick={lock}>
@@ -3280,6 +3290,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         </div>
         </div>
         {reasonPrompt !== null && <ReasonDialog key={reasonPrompt.id} identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
+        {accountOpen && <AccountDialog session={session} readsAdmins={canSeeStaff} onChanged={loadNoticeCounts} onClose={() => setAccountOpen(false)} />}
         {leavePrompt !== null && (
           <LeaveDialog
             key={leavePrompt.n}
