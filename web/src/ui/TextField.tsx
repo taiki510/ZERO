@@ -18,6 +18,8 @@ type FrameProps = {
   labelHidden?: boolean
   /** 欄を、置いた場所の幅いっぱいにする（長い文を書く欄）。ないときは、欄は中身の幅。 */
   fill?: boolean
+  /** ラベルを欄の上でなく左に置く（見出しの行の右の日時のように、縦の余りがない所。#777）。 */
+  labelBeside?: boolean
 }
 
 function useFrame({ hint, error }: FrameProps, outside: { describedBy?: string; invalid?: boolean } = {}) {
@@ -30,7 +32,7 @@ function useFrame({ hint, error }: FrameProps, outside: { describedBy?: string; 
 
 function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps & { labelNote?: string }; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
   return (
-    <div className={[styles.field, frame.invalid ? styles.invalid : '', props.fill === true ? styles.fill : ''].filter(Boolean).join(' ')}>
+    <div className={[styles.field, frame.invalid ? styles.invalid : '', props.fill === true ? styles.fill : '', props.labelBeside === true ? styles.beside : ''].filter(Boolean).join(' ')}>
       <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
         {props.labelNote !== undefined && <span className={styles.note}>{props.labelNote}</span>}
@@ -66,8 +68,8 @@ type TextFieldProps = FrameProps &
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
-export function TextField({ label, hint, error, unit, labelHidden, fill, numeric = false, describedBy, invalid, className, ...rest }: TextFieldProps) {
-  const props = { label, hint, error, unit, labelHidden, fill }
+export function TextField({ label, hint, error, unit, labelHidden, labelBeside, fill, numeric = false, describedBy, invalid, className, ...rest }: TextFieldProps) {
+  const props = { label, hint, error, unit, labelHidden, labelBeside, fill }
   const frame = useFrame(props, { describedBy, invalid })
   return (
     <Frame frame={frame} props={props}>

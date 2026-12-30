@@ -175,14 +175,14 @@ const twelve = (): Item[] => [
 const notHandled = '身長・体重のほかの値と聞き取りは、この画面では扱いません。'
 
 describe('V-PI-16：身長・体重だけの職員には、その欄と測った日時だけを出し、ほかを「ない」と読ませない', () => {
-  it('管理栄養士：標準の身長・体重と測った日時だけが出て、断りの文が出る。送るのも身長・体重だけで、聞き取りを送らない', async () => {
+  it('管理栄養士：標準の身長・体重と測った日・時刻の欄だけが出て、断りの文が出る。送るのも身長・体重だけで、聞き取りを送らない', async () => {
     const kit = serveList('依頼の行', [], { ...asHeightWeight, items: twelve() })
     show(dietitianA)
     await openRow('p-1')
     const form = await openFromNav('p-1')
     expect(labels(form)).toEqual(['身長', '体重'])
-    expect(form.querySelectorAll('input, textarea, select')).toHaveLength(3)
-    expect(within(form).getByLabelText('測った日時')).toBeTruthy()
+    expect(form.querySelectorAll('input, textarea, select')).toHaveLength(4)
+    expect(within(form).getByLabelText('測った日')).toBeTruthy()
     expect(within(form).queryByLabelText('聞き取り')).toBeNull()
     expect(within(form).queryByRole('button', { name: 'テンプレート' })).toBeNull()
     expect(says(form, notHandled)).toBe(true)

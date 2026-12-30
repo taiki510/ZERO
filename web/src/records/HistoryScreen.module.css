@@ -1,0 +1,21 @@
+/* 過去の記録の絞り込みの行（#777）。診療の日の欄は下に1行（例・誤りの文）を持つので、下でなく上でそろえる。 */
+.filter.filter {
+  align-items: flex-start;
+}
+
+/* ラベルのない操作（取消を表示・絞り込む・やめる）は、ラベル1行の分だけ下げて欄の段にそろえる */
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-3);
+  min-height: var(--zero-control-height);
+  margin-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+}
+
+/* index.css の .history-filter label（縦並び）は、チェックの欄には当てない */
+.rest .check {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--zero-space-1);
+}

@@ -502,6 +502,84 @@ describe('画面D・E：変更と訂正（REQ-208 の1・2）', () => {
   })
 })
 
+describe('画面D・E：断られた後の読み直しも失敗した（#1351。REQ-208、UI-6-7。画面Cが閉じても、断られたことを残す）', () => {
+  const conflict = () => problem(409, 'version-conflict', { versionId: 'v-other', version: 2, changeKind: 'contact_update', recordedAt: '2026-12-28T01:15:00Z', recordedBy: { staffId: 's-2', displayName: '架空 看子' } })
+  const flush = async () => {
+    for (let i = 0; i < 3; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+  }
+  const said = () => screen.queryByText(/先に基本情報を変えた|基本情報を変えています|保存していません/)
+
+  /** 太郎を開き、住所の変更か氏名の訂正を送る。書き込みには writes を順に返す。2回目からの詳細の読みは reread を返す。 */
+  async function send(mode: 'contact' | 'identity', writes: (() => Response)[], reread: () => Promise<Response | undefined>) {
+    fakeServer([taro, other], {
+      holdWrite: () => Promise.resolve(writes.shift()?.()),
+      holdGet: (id, n) => (id === 'p-1' && n === 2 ? reread() : undefined),
+    })
+    renderWorkspace()
+    await searchById('12340')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    if (mode === 'contact') {
+      fireEvent.click(screen.getByRole('button', { name: '住所・電話番号を変更する' }))
+      fireEvent.change(screen.getByLabelText('住所'), { target: { value: '架空県架空市7-7' } })
+      fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: '氏名・生年月日・性別を訂正する' }))
+      fireEvent.change(screen.getByLabelText('氏名'), { target: { value: '架空 大郎' } })
+      fireEvent.change(screen.getByLabelText('訂正の理由*'), { target: { value: '試験' } })
+      fireEvent.click(screen.getByRole('button', { name: '訂正の内容を確かめる' }))
+      fireEvent.click(within(await screen.findByRole('dialog', { name: '訂正の内容を確かめてください' })).getByRole('button', { name: '訂正する' }))
+    }
+    await flush()
+  }
+
+  it.each([
+    ['住所の変更', '500', 'contact', () => Promise.resolve(json({}, 500))],
+    ['氏名の訂正', '500', 'identity', () => Promise.resolve(json({}, 500))],
+    ['氏名の訂正', '通信の失敗', 'identity', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['氏名の訂正', '404', 'identity', () => Promise.resolve(problem(404, 'not-found'))],
+  ] as const)('%sが断られ、読み直しも失敗した（%s）：誰が先に変えたかと、入力した内容を保存していないことを、読めなかったことと一緒に出す。患者を開き直したら消す', async (_, _why, mode, reread) => {
+    await send(mode, [conflict], reread)
+    const notice = await screen.findByText(/^架空 看子が先に基本情報を変えたため（.*）、入力した内容は保存していません。/)
+    expect(notice.textContent).toMatch(/(患者の基本情報を読み込めませんでした|この患者を開けませんでした)。/)
+    expect(screen.queryByRole('heading', { name: /基本情報：/ })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/訂正しました|保存しました|太郎|大郎/)
+
+    await searchById('12340')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    expect(said()).toBeNull()
+  })
+
+  it('結果が分からない後の確かめ直しで断られ、読み直しも失敗した：最初の送信が届いていたかもしれないので、「保存していません」と言い切らない', async () => {
+    await send('identity', [() => json({}, 500), conflict], () => Promise.resolve(json({}, 500)))
+    fireEvent.click(await screen.findByRole('button', { name: '保存されたか確かめる' }))
+    const notice = await screen.findByText(/^架空 看子が基本情報を変えています（.*）。入力した内容が保存されたかどうかは、確かめられませんでした。患者の基本情報を読み込めませんでした。/)
+    expect(notice.textContent).not.toContain('保存していません')
+  })
+
+  it('受け付けられた後の読み直しが失敗した：断られたとは出さない', async () => {
+    await send('identity', [], () => Promise.resolve(json({}, 500)))
+    await screen.findByText(/^患者の基本情報を読み込めませんでした。/)
+    expect(said()).toBeNull()
+  })
+
+  it('HZ-007：断られた後の読み直しの失敗が、別の患者を開いた後に届いた：開いている患者を閉じず、前の患者の断りを出さない', async () => {
+    const gate = deferred<Response | undefined>()
+    await send('identity', [conflict], () => gate.promise)
+    nav(/患者を探す/)
+    fireEvent.click(screen.getByRole('button', { name: '入力を捨てて移る' }))
+    await searchById('12357')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012357/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太朗/ })
+    gate.resolve(json({}, 500))
+    await flush()
+    expect(screen.getByRole('heading', { name: /基本情報：架空　太朗/ })).toBeTruthy()
+    expect(said()).toBeNull()
+    expect(screen.queryByText(/読み込めませんでした/)).toBeNull()
+  })
+})
+
 describe('画面F：同一人物の疑いの印（REQ-209 の1・7）', () => {
   it('REQ-209-1：相手を表示するまで［印を付ける］を押せず、相手の患者IDを変えると表を消す。送る相手は検索の結果の行', async () => {
     const calls = fakeServer([taro, other])

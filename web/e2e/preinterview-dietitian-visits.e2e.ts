@@ -62,7 +62,8 @@ test('V-PI-17（HZ-131。同じ患者の本日の受付が2つ）：管理栄養
     await expectSeen('開いた直後（1366×660）：', [
       ['身長の欄', height],
       ['体重の欄', weight],
-      ['測った日時の欄', form.getByLabel('測った日時')],
+      ['測った日の欄', form.getByLabel('測った日', { exact: true })],
+      ['時刻の欄', form.getByLabel('時刻', { exact: true })],
       ['［予診を記録する］', button(page, '予診を記録する')],
       ['［栄養指導の一覧に戻る］', button(main(page), '栄養指導の一覧に戻る')],
     ])
