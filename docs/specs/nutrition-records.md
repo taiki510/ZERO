@@ -547,6 +547,7 @@ Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, Date
 
 - 新しい操作の識別子は足さない（3.3）。
 - #1126 の A1・A2・A8 で、管理栄養士は受付の一覧の権限（`appointment.manage.view`）なしに、**開いた患者の**受付（`linkable` は14日前から今日までと、自分の書きかけのある受付。7.2 はパスの受付）の日時・診療科・担当・状態を読めるようになる。返すのは 7.7 の `encounter` の項目に限り、来院の種類・来院の理由・予約・保険は足さない。どれも `OpenAsync` を通り、閲覧の記録が患者ごとに残る。A1 は医師・看護師も読むが、どちらも受付の一覧で同じ項目を読める。
+- 上の例外とは別に、過去の記録（`GET /api/record-history/{patientId}`）の**栄養指導の依頼の行**で、管理栄養士は、依頼を出した受付の `serviceDate`・`acceptedAt`（受付の時刻）・`department`（診療科）を**全期間**で読める（#1397・PR #1421。依頼を、確定した日でなく受診の日で並べて見せるため。`record-history.md` 3節）。確定した依頼のある受付に限り（取消した依頼は `includeVoided` のとき）、担当医・状態・来院の種類・来院の理由・予約・保険は出ない。`OpenAsync` を通り、閲覧の記録が残る。受付の全部を並べる口（`previous-visits`。`record-history.md` 7.2）は医師だけに限り、管理栄養士には開かない。
 - 件数の口（6.7 の `unread/count`）は、入口は未読の一覧と同じで、患者の情報を返さないので監査を積まない。権限のない職種の 403 は、ほかの口と同じく拒否の記録に残る。
 - 監査（`AuditAction` に足すのは太字。すべて `audit` の連鎖。患者IDは書いた行・読んだ行の患者。中身・理由は入れない（REQ-704 の2））：
 

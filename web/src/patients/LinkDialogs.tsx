@@ -23,6 +23,8 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
   const [error, setError] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<readonly IdentityRow[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
+  /** 相手の表示の求めの番号。欄を変えるか、もう一度［表示する］を押すと進む（前の番号の答えを、今の番号の答えとして出さない。#1484） */
+  const lookup = useRef(0)
   const failure = useFailureText()
 
   // 相手を探す手助け：この患者と同じカナ・生年月日の患者（この患者でない行）。
@@ -38,7 +40,16 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
     }
   }, [patient.patientId, patient.nameKana, patient.birthDate])
 
+  /** 相手の患者IDを変える（打つ・候補のボタン）。前の番号の相手と答えを消し、これから届く前の番号の応答も捨てる（patients-ui.md 4.8）。 */
+  const changeNumber = (value: string) => {
+    lookup.current += 1
+    setNumber(value)
+    setOther(null)
+    setFieldError(null)
+  }
+
   const show = async () => {
+    const mine = ++lookup.current
     setOther(null)
     setError(null)
     const n = normalizePatientNumberInput(number)
@@ -48,6 +59,7 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
     }
     try {
       const r = await searchPatients({ patientNumber: n })
+      if (mine !== lookup.current) return
       if (!r.ok) {
         setFieldError(r.problem.errors.patientNumber ?? 'この患者IDの患者は見つかりません。番号を確かめてください。')
         return
@@ -60,12 +72,14 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
         setOther(row)
       }
     } catch (e) {
-      setFieldError(failure(e, '表示できませんでした'))
+      const text = failure(e, '表示できませんでした')
+      if (mine === lookup.current) setFieldError(text)
     }
   }
 
   const submit = async () => {
     if (other === null || reason.trim() === '') return
+    const mine = lookup.current
     setSending(true)
     setError(null)
     try {
@@ -82,6 +96,11 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
         return
       }
       if (r.problem.errors.otherPatientId || r.problem.status === 404) {
+        // 送る間に番号を打ち直していれば、欄の番号の答えと読まれない形で出す
+        if (mine !== lookup.current) {
+          setError(`患者ID ${formatPatientNumber(other.patientNumber)} の患者は見つかりません。印は付けていません。`)
+          return
+        }
         setOther(null)
         setFieldError('この患者IDの患者は見つかりません。番号を確かめてください。')
       } else setError(r.problem.errors.reason ?? '印を付けられませんでした。時間をおいてもう一度試してください。')
@@ -105,10 +124,7 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
               {suggestions.map((s) => (
                 <Button
                   key={s.patientId}
-                  onClick={() => {
-                    setNumber(s.patientNumber)
-                    setOther(null)
-                  }}
+                  onClick={() => changeNumber(s.patientNumber)}
                 >
                   患者ID {formatPatientNumber(s.patientNumber)}（{s.name}）を入れる
                 </Button>
@@ -124,10 +140,7 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
             ref={inputRef}
             value={number}
             error={fieldError}
-            onChange={(e) => {
-              setNumber(e.target.value)
-              setOther(null)
-            }}
+            onChange={(e) => changeNumber(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault()
