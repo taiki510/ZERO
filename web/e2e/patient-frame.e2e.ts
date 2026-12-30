@@ -302,6 +302,8 @@ for (const size of sizes) {
 
     // 患者を開いたまま一覧へ移る。帯2は開いている患者、下の帯は選んだ行の患者
     await nav(page, /^訂正の確かめ待ち/).click()
+    // 画面の側からは行を選ばない（#1409）ので、先頭の行を選んでから帯を測る
+    await main(page).locator('tbody tr').first().click()
     await expect(band(page)).toBeVisible()
     await check('G', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
     await nav(page, '同一人物の疑いの一覧').click()
@@ -310,6 +312,8 @@ for (const size of sizes) {
     await nav(page, /患者を探す/).click()
     await page.getByLabel('カナ（先頭から）').fill('シケン')
     await page.keyboard.press('Enter')
+    // 画面の側からは行を選ばない（#1409）ので、先頭の行を選んでから帯を測る
+    await main(page).locator('tbody tr').first().click()
     await expect(band(page)).toBeVisible()
     await check('A', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
 
@@ -646,6 +650,8 @@ test('#820・V-01（帯1の利用者の氏名を除く。実装者が足した�
   await expect(bookings(page).getByRole('row')).toHaveCount(13)
   expect(await check('C', longest, []), 'C の中身が送られていない（場面が空振り）').toBeGreaterThan(0)
   await nav(page, /^訂正の確かめ待ち/).click()
+  // 画面の側からは行を選ばない（#1409）ので、先頭の行を選んでから帯を測る
+  await main(page).locator('tbody tr').first().click()
   await expect(band(page)).toBeVisible()
   await check('G', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
   await nav(page, '同一人物の疑いの一覧').click()
@@ -654,6 +660,8 @@ test('#820・V-01（帯1の利用者の氏名を除く。実装者が足した�
   await nav(page, /患者を探す/).click()
   await page.getByLabel('カナ（先頭から）').fill('シケン')
   await page.keyboard.press('Enter')
+  // 画面の側からは行を選ばない（#1409）ので、先頭の行を選んでから帯を測る
+  await main(page).locator('tbody tr').first().click()
   await expect(band(page)).toBeVisible()
   await check('A', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
   await fillRegistration(page)

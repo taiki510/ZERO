@@ -27,3 +27,18 @@ regexes = [
   '''^Kakuu-Pass-[A-Za-z0-9]+$''',
   '''^Intruder-Pass-1x$''',
 ]
+
+# 画面の試験の中の架空のパスワード（#1472。#84 の自分のアカウントの受入テストが「誤ったパスワード」に使う値の誤検知）。
+# 上の項目に場所を足さずに分けるのは、上にだけ要る値（Intruder-Pass-1x）まで画面の試験で外さないため。
+# .gitleaksignore の指紋で外さないのは、squash で main に入るとコミットが変わり、また検知されるため。
+# 外す条件（すべて満たすときだけ。condition = "AND"）：
+#   - 規則が generic-api-key であること
+#   - ファイルが web/src/ の下の画面の試験（*.test.ts・*.test.tsx）であること。画面の本体と web/e2e/ は対象外
+#   - 秘密とみなされた値が、「架空（Kakuu）」の印の Kakuu-Pass-<英数字> と完全に一致すること
+[[allowlists]]
+description = "画面の試験の中の架空のパスワード（Kakuu-Pass-<英数字>）"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^web/src/[^\s]+\.test\.tsx?$''']
+regexTarget = "secret"
+regexes = ['''^Kakuu-Pass-[A-Za-z0-9]+$''']
