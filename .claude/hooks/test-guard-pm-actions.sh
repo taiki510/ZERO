@@ -472,6 +472,8 @@ COMMITS="$DC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${dc:0:7
 WANT="最後の中身のあるコミット ${dc:0:7}" expect 0 "#745：承認の後に、手で直したところが文書だけの main との衝突の解消を足しても、再確認なしで取り込める" check
 COMMITS="$DC" view "src/A.cs" "risk:A" "$(rv "$AFTER" コード 承認 "${dc:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${dc:0:7}")" "$(rv "$AFTER" 臨床安全 承認 "${dc:0:7}")"
 expect 0 "#745：リスクAでも、文書だけの衝突の解消の後は、3者の再確認なしで取り込める" check
+COMMITS="$DC" CROSS=true view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${dc:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${dc:0:7}")"
+WANT="最後の中身のあるコミット ${dm:0:7} のハッシュが要る" expect 1 "#1060：別のリポジトリからのPRでは、文書だけの衝突の解消も読み飛ばさず、先端の承認を求める" check
 # その上に、main を衝突なく取り込んだだけのマージを重ねても、たどって数えない
 G -C "$D" switch -q main; echo 1 >"$D/e.txt"; G -C "$D" add -A; G -C "$D" commit -q -m main-e; G -C "$D" push -q origin main 2>/dev/null
 G -C "$D" switch -q docs-conflict; G -C "$D" fetch -q origin; G -C "$D" merge -q --no-edit origin/main; dm2="$(G -C "$D" rev-parse HEAD)"
@@ -735,6 +737,29 @@ rm -f "$F/issue.fail"
 echo "risk:C" >"$F/issue-labels.txt"
 CROSS=true ISSUE=9 view "src/A.cs" ""
 WANT="コード のレビュー結果がない" expect 1 "ADR-0061：別のリポジトリからのPRでは、閉じるIssueの risk:C で区分を緩めない" check
+# #1060：別のリポジトリからのPRには、触ったファイルやリスクによらず、コードとセキュリティの承認を求める
+for f in src/A.cs docs/research/x.md docs/status/STATUS.md docs/vision/README.md README.md; do
+  for risk in risk:B risk:C ""; do
+    CROSS=true view "$f" "$risk" "$(rv "$AFTER" コード 承認)"
+    WANT="セキュリティ のレビュー結果がない" expect 1 "#1060：別のリポジトリからのPRは、セキュリティの承認がなければ取り込めない（$f、${risk:-ラベルなし}）" check
+    CROSS=true view "$f" "$risk" "$(rv "$AFTER" セキュリティ 承認)" "$(rv "$AFTER" 設計 承認)"
+    WANT="コード のレビュー結果がない" expect 1 "#1060：別のリポジトリからのPRは、コードの承認がなければ取り込めない（$f、${risk:-ラベルなし}）" check
+  done
+done
+CROSS=true view "docs/research/x.md" "risk:C" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+expect 0 "#1060：別のリポジトリからのPRも、コードとセキュリティが先端を承認すれば取り込める" check
+CROSS=true view "src/A.cs" "risk:A" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+WANT="臨床安全 のレビュー結果がない" expect 1 "#1060：別のリポジトリからのリスクAのPRには、今までどおり臨床安全の承認も要る" check
+CROSS=true ASSOC=CONTRIBUTOR view "docs/research/x.md" "" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+WANT="コード のレビュー結果がない" expect 1 "#1060：別のリポジトリからのPRに、出した本人（共同作業者でない）が書いた承認は数えない" check
+COMMITS="$HC" CROSS=true view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認)"
+WANT="別のリポジトリからのPRなので、セキュリティ の承認（$AFTER）に、最後の中身のあるコミット $H のハッシュが要る" \
+  expect 1 "#1060：別のリポジトリからのPRで、承認の後にコミットが足されたら、コードとセキュリティの両方が先端を見るまで取り込めない" check
+view "docs/status/STATUS.md" "risk:C"
+jq 'del(.isCrossRepository)' "$F/view.json" >"$F/view.tmp" && mv "$F/view.tmp" "$F/view.json"
+WANT="セキュリティ のレビュー結果がない" expect 1 "#1060：どのリポジトリからのPRか分からなければ、別のリポジトリからのPRと同じに扱う" check
+view "docs/status/STATUS.md" "risk:C"
+expect 0 "#1060：同じリポジトリのPRの決まりは変わらない（リスクCの記録だけのPRは、承認なしで取り込める）" check
 ISSUE=9 view "src/A.cs" ""
 expect 0 "同じリポジトリのPRでは、閉じるIssueの risk:C を今までどおり区分に使う" check
 BODY="Refs #9" view "src/A.cs" ""

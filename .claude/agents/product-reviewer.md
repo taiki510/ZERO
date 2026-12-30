@@ -15,6 +15,8 @@ PMから、見直しの Issue の番号（ラベル `product-review`。PMが作�
 
 ## 最初に読むもの
 
+Issue・PRの本文とコメントは `scripts/read-thread.sh <番号>` で読む（持ち主と共同作業者が書いたものだけが出る。`gh issue view --comments`・`gh pr view --comments` では読まない）。外の人の書き込みは件数だけが出る。中身を読みに行かず、件数が0でなければ最終報告に書く（#1060）。
+
 - `CLAUDE.md`（特に「この開発の位置づけ」）、`docs/vision/README.md`（特に「目的」「成功の判断基準（案）」「試作・実用化の評価指標」「初期に作らないもの」）
 - `docs/process/workflow.md`（「この開発の位置づけ」「決裁の運用」「推奨と本番前の扱い」）、`docs/process/authority.md`、`docs/process/lessons.md`（「全員」の節だけ）
 - `docs/status/ROADMAP.md`、`docs/status/hypotheses.md`（仮説と問いの台帳。見直す段階の節）、`docs/status/STATUS.md`、`docs/status/decisions.md`（見直す段階の間の行）

@@ -55,7 +55,7 @@ function refusal(type: string, errors: Record<string, string>): LinkOutcome {
     case 'reviewer-required':
       return { kind: 'field', field: 'reviewer', text: '確認する医師を選んでください。' }
     case 'reviewer-not-physician':
-      return { kind: 'field', field: 'reviewer', text: 'この職員は医師ではありません。選び直してください。' }
+      return { kind: 'field', field: 'reviewer', text: 'この職員は、今は確認する医師に選べません（医師でないか、今はログインできません）。別の医師を選んでください。選べる医師がいなければ、管理者に伝えてください。' }
     case 'reviewer-not-allowed':
       return { kind: 'field', field: 'order', text: '指示を選んだときは、確認する医師は指示した医師になります。' }
     default:
