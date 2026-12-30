@@ -17,8 +17,9 @@ public interface IStaffDirectory
     /// <summary>
     /// 担当医の候補：医師の職種を持つ、いまの医療機関の職員（docs/specs/visit-flow.md 4.2節。#244 で足した）。表示名の順。
     /// 利用停止・無効の職員（#84、docs/specs/staff-administration.md 15節）は含めない。
+    /// 同じ氏名の医師を見分けるための利用者ID を添える（同 21.8。#1451）。
     /// </summary>
-    Task<IReadOnlyList<StaffSummary>> ListActivePhysiciansAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<PhysicianCandidate>> ListActivePhysiciansAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// いまの医療機関の、医師の職種を持つ職員か（受付を作るときの担当医の確かめ。visit-flow.md 4.2節）。別の医療機関の職員と、利用停止・無効の職員は false。
@@ -69,8 +70,8 @@ public interface IStaffDirectory
     Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken);
 }
 
-/// <summary>職員IDと表示名。</summary>
-public sealed record StaffSummary(StaffId StaffId, string DisplayName);
+/// <summary>担当医の候補：職員IDと表示名と利用者ID（ログインに使う名前）。</summary>
+public sealed record PhysicianCandidate(StaffId StaffId, string DisplayName, string UserId);
 
 /// <summary>職員の利用者IDと利用状態（staff-administration.md 4.1）。</summary>
 public sealed record StaffAccount(string UserId, string UsageStatus);
@@ -82,15 +83,15 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork,
 {
     private static readonly string PhysicianRole = StaffRoles.Name(StaffRole.Physician);
 
-    public async Task<IReadOnlyList<StaffSummary>> ListActivePhysiciansAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PhysicianCandidate>> ListActivePhysiciansAsync(CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await db.Staff.AsNoTracking()
             .Where(s => s.Roles.Contains(PhysicianRole))
-            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, u.DisplayName })
+            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, u.DisplayName, u.LoginId })
             .ToListAsync(cancellationToken);
         return rows.OrderBy(r => r.DisplayName, StringComparer.Ordinal).ThenBy(r => r.Id.Value)
-            .Select(r => new StaffSummary(r.Id, r.DisplayName)).ToList();
+            .Select(r => new PhysicianCandidate(r.Id, r.DisplayName, r.LoginId.Value)).ToList();
     }
 
     public async Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken)

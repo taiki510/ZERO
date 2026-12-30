@@ -85,3 +85,14 @@
   gap: var(--zero-space-1) var(--zero-space-3);
   margin-bottom: var(--zero-space-2);
 }
+
+/* 担当医の欄：最も長い氏名（40字）までは切らず、利用者ID が付いて長くなっても枠からはみ出さない（利用者ID の全部は欄の下に出す。#1451） */
+.physicianSelect {
+  max-width: calc(var(--zero-font-size-body) * 44);
+}
+
+/* 担当医が違うときの注意：長い氏名・利用者ID でも、枠からはみ出させずに折り返す（末尾が切れると、だれと違うのか読めない。#1451） */
+.physician > [data-mark] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

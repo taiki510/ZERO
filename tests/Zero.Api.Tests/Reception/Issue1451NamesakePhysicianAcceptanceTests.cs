@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Reception;
 /// </summary>
 [Trait("Issue", "1451")]
 [Trait("Hazard", "HZ-805")]
-[Trait("Status", "Pending")]
 public sealed class Issue1451NamesakePhysicianAcceptanceTests : ReceptionTestBase
 {
     /// <summary>準備の医師（test-user-11）と同じ氏名で、登録し直した医師。</summary>

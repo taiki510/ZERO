@@ -1,0 +1,10 @@
+/* 取り違えを防ぐ手がかりなので、欄の条件の文より濃い、本文の色で出す */
+.line {
+  display: block;
+  color: var(--zero-color-text);
+}
+
+.userId {
+  font-family: var(--zero-font-mono);
+  overflow-wrap: anywhere;
+}

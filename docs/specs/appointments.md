@@ -376,7 +376,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 - 書き込みの本文はすべて `patientId` を持ち、サーバーが予約の患者と照らす（違えば 409 `appointment-patient-mismatch`。何も書かない）。別のタブ・別の患者の画面からの操作を止める（`visit-flow.md` の `record-context-mismatch` と同じ考え）。
 - `expectedSequence` が今の `last_sequence` と違えば 409 `appointment-changed`（今の状態と番号を返す。画面は読み直す）。二度押しの扱いは 6.1 の最後。
 - 予約の日時は Asia/Tokyo の日付と時刻で受け渡す（`visit-flow.md` 13節の1と同じ固定）。FHIR の境界で `+09:00` を付ける（9.1）。
-- `GET /api/reception/options`（受付の選択肢。`visit-flow.md` 7.1）の権限を「`appointment.manage` か `appointment.manage.nutrition` のどちらか」にした（T-3。13.11 の11）。管理栄養士が栄養指導の予約を作る段で診療科の候補を読むため。返すのは有効な診療科と医師の表示名だけ。予約の権限を持たない職種（管理者）は 403 のまま。
+- `GET /api/reception/options`（受付の選択肢。`visit-flow.md` 7.1）の権限を「`appointment.manage` か `appointment.manage.nutrition` のどちらか」にした（T-3。13.11 の11）。管理栄養士が栄養指導の予約を作る段で診療科の候補を読むため。返すのは有効な診療科と、医師の表示名・利用者ID だけ（利用者ID は同じ氏名の医師を見分けるために #1451 で足した。理由は `staff-administration.md` 21.8）。予約の権限を持たない職種（管理者）は 403 のまま。
 
 ### 7.2 受付（Reception。既存の API に足すもの）
 

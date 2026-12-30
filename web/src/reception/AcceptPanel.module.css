@@ -72,3 +72,8 @@
   color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);
 }
+
+/* 担当医の欄：最も長い氏名（40字）までは切らず、利用者ID が付いて長くなっても枠からはみ出さない（利用者ID の全部は欄の下に出す。#1451） */
+.physician {
+  max-width: calc(var(--zero-font-size-body) * 44);
+}

@@ -61,15 +61,15 @@ export const candidates = (list: StaffList, targetId: string | null) =>
 // ---- 氏名と利用者ID ----
 
 /** 空白を除き、全角と半角をそろえて比べる（20.5）。 */
-const comparable = (name: string) => name.normalize('NFKC').replace(/\s/gu, '')
+export const comparableName = (name: string) => name.normalize('NFKC').replace(/\s/gu, '')
 export function sameNames(staff: readonly StaffRow[], name: string, exceptId: string | null): readonly StaffRow[] {
   let wanted: string
   try {
-    wanted = comparable(name)
+    wanted = comparableName(name)
   } catch {
     return []
   }
-  return wanted === '' ? [] : staff.filter((s) => s.staffId !== exceptId && comparable(s.displayName) === wanted)
+  return wanted === '' ? [] : staff.filter((s) => s.staffId !== exceptId && comparableName(s.displayName) === wanted)
 }
 
 export const userIdForm = /^[a-z0-9][a-z0-9._-]{2,63}$/
