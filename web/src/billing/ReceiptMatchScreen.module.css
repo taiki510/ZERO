@@ -96,3 +96,15 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* 断りの理由（#1407）。画面が送られるのに合わせてフォーカスも移すので、マウスで押した後でも印を出す（UI-7-3）。
+   見える所まで送るときに、印が区画の端で切れないだけの間を、理由と操作の列の両方に残す */
+.reason,
+.actions {
+  scroll-margin-block: var(--zero-space-2);
+}
+
+.reason:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}

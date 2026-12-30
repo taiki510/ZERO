@@ -3,7 +3,8 @@
 // 確かめの段そのものを確かめの画面にし、ダイアログを重ねない（9節。UI-5-8）。欄の中の Enter では実行しない（UI-5-4）。
 // 確かめの印・入力・requestId は、組（レセコンの受付の識別子と ZERO の患者ID）ごとに作り直す：呼ぶ側がこの部品を組を鍵にして描き直す（4.1）。
 // 照らし合わせの結果はサーバーの値だけを出し、画面で比べ直さない。完了の知らせの患者は応答の値で出す（HZ-108）。
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+// 断られた直後の続けての押しは受けず、フォーカスを断りの理由へ移す（4.7。UI-5-6・UI-6-9。#1407）。
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { AppointmentRow } from '../appointments/api'
 import { fetchPatientAppointments } from '../appointments/api'
 import { kindLabels, timeRange } from '../appointments/format'
@@ -16,6 +17,8 @@ import { ChosenUserId } from '../reception/ChosenUserId'
 import { formatServiceDate, formatTime, visitKindLabels } from '../reception/format'
 import { namesakeUserId, physicianLabel } from '../reception/physicianLabel'
 import { useStatusLabels } from '../reception/statusLabelsContext'
+import { usePressGuard } from '../records/pressGuard'
+import { focusLost, reveal } from './focus'
 import { linkCandidates, otherEncounters, preselectedAppointment, problemText, receiptDepartmentText, receiptPhysicianText } from './receiptFormat'
 import styles from './ReceiptMatchScreen.module.css'
 import { createFromReceiptVisit, linkReceiptVisit, type LinkAnswer, type ReceiptVisitRow, type ZeroEncounter } from './receiptVisitsApi'
@@ -90,6 +93,14 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   const [done, setDone] = useState<{ text: string; notes: string[]; encounterId: string } | null>(null)
   const [missing, setMissing] = useState<string | null>(null)
   const doneRef = useRef<HTMLDivElement>(null)
+  /** 成功以外の答えを出した回数（同じ答えが続いても、出すたびにフォーカスと守りをやり直す）。 */
+  const [refusals, setRefusals] = useState(0)
+  /** 断りの理由の知らせ（今出ているもの1つ）と、その下の操作の列。 */
+  const reasonRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  /** 送ったときに押したボタン。 */
+  const pressed = useRef<Element | null>(null)
+  const presses = usePressGuard()
 
   /** 担当医の候補（読めていなければ空）。レセコンの受付・予約の担当医も、候補に同じ氏名の人がいれば利用者ID で見分ける（#1451）。 */
   const physicians = options === 'loading' || options === 'failed' ? [] : options.physicians
@@ -107,6 +118,31 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   useEffect(() => {
     if (done !== null) doneRef.current?.focus()
   }, [done])
+
+  /** 断りの理由へフォーカスを移し、理由の全文と操作の列が同時に見える所まで送る（入りきらなければ理由を優先する）。 */
+  const showReason = () => {
+    reasonRef.current?.focus({ preventScroll: true })
+    reveal(actionsRef.current)
+    reveal(reasonRef.current)
+  }
+
+  // 断りを描いた時に、続けての押しを数え始める（描く前に数え始めると、描き終わるまでの間に押した分だけ短くなる）。
+  useLayoutEffect(() => {
+    if (refusals === 0) return
+    presses.arm()
+    // 待つ間に職員が移した所（［レセコンの受付に戻る］など）からは奪わない（UI-7-9）
+    if (focusLost() || document.activeElement === pressed.current) showReason()
+  }, [refusals, presses])
+
+  /** 段の中の操作：断られた直後の続けての押しなら何もせず、フォーカスを理由へ戻す（UI-5-6。見出しの［レセコンの受付に戻る］には当てない）。 */
+  const guarded = (run: () => void) => (e: MouseEvent<HTMLButtonElement>) => {
+    if (!presses.takes(e.detail)) {
+      showReason()
+      return
+    }
+    pressed.current = e.currentTarget
+    run()
+  }
 
   useEffect(() => {
     if (!needsCreateInputs) return
@@ -211,11 +247,13 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
       if (p.status === 409 && p.type === 'receipt-patient-identity-mismatch') {
         setIdentityStop(true)
         setPhase('input')
+        setRefusals((n) => n + 1)
         return
       }
       if (p.status === 409 && p.type === 'same-day-encounter-exists') {
         setSameDay(sameDayOf(p))
         setPhase('input')
+        setRefusals((n) => n + 1)
         return
       }
       const text = problemText(p, action.kind)
@@ -223,10 +261,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
       const unknown = p.status >= 500 && p.type !== 'receipt-visit-list-unavailable'
       setPhase(unknown ? 'unknown' : 'input')
       setError(text)
+      setRefusals((n) => n + 1)
     } catch (e) {
       const text = failureText(e, action.kind === 'create' ? 'ZERO の受付ができたかどうか確かめられませんでした' : '結び付けられたかどうか確かめられませんでした')
       setPhase('unknown')
       if (text !== '') setError(`${text}（同じ内容でもう一度送ります。二重には作りません）`)
+      setRefusals((n) => n + 1)
     }
   }
 
@@ -363,21 +403,23 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
 
       {mismatch ? (
         // 形D（4.5）：確かめの欄も実行のボタンも出さない。職員の確かめでは越えられない。
-        <Notice kind="warning">
-          <p>
-            要対応：レセコンの受付の患者と、ZERO の患者の識別情報が{row.identityMatch === 'not_comparable' && !identityStop ? '比べられません（カナか生年月日が欠けているか、読みの形が違います）' : '合いません（生年月日か読みが違います）'}。
-          </p>
-          <p>ZERO の受付を作ることも、結び付けることもできません。レセコンの患者番号 {row.externalPatientNumber} の対応づけが誤っているかもしれません。</p>
-          <ol>
-            <li>レセコンの画面で、{row.externalPatientNumber} の患者の氏名・生年月日を確かめてください</li>
-            <li>
-              {row.identityMatch === 'not_comparable' && !identityStop
-                ? '欠けている側（レセコンの患者情報か、ZERO の患者の情報）に、カナと生年月日を入れてください'
-                : '対応づけが誤っていれば、管理者に付け替えを頼んでください。ZERO の患者の登録が誤っていれば、患者の情報を訂正してください'}
-            </li>
-            <li>直した後、［レセコンの受付に戻る］から一覧を読み直し、照らし合わせ直してください</li>
-          </ol>
-        </Notice>
+        <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
+          <Notice kind="warning">
+            <p>
+              要対応：レセコンの受付の患者と、ZERO の患者の識別情報が{row.identityMatch === 'not_comparable' && !identityStop ? '比べられません（カナか生年月日が欠けているか、読みの形が違います）' : '合いません（生年月日か読みが違います）'}。
+            </p>
+            <p>ZERO の受付を作ることも、結び付けることもできません。レセコンの患者番号 {row.externalPatientNumber} の対応づけが誤っているかもしれません。</p>
+            <ol>
+              <li>レセコンの画面で、{row.externalPatientNumber} の患者の氏名・生年月日を確かめてください</li>
+              <li>
+                {row.identityMatch === 'not_comparable' && !identityStop
+                  ? '欠けている側（レセコンの患者情報か、ZERO の患者の情報）に、カナと生年月日を入れてください'
+                  : '対応づけが誤っていれば、管理者に付け替えを頼んでください。ZERO の患者の登録が誤っていれば、患者の情報を訂正してください'}
+              </li>
+              <li>直した後、［レセコンの受付に戻る］から一覧を読み直し、照らし合わせ直してください</li>
+            </ol>
+          </Notice>
+        </div>
       ) : (
         <>
           <div className={styles.confirm}>
@@ -399,21 +441,23 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             sameDay.linked ? (
               // 5.2：既にある受付に結び付けがある（同じ日・同じ診療科の本当の2回目の来院）。理由の欄はここに出さない。
               <section aria-label="同じ日・同じ診療科の受付">
-                <Notice kind="warning">
-                  <p>注意：この患者には、本日すでに同じ診療科の ZERO の受付{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付）`}があり、レセコンの別の受付に結び付いています。</p>
-                  <p>このレセコンの受付が同じ日の2回目の来院なら、次の2つの操作で受け付けてください：</p>
-                  <ol>
-                    <li>患者の画面の［受付をもう1つ作る］で、理由を付けて2つ目の ZERO の受付を作る</li>
-                    <li>この一覧に戻り、このレセコンの受付を、作った受付に結び付ける</li>
-                  </ol>
-                  <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
-                </Notice>
-                <div className="form-actions">
-                  <Button onClick={onBack}>
+                <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
+                  <Notice kind="warning">
+                    <p>注意：この患者には、本日すでに同じ診療科の ZERO の受付{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付）`}があり、レセコンの別の受付に結び付いています。</p>
+                    <p>このレセコンの受付が同じ日の2回目の来院なら、次の2つの操作で受け付けてください：</p>
+                    <ol>
+                      <li>患者の画面の［受付をもう1つ作る］で、理由を付けて2つ目の ZERO の受付を作る</li>
+                      <li>この一覧に戻り、このレセコンの受付を、作った受付に結び付ける</li>
+                    </ol>
+                    <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
+                  </Notice>
+                </div>
+                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                  <Button onClick={guarded(onBack)}>
                     やめる
                   </Button>
                   <span className="spacer" />
-                  <Button variant="primary" onClick={onOpenPatientScreen}>
+                  <Button variant="primary" onClick={guarded(onOpenPatientScreen)}>
                     患者の画面で受付を作る
                   </Button>
                 </div>
@@ -421,20 +465,35 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             ) : (
               // 5.1：既にある受付に結び付けがない。新しく作らず、その受付に結び付ける（確かめ直させない）。
               <section aria-label="同じ日・同じ診療科の受付">
-                <Notice kind="warning">
-                  <p>
-                    注意：この患者には、本日すでに同じ診療科の ZERO の受付があります{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付、結び付けなし）`}。
-                  </p>
-                  <p>同じ来院なら、新しく作らずに、その受付をこのレセコンの受付に結び付けてください。</p>
-                </Notice>
-                {error !== null && <Notice kind="error">{error}</Notice>}
-                <div className="form-actions">
-                  <Button onClick={onBack} disabled={busy}>
+                <div ref={error === null ? reasonRef : undefined} tabIndex={-1} className={styles.reason}>
+                  <Notice kind="warning">
+                    <p>
+                      注意：この患者には、本日すでに同じ診療科の ZERO の受付があります{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付、結び付けなし）`}。
+                    </p>
+                    <p>同じ来院なら、新しく作らずに、その受付をこのレセコンの受付に結び付けてください。結び付けは、後から外せません。</p>
+                    <p>
+                      違う来院（同じ日の2回目）なら、結び付けないでください。［やめる］を押し、患者の画面の［受付をもう1つ作る］で2つ目の ZERO の受付を作ってから、レセコンの受付の一覧でこの受付を開き直し、作った受付に結び付けてください。
+                    </p>
+                  </Notice>
+                </div>
+                {error !== null && (
+                  <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
+                    <Notice kind="error">{error}</Notice>
+                  </div>
+                )}
+                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                  <Button onClick={guarded(onBack)} disabled={busy}>
                     やめる
                   </Button>
                   <span className="spacer" />
-                  <Button variant="primary" disabled={busy || !confirmed} onClick={() => void send({ kind: 'link', encounterId: sameDay.encounterId })}>
-                    {sameDay.acceptedAt === null ? '既にある受付に結び付ける' : `${formatTime(sameDay.acceptedAt)} の受付に結び付ける`}
+                  <Button variant="primary" disabled={busy || !confirmed} onClick={guarded(() => void send({ kind: 'link', encounterId: sameDay.encounterId }))}>
+                    {busy
+                      ? '結び付けています…'
+                      : phase === 'unknown'
+                        ? '結び付けられたか確かめる'
+                        : sameDay.acceptedAt === null
+                          ? '既にある受付に結び付ける'
+                          : `${formatTime(sameDay.acceptedAt)} の受付に結び付ける`}
                   </Button>
                 </div>
               </section>
@@ -468,19 +527,23 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   {others.map((o) => `${formatTime(o.acceptedAt)} ${o.departmentName}（${o.linked ? '結び付け済み' : o.submitted ? 'ZERO から送信済み' : '別の診療科'}）`).join('、')}
                 </p>
               )}
-              {error !== null && <Notice kind="error">{error}</Notice>}
-              <div className="form-actions">
-                <Button onClick={onBack} disabled={busy}>
+              {error !== null && (
+                <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
+                  <Notice kind="error">{error}</Notice>
+                </div>
+              )}
+              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
                 <span className="spacer" />
                 <Button
                   variant="primary"
                   disabled={busy || !confirmed || chosen === null}
-                  onClick={() => {
+                  onClick={guarded(() => {
                     if (phase === 'unknown' && lastAction !== null) void send(lastAction)
                     else if (chosen !== null) void send({ kind: 'link', encounterId: chosen })
-                  }}
+                  })}
                 >
                   {busy ? '結び付けています…' : phase === 'unknown' ? '結び付けられたか確かめる' : 'この受付に結び付ける'}
                 </Button>
@@ -586,16 +649,20 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 </div>
               )}
               {missing !== null && <span className="field-error">{missing}</span>}
-              {error !== null && <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>}
-              <div className="form-actions">
-                <Button onClick={onBack} disabled={busy}>
+              {error !== null && (
+                <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
+                  <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>
+                </div>
+              )}
+              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
                 <span className="spacer" />
                 <Button
                   variant="primary"
                   disabled={busy || !confirmed}
-                  onClick={() => {
+                  onClick={guarded(() => {
                     if (phase === 'unknown') {
                       void send({ kind: 'create' })
                       return
@@ -605,7 +672,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                       return
                     }
                     void send({ kind: 'create' })
-                  }}
+                  })}
                 >
                   {busy ? '作っています…' : phase === 'unknown' ? '作られたか確かめる' : chosenAppt?.status === 'noshow' ? '来院せずを戻して ZERO の受付を作る' : 'ZERO の受付を作る'}
                 </Button>

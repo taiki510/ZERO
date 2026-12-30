@@ -11,7 +11,7 @@ export function SourceMarks({ marks, children }: { marks: readonly SourceMark[];
   return (
     <>
       {marks.map((m) => (
-        <div key={m.mark} className={m.strong ? `${styles.warn} ${styles.strong}` : styles.warn}>
+        <div key={`${m.mark}:${m.text}`} className={m.strong ? `${styles.warn} ${styles.strong}` : styles.warn}>
           <b>{m.mark}</b>：{m.text}
         </div>
       ))}

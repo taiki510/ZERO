@@ -95,6 +95,7 @@ import { CountsBoard, documentsNavText, useCounts } from '../documents/documentC
 import { DocumentsScreen } from '../documents/DocumentsScreen'
 import { DocumentWriteScreen } from '../documents/DocumentWriteScreen'
 import type { LateWrite } from '../documents/draftSession'
+import { addDocumentLate, type DocumentLate } from '../documents/lateNotices'
 import { LATE_SAVE_FAILED } from '../documents/text'
 import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
 import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRecords/NutritionUnreadScreen'
@@ -451,7 +452,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 書く画面から診察画面へ戻る（「文書」のタブを開いて始める）。診察画面が受け取ったら消す。 */
   const [documentsBack, setDocumentsBack] = useState<{ token: number; encounterId: string; notice: string | null } | null>(null)
   /** 画面を離れた後に届いた、文書の書き込みの結果（null は作成）。どの患者のものかは、描くときに見る（HZ-006）。 */
-  const [documentLate, setDocumentLate] = useState<{ token: number; late: LateWrite | null } | null>(null)
+  const [documentLates, setDocumentLates] = useState<readonly DocumentLate[]>([])
+  const noteDocumentLate = (patientId: string, late: LateWrite | null) => setDocumentLates((all) => addDocumentLate(all, { patientId, late }))
   const documentFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 文書を書く画面の、離れると失われる入力。画面の中の移動は保存してから調べるので、これはブラウザの確かめに使う（#1363）。 */
   const [documentDirty, setDocumentDirty] = useState(false)
@@ -2225,18 +2227,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           `紙が要るときは、${opened?.token === printLate.token ? '' : 'その患者を開いて'}過去の記録で版を開き、もう一度印刷してください。`,
         ].join('')
 
-  /** 前の患者の氏名は出さない（今の患者の画面に、別の患者の名前を置かない。documents.md 20.13 の5）。 */
-  const keepPaper = documentLate?.late?.write === '交付の記録' ? '確かめるまで、紙を渡さないでください。' : ''
-  const documentLateText =
-    documentLate === null
-      ? null
-      : documentLate.late?.saveFailed === true
-        ? LATE_SAVE_FAILED
-        : opened?.token === documentLate.token
-          ? documentLate.late === null
-            ? '文書の作成の結果を、画面に出しませんでした。診察画面の「文書」を開いて確かめてください。'
-            : `${documentLate.late.documentName}の${documentLate.late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。${keepPaper}`
-          : `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${documentLate.late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。${keepPaper}`
+  /** 前の患者の氏名は出さない（今の患者の画面に、別の患者の名前を置かない。documents.md 20.13 の5）。同じ患者かは、開いた回でなく患者で見る（開き直しただけの患者を「別の患者」と書かない）。 */
+  const documentLateText = ({ patientId, late }: DocumentLate): string => {
+    if (late?.saveFailed === true) return LATE_SAVE_FAILED
+    // 捨てた応答の紙は置かないので、写しの紙が出ていないことは言い切れる（印刷の記録があるかは言い切らない）
+    const aboutPaper = late?.write === '交付の記録' ? '確かめるまで、紙を渡さないでください。' : late?.write === '写しの印刷' ? '写しの紙は出ていません。' : ''
+    if (opened?.ref.patientId !== patientId)
+      return `${opened === null ? '患者を閉じたため' : '別の患者を開いたため'}、前の患者の文書の操作（${late?.write ?? '作成'}）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。${aboutPaper}`
+    if (late === null) return '文書の作成の結果を、画面に出しませんでした。診察画面の「文書」を開いて確かめてください。'
+    return `${late.documentName}の${late.versionNumber === undefined ? '' : `第${late.versionNumber}版の`}${late.write}の結果を、画面に出しませんでした。文書を開いて確かめてください。${aboutPaper}`
+  }
+  const documentLateTexts = [...new Set(documentLates.map(documentLateText))]
   const documentsHere = opened !== null && documentsAt !== null && documentsAt.token === opened.token ? documentsAt : null
   const documentHere = opened !== null && documentWrite !== null && documentWrite.token === opened.token ? documentWrite : null
 
@@ -2565,11 +2566,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 </Notice>
               </div>
             )}
-            {documentLateText !== null && (
-              <Notice kind="warning">
-                {documentLateText} <Button onClick={() => closeLate(() => setDocumentLate(null))}>この知らせを閉じる</Button>
+            {documentLateTexts.map((text) => (
+              <Notice key={text} kind="warning">
+                {text} <Button onClick={() => closeLate(() => setDocumentLates((all) => all.filter((l) => documentLateText(l) !== text)))}>この知らせを閉じる</Button>
               </Notice>
-            )}
+            ))}
             {lostNotice && <Notice kind="warning">{lostOnLockText}</Notice>}
             {documentLost && !documentLostSeen && (
               <Notice kind="warning">
@@ -2695,7 +2696,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     askReason: askSlipReason,
                     onUnauthorized,
                     onForbidden: env.onForbidden,
-                    onLate: (late) => setDocumentLate({ token: documentHere.token, late }),
+                    onLate: (late) => noteDocumentLate(opened.ref.patientId, late),
                     onDone: (notice, title) => showDocuments(documentHere.token, { encounterId: documentHere.encounterId, documentId: documentHere.documentId, title }, notice),
                   }}
                   back={
@@ -2725,7 +2726,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     askReason: askSlipReason,
                     onUnauthorized,
                     onForbidden: env.onForbidden,
-                    onLate: (late) => setDocumentLate({ token: documentsHere.token, late }),
+                    onLate: (late) => noteDocumentLate(opened.ref.patientId, late),
                     onWrite: (documentId, encounterId) => openDocument(documentsHere.token, encounterId, documentId, 'documents'),
                   }}
                   start={documentsHere.start === null ? null : { documentId: documentsHere.start.documentId, title: documentsHere.start.title, target: { patientId: opened.ref.patientId, encounterId: documentsHere.start.encounterId } }}
@@ -3019,7 +3020,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                         back: documentsBack !== null && documentsBack.token === opened.token && documentsBack.encounterId === exam.encounterId ? { notice: documentsBack.notice } : null,
                         onArrived: clearDocumentsBack,
                         onOpen: (documentId) => openDocument(opened.token, exam.encounterId, documentId),
-                        onLate: (late) => setDocumentLate({ token: opened.token, late }),
+                        onLate: (late) => noteDocumentLate(opened.ref.patientId, late),
                         onUnauthorized,
                         onForbidden: env.onForbidden,
                       }

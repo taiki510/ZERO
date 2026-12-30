@@ -3,6 +3,7 @@
 // 器（#820 の画面の設計2・3節）：見出しの行だけを留め、「本日」の札と2列（広い画面は3列）の札を送る。操作の結果の知らせは、押した札の先頭に出す（UI-6-9）。
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Can } from '../auth/Can'
 import type { PatientId } from './patientId'
 import {
@@ -25,6 +26,7 @@ import { useFailureText } from './env'
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
 import { useHasPermission } from '../auth/permissions'
+import { useReveal, useWindowGate } from '../shell/leaving'
 import type { AppointmentRow } from '../appointments/api'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { PatientAppointmentsSection } from '../appointments/PatientAppointments'
@@ -571,6 +573,20 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
   /** 結果が分からない要求（同じ内容で送り直す。6節）。 */
   const [unknown, setUnknown] = useState<CorrectionBody | null>(null)
   const [confirm, setConfirm] = useState<{ body: CorrectionBody; same: string | null } | null>(null)
+  /** 確かめの準備（同じ患者を探す検索）を待っているか。 */
+  const [preparing, setPreparing] = useState(false)
+  /**
+   * 続けて、確かめの窓を開かずに終わった回数（ほかの窓が出ている・離れようとした・今の版が替わった。UI-5-11）。
+   * 知らせは窓が開くまで残す（押したときに消すと、下のボタンが動いて、2度押しの2回目がほかの所に当たる）。
+   */
+  const [notOpened, setNotOpened] = useState(0)
+  const notOpenedRef = useRef<HTMLDivElement>(null)
+  useReveal(notOpenedRef, notOpened > 0 ? notOpened : null)
+  const windowGate = useWindowGate()
+  const versionNow = useRef(detail.currentVersionId)
+  useLayoutEffect(() => {
+    versionNow.current = detail.currentVersionId
+  }, [detail.currentVersionId])
   const failure = useFailureText()
   const firstRef = useRef<HTMLInputElement>(null)
 
@@ -691,10 +707,13 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
   }
 
   const toConfirm = async () => {
+    if (preparing) return
+    const mayOpen = windowGate()
     const body = build()
     if (body === null) return
     let same: string | null = null
     if (body.nameKana !== detail.nameKana || body.birthDate !== detail.birthDate) {
+      setPreparing(true)
       try {
         const r = await searchPatients({ nameKanaExact: body.nameKana, birthDate: body.birthDate })
         const others = r.ok ? r.value.results.filter((x) => x.patientId !== detail.patientId) : null
@@ -708,10 +727,17 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
         same = '同じ患者がいるかを確かめられませんでした。'
       }
     }
-    setConfirm({ body, same })
+    const open = mayOpen() && versionNow.current === body.expectedVersionId
+    flushSync(() => {
+      setPreparing(false)
+      setNotOpened((n) => (open ? 0 : n + 1))
+      if (open) setConfirm({ body, same })
+    })
   }
 
   const locked = sending || unknown !== null
+  /** 確かめの準備を待つ間と窓が出ている間は、欄を読むだけにする（書いた変更が、窓にも送る中身にも入らずに消えるため。UI-5-10 の(3)。#1486）。 */
+  const readOnly = preparing || confirm !== null
   const changed = (yes: boolean) => (yes ? <Mark kind="caution">変更あり</Mark> : null)
   /** 1行：項目／いまの内容／入れる欄。欄の名前は、行の見出しと同じ（読み上げに付ける）。 */
   const line = (label: string, now: ReactNode, field: ReactNode, mark?: ReactNode) => (
@@ -731,6 +757,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     className: styles.input,
     value,
     error,
+    readOnly,
     onChange: (e: { target: { value: string } }) => onChange(e.target.value),
   })
 
@@ -784,7 +811,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   <div role="radiogroup" aria-label="訂正後の性別" className={styles.sexes}>
                     {sexOrder.map((s) => (
                       <Choice key={s}>
-                        <input type="radio" name="edit-sex" checked={sex === s} onChange={() => setSex(s)} />
+                        <input type="radio" name="edit-sex" checked={sex === s} disabled={readOnly} onChange={() => setSex(s)} />
                         {sexLabels[s]}
                       </Choice>
                     ))}
@@ -801,11 +828,24 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       {unknown !== null && (
         <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
       )}
+      {notOpened > 0 && (
+        <div ref={notOpenedRef}>
+          <Notice kind="warning">訂正の確かめへ進んでいません。訂正するときは、もう一度［訂正の内容を確かめる］を押してください。</Notice>
+        </div>
+      )}
       <div className={styles.actions}>
         <Button onClick={onCancel} disabled={sending}>
           やめる
         </Button>
-        <span className={styles.spacer} />
+        {/* 待つ間の文は、ボタンの間の空きに収める（段を足すとボタンが動き、2度押しの2回目が外れてフォーカスが失われる） */}
+        <span role="status" className={preparing ? styles.waiting : styles.spacer}>
+          {preparing && (
+            <>
+              <span className={styles.line}>同じ患者を探しています。</span>
+              <span className={styles.line}>終わるまで書き換えられません。</span>
+            </>
+          )}
+        </span>
         {unknown !== null ? (
           <Button variant="primary" disabled={sending} onClick={() => void send(unknown)}>
             保存されたか確かめる
@@ -818,7 +858,8 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
           <>
             {!changedIdentity && <span className={styles.hint}>変えた項目がありません。</span>}
             {changedIdentity && reason.trim() === '' && <span className={styles.hint}>訂正の理由を入れてください。</span>}
-            <Button variant="primary" disabled={!changedIdentity || reason.trim() === '' || sending} onClick={() => void toConfirm()}>
+            {/* 待つ間は disabled にせず、フォーカスを残す（UI-7-9 の(1)）。押しても toConfirm が何もしない */}
+            <Button variant="primary" disabled={!changedIdentity || reason.trim() === '' || sending} aria-disabled={preparing || undefined} onClick={() => void toConfirm()}>
               訂正の内容を確かめる
             </Button>
           </>
