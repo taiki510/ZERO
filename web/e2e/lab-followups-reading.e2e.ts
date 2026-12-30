@@ -321,7 +321,7 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2・U5）：看護師・キーボー�
 
   // 今より後の日時で断られる（400）
   await m.getByLabel('結果', { exact: true }).selectOption('not_reached')
-  const at = m.getByLabel('連絡した日時')
+  const at = m.getByLabel('連絡した日', { exact: true })
   const now = await at.inputValue()
   await at.fill(`${new Date().getFullYear() + 1}${now.slice(4)}`)
   await attempt.press('Enter')

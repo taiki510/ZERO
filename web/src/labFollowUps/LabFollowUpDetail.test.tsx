@@ -427,3 +427,40 @@ describe('UI-7-6・FS-7 操作の後のフォーカス（PR #1090 の画面 U2�
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '対応待ちの一覧に戻る' })))
   })
 })
+
+describe('#777：連絡の試みの日付と時刻は文字の欄（UW-4-7）', () => {
+  const show = async () => {
+    const calls = serve((url, method) => {
+      if (method === 'GET' && isDetail(url)) return json(followUp())
+      return json({ actionId: 'a-1', followUpId: 'f-1', state: 'unreached', attemptCount: 1 }, 201)
+    })
+    render(<LabFollowUpDetail patient={p1} session={nurse} followUpId="f-1" onBackToList={() => undefined} />)
+    const day = await screen.findByLabelText<HTMLInputElement>('連絡した日')
+    const time = screen.getByLabelText<HTMLInputElement>('時刻')
+    fireEvent.change(screen.getByLabelText('結果'), { target: { value: 'not_reached' } })
+    const press = () => fireEvent.click(screen.getByRole('button', { name: '連絡の試みを記録する' }))
+    return { calls, day, time, press, sent: () => calls.filter((c) => c.method === 'POST') }
+  }
+
+  it.each([
+    ['20261216', '00:00', '2026-12-16T00:00:00+09:00'],
+    ['２０２６／１２／１６', '2359', '2026-12-16T23:59:00+09:00'],
+  ])('%s と %s を、日本時間の時点にして送る', async (typedDay, typedTime, expected) => {
+    const { day, time, press, sent } = await show()
+    expect(day.type).toBe('text')
+    fireEvent.change(day, { target: { value: typedDay } })
+    fireEvent.change(time, { target: { value: typedTime } })
+    press()
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(sent()[0]!.body?.occurredAt).toBe(expected)
+  })
+
+  it('読めない日付のまま押すと送らず、欄の下に直し方が出て日付の欄へ移る', async () => {
+    const { day, press, sent } = await show()
+    fireEvent.change(day, { target: { value: '12/16' } })
+    press()
+    expect(screen.getByText('連絡した日は 2026/12/15 の形で入れてください。')).toBeTruthy()
+    expect(document.activeElement).toBe(day)
+    expect(sent()).toHaveLength(0)
+  })
+})

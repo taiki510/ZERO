@@ -794,3 +794,39 @@ describe('7節：受付の状態', () => {
     expect(screen.queryByRole('button', { name: '訂正する' })).toBeNull()
   })
 })
+
+describe('#777：開始日・転帰日は文字の欄（UW-4-7）', () => {
+  it('読めない日付と受付の診療日より後の日付は確定できず理由が出る。全角は受け、YYYY-MM-DD で送る', async () => {
+    let added = false
+    const calls = serve((url, method) => {
+      if (url === '/api/encounters/e-1/diseases' && method === 'GET') return listOf(added ? [row({ diseaseId: 'dz-new', changedInThisEncounter: true })] : [])
+      if (url === '/api/encounters/e-1/diseases' && method === 'POST') {
+        added = true
+        return json({ diseaseId: 'dz-new', versionId: 'v-new', versionNumber: 1, finalizedAt: '2026-12-10T01:40:00Z' }, 201)
+      }
+      return undefined
+    })
+    show()
+    await openAdd()
+    await pickName('2型', /2型糖尿病/)
+    const day = screen.getByLabelText<HTMLInputElement>('開始日')
+    expect([day.type, day.value]).toEqual(['text', '2026/12/10'])
+    const confirm = () => screen.getByRole<HTMLButtonElement>('button', { name: '内容を確かめて確定する' })
+    const cases = [
+      ['12/01', '開始日は 2026/12/15 の形で入れてください'],
+      ['', '開始日を入れてください'],
+      ['2026/12/11', '開始日は受付の診療日（2026/12/10）以前にしてください'],
+    ] as const
+    for (const [typed, reason] of cases) {
+      fireEvent.change(day, { target: { value: typed } })
+      expect(screen.getByText(`確定できない理由：${reason}`)).toBeTruthy()
+      expect(confirm().disabled).toBe(true)
+    }
+    fireEvent.change(day, { target: { value: '２０２６／１２／０１' } })
+    confirmOpen()
+    expect(within(dialog()).getByRole('row', { name: /開始日 2026\/12\/01/ })).toBeTruthy()
+    confirmSend()
+    await screen.findByText(/確定しました（10:40）/)
+    expect((posts(calls)[0]!.body?.disease as { startedOn: string }).startedOn).toBe('2026-12-01')
+  })
+})

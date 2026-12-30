@@ -449,3 +449,44 @@ describe('#1361 ［状態を戻す］の前の保存で、消える前の失敗�
     expect(pageText()).toContain('保存できなかった入力があるため、状態を戻していません。')
   })
 })
+
+describe('#777：診療の日時は日付と時刻の2つの欄（1組の外へ出たときだけ保存する）', () => {
+  const sentClinicalAt = () =>
+    vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/draft')).map(([, init]) => (JSON.parse(String(init?.body)) as { clinicalAt: string }).clinicalAt)
+  const openFields = async () => {
+    serve()
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: '直す' }))
+    return { day: screen.getByLabelText<HTMLInputElement>('診療の日'), time: screen.getByLabelText<HTMLInputElement>('時刻') }
+  }
+
+  it.each([
+    ['00:00', '2026-12-12T00:00:00+09:00'],
+    ['2359', '2026-12-11T23:59:00+09:00'],
+  ])('日付から時刻へ移っても保存せず、欄は閉じない。1組の外へ出ると、日本時間の %s で1回だけ保存する', async (typed, expected) => {
+    const { day, time } = await openFields()
+    act(() => day.focus())
+    fireEvent.change(day, { target: { value: expected.slice(0, 10).replaceAll('-', '') } })
+    act(() => time.focus())
+    await settle()
+    expect(sentClinicalAt()).toEqual([])
+    expect(screen.getByLabelText('診療の日')).toBeTruthy()
+    fireEvent.change(time, { target: { value: typed } })
+    act(() => box('subjective').focus())
+    await settle()
+    expect(sentClinicalAt()).toEqual([expected])
+    expect(screen.queryByLabelText('診療の日')).toBeNull()
+    expect(document.activeElement).toBe(box('subjective'))
+  })
+
+  it('時刻だけ読めない間は保存を送らず、保存していない入力として残る', async () => {
+    const { time } = await openFields()
+    act(() => time.focus())
+    fireEvent.change(time, { target: { value: '955' } })
+    act(() => box('subjective').focus())
+    await settle()
+    expect(sentClinicalAt()).toEqual([])
+    expect(screen.getByText('時刻は 24時間制の 09:55 の形で入れてください。')).toBeTruthy()
+    expect(saveState().textContent).toBe('保存していない変更があります')
+  })
+})
