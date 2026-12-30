@@ -30,6 +30,8 @@ import { LabResultsExam } from '../labResults/LabResultsExam'
 import type { FollowUpUse } from '../labResults/useReportWindows'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
+import { EarlierToday, LastVisit, LaterVisitsNotice, PastVisits, type PreviousUse } from './PreviousVisits'
+import { usePreviousVisits, useShiftGuard } from './usePreviousVisits'
 import type { Target as QuestionnaireTarget } from '../questionnaires/api'
 import { DeclaredAllergy, QuestionnaireSummary } from '../questionnaires/QuestionnaireExam'
 import { navText } from '../questionnaires/text'
@@ -778,6 +780,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     setTemplateUndo(null)
     setTemplateStatus('')
   }, [changePending, clearSaveFailure])
+
+  // ---- 前回の記録・処方（#1364。record-history.md 6節）。2つのタブが同じ読みの結果を使う ----
+  const previousReader = usePreviousVisits({ encounterId, patientId: patient.patientId, ready: encounter !== null, withReason, alive })
+  const previousUse: PreviousUse = { reader: previousReader, patient, withReason, onOpenLabReport }
+  const rereadPrevious = previousReader.reread
+  const takesReferencePress = useShiftGuard(previousReader.view)
 
   useEffect(() => {
     let alive = true
@@ -1904,6 +1912,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         onSelect={(id) => {
           if (id === 'lab' && refTab !== 'lab') setLabOpenCount((n) => n + 1)
           if (id === 'nutrition' && refTab !== 'nutrition') setNutritionOpenCount((n) => n + 1)
+          if (id === 'past' && refTab !== 'past' && encounter !== null) rereadPrevious()
           setRefTab(id as RefTab)
         }}
         keepMounted
@@ -2208,9 +2217,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             : null
 
   const todayPanel = (
-    <>
+    <div
+      onClickCapture={(e) => {
+        if (takesReferencePress(e.detail)) return
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+    >
       {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
       <h3 className={styles.group}>{isToday ? `本日（${formatDate(encounter.serviceDate)}）` : `受付日（${formatDate(encounter.serviceDate)}。本日ではありません）`}</h3>
+      <LaterVisitsNotice reader={previousReader} />
       {questionnaireTarget !== null && (
         <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
       )}
@@ -2224,16 +2240,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       ) : (
         <p className={styles.paneNote}>予診は、この職種では表示しません。</p>
       )}
+      <EarlierToday {...previousUse} />
       <h3 className={styles.group}>前回から（{isToday ? '本日でない' : '受付日より前'}）</h3>
       {canReadPreinterview && <PreviousPreinterview serviceDate={encounter.serviceDate} />}
       {documents !== undefined && <CarePlanReviewLine counts={examDocuments.counts} onReread={examDocuments.reloadCounts} />}
-      {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
-      <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
-    </>
+      <LastVisit {...previousUse} labTab={labResults !== undefined} />
+    </div>
   )
-  const pastPanel = (
-    <p className={styles.paneNote}>前回までの確定した記録と処方を受診ごとに並べる面は、まだできていません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
-  )
+  const pastPanel = <PastVisits {...previousUse} receptionText={formatTime(encounter.acceptedAt)} />
   const backgroundPanel = (
     <>
       {background}

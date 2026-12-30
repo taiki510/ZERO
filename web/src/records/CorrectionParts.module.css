@@ -37,3 +37,26 @@
 .oneLine p {
   margin: 0;
 }
+
+/* 版の一覧を2段の行で並べる形（診察画面の参照の面。約420px の幅で横に送らせない。record-history.md 6.5） */
+.paneVersions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.paneVersions li {
+  display: grid;
+  gap: var(--zero-space-half);
+  padding: var(--zero-space-1) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.paneVersionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+}
