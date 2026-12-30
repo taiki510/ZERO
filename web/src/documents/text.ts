@@ -153,6 +153,26 @@ export const isChoiceKind = (kind: string) => kind === 'multi_choice' || kind ==
 export const isCopyable = (f: Pick<DocumentField, 'kind' | 'role'>): boolean =>
   (f.kind === 'text' && (f.role === 'goal' || f.role === 'behavior_goal' || f.role === 'guidance')) || (isChoiceKind(f.kind) && f.role === 'focus_area')
 
+/**
+ * 管理者が様式を直したために、前回の欄を今回の欄へ写せない理由（サーバーの CopyAsync の照らしと同じ。HZ-584）。写せるなら null。
+ * 符号が同じでも、名前・役割・選んだ言葉が違えば、前回の文は意味の違う欄に入る。
+ */
+export function copyRefusal(from: DocumentField, to: DocumentField): string | null {
+  if (from.label !== to.label) return `今回の様式では、この欄の名前が「${to.label}」に変わっています。`
+  if (from.kind !== to.kind || from.role !== to.role) return '今回の様式では、この欄の役割（目標・行動・指導など）が変わっています。'
+  const gone = from.choices.filter((c) => from.selected.includes(c.choiceKey) && !to.choices.some((x) => x.choiceKey === c.choiceKey && x.label === c.label))
+  return gone.length === 0 ? null : `前回選んだ「${gone.map((c) => c.label).join('」「')}」が、今回の選択肢にありません。`
+}
+/** 選んだのに写らなかった欄の知らせ。 */
+export function notCopiedText(from: readonly DocumentField[], to: readonly DocumentField[], keys: readonly string[]): string {
+  const lines = keys.map((key) => {
+    const [a, b] = [from.find((f) => f.fieldKey === key), to.find((f) => f.fieldKey === key)]
+    const why = a === undefined || b === undefined ? null : (a.text ?? '') === '' && a.selected.length === 0 ? '前回の欄が空です。' : copyRefusal(a, b)
+    return `「${a?.label ?? b?.label ?? '名前の分からない欄'}」は写していません。${why ?? '前回と今回で、欄の内容が合いません。'}`
+  })
+  return `${lines.join('')}今回の内容を確かめて入れてください。`
+}
+
 /** 読むだけで見せる中身の1つの欄（前回の計画・確定した内容・確定の窓で共通）。 */
 export function contentText(content: DocumentContent, f: DocumentField): string {
   if (f.kind === 'entry_date') return content.entryDate === null ? '（空）' : formatDate(content.entryDate)

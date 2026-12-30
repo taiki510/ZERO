@@ -1,0 +1,25 @@
+/*
+ * 一覧の区画。留めた見出しと列（Table の sticky）は区画の枠より上に描かれ、区画そのもののフォーカスの枠は途切れるので、
+ * 区画と同じ大きさの箱を上に重ねて枠を描く（受付一覧の #1363 と同じ形）。
+ */
+.frame {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.area:focus {
+  outline: none;
+}
+
+.area:focus + .ring {
+  position: absolute;
+  inset: 0;
+  z-index: 4; /* 留めた見出し（3）より上 */
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(var(--zero-focus-width) * -1);
+  pointer-events: none;
+}

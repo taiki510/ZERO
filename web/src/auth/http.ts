@@ -77,7 +77,7 @@ function requestToken(): string {
 
 export type HttpRequest = {
   /** 省くと GET。 */
-  readonly method?: 'GET' | 'POST' | 'PUT'
+  readonly method?: 'GET' | 'POST' | 'PUT' | 'PATCH'
   /** 口ごとのヘッダー（本文の種類など）。トークンと利用者の申告は出口が付ける。 */
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: BodyInit
