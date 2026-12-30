@@ -76,12 +76,17 @@ function serve({ draft, correction = false, quotations = [], candidates = ['m-we
   const puts: Json[] = []
   const creates: Json[] = []
   const finalizes: Json[] = []
+  /** 予診の取消などで、今の値でなくなった出所。 */
+  const withdrawn = new Set<string>()
   const plans: { put: (Special | undefined)[]; create: (Special | undefined)[]; finalize: (Special | undefined)[] } = { put: [], create: [], finalize: [] }
 
   const put = (body: Json): Response => {
     const d = state.draft
     if (d === null) return problem(409, 'draft-not-found')
     if (body.expectedRevision !== d.revision) return problem(409, 'draft-revision-conflict', { currentRevision: d.revision })
+    // 今の値でない出所は、足すときだけ断る（既に引用してあるものは見ない）。何も書かず、当たった一覧の位置と状態を返す（record-quotations.md 6.2）
+    const items = ((body.quotations ?? []) as { sourceId: string }[]).flatMap((s, i) => (withdrawn.has(s.sourceId) && !d.quotations.some((q) => q.sourceId === s.sourceId) ? [{ position: i + 1, state: 'withdrawn' }] : []))
+    if (items.length > 0) return problem(409, 'quotation-source-not-current', { items })
     d.revision++
     d.clinicalAt = String(body.clinicalAt)
     d.soap = { subjective: String(body.subjective), objective: String(body.objective), assessment: String(body.assessment), plan: String(body.plan) }
@@ -155,7 +160,7 @@ function serve({ draft, correction = false, quotations = [], candidates = ['m-we
       await settle()
     }
   }
-  return { state, puts, creates, finalizes, plans, otherScreen, hold }
+  return { state, puts, creates, finalizes, withdrawn, plans, otherScreen, hold }
 }
 function version(versionId: string, versionNumber: number, soap: Soap, quotations: Json[]): Json {
   return { recordId: 'r-1', versionId, versionNumber, author: doctor, finalizedAt: at, finalizedBy: doctor, clinicalAt: acceptedAt, lastDraftedAt: at, ...soap, voiding: null, rewriteOf: null, quotations, addenda: [] }
@@ -586,6 +591,118 @@ describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時
     const { view } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, {})
     // 引用だけで文のない O の「（文はありません。引用した値だけです）」（受入条件9）は、引用の行ではないので除いて見る
     for (const word of rowWords) expect(text(view).replaceAll(onlyQuotes, '')).not.toContain(word)
+  })
+})
+
+describe('#1508 受入条件7：この画面で入れて、まだ保存していない理由・引用も、衝突の見比べに「この画面の入力」として出て、見せたとおりに保存される', () => {
+  /** O に文を入れておく（引用だけの O の書き方（受入条件9）が、引用の行の照らしに混ざらないように）。 */
+  const withText = { soap: { ...before, objective: '架空の所見' } }
+  const theirs: Soap = { ...withText.soap, subjective: theirS }
+  const sourcesOf = (quotations: readonly Json[]) => quotations.map((q) => q.sourceId).sort()
+  async function saveMine(server: ReturnType<typeof serve>) {
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(server.state.draft!.soap).toEqual({ ...theirs, subjective: mineS })
+  }
+
+  pending.each([
+    ['別の画面は理由を変えていない', undefined, '前の理由'],
+    ['別の画面も理由を変えていた', '別の画面で直した理由', '別の画面で直した理由'],
+  ] as const)('訂正の理由を書き換えて衝突した（%s）：書き換えた理由と、保存されている理由の両方が出て、書き換えた理由が保存される', async (_, reason, stored) => {
+    const { server } = await open({ correction: true, draft: withText })
+    server.otherScreen({ soap: theirs, ...(reason === undefined ? {} : { reason }) })
+    type('subjective', mineS)
+    fireEvent.change(document.getElementById('correction-reason')!, { target: { value: 'この画面で書き換えた理由' } })
+    await pressSave()
+    const view = conflictView()
+    expect(text(view)).toContain('訂正の理由')
+    expect(text(view)).toContain('この画面で書き換えた理由')
+    expect(text(view)).toContain(stored)
+    await saveMine(server)
+    expect(server.state.draft!.reason).toBe('この画面で書き換えた理由')
+  })
+
+  pending.each([
+    ['ほかに引用はない', [], [], ['m-weight']],
+    ['前からの引用を、別の画面が外していた', ['m-pulse'], [], ['m-pulse', 'm-weight']],
+    ['別の画面が、別の引用を足していた', [], ['m-pulse'], ['m-weight']],
+  ] as const)('引用を足す保存が衝突した（%s）：足した引用が見比べに出て、この画面の引用がそのまま保存される', async (_, base, stored, mine) => {
+    const { server } = await open({ draft: withText, quotations: base.map((id) => quotation(id)) })
+    server.otherScreen({ soap: theirs, quotations: stored.map((id) => quotation(id)) })
+    type('subjective', mineS)
+    await press(await screen.findByRole('button', { name: quoteWeight }))
+    expect(server.puts).toHaveLength(1)
+    const view = conflictView()
+    expect(text(view)).toContain('引用')
+    expect(text(view)).toContain('体重 64.2')
+    // 脈拍は、どの場合も片方の画面にだけある。あれば、それも出る
+    if (base.length + stored.length > 0) expect(text(view)).toContain('脈拍 72')
+    await saveMine(server)
+    expect(sourcesOf(server.state.draft!.quotations)).toEqual(mine)
+    expect(text()).not.toContain('保存していない引用')
+  })
+
+  pending.each([
+    ['別の画面は引用を変えていない', ['m-weight']],
+    ['別の画面が、別の引用を足していた', ['m-weight', 'm-pulse']],
+  ] as const)('引用を［外す］保存が衝突した（%s）：引用の行が出て、外した引用は保存されている側にだけ出る。この画面の入力で保存すると、外れている', async (_, stored) => {
+    const { server } = await open({ draft: withText, quotations: [quotation('m-weight')] })
+    server.otherScreen({ soap: theirs, quotations: stored.map((id) => quotation(id)) })
+    type('subjective', mineS)
+    await press(button(/^外す　体重/))
+    expect(server.puts).toHaveLength(1)
+    const view = conflictView()
+    expect(text(view)).toContain('引用')
+    expect(count(text(view), '体重 64.2'), '外した引用が、この画面の入力にも出ている').toBe(1)
+    await saveMine(server)
+    expect(server.state.draft!.quotations).toEqual([])
+  })
+})
+
+describe('#1508 受入条件7・5：［この画面の入力で保存する］の後、この画面の引用がサーバーに断られた（別の画面が外した引用の出所が、取消されていた）', () => {
+  /** 体重の出所が取消され、別の画面はその引用を外して保存した。この画面には、まだ体重の引用がある。 */
+  async function withdrawnElsewhere(base: readonly string[], stored: readonly string[]) {
+    const { server } = await open({ quotations: base.map((id) => quotation(id)) })
+    server.withdrawn.add('m-weight')
+    server.otherScreen({ soap: { ...before, subjective: theirS }, quotations: stored.map((id) => quotation(id)) })
+    type('subjective', mineS)
+    type('objective', '架空の所見')
+    await pressSave()
+    expect(text(conflictView())).toContain('体重 64.2')
+    return server
+  }
+  const saved: Soap = { ...before, subjective: mineS, objective: '架空の所見' }
+
+  pending.each([
+    ['引用はそれだけ', ['m-weight'], [], []],
+    ['断られない引用もある', ['m-weight', 'm-pulse'], ['m-pulse'], ['m-pulse']],
+    ['断られない引用もあり、別の画面は両方を外していた', ['m-weight', 'm-pulse'], [], ['m-pulse']],
+  ] as const)('%s：4欄は保存され、断られた引用だけが入らず、「引用できませんでした：…」が出る。次の保存は、断られた引用を送らずに通る', async (_, base, stored, left) => {
+    const server = await withdrawnElsewhere(base, stored)
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(server.state.draft!.soap).toEqual(saved)
+    expect(server.state.draft!.quotations.map((q) => q.sourceId)).toEqual(left)
+    expect(shows(notQuoted)).toBe(true)
+    expect(shows(/引用できませんでした：[^。]*脈拍/), '断られていない引用を、入っていないと書かない').toBe(false)
+    expect(text()).not.toContain('保存していない引用')
+    const sent = server.puts.length
+    type('plan', '架空の方針')
+    await pressSave()
+    expect(server.puts).toHaveLength(sent + 1)
+    expect(JSON.stringify(server.puts[sent])).not.toContain('m-weight')
+    expect(server.state.draft!.soap).toEqual({ ...saved, plan: '架空の方針' })
+  })
+
+  pending('［この画面の入力で保存する］の後、応答を待たずに［内容を確かめて確定する］を押した：4欄は保存されるが窓は開かず、引用が入っていないことを出す', async () => {
+    const server = await withdrawnElsewhere(['m-weight'], [])
+    fireEvent.click(button('この画面の入力で保存する'))
+    await press(button(toConfirm))
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(server.finalizes).toHaveLength(0)
+    expect(shows(notQuoted)).toBe(true)
+    expect(server.state.draft).toMatchObject({ quotations: [], soap: saved })
   })
 })
 
