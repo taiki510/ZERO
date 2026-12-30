@@ -5,6 +5,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
 import { closePrint, countPrints, detail, expectSeen, finalized, list, LONG_BIRTH, openCounter, patientOf, prints, secondVersion, seen, SIZES, squeeze } from './support/documentsCounter.ts'
+import { isoToday } from './support/documents.ts'
 import { apiOk, button, nav, own, prepareLongPatient, prepareVisit, recordBody, sameDay, staffPage, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 
@@ -106,7 +107,7 @@ test('HZ-588・DOC-V20・V15（写しの分。この流れだけ）：写しの�
   await doctor.close()
 })
 
-test('DOC-V6・V-47（写しの窓の分）：最も長い氏名・10枚の紙・別の患者の値2件で、開いた直後・最後まで送った後・送っている間・結果が分からない間・印が3件以上変わった後に、患者・版の状態・知らせ・2つのボタンが送らずに見える。前の版が3つでも右の面からはみ出さず、帯のボタンは1段に収まる', async ({ browser, page }) => {
+test('DOC-V6・V-47（写しの窓の分）：最も長い氏名・10枚の紙・別の患者の値2件で、開いた直後・最後まで送った後・送っている間・結果が分からない間・印が3件以上変わった後に、患者・版の状態・知らせ・2つのボタンが送らずに見える。前の版が3つでも右の面からはみ出さず、帯のボタンは1段に収まる。文書を開いた直後の右の面では、今の版の「出所が訂正された」と紙の中身の始まりが、送らずに見える', async ({ browser, page }) => {
   await sameDay(page, 240_000)
   const { v, doctor, documentId, versionId } = await finalized(browser, prepareLongPatient, '架空の長い目標の文。'.repeat(40), '架空の長い行動の文。'.repeat(40))
   const nurse = await staffPage(browser, 'dev-nurse')
@@ -226,6 +227,24 @@ test('DOC-V6・V-47（写しの窓の分）：最も長い氏名・10枚の紙�
   await expect(m.locator('#document-print')).toBeEmpty()
   await button(dialog, 'やめる').click()
   await expect(button(m, COPY), '窓を閉じたら、押したボタンへ戻る').toBeFocused()
+
+  // 前の版が3つある文書の、今の版の体重が後から訂正された：文書を開き直した直後（右の面を送らない）
+  await m.unroute(new RegExp(`/documents/${documentId}/versions/`))
+  await m.unroute(printUrl)
+  const again = await staffPage(browser, 'dev-nurse')
+  await correctWeight(again.page, v, 58.4)
+  await again.close()
+  await m.reload()
+  await expect(nav(m)).toBeVisible()
+  await openCounter(m, v)
+  await expect(old.getByRole('button')).toHaveCount(3)
+  const mark = detail(m).getByText(/^出所が訂正された：.*今の値：58\.4 kg/)
+  for (const size of [...SIZES].reverse()) {
+    await m.setViewportSize(size)
+    await expectSeen(`右の面 ${size.width}×${size.height}：`, [['今の版の知らせ', mark], ['紙の中身の1行目', detail(m).getByRole('table').getByRole('row').first()]])
+    expect(await detail(m).evaluate((e) => [e, ...e.querySelectorAll('*')].every((x) => x.scrollTop === 0)), '測る前に右の面が送られていた').toBe(true)
+    await snap(m, `documents-old-versions-and-mark-${size.height}`)
+  }
   await doctor.close()
 })
 
@@ -282,5 +301,41 @@ test('DOC-V15（写しの紙の分）：写し・訂正版・氏名と生年月�
     expect(page_.foot, '足が紙の下の余白に入った').toBeGreaterThanOrEqual(11.9)
   }
   await closePrint(m)
+  await doctor.close()
+})
+
+test('HZ-588・DOC-V20（写した元の分。訂正と取消の組だけ）：A から B、B から C へ写した計画で、B が訂正され A が取消されると、C の写しの窓の「確定の後に変わったこと」に、本物のサーバーの知らせが2つとも、1回ずつ出る', async ({ browser, page }) => {
+  await sameDay(page, 120_000)
+  const { v, doctor, template, documentId: a, versionId: a1 } = await finalized(browser, (clerk) => prepareVisit(clerk, '架空 連写子', '1957-05-06', uniqueKana()), '架空の写す目標')
+  const m = doctor.page
+  /** sourceVersionId の版の目標を写した計画を確定する。 */
+  const copiedPlan = async (sourceVersionId: string) => {
+    const { documentId, revision } = await apiOk(m, 'POST', `/api/encounters/${v.encounterId}/documents`, { requestId: crypto.randomUUID(), patientId: v.patientId, templateId: template.templateId })
+    const numbers = { ...own(v), versionNumber: 1, attemptNumber: 1 }
+    const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
+    const saved = await apiOk(m, 'PUT', `/api/documents/${String(documentId)}/draft`, {
+      ...numbers, expectedRevision: revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: null,
+      fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), { fieldKey: 'goal', text: '' }, { fieldKey: 'behavior_goal', text: '' }, { fieldKey: 'achievement', text: '' }],
+    })
+    const copied = await apiOk(m, 'POST', `/api/documents/${String(documentId)}/draft/copies`, { ...numbers, expectedRevision: saved.revision, sourceVersionId, fieldKeys: ['goal'], overwrite: [] })
+    expect(copied.notCopied).toEqual([])
+    const done = await apiOk(m, 'POST', `/api/documents/${String(documentId)}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: copied.revision, acknowledged: [] })
+    return { documentId: String(documentId), versionId: String(done.versionId) }
+  }
+  const b = await copiedPlan(a1)
+  const c = await copiedPlan(b.versionId)
+  await secondVersion(m, v, b.documentId, b.versionId)
+  await apiOk(m, 'POST', `/api/documents/${a}/cancellation`, { ...own(v), requestId: crypto.randomUUID(), versionId: a1, reason: '架空の取消の理由' })
+
+  await openCounter(m, v)
+  await list(m).locator(`[data-document="${c.documentId}"]`).getByRole('button', { name: '療養計画書' }).click()
+  await expect(detail(m)).toContainText('架空の写す目標')
+  await button(m, COPY).click()
+  const changes = window_(m).getByRole('region', { name: '確定の後に変わったこと' })
+  await expect(changes.getByText(/^写した元が訂正された：.* の療養計画書は第2版になりました。$/)).toHaveCount(1)
+  await expect(changes.getByText(/^写した元の療養計画書（.*）が取消されました。別の患者の内容が含まれていないか、写した文を読み直してください。$/)).toHaveCount(1)
+  await expect(changes, '直接の元の同じ知らせを、もう1回出している').not.toContainText('に訂正されました')
+  for (const state of ['※写した元が訂正された', '※写した元が取消された']) await expect(window_(m)).toContainText(state)
+  await snap(m, 'document-copy-chained')
   await doctor.close()
 })
