@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, Mark, Notice, PatientNumber, PickList, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, useShowPick } from '../ui'
+import { Button, Dialog, Mark, Notice, PatientNumber, PickOptions, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -1709,7 +1709,7 @@ function NamePicker({
         }}
       />
       {shown !== null && (
-        <PickList id={listId} className="drug-options">
+        <PickOptions id={listId} className="drug-options">
           {shown.items.length === 0 && <li>{shown.failed ? '病名を探せませんでした。もう一度打ち直してください' : '該当する病名はありません'}</li>}
           {shown.items.map((d, i) => (
             <li key={`${d.releaseId}:${d.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
@@ -1719,7 +1719,7 @@ function NamePicker({
           <li id={`${listId}-opt-${shown.items.length}`} role="option" aria-selected={active === shown.items.length} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(shown.items.length)}>
             「{q}」をマスタにない病名として付ける
           </li>
-        </PickList>
+        </PickOptions>
       )}
       {unpicked && (
         <UnpickedNotice

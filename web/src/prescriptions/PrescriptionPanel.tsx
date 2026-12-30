@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
-import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, isUnpicked, Mark, Notice, PatientNumber, PickList, StateLabel, TextArea, UnpickedNotice, useShowPick, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, isUnpicked, Mark, Notice, PatientNumber, PickOptions, StateLabel, TextArea, UnpickedNotice, useShowPick, ZeroLook } from '../ui'
 import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -2447,7 +2447,7 @@ function DrugPicker({ value, typed, readOnly, onType, onPick }: { value: LineFor
         }}
       />
       {shown !== null && (
-        <PickList id={listId} className={`drug-options ${styles.options}`}>
+        <PickOptions id={listId} className={`drug-options ${styles.options}`}>
           {shown.items === null ? <li>薬を探せませんでした。もう一度打ち直してください</li> : options.length === 0 && <li>該当する薬はありません</li>}
           {options.map((d, i) => (
             <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
@@ -2455,7 +2455,7 @@ function DrugPicker({ value, typed, readOnly, onType, onPick }: { value: LineFor
               {d.units.find((u) => u.code === d.productUnit)?.label ?? d.productUnit}　{d.route === 'oral' ? '内服' : d.route === 'injection' ? '注射' : '外用'}　{d.code}
             </li>
           ))}
-        </PickList>
+        </PickOptions>
       )}
       {unpicked && (
         <UnpickedNotice

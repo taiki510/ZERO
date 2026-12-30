@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PickList, UnpickedNotice, useShowPick } from '.'
+import { PickOptions, UnpickedNotice, useShowPick } from '.'
 
 let sent: string[] = []
 beforeEach(() => {
@@ -18,24 +18,24 @@ afterEach(() => {
 })
 
 const drugs = ['架空薬A', '架空薬B', '架空薬C']
-function Field({ onPane }: { onPane?: () => void }) {
+function Field() {
   const input = useRef<HTMLInputElement>(null)
   const [items, setItems] = useState<readonly string[] | null>(null)
   const [active, setActive] = useState(0)
   const [unpicked, setUnpicked] = useState(false)
   useShowPick(input, items, active, unpicked)
   return (
-    <div onMouseDown={onPane}>
+    <div>
       <input ref={input} role="combobox" aria-expanded={items !== null} aria-controls="list" aria-describedby={unpicked ? 'text' : undefined} onChange={() => setUnpicked(true)} />
       {items !== null && (
-        <PickList id="list">
+        <PickOptions id="list">
           {items.length === 0 && <li>該当する薬はありません</li>}
           {items.map((d, i) => (
             <li key={d} role="option" aria-selected={i === active}>
               {d}
             </li>
           ))}
-        </PickList>
+        </PickOptions>
       )}
       {unpicked && <UnpickedNotice id="text" text="候補から選んでいません" action="元の薬に戻す" disabled={false} onAction={() => undefined} />}
       <button onClick={() => setItems(drugs)}>候補が届く</button>
