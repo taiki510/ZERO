@@ -221,3 +221,11 @@ describe('#1475 開いた受付を替えても、前の受付に打った文字�
     await waitFor(() => expect(disabled(toConfirm(panel()))).toBe(false))
   })
 })
+
+it('#1475 候補の一覧は欄のすぐ下、印はその下（間に印を置くと、低い画面で候補が面の外へ出て、見ていない薬を Enter で選ぶ）', async () => {
+  await start({ rxs: [fresh('rx-a')] })
+  type(boxes()[0], drugY.slice(0, 2))
+  const found = await screen.findByRole('listbox')
+  expect(boxes()[0].nextElementSibling).toBe(found)
+  expect(squeeze(found.nextElementSibling?.textContent ?? '')).toContain(MARK)
+})

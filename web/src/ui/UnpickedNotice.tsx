@@ -14,7 +14,7 @@ type Props = {
   onAction: () => void
 }
 
-/** 打って探して選ぶ欄に、候補から選んでいない文字が残っている間の印と、戻すボタン（#1475、ui-guidelines.md 4節）。欄のすぐ下、候補の一覧の上に置く。 */
+/** 打って探して選ぶ欄に、候補から選んでいない文字が残っている間の印と、戻すボタン（#1475、ui-guidelines.md 4節）。欄と候補の一覧（PickList）の下に置く（間に置くと、低い画面で候補が面の外へ押し出される）。 */
 export function UnpickedNotice({ id, text, action, disabled, onAction }: Props) {
   return (
     <span className={styles.box} data-unpicked="">
