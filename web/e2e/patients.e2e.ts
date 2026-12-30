@@ -97,6 +97,10 @@ test('REQ-201・202・208・209：登録・重複の疑いの確かめ・連絡�
   await expect(compare).toBeVisible()
   await expect(compare.getByText('違う')).toHaveCount(1)
   await expect(page.getByRole('button', { name: '住所・電話番号を変更する' })).toBeDisabled()
+  // 保険と予約の札も読むだけにする（#1499・HZ-005。職種と札ごとの確かめは compareReadOnly.acceptance.test.tsx）。
+  await expect(page.getByText('今はここで記録・変更できません。先に、同じ人かどうかを決めてください。')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: '主保険を記録する' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '予約を作る' })).toHaveCount(0)
   await compare.getByRole('button', { name: '別の人だった：登録に戻る' }).click()
   await expect(page.getByText('開いて確かめた：別の人')).toBeVisible()
   // 別人と決めた候補の氏名・切り替えの知らせを、帯2に残さない（画面のレビューの必須2。UI-3-7）。
@@ -110,6 +114,9 @@ test('REQ-201・202・208・209：登録・重複の疑いの確かめ・連絡�
   const second = await registeredNumber(page)
   expect(second).not.toBe(first)
   await expect(page.getByText(new RegExp(`別人として登録（確かめた候補：患者ID ${first}）`))).toBeVisible()
+  // 段を終えて開いた患者には、記録の操作が出る（上の「出ない」が、名前の違いや権限で通っていないことも確かめる）。
+  await expect(page.getByRole('button', { name: '主保険を記録する' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '予約を作る' })).toBeVisible()
 
   // 連絡先の変更は、識別の項目を消さない（REQ-208 の1）。
   await page.getByRole('button', { name: '住所・電話番号を変更する' }).click()

@@ -319,6 +319,7 @@ export function AllergySection({
   onUnauthorized,
   onEditingChange,
   onInputChange,
+  blockedReason,
 }: {
   who: Who
   view: ReadView<Allergies>
@@ -329,12 +330,14 @@ export function AllergySection({
   onEditingChange?: (editing: boolean) => void
   /** 段に、記録していない入力があるか（離れる前の確かめに使う。UI-3-8。#1386）。 */
   onInputChange?: (input: BackgroundInput) => void
+  /** 今は記録・変更させない理由（登録の重複の候補を照らし合わせている間。#1499・HZ-005）。書き込みの操作を出さず、書ける職員に理由を出す。 */
+  blockedReason?: string
 }) {
   /** 帯2のアレルギーの印から、この見出しへフォーカスを移す（見出しにフォーカスを置けるようにする）。 */
   const headingRef = useRef<HTMLHeadingElement>(null)
   const canRecord = useHasPermission('allergy.record')
   const canFood = useHasPermission('allergy.record.food')
-  const canWrite = (c: Category) => (c === 'food' ? canFood : canRecord)
+  const canWrite = (c: Category) => blockedReason === undefined && (c === 'food' ? canFood : canRecord)
   const [adding, setAdding] = useState<{ category: Category; cause: string; symptom: string; requestId: string } | null>(null)
   const [editing, setEditing] = useState<{ category: Category; entry: AllergyEntry; cause: string; symptom: string } | null>(null)
   const [dialog, setDialog] = useState<AllergyDialog | null>(null)
@@ -423,6 +426,7 @@ export function AllergySection({
   return (
     <ZeroLook>
       <Panel title="アレルギー" headingId="allergy-title" headingRef={headingRef} titleNote={<SectionWho who={who} readAt={view.phase === 'ok' ? hhmm(view.readAt) : null} />}>
+        {blockedReason !== undefined && (canRecord || canFood) && view.phase !== 'off' && <p className={styles.text}>{blockedReason}</p>}
         {message !== null && (
           <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
             <Notice kind={message.kind}>{message.text}</Notice>
@@ -764,6 +768,7 @@ export function MedicalSectionView({
   collapsible = false,
   onEditingChange,
   onInputChange,
+  blockedReason,
 }: {
   who: Who
   view: ReadView<MedicalBackground>
@@ -777,8 +782,11 @@ export function MedicalSectionView({
   onEditingChange?: (editing: boolean) => void
   /** 段に、記録していない入力があるか（節K1 と同じ）。 */
   onInputChange?: (input: BackgroundInput) => void
+  /** 今は記録・変更させない理由（節K1 と同じ）。 */
+  blockedReason?: string
 }) {
-  const writable = useHasPermission('allergy.record')
+  const canRecord = useHasPermission('allergy.record')
+  const writable = canRecord && blockedReason === undefined
   const [collapsed, setCollapsed] = useState(false)
   const [adding, setAdding] = useState<{ section: MedicalSection; form: MedForm; requestId: string } | null>(null)
   const [editing, setEditing] = useState<{ section: MedicalSection; entry: MedicalEntry; form: MedForm } | null>(null)
@@ -988,6 +996,7 @@ export function MedicalSectionView({
   return (
     <ZeroLook>
       <Panel title="既往歴・他院の処方薬" headingId="medical-title" titleNote={<SectionWho who={who} readAt={view.phase === 'ok' ? hhmm(view.readAt) : null} />}>
+        {blockedReason !== undefined && canRecord && view.phase !== 'off' && <p className={styles.text}>{blockedReason}</p>}
         {message !== null && (
           <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
             <Notice kind={message.kind}>{message.text}</Notice>
