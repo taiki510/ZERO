@@ -12,10 +12,11 @@
 //   (e) 下書きが見つかって開いた後に、「確かめられませんでした」の知らせを残すか消すかは設計にないので、照らさない。
 //   (f) 前からある自分の下書き（作る操作を押す前から面に出ていたもの）は、写した元が同じでも「今作れた下書き」に数えない。見分け方は決めない（押す前の一覧と比べる、など）。
 //       結果が分からない間に、別の画面で同じ元から作られた下書きは、一覧だけでは見分けられない。ここでは確かめていない（PR #1523 の本文）。
+//   (g) 実装前の確かめの後に、#1507 のコメント【画面の設計】3節で、分からない間に画面を離れる前の窓が決まった。別の患者を開く3件は、窓の文を照らしてから移る（leaveUnresolved）。
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  card, disabled, draft, drugX, drugY, drugZ, focused, hold, isCreate, isRxList, isSources, json, line, lost, NOW, openRx, p1, p1b, panel, patientBand, problem, rx, screenText, seen, serve, settle, show, squeeze, textOf, ver, visit, world,
+  card, disabled, draft, drugX, drugY, drugZ, focused, hold, isCreate, isRxList, isSources, json, line, lost, nav, noDialog, NOW, openRx, p1, p1b, panel, patientBand, problem, rx, screenText, seen, serve, settle, show, squeeze, textOf, ver, visit, world,
   type Call, type Rx, type World, YESTERDAY, numberOf,
 } from './correctionKit.test'
 
@@ -551,6 +552,20 @@ describe('REQ-403・REQ-404-3・HZ-104・UI-6-2 #1507 断られたときの知�
 })
 
 describe('HZ-006・HZ-007・PU-3 #1507 結果が分からない作成を、別の患者に当てない', () => {
+  /** 処方を作れたか分からないまま［受付一覧］へ移る。離れる前の窓が出て（窓を出しただけでは移らない）、［入力を捨てて移る］で受付一覧へ移る。作成の要求は増えない。 */
+  async function leaveUnresolved(calls: Call[]) {
+    const sent = creates(calls).length
+    press(within(nav()).getByRole('button', { name: '受付一覧' }))
+    const d = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+    expect(within(d).getAllByRole('paragraph').map(textOf)).toEqual(['処方を作れたかどうか分かっていません。離れると、確かめられなくなります。先に処方のタブで、作れたかを確かめてください。'])
+    expect(screen.queryByText(/時点の内容/)).toBeNull()
+    expect(patientBand().textContent).toContain(numberOf(p1))
+    press(within(d).getByRole('button', { name: '入力を捨てて移る' }))
+    await screen.findByText(/時点の内容/)
+    noDialog()
+    expect(creates(calls)).toHaveLength(sent)
+  }
+
   it.each([['応答が失われた', lost], ['作れた', null]] as const)("作成の応答を待つ間に、同じ読みの別の患者 P1' を開いた。%s応答が届いても、P1' の面に知らせも下書きも出ず、P1 の読み直しも送らず、P1' の処方は新しい requestId・P1' の患者IDで作れる", async (_, reply) => {
     const w = scene()
     const calls = await start(w)
@@ -559,6 +574,7 @@ describe('HZ-006・HZ-007・PU-3 #1507 結果が分からない作成を、別�
     w.hooks.push({ when: isCreate(p1), reply: async (go) => { const made = go(); await gate; return reply === null ? made : reply() } })
     pressOp('写す')
     await waitFor(() => expect(creates(calls)).toHaveLength(1))
+    await leaveUnresolved(calls)
     await openRx(p1b)
     const before = calls.length
     release()
@@ -588,6 +604,7 @@ describe('HZ-006・HZ-007・PU-3 #1507 結果が分からない作成を、別�
     await seen(UNKNOWN)
     await settle()
     late()
+    await leaveUnresolved(calls)
     await openRx(p1b)
     expect(screenText()).not.toContain(UNKNOWN)
     press(button('前回の処方を写す'))
