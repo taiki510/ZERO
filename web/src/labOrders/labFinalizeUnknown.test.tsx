@@ -48,6 +48,7 @@ function serve() {
       }
       const [, id, action] = /^\/api\/lab-orders\/([^/]+)\/(draft|finalize)$/.exec(url) ?? []
       if (action === 'draft') {
+        if (body.expectedRevision !== orders[id].revision) return problem(409, 'draft-revision-conflict', { lastDraftedAt: at })
         orders[id].revision++
         orders[id].destination = String(body.destination)
         return reply({ revision: orders[id].revision, lastDraftedAt: at, complete: true, availability: [] })
@@ -308,6 +309,53 @@ describe('#1460 確定を断られて窓が閉じたとき：答えの知らせ�
         expect(shown.at(-1)).toContain(text)
       } else expectAnswered(text)
     })
+
+  /** 保存していない入力がないときの、衝突の知らせの全文（#1464）。 */
+  const conflictOnly = /この下書きは、別の画面で保存されています（\d+:\d+）。［保存されている内容に切り替える］で読み直してください。$/
+  const alertText = () => screen.getByRole('alert').textContent
+
+  it('#1464 確定へ進む準備で別の画面の保存に気づいた（窓を開かない）：知らせまで送ってフォーカスを移し、書きかけがないのに「まだ保存されていません」と書かない', async () => {
+    const { server } = await opened()
+    await press(button('やめる', screen.getByRole('dialog')))
+    Object.assign(server.orders['lo-1'], { revision: 9, destination: 'inside' })
+    await press(button('内容を確かめて確定する', card()))
+    expectAnswered('この下書きは、別の画面で保存されています')
+    expect(alertText()).toMatch(conflictOnly)
+    expect(server.finalizes).toEqual([])
+  })
+
+  it('#1464 この画面で書いて保存した後の読み直しで気づいた：保存は済んでいるので「まだ保存されていません」と書かず、「保存しました」も残さない', async () => {
+    const { server } = await opened()
+    await press(button('やめる', screen.getByRole('dialog')))
+    await press(inside())
+    let release: () => void = () => undefined
+    server.lists.push(new Promise((r) => (release = () => r(undefined))))
+    await press(button('内容を確かめて確定する', card()))
+    expect(server.orders['lo-1']).toMatchObject({ revision: 2, destination: 'inside' })
+    Object.assign(server.orders['lo-1'], { revision: 3, destination: 'outside' })
+    release()
+    await settle()
+    expectAnswered('この下書きは、別の画面で保存されています')
+    expect(alertText()).toMatch(conflictOnly)
+    expect(card().textContent).not.toMatch(/保存しました|保存しています/)
+    expect(inside().checked).toBe(true)
+  })
+
+  it.each(ways)('#1464 $way が 409 draft-revision-conflict：書きかけがないので「まだ保存されていません」と書かない', async ({ go }) => {
+    await go((s) => Object.assign(s.orders['lo-1'], { revision: 9 }))
+    expect(alertText()).toMatch(conflictOnly)
+  })
+
+  it('#1464 書きかけのある保存が 409 draft-revision-conflict：この画面の入力が保存されていないことを書く', async () => {
+    const { server } = await opened()
+    await press(button('やめる', screen.getByRole('dialog')))
+    Object.assign(server.orders['lo-1'], { revision: 9 })
+    await press(inside())
+    await press(button('下書きを保存する', card()))
+    expect(alertText()).toContain('この下書きは、別の画面で保存されています')
+    expect(alertText()).toContain('この画面の入力は、まだ保存されていません。')
+    expect(server.orders['lo-1'].destination).toBe('outside')
+  })
 
   it('403（確定の権限がない）でも同じ', async () => {
     await ways[0].go((s) => void s.next.push({ wrote: false, answer: () => problem(403, 'forbidden') }))

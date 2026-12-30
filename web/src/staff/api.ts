@@ -114,6 +114,31 @@ export type Policy = { readonly selfApproval: boolean; readonly revision: number
 
 export type Privilege = { readonly operation: string; readonly operationName: string; readonly holders: readonly (Person & { readonly staffId: string; readonly usageStatus: string })[] }
 
+/** 本人・ほかの管理者への知らせの1件（UserNotices.cs の NoticeView）。種類・したこと・状態は、知らない値も文字のまま持つ。 */
+export type NoticeItem = {
+  readonly kind: string
+  readonly id: string
+  readonly action: string | null
+  readonly occurredAt: string
+  /** self は本人あて、admins はほかの管理者あて。 */
+  readonly audience: string
+  readonly byOperator: boolean
+  /** 行った人。申請を経た変更では、承認した人。運用者なら null。 */
+  readonly performedBy: Person | null
+  readonly requestedBy: Person | null
+  readonly approvedBy: Person | null
+  readonly target: Person | null
+  readonly before: Values | null
+  readonly after: Values | null
+  readonly settingKey: string | null
+  readonly reason: string | null
+  readonly trustedSource: string | null
+  readonly acknowledged: boolean
+}
+
+/** 自分の知らせの件数と、承認できる人にだけ、承認待ちの申請の件数。 */
+export type NoticeCounts = { readonly unacknowledged: number; readonly pendingApprovals: number | null }
+
 /** 申請になったときの応答（202）。 */
 export type Submitted = { readonly change: Change; readonly approversAvailable: number }
 
@@ -265,6 +290,28 @@ const rolesChange = (value: unknown): RolesChange => {
   }
 }
 
+const noticeItem = (value: unknown): NoticeItem => {
+  const r = rec(value)
+  return {
+    kind: str(r.kind),
+    id: str(r.id),
+    action: orNull(r.action, str),
+    occurredAt: str(r.occurredAt),
+    audience: str(r.audience),
+    byOperator: str(r.actorKind) === 'operator',
+    performedBy: orNull(r.performedBy, person),
+    requestedBy: orNull(r.requestedBy, person),
+    approvedBy: orNull(r.approvedBy, person),
+    target: orNull(r.target, person),
+    before: orNull(r.before, values),
+    after: orNull(r.after, values),
+    settingKey: orNull(r.settingKey, str),
+    reason: orNull(r.reason, str),
+    trustedSource: orNull(r.trustedSource, str),
+    acknowledged: bool(r.acknowledged),
+  }
+}
+
 const policy = (value: unknown): Policy => {
   const r = rec(value)
   return {
@@ -304,8 +351,10 @@ export const getPrivileges = () =>
       holders: list(rec(p).holders).map((h) => ({ staffId: str(rec(h).staffId), ...person(h), usageStatus: str(rec(h).usageStatus) })),
     })),
   }))
-/** 承認待ちの申請の件数。監査に残らず、無操作の時刻を進めない口（20.2）。 */
-export const getPendingApprovals = () => call('GET', '/api/auth/notices/count', (v) => num(rec(v).pendingApprovals))
+/** 帯1の知らせと左の列の承認待ちの件数。監査に残らず、無操作の時刻を進めない口（20.2）。 */
+export const getNoticeCounts = () => call('GET', '/api/auth/notices/count', (v): NoticeCounts => ({ unacknowledged: num(rec(v).unacknowledged), pendingApprovals: orNull(rec(v).pendingApprovals, num) }))
+/** 直近90日の知らせ。無操作の時刻を進めるので、自動では読まない（20.2）。 */
+export const getNotices = () => call('GET', '/api/auth/notices', (v) => list(rec(v).items).map(noticeItem))
 
 // ---- 書き込み ----
 
@@ -337,6 +386,12 @@ export const postPasswordReset = (userId: string, identityVerificationMethod: st
   call('POST', `/api/admin/users/${user(userId)}/password-reset`, (v) => ({ code: str(rec(v).resetCode), expiresAt: str(rec(v).expiresAt) }), { identityVerificationMethod })
 export const putSecondFactor = (userId: string, identityVerificationMethod: string) =>
   call('PUT', `/api/auth/second-factor/${user(userId)}`, (v) => ({ secret: str(rec(v).secret), otpauthUri: str(rec(v).otpauthUri) }), { identityVerificationMethod })
+
+/** 1回に確かめられる件数の上限（サーバーと同じ）。 */
+export const noticesPerRequest = 1000
+export const postNoticesSeen = (items: readonly { readonly kind: string; readonly id: string }[]) => call('POST', '/api/auth/notices/ack', () => null, { items: items.map(({ kind, id }) => ({ kind, id })) })
+/** 自分のパスワードを変える。今のパスワードが違うときも、失敗が続いてロックしたときも、同じ 403 が返る。 */
+export const postOwnPassword = (currentPassword: string, newPassword: string) => call('POST', '/api/auth/password', () => null, { currentPassword, newPassword })
 
 // ---- CSV ----
 
