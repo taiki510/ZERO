@@ -389,7 +389,15 @@ export function parseEncounterRow(value: unknown): EncounterRow {
   }
 }
 
-export type ReceptionOptions = { readonly departments: readonly Department[]; readonly physicians: readonly StaffRef[] }
+/** 担当医の候補。userId は利用者ID で、同じ氏名の候補を見分けるときだけ画面に出す（physicianLabel.ts。#1451）。応答になければ null。 */
+export type PhysicianCandidate = StaffRef & { readonly userId: string | null }
+
+export type ReceptionOptions = { readonly departments: readonly Department[]; readonly physicians: readonly PhysicianCandidate[] }
+
+function physicianCandidate(value: unknown): PhysicianCandidate {
+  const userId = rec(value).userId
+  return { ...staffRef(value), userId: typeof userId === 'string' && userId !== '' ? userId : null }
+}
 
 /** 1件の受付（visit-flow.md 7.1節）。患者の識別情報は持たない。 */
 export type EncounterDetail = NextVisitSummary & {
@@ -445,7 +453,7 @@ export type Created = { readonly encounterId: string; readonly status: Encounter
 export function fetchOptions(): Promise<ApiResult<ReceptionOptions>> {
   return call('GET', '/api/reception/options', (v) => {
     const r = rec(v)
-    return { departments: list(r.departments).map(department), physicians: list(r.physicians).map(staffRef) }
+    return { departments: list(r.departments).map(department), physicians: list(r.physicians).map(physicianCandidate) }
   })
 }
 

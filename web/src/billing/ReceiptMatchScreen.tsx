@@ -13,7 +13,9 @@ import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, orNone, sexLabels } from '../patients/format'
 import { Button, Mark, Notice, PatientNumber, SelectField, ZeroLook } from '../ui'
 import { existingAcceptedAt, fetchOptions, type ReceptionOptions, type StatusLabels, type VisitKind } from '../reception/api'
+import { ChosenUserId } from '../reception/ChosenUserId'
 import { formatServiceDate, formatTime, visitKindLabels } from '../reception/format'
+import { namesakeUserId, physicianLabel } from '../reception/physicianLabel'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { usePressGuard } from '../records/pressGuard'
 import { focusLost, reveal } from './focus'
@@ -100,6 +102,10 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   const pressed = useRef<Element | null>(null)
   const presses = usePressGuard()
 
+  /** 担当医の候補（読めていなければ空）。レセコンの受付・予約の担当医も、候補に同じ氏名の人がいれば利用者ID で見分ける（#1451）。 */
+  const physicians = options === 'loading' || options === 'failed' ? [] : options.physicians
+  const receiptPhysicianLabel = receiptPhysicianText(row, physicians)
+
   const zp = row.zeroPatient
   const samePatient = zp !== null && patient !== null && patient.patientId === zp.patientId
   const form: 'A' | 'B' | 'past' | null = candidates.length > 0 ? 'B' : date === today ? 'A' : 'past'
@@ -183,16 +189,17 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
     const receiptTime = row.visitTime ?? '時刻なし'
     const notes: string[] = []
     if (answer.physicianDiffers === true) {
-      notes.push(`担当医が、レセコンの受付（${receiptPhysicianText(row)}）と ZERO の受付で違います。どちらが正しいか確かめ、誤っている側を直してください。`)
+      notes.push(`担当医が、レセコンの受付（${receiptPhysicianLabel}）と ZERO の受付で違います。どちらが正しいか確かめ、誤っている側を直してください。`)
     } else if (answer.physicianDiffers === null) {
       notes.push('担当医の照らし合わせは、この確かめではしていません。')
     }
     if (action.kind === 'create') {
-      const physicianName = options !== 'loading' && options !== 'failed' ? (options.physicians.find((p) => p.staffId === physician)?.displayName ?? '') : ''
+      const chosenPhysician = physicians.find((p) => p.staffId === physician)
+      const physicianText = chosenPhysician === undefined ? '' : physicianLabel(physicians, chosenPhysician)
       const kind = visitKind === null ? '' : `　${visitKindLabels[visitKind]}`
       const appt = Array.isArray(appointments) ? appointments.find((a) => a.appointmentId === answer.appointmentId) : undefined
       setDone({
-        text: `ZERO の受付を作り、レセコンの受付（${receiptTime}）に結び付けました：${who}　${receiptDepartmentText(row)}　担当 ${physicianName}${kind}${appt === undefined ? '' : `　予約 ${appt.startTime} から`}`,
+        text: `ZERO の受付を作り、レセコンの受付（${receiptTime}）に結び付けました：${who}　${receiptDepartmentText(row)}　担当 ${physicianText}${kind}${appt === undefined ? '' : `　予約 ${appt.startTime} から`}`,
         notes,
         encounterId: answer.encounterId,
       })
@@ -348,8 +355,9 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   const mismatch = identityStop || row.identityMatch !== 'match'
   const busy = phase === 'sending'
   const locked = busy || phase === 'unknown'
-  const physicianLabel = receiptPhysicianText(row)
+  const chosenUserId = namesakeUserId(physicians, physician)
   const selectedPhysicianDiffers = physician !== '' && row.receiptPhysician?.staffId !== null && row.receiptPhysician?.staffId !== physician
+  const unlinkedCode = row.receiptPhysician !== null && row.receiptPhysician.staffId === null ? row.receiptPhysician.code : null
   const createReady = confirmed && physician !== '' && visitKind !== null && appointment !== null && (!zp.hasActiveIdentityLink || acknowledged)
   const chosenAppt = Array.isArray(appointments) && appointment !== null && appointment !== 'none' ? appointments.find((a) => a.appointmentId === appointment) : undefined
 
@@ -388,7 +396,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             '',
           )}
           {compareRow('診療科', `${row.receiptDepartment.code} → ${receiptDepartmentText(row)}`, '')}
-          {compareRow('担当医', row.receiptPhysician === null ? '（なし）' : `${row.receiptPhysician.code} → ${physicianLabel}`, '')}
+          {compareRow('担当医', row.receiptPhysician === null ? '（なし）' : `${row.receiptPhysician.code} → ${receiptPhysicianLabel}`, '')}
           {compareRow('受付時刻', row.visitTime ?? '（なし）', '')}
         </tbody>
       </table>
@@ -508,7 +516,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <label htmlFor={`candidate-${c.encounterId}`}>
                     {encounterLine(c, statusLabels)}（結び付けなし）
                     {row.receiptPhysician?.staffId !== null && row.receiptPhysician !== null && c.attendingPhysician.staffId !== row.receiptPhysician.staffId && (
-                      <Mark kind="caution">{`担当医がレセコンの受付（${physicianLabel}）と違います`}</Mark>
+                      <Mark kind="caution">{`担当医がレセコンの受付（${receiptPhysicianLabel}）と違います`}</Mark>
                     )}
                   </label>
                 </div>
@@ -593,27 +601,33 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
               <div className={styles.physician}>
                 <SelectField
                   label="担当医*"
-                  hint={row.receiptPhysician !== null && row.receiptPhysician.staffId === null ? `レセコンの担当医（${row.receiptPhysician.code}）は ZERO の医師に対応づけられていません` : undefined}
+                  className={styles.physicianSelect}
+                  hint={
+                    unlinkedCode !== null || chosenUserId !== null ? (
+                      <>
+                        {unlinkedCode !== null && `レセコンの担当医（${unlinkedCode}）は ZERO の医師に対応づけられていません`}
+                        {chosenUserId !== null && <ChosenUserId userId={chosenUserId} />}
+                      </>
+                    ) : undefined
+                  }
                   value={physician}
                   disabled={locked || options === 'loading'}
                   onChange={(e) => setPhysician(e.target.value)}
                   onKeyDown={blockEnter}
                 >
                   <option value="">選んでください</option>
-                  {options !== 'loading' &&
-                    options !== 'failed' &&
-                    options.physicians.map((p) => (
-                      <option key={p.staffId} value={p.staffId}>
-                        {p.displayName ?? '（名前のない職員）'}
-                        {p.staffId === row.receiptPhysician?.staffId ? '（レセコンの受付の値）' : ''}
-                      </option>
-                    ))}
+                  {physicians.map((p) => (
+                    <option key={p.staffId} value={p.staffId}>
+                      {physicianLabel(physicians, p)}
+                      {p.staffId === row.receiptPhysician?.staffId ? '（レセコンの受付の値）' : ''}
+                    </option>
+                  ))}
                 </SelectField>
                 {selectedPhysicianDiffers && row.receiptPhysician !== null && row.receiptPhysician.staffId !== null && (
-                  <Mark kind="caution">{`レセコンの受付の担当医（${physicianLabel}）と違います`}</Mark>
+                  <Mark kind="caution">{`レセコンの受付の担当医（${receiptPhysicianLabel}）と違います`}</Mark>
                 )}
                 {chosenAppt?.attendingPhysician != null && physician !== '' && chosenAppt.attendingPhysician.staffId !== physician && (
-                  <Mark kind="caution">{`予約の担当医（${chosenAppt.attendingPhysician.displayName ?? ''}）と違います`}</Mark>
+                  <Mark kind="caution">{`予約の担当医（${physicianLabel(physicians, chosenAppt.attendingPhysician)}）と違います`}</Mark>
                 )}
               </div>
               {options === 'failed' && <Notice kind="error">担当医の一覧を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}

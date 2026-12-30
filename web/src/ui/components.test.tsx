@@ -134,6 +134,15 @@ describe('ボタン（5.1節）', () => {
     expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe('理由を入れると押せます')
   })
 
+  it('UI-5-6：Enter を押し続けたときの繰り返しは受けない。最初の Enter と、ほかのキーは止めず、画面が渡した onKeyDown も呼ぶ', () => {
+    const onKeyDown = vi.fn()
+    render(<Button onKeyDown={onKeyDown}>記録する</Button>)
+    const button = screen.getByRole('button', { name: '記録する' })
+    const passes = (key: string, repeat: boolean) => fireEvent.keyDown(button, { key, repeat })
+    expect([passes('Enter', false), passes('Enter', true), passes('ArrowDown', true), passes('Tab', true)]).toEqual([true, false, true, true])
+    expect(onKeyDown).toHaveBeenCalledTimes(4)
+  })
+
   it('UI-5-6：送信中は「確定しています…」に変えて押せなくし、二度押しを受けない', () => {
     const onClick = vi.fn()
     render(

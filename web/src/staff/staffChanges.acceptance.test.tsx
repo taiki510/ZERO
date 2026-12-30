@@ -268,6 +268,20 @@ describe('#84 SM-V17：5つの種類のどれでも「承認すると何が起�
     hasNot(box, '医師が確定するまでは')
   })
 
+  it.each<[string, Change, string[], string]>([
+    ['まだ一度も変えていない設定を広げる（前が null）', setting('staff.delegated_entry.prescription', null, ['nurse']), ['代行入力（処方）', 'できるようになる：看護師'], 'できなくなる：'],
+    ['広げた設定を元に戻す（後が null）', setting('staff.delegated_entry.prescription', ['nurse'], null), ['代行入力（処方）', 'できなくなる：看護師'], 'できるようになる：'],
+  ])('権限の設定の値がサーバーの既定（null）でも、知らない設定と扱わず、変わるところを出して承認できる：%s', async (_, c, texts, not) => {
+    const server = serve(staffOfClinic(), [c])
+    await openChanges()
+    const box = await openApproval('権限の設定')
+    has(box, ...texts)
+    hasNot(box, not, '不明な設定', 'null')
+    press(box, '承認する')
+    await focusOnDone('承認しました')
+    expect(writes(server)).toHaveLength(1)
+  })
+
   it.each<[string, Change]>([
     ['対応表にない設定', setting('staff.mada_nai', ['clerk'], ['nurse'])],
     ['知らない職種の入った値', setting('staff.prescription_print_roles', ['clerk'], ['clerk', 'pharmacist'])],

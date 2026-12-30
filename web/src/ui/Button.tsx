@@ -19,14 +19,22 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
   ref?: Ref<HTMLButtonElement>
 }
 
-/** ボタン。既定の type は button（フォームの中で、押すつもりのない送信をしない）。 */
-export function Button({ variant = 'normal', busy = false, busyText, disabledReason, disabled, className, type = 'button', children, ref, ...rest }: Props) {
+/**
+ * ボタン。既定の type は button（フォームの中で、押すつもりのない送信をしない）。
+ * Enter の押し続け（キーの繰り返し）は受けない（UI-5-6）：ブラウザは押している間ずっと click を出すので、操作の結果で
+ * フォーカスが次の操作へ移ると、見ていないものまで実行する。
+ */
+export function Button({ variant = 'normal', busy = false, busyText, disabledReason, disabled, className, type = 'button', children, ref, onKeyDown, ...rest }: Props) {
   const reasonId = useId()
   const off = disabled === true || busy
   const showReason = off && !busy && disabledReason !== undefined && disabledReason !== ''
   const button = (
     <button
       {...rest}
+      onKeyDown={(e) => {
+        if (e.repeat && e.key === 'Enter') e.preventDefault()
+        onKeyDown?.(e)
+      }}
       data-variant={variant}
       ref={ref}
       type={type}
