@@ -1,6 +1,7 @@
 // 画面L1：レセコンの受付の一覧（docs/specs/billing-link-m3-ui.md 3節）。持ち主の設定が receipt_system の医療機関で、医事職員が使う。
 // 患者を開かずに見る一覧で、行を選んで［照らし合わせる］（Enter）を押したときに初めて患者を開く（受付一覧 R1 と同じ考え）。
 // 並びはレセコンの受付時刻の順で、要対応を上に寄せない。読み直した後に選ぶ行は、行の位置でなくレセコンの受付の識別子で選び直す。
+// 画面の側から行を選ばない（#1409、HZ-015・HZ-001）：選ばれるのは、職員が選んだ受付と、照らし合わせていた受付（initialSelect）だけ。
 // 形は受付一覧・予約一覧と同じ一覧の型（#822 の画面の設計5節）：見出しの行・日付の行・知らせ・一覧・選んだ行の帯を置き、一覧だけをスクロールする。
 // レセコンから毎回読むので、見出しに読んだ時刻を出し、読めなかった（503）ときは空の一覧と別の見た目にする。
 import { useContext, useEffect, useRef, useState } from 'react'
@@ -10,7 +11,7 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate } from '../patients/format'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
-import { Button, Mark, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
+import { Button, ListArea, Mark, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
 import { focusLost } from './focus'
 import { formatServiceDate } from '../reception/format'
 import { identityCell, receiptAttentionSummary, receiptDepartmentText, receiptPhysicianText, receiptRowText, todayIso, zeroEncounterCell, type Cell } from './receiptFormat'
@@ -20,7 +21,7 @@ import styles from './ReceiptVisitsScreen.module.css'
 type Props = {
   /** 初めに出す日（YYYY-MM-DD）。画面L2 から戻ったときは同じ日。 */
   initialDate?: string | null
-  /** 初めに選ぶ行（レセコンの受付の識別子）。画面L2 から戻ったとき。 */
+  /** 初めに選ぶ行（レセコンの受付の識別子）。画面L2 から戻ったとき。なければ、どの行も選ばない。 */
   initialSelect?: string | null
   /** ［照らし合わせる］：行の患者を開いて画面L2 を出す（患者の対応がない行は、患者を閉じて形C）。 */
   onMatch: (row: ReceiptVisitRow, date: string) => void
@@ -31,11 +32,10 @@ type Props = {
 type Load = { kind: 'loading' } | { kind: 'ok'; at: string } | { kind: 'failed'; message: string; at: string | null } | { kind: 'notUsed' }
 
 /**
- * 一覧の読み出しの求め。select：読み終えたら選ぶ受付（画面L2 から戻ったとき）。keep：同じ日の読み直し（読み終えた時に選んでいる受付を、選び直す）。
- * from：求めたときにフォーカスのあった所（待つ間に職員が動かしたら、行へ奪わない）。
+ * 一覧の読み出しの求め。keep：同じ日の読み直し（押したボタンにフォーカスを残す）。
+ * from：求めたときにフォーカスのあった所（待つ間に職員が動かしたら、一覧へ奪わない）。
  */
-type Request = { n: number; select: string | null; keep: boolean; from: Element | null }
-
+type Request = { n: number; keep: boolean; from: Element | null }
 
 function nowText(): string {
   return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date())
@@ -54,15 +54,18 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
   const [dateError, setDateError] = useState<string | null>(null)
   const [list, setList] = useState<ReceiptVisitList | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
-  const [selectedRef, setSelectedRef] = useState<string | null>(null)
+  /** 選んでいる受付。初めの読みが失敗しても持ち続け、読み直せたときに選ぶ（戻ってきた受付を忘れない）。日付を変えたら捨てる。 */
+  const [selectedRef, setSelectedRef] = useState<string | null>(initialSelect)
   const [missing, setMissing] = useState(false)
-  const [request, setRequest] = useState<Request>(() => ({ n: 0, select: initialSelect, keep: false, from: document.activeElement }))
+  const [request, setRequest] = useState<Request>(() => ({ n: 0, keep: false, from: document.activeElement }))
   const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
-  /** 今、選んでいる受付と、行を出しているか（読み直しを待つ間に別の行を選んだら、その行を選び直す）。 */
-  const now = useRef<{ selected: string | null; rows: boolean }>({ selected: null, rows: false })
+  /** どの行も選んでいないときに、一覧の区画へフォーカスを移す求めの数。 */
+  const [areaFocus, setAreaFocus] = useState(0)
+  /** 今、選んでいる受付（読み直しを待つ間に別の行を選んだら、その行を選び直す）。 */
+  const selectedNow = useRef<string | null>(initialSelect)
   useEffect(() => {
-    now.current = { selected: selectedRef, rows: list !== null && list.items.length > 0 }
-  }, [selectedRef, list])
+    selectedNow.current = selectedRef
+  }, [selectedRef])
 
   useEffect(() => {
     let live = true
@@ -89,18 +92,21 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
           setList(null)
           return
         }
-        const wanted = request.keep ? now.current.selected : request.select
+        // 選んでいた受付だけを、識別子で選び直す。選んでいない・一覧にないときは、代わりの行を選ばない（別の患者の行を選んだまま Enter を押さない。3節、HZ-015）
+        const wanted = selectedNow.current
         const found = wanted !== null && r.value.items.some((i) => i.externalVisitRef === wanted)
-        // 読み直した後は、識別子で選び直す。前に選んでいた行がなければ、どの行も選ばない（別の患者の行を選んだまま Enter を押さない。3節）。
-        // 行が出ているのにどれも選んでいなかったとき（選んでいた受付が消えた後）も、読み直しで勝手に別の行を選ばない。
-        const chosen = found ? wanted : wanted !== null || (request.keep && now.current.rows) ? null : (r.value.items[0]?.externalVisitRef ?? null)
+        const chosen = found ? wanted : null
         setMissing(wanted !== null && !found)
         setList(r.value)
         setLoad({ kind: 'ok', at: nowText() })
         setSelectedRef(chosen)
-        // 開いたとき・日付を変えたときは行へ移す。読み直しは、押したボタンにフォーカスを残す。待つ間に職員が別の所へ移していたら奪わない（UI-7-6）。
-        const active = document.activeElement
-        if (chosen !== null && (focusLost() || (!request.keep && active === request.from))) setFocusTarget({ key: chosen, n: request.n })
+        // 開いたとき・日付を変えたときは、選んだ行か、選んでいなければ一覧の区画へ移す（区画では Enter を押しても何も開かない）。
+        // 読み直しは、押したボタンにフォーカスを残す。待つ間に職員が別の所へ移していたら奪わない（UI-7-6）。
+        const lost = focusLost()
+        if (lost || (!request.keep && document.activeElement === request.from)) {
+          if (chosen !== null) setFocusTarget({ key: chosen, n: request.n })
+          else if (lost || r.value.items.length > 0) setAreaFocus((n) => n + 1)
+        }
       })
       .catch((e: unknown) => {
         if (!live) return
@@ -154,7 +160,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
 
   const reload = () => {
     setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, select: null, keep: true, from: document.activeElement }))
+    setRequest((r) => ({ n: r.n + 1, keep: true, from: document.activeElement }))
   }
 
   const select = (row: ReceiptVisitRow) => {
@@ -180,7 +186,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
     setMissing(false)
     setLoad({ kind: 'loading' })
     setDate(iso)
-    setRequest((r) => ({ n: r.n + 1, select: null, keep: false, from: document.activeElement }))
+    setRequest((r) => ({ n: r.n + 1, keep: false, from: document.activeElement }))
   }
 
   const linkedSamePatient = (row: ReceiptVisitRow) => row.linkedEncounterId !== null && !row.linkedToOtherPatient && row.zeroPatient !== null
@@ -298,7 +304,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
           </div>
         )}
         {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
-        <div className={styles.list}>
+        <ListArea className={styles.list} focusRequest={areaFocus}>
           {list === null && busy && (
             <p role="status" className={styles.message}>
               レセコンの受付を読み込んでいます…（レセコンに問い合わせています）
@@ -322,8 +328,14 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
               onFocusRequestHandled={() => setFocusTarget(null)}
             />
           )}
-        </div>
-        {/* ⑤ 選んだ行の帯（下に留める）。操作のない行でも帯は消さず、理由を出す */}
+        </ListArea>
+        {/* ⑤ 選んだ行の帯（下に留める）。操作のない行でも帯は消さず、理由を出す。選んでいない間も高さを取る（選んだときに一覧が縮んで、選んだ行が帯の下に隠れない） */}
+        {selected === null && items.length > 0 && (
+          <div className={styles.band}>
+            <p className={styles.bandIdentity}>受付を選んでいません。一覧の行を選んでください。</p>
+            <div className={styles.bandActions} />
+          </div>
+        )}
         {selected !== null && (
           <section aria-label="選んだ行の操作" className={styles.band}>
             <div className={styles.bandIdentity}>
