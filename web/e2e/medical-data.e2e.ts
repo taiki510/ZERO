@@ -173,7 +173,7 @@ test('MD-V7・MD-V12・K-16・HZ-111・HZ-171：来院の受理の後に中途�
 // ---- 長い内容の下見（中身だけを差し替える） ----
 
 const drugs = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({ versionId: `v-${i}`, lineNo: i + 1, drugName: `架空の長い名前の糖尿病薬${i + 1}錠500mg`, mode: 'uniform', amount: '2', unit: 'tablet', unitLabel: '錠', per: 'daily', timings: [], usageName: '1日2回 朝夕食後', timesPerDay: 2, durationKind: 'days', durationValue: 28, conversions: i === 0 ? ['once_to_daily'] : [] }))
+  Array.from({ length: n }, (_, i) => ({ versionId: `v-${i}`, lineNo: i + 1, drugName: `架空の長い名前の糖尿病薬${i + 1}錠500mg`, mode: 'uniform', amount: '2', unit: 'tablet', unitLabel: '錠', per: 'daily', timings: [], usageName: '1日2回 朝夕食後', timesPerDay: 2, durationKind: 'days', durationValue: 28, conversions: i === 0 ? ['daily_from_once'] : [] }))
 const diseases = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ versionId: `dv-${i}`, name: `架空の病名${i + 1}`, coded: true, modifiers: [], changeKind: 'added', primary: i === 0, suspected: false, startedOn: '2026-01-01', outcome: 'none', outcomeOn: null }))
 const labs = (n: number) => Array.from({ length: n }, (_, i) => ({ versionId: 'lv-1', testName: `架空検査${i + 1}`, destination: 'outside' }))

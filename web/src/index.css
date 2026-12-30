@@ -137,11 +137,6 @@ fieldset.plain {
   flex: 1;
 }
 
-/* 相違の2つ目の操作（送り直し）。重い方を間を空けて後ろに置く（billing-link-m3-ui.md 6.2、UI-2-6）。 */
-.billing-secondary-action {
-  margin-left: 2rem;
-}
-
 button.primary {
   font-weight: 700;
 }
@@ -212,19 +207,8 @@ button.danger {
  * 予約一覧（AP1）も #823 で載せ替え、appointments/AppointmentListScreen.module.css に移した。
  * 患者を探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑いの一覧と、受付の段（R2）・患者の予約（AP2・AP3）も #820 で載せ替えた。
  * 継続管理（K1・K2・K10）は #825 で載せ替え、care/CareFrame.module.css・care/CareTask.module.css に移した。
- * ここに残る reception-*・selected-band*・selected-row・billing-attention・row-marks は、レセコンの受付などが
- * まだ使っている（それぞれの画面の載せ替えで移す）。
+ * レセコンの受付・照らし合わせ・会計連携（画面B）・会計連携の設定は #822 で載せ替え、billing/ の各 .module.css に移した。
  */
-.reception-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 1rem;
-}
-
-.reception-head h1 {
-  margin: 0;
-}
 
 /* 受付の段の選択の欄（fieldset）も、ほかの行と同じく見出しを左に並べる。 */
 fieldset.form-row > legend.label {
@@ -233,62 +217,10 @@ fieldset.form-row > legend.label {
   padding: 0;
 }
 
-.reception-attention {
-  margin: 0.25rem 0;
-  font-weight: 600;
-}
-
-/* 1366×768 の本体（約 1160px）に12列を収める（14.1節）。患者ID・氏名・生年月日などは折り返さず、会計連携の列だけ折り返してよい（UI-8-6）。 */
-.reception-table {
-  width: 100%;
-  font-size: 0.9375rem;
-}
-
-.reception-table th,
-.reception-table td {
-  padding: 0.2rem 0.35rem;
-  vertical-align: top;
-}
-
-.reception-scroll {
-  max-height: calc(100vh - 22rem);
-  min-height: 8rem;
-}
-
 .nowrap {
   white-space: nowrap;
 }
 
-/* 受付一覧の氏名の下の文字の印（会計の受診の一覧が今も使う）。共通部品の印の並べ枠は RowIdentityMarks.module.css。 */
-.row-marks {
-  display: block;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.selected-row {
-  background: #e8f0fe;
-  outline: 2px solid #1a1a1a;
-}
-
-/* 会計連携の要対応（拒否・不明・前回届かなかった）は、文字に加えて注意の枠（赤は使わない。UI-6-9・8-4）。 */
-.billing-attention {
-  outline: 2px dashed #1a1a1a;
-  outline-offset: -3px;
-  font-weight: 600;
-}
-
-/* 選んだ行の操作の帯：押す前に、どの患者のどの受付かを大きな文字で読ませる（14.3節）。 */
-.selected-band {
-  position: sticky;
-  bottom: 0;
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 2px solid #1a1a1a;
-  background: #ffffff;
-}
-
-.selected-band-identity,
 .dialog-identity {
   margin: 0;
   font-size: 1.15rem;
@@ -395,48 +327,6 @@ fieldset.form-row > legend.label {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
-}
-
-/* ---- 会計連携（画面B）と確かめ（画面B2）。docs/specs/visit-flow.md 14.8節 ---- */
-.billing-part {
-  margin-top: 0.75rem;
-}
-
-.billing-part h3 {
-  margin: 0.25rem 0;
-}
-
-/* 状態の下の文。注意の枠（billing-attention）を重ねるときに枠と文字が離れるよう内側に余白を取る。 */
-.billing-guide {
-  margin: 0.25rem 0;
-  padding: 0.35rem 0.5rem;
-}
-
-.billing-state-label {
-  padding: 0 0.25rem;
-}
-
-/* 対応づけの確かめでは、レセコンの患者番号を大きく ID の字体で出す（0とO、1とl を見分ける。UI-8-5）。 */
-.billing-number-large {
-  font-size: 1.6rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.billing-external-number {
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-
-/* 見出しの中の状態の文字は1行の中の要素なので、注意の枠を外側に出して文字に重ねない。 */
-.billing-state-label.billing-attention {
-  outline-offset: 2px;
-}
-
-/* 会計の結果の伝票（billing-link-m3.md 14.9）。金額の列は右に揃え、桁の幅をそろえる（UI-8-5）。 */
-.settlement-invoices .number-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 過去の記録（画面H）。docs/specs/record-history.md ---- */

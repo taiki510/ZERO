@@ -2,7 +2,7 @@
 
 作業 VM は Git の作業コピー、PM の連続運転、担当の状態と連絡、独立監視役を受け持つ。軽量 VM は開発用の Claude Code を起動し、Claude のサービスと通信する。実行環境には、それを利用する開発用アカウントの認証情報を置く。作業 VM は実行環境を1つから登録できる。
 
-CI は GitHub のホストランナーで動き、作業 VM では動かない（ADR-0061）。作業 VM の負荷は、PM・担当・監視役と、担当の手元の試験で決まる。手元の重い試験の同時実行は `heavy-slot.sh` で抑える。割り当ての目安は作業 VM が20 vCPU・40 GiB、実行 VM が2 vCPU・4 GiB・30 GB。電源断が必要な割り当ての変更は、連続運転を止め、動いている担当がいないときに行う。
+CI は GitHub のホストランナーで動き、作業 VM では動かない（ADR-0061）。作業 VM の負荷は、PM・担当・監視役と、担当の手元の試験で決まる。手元の重い試験の同時実行は `heavy-slot.sh` で抑える。割り当ての目安は作業 VM が20 vCPU・40 GiB、実行 VM が2 vCPU・4 GiB・ディスク30 GB以上（下の「実行 VM のディスク」）。電源断が必要な割り当ての変更は、連続運転を止め、動いている担当がいないときに行う。
 
 ## 作業 VM
 
@@ -49,6 +49,55 @@ CI は GitHub のホストランナーで動き、作業 VM では動かない�
 
    `audit_root` は監視役を担当する実行環境にだけ指定する。`require_warp` は WARP を必須にする環境で有効にする。受け側の sshd にも `ClientAliveInterval 10` と `ClientAliveCountMax 2` を設定し、回線が途切れたときにセッションを終えられるようにする。
 5. 認証の持ち主が用意したトークンを、実行ユーザーのみに読める権限 `0600` のファイルに値だけ保存する。起動プログラムは Claude Code にファイル記述子で渡す。
+6. 会話記録の保存期間とログの上限を入れる。管理者が、レビュー済みの作業コピーで `sudo bash scripts/host/install-storage-limits.sh <専用ユーザー>` を実行する。WARP を後から入れたときは、もう一度流す。中身と確かめ方は次の節にある。
+
+## 実行 VM のディスク
+
+2026-12-30 に、ディスク（12 GB）が満杯になって PM の連続運転が止まった。埋めていたのは、Claude Code の会話記録（よく動く日は1日1.2〜1.6 GB）と、WARP の記録がほとんどを占めるシステムのログだった（#1446）。
+
+| 項目 | 値 | 決めている場所 |
+| --- | --- | --- |
+| ディスクの大きさ | 30 GB以上。よく使う実行先は60 GB（2026-12-30 の実機は m2 が60 GB、m1 が30 GB） | `scripts/host/new-wake-vms.ps1` の `-DiskGB`（既定は30。それより小さくはできない） |
+| 会話記録（`~/.local/state/zero/claude-profile/projects`） | 7日。毎日の `systemd-tmpfiles-clean.timer` が消す | `/etc/tmpfiles.d/zero-claude-projects.conf` |
+| journal（システムのログ） | 合計200 MBまで | `/etc/systemd/journald.conf.d/10-zero-size.conf` |
+| WARP の記録（WARP を使う VM だけ） | syslog に重ねて書かない。journal には残る | `/etc/rsyslog.d/10-zero-warp.conf` |
+
+下の3つは `scripts/host/install-storage-limits.sh` が入れる。何度流しても同じ結果になり、設定が入っている VM にも、専用ユーザーのセッションが動いている間にも流せる。流したときに、7日を過ぎた会話記録はその場で消える。値を変えるときは、スクリプトとこの表を一緒に変えて流し直す。
+
+入れた後に、実行 VM で確かめる。
+
+```bash
+df -h /
+systemctl list-timers systemd-tmpfiles-clean.timer
+systemd-analyze cat-config systemd/journald.conf | grep SystemMaxUse
+journalctl --disk-usage
+sudo tail -n 1000 /var/log/syslog | grep -c warp-svc
+```
+
+最後の数は、設定の後に書かれた行だけになれば0になる。`/var/log/syslog` にそれまで書かれた分は、ログの入れ替え（logrotate）で消えるまで残る。
+
+### ディスクを広げる
+
+Windows の端末で、VM の管理者が行う。
+
+1. `~/.config/zero/claude-runtimes` でその実行先を `off` にし（「アカウントの休止・使用率の変更」）、動いている PM・担当・監視役が終わるのを待つ。
+2. 空きがほとんどないときは、先に実行 VM で `sudo journalctl --vacuum-size=200M` を流して少し空ける。空きが0のままだと、起動のときに領域を広げる処理も失敗しうる。
+3. 実行 VM で `sudo shutdown -h now` を流し、VMware の画面で電源が切れたことを確かめる。スナップショットがある VM のディスクは広げられないので、先に消す。
+4. 控えとして、VM のフォルダを丸ごと別の場所に写す。控えには Claude の認証も入っているので、ほかの人に渡さない。
+5. PowerShell で広げる（例は60 GB。小さくはできない）。
+
+   ```powershell
+   & 'C:\Program Files\VMware\VMware Workstation\vmware-vdiskmanager.exe' -x 60GB 'C:\VMs\<VM名>\disk.vmdk'
+   ```
+
+6. VM を起動し、`df -h /` で領域が広がったことを確かめる。Ubuntu のクラウド用イメージは、起動のときに cloud-init が領域を広げる。広がっていなければ、`findmnt -no SOURCE /` で装置の名前を確かめて手で広げる（`/dev/sda1`・ext4 の例）。
+
+   ```bash
+   sudo growpart /dev/sda 1
+   sudo resize2fs /dev/sda1
+   ```
+
+7. 作業 VM で `ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh` が通ることを確かめ、実行先を `on` に戻す。問題がなければ控えを消す。
 
 ## アカウントの休止・使用率の変更
 
@@ -107,6 +156,8 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
   ```
 
 ## `Claude transport failed` と出るとき（#1224）
+
+「使用量を測れない」が続くときは、まず実行 VM の空き容量を `df -h /` で確かめる。満杯だと一時フォルダを作れず、`FileNotFoundError` で失敗する（#1438）。空きがなければ「実行 VM のディスク」の節の設定が入っているかを見て、足りなければ広げる。
 
 中継プログラムが失敗すると、標準エラーに1行出して終了コード125で終わる。`scripts/usage-check.sh` は、同じ行を「測れない」の理由（`--kv` の `reason=`）にも入れる。
 

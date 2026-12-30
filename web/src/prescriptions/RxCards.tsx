@@ -1,11 +1,11 @@
 // 確定した処方のカード・取消した処方のカード・版の一覧（docs/specs/prescriptions-ui.md 14.3・14.8、PU-10・PU-13）。
 // 取消した処方・古い版・訂正中の処方の中身を出す場所には、必ず同じ所に状態の文字を出す（HZ-139・HZ-141）。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { staffName } from '../patients/api'
 import type { EncounterStatus } from '../reception/api'
-import { Button, Mark, Notice, StateLabel, formatDateOf } from '../ui'
+import { Button, Mark, Notice, StateLabel } from '../ui'
 import type { CancelledRx, FinalizedRx, RxLine, RxVersions } from './api'
-import { causeLabels, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
+import { causeLabels, copiedFromText, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
 import styles from './RxCards.module.css'
 
 /** 版の一覧の読み（患者・受付・処方の照らしと理由の窓は処方の面が受け持つ）。読めない・合わないなら null。 */
@@ -30,6 +30,7 @@ export function FinalizedCard({
   viewerStaffId,
   locked,
   reading,
+  heldNote,
   readVersions,
   onStart,
   onCancel,
@@ -43,6 +44,8 @@ export function FinalizedCard({
   locked: boolean
   /** 取消の前の読み直しの間（PU-9）。 */
   reading: boolean
+  /** 取消の窓を開かずに終わった知らせ（なければ null）。［取消にする］の行のすぐ上に出す。 */
+  heldNote: ReactNode
   readVersions: ReadVersions
   onStart: () => void
   onCancel: () => void
@@ -63,7 +66,7 @@ export function FinalizedCard({
           <StateLabel kind={rx.versionNumber > 1 ? 'corrected' : 'confirmed'}>{finalizedStateText(rx)}</StateLabel>
           {rx.correctionInProgress !== null && <Mark kind="caution">訂正中</Mark>}
         </h4>
-        {rx.copiedFrom !== null && <span>{`写し（元：${formatDateOf(rx.copiedFrom.finalizedAt)} ${staffName(rx.copiedFrom.finalizedBy)} 確定）`}</span>}
+        {rx.copiedFrom !== null && <span>{copiedFromText(rx.copiedFrom)}</span>}
         {rx.versionNumber > 1 && <VersionsButton open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />}
       </div>
       {rx.versionNumber > 1 && rx.correctionReason !== null && <p className={styles.written}>訂正の理由：{rx.correctionReason}</p>}
@@ -74,6 +77,7 @@ export function FinalizedCard({
       {encounterStatus !== 'cancelled' && rx.correctionInProgress === null && notAuthor && rx.author !== null && (
         <p className={styles.text}>{`訂正・取消は、確定した医師（${staffName(rx.author)}）だけができます。`}</p>
       )}
+      {heldNote}
       {(operable || (onOpenSlips !== undefined && rx.dispensing === 'outside')) && (
         <div className={styles.ops}>
           {operable && (

@@ -148,6 +148,9 @@ function fakeServer(server: Server = {}) {
     if (url.startsWith('/api/appointments')) return (server.daily ?? (() => json(listBody([]))))()
     const pa = /^\/api\/patients\/([^/?]+)\/appointments/.exec(url)
     if (pa) return (server.patientAppointments ?? (() => json({ serverToday: '2026-12-06', items: [] })))(pa[1])
+    // 患者の本日の受付（#1302）。0件
+    const today = /^\/api\/patients\/([^/?]+)\/encounters\/today/.exec(url)
+    if (today) return json({ patientId: today[1], serviceDate: '2026-12-06', items: [] })
     if (url.startsWith('/api/encounters')) return json({ serviceDate: '2026-12-06', serverNow: '2026-12-06T01:42:00Z', items: server.encounters ?? [] })
     const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
     if (m) {
@@ -1176,7 +1179,7 @@ describe('実装で足した：同じ患者の2行・ダイアログを閉じた
     expect(posts(calls)[0].body).toMatchObject({ patientId: 'p-1', expectedSequence: 7 })
   })
 
-  it('UI-3-10：初めに選ばれた行（今の時刻に近い行）と別の行をクリックで選び、ダイアログを Esc で閉じても、選びが初めの行に戻らない（閉じた後のフォーカスの戻り先で選びが替わらない）', async () => {
+  it('UI-3-10：初めに選んだ行（今の時刻に近い行）と別の行をクリックで選び、ダイアログを Esc で閉じても、選びが初めの行に戻らない（閉じた後のフォーカスの戻り先で選びが替わらない）', async () => {
     fakeServer({
       daily: () =>
         json(
@@ -1188,7 +1191,8 @@ describe('実装で足した：同じ患者の2行・ダイアログを閉じた
     })
     renderWorkspace()
     await openAppointments()
-    expect(band().textContent).toContain('0012381') // 初めは近い行
+    selectRow(/10:45〜/) // 開いた直後はどの行も選ばれていないので、先に近い行を選ぶ（#1409）
+    expect(band().textContent).toContain('0012381')
     selectRow(/09:00〜09:15/)
     click('来院せずにする', band())
     const dialog = await screen.findByRole('dialog', { name: /来院せずにする/ })

@@ -31,7 +31,8 @@ copy() {
 }
 
 # 偽の試験の一覧（ファイル:行:桁 › 名前）。同じ名前の重複、「:」と「›」の入った名前、下のフォルダのファイルを入れる。
-# 組の件数（3つに分けたとき）：a が 0 から始まるので組1、b は 3 から（区切りは 0・4・7）で組1、c は 5 から・d は 6 からで組2、e は 8 からで組3
+# 組の件数（6つに分けたとき。区切りは 0・4・8・12・16・20）：a は 0 から・b は 3 からで組1、c は 5 から・d は 6 からで組2、deep/e は 8 から・f は 10 からで組3、
+# g は 12 からで組4、h は 16 からで組5、i は 20 から・j は 22 からで組6。1件減らす試験があるので、どの組も2件以上にする
 cat >"$T/catalog" <<'EOF'
 a.e2e.ts:10:1 › REQ-1：受付を作る
 a.e2e.ts:20:3 › 同じ名前
@@ -43,6 +44,20 @@ d.e2e.ts:1:1 › d の1つ目
 d.e2e.ts:2:1 › d の2つ目
 deep/e.e2e.ts:1:1 › 下のフォルダ
 deep/e.e2e.ts:2:1 › 下のフォルダの2つ目
+f.e2e.ts:1:1 › f の1つ目
+f.e2e.ts:2:1 › f の2つ目
+g.e2e.ts:1:1 › g の1つ目
+g.e2e.ts:2:1 › g の2つ目
+g.e2e.ts:3:1 › g の3つ目
+g.e2e.ts:4:1 › g の4つ目
+h.e2e.ts:1:1 › h の1つ目
+h.e2e.ts:2:1 › h の2つ目
+h.e2e.ts:3:1 › h の3つ目
+h.e2e.ts:4:1 › h の4つ目
+i.e2e.ts:1:1 › i の1つ目
+i.e2e.ts:2:1 › i の2つ目
+j.e2e.ts:1:1 › j の1つ目
+j.e2e.ts:2:1 › j の2つ目
 EOF
 
 # 偽の dev-app.sh。1回の呼び出しごとに引数の1行を calls に、流した試験を ran に書く。<番号> は all か組の番号
@@ -116,23 +131,23 @@ copy
 # 1. ふつうに流す
 run_part 1
 check "組1は、組1の5件（同じ名前の2件を含む）だけを流して通る" '[[ $rc == 0 && $(wc -l <"$R/ran") == 5 ]] && ! grep -qv "^[ab]\.e2e" "$R/ran"'
-check "要約に、件数と組の内訳を書く" 'grep -qxF "| 5 | 5 | 0 | 全件 10、組1 5、組2 3、組3 2 |" "$R/summary" && ! grep -q "::warning::" "$R/out"'
-check "流すときの引数は --shard=1/3 だけ" '[[ "$(grep -v -- --list "$R/calls")" == "e2e --shard=1/3" ]]'
+check "要約に、件数と組の内訳を書く" 'grep -qxF "| 5 | 5 | 0 | 全件 24、組1 5、組2 3、組3 4、組4 4、組5 4、組6 4 |" "$R/summary" && ! grep -q "::warning::" "$R/out"'
+check "流すときの引数は --shard=1/6 だけ" '[[ "$(grep -v -- --list "$R/calls")" == "e2e --shard=1/6" ]]'
 run_part 3
-check "組3は、下のフォルダのファイルの2件を流して通る" '[[ $rc == 0 && $(wc -l <"$R/ran") == 2 ]] && ! grep -qv "^deep/" "$R/ran"'
+check "組3は、下のフォルダのファイルの2件を含む4件を流して通る" '[[ $rc == 0 && $(wc -l <"$R/ran") == 4 && $(grep -c "^deep/" "$R/ran") == 2 ]] && ! grep -qvE "^(deep/e|f)\.e2e" "$R/ran"'
 
 # 2. 組の番号の誤り
 bad=0
-for a in "" 0 4 12 01 "1 2" x; do
+for a in "" 0 7 12 01 "1 2" x; do
   # shellcheck disable=SC2086
   run_part $a
   [[ $rc == 2 && ! -s "$R/calls" ]] || bad=$((bad + 1))
 done
 run_part ""; [[ $rc == 2 && ! -s "$R/calls" ]] || bad=$((bad + 1))
-check "組の番号が1〜3以外（なし・空・2つを含む）なら、何も呼ばずに終了コード2" '[[ $bad == 0 ]]'
+check "組の番号が1〜6以外（なし・空・2つを含む）なら、何も呼ばずに終了コード2" '[[ $bad == 0 ]]'
 
 # 3. 一覧の確かめ：試験を流さずに失敗で返す（どの理由で落ちたかまで照らす）
-for w in all 1 2 3; do
+for w in all 1 2 3 4 5 6; do
   label="$w"; [[ "$w" == all ]] || label="part$w"
   run_part 1 -- FAKE_LIST_RC="$w:3"
   check "一覧（$label）を取れなければ、流さずに落ちる" '[[ $rc == 1 ]] && not_run && grep -q "一覧（$label）を取れない（終了コード 3）" "$R/summary"'
@@ -143,7 +158,7 @@ for w in all 1 2 3; do
   run_part 2 -- FAKE_LIST="$w:short"
   check "一覧（$label）の行の数が件数の行と違えば、流さずに落ちる" '[[ $rc == 1 ]] && not_run && grep -q "一覧（$label）を読めない" "$R/summary"'
 done
-for w in 1 2 3; do
+for w in 1 2 3 4 5 6; do
   run_part 1 -- FAKE_LIST="$w:drop"
   check "組${w}の一覧から1件漏れたら、どのジョブでも流さずに落ちる" '[[ $rc == 1 ]] && not_run && grep -q "全件と違う（足りない 1 件、余分 0 件）" "$R/summary"'
   run_part 1 -- FAKE_LIST="$w:dup"
@@ -156,7 +171,7 @@ check "一覧に出ない試験のファイル（設定で外された・中が�
 rm "$T/copy/web/e2e/deep/moreta.e2e.ts"
 
 # 4. 流した結果
-for p in 1 2 3; do
+for p in 1 2 3 4 5 6; do
   run_part "$p" -- FAKE_RUN_DROP=1
   check "組${p}で流れた件数が一覧より1件でも少なければ、終了コードが0でも失敗で返す" '[[ $rc == 1 && -s "$R/ran" ]] && grep -q "が一覧（.*）と違う" "$R/summary"'
   run_part "$p" -- FAKE_RUN_RC=7
@@ -239,14 +254,14 @@ broken() {
   grep -qF -- "$reason" <<<"$wiring" || sed 's/^/       /' <<<"$wiring"
 }
 reason="マトリクスが決まった形"
-broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3\]\n/part: [1, 3]\n/'
-broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3\]\n/part: [1, 1, 3]\n/'
-broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3\]\n)/$1        exclude: [{part: 2}]\n/'
-broken "マトリクスから最後の組を消す（名前も合わせる）" "全件が1回ずつにならない" $Y 's/part: \[1, 2, 3\]\n/part: [1, 2]\n/; s|(ブラウザ \$\{\{ matrix.part \}\})/3|$1/2|'
-broken "マトリクスに組を足して、スクリプトに足さない" "組4の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3\]\n/part: [1, 2, 3, 4]\n/'
-broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|(ブラウザ \$\{\{ matrix.part \}\})/3|$1/2|'
-broken "スクリプトの組の数だけを増やす（最後の組が流れない）" "全件が1回ずつにならない" $S 's/\nparts=3\n/\nparts=4\n/'
-broken "スクリプトの組の数だけを減らす" "組3の手順が通らない（終了コード 2）" $S 's/\nparts=3\n/\nparts=2\n/'
+broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3, 4, 5, 6\]\n/part: [1, 3, 4, 5, 6]\n/'
+broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3, 4, 5, 6\]\n/part: [1, 1, 3, 4, 5, 6]\n/'
+broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5, 6\]\n)/$1        exclude: [{part: 2}]\n/'
+broken "マトリクスから最後の組を消す（名前も合わせる）" "全件が1回ずつにならない" $Y 's/part: \[1, 2, 3, 4, 5, 6\]\n/part: [1, 2, 3, 4, 5]\n/; s|(ブラウザ \$\{\{ matrix.part \}\})/6|$1/5|'
+broken "マトリクスに組を足して、スクリプトに足さない" "組7の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3, 4, 5, 6\]\n/part: [1, 2, 3, 4, 5, 6, 7]\n/'
+broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|(ブラウザ \$\{\{ matrix.part \}\})/6|$1/5|'
+broken "スクリプトの組の数だけを増やす（最後の組が流れない）" "全件が1回ずつにならない" $S 's/\nparts=6\n/\nparts=7\n/'
+broken "スクリプトの組の数だけを減らす" "組6の手順が通らない（終了コード 2）" $S 's/\nparts=6\n/\nparts=5\n/'
 reason="e2e のジョブの鍵が決まった並びでない"
 broken "ジョブに continue-on-error を足す" "$reason" $Y 's/(\n  e2e:\n)/$1    continue-on-error: true\n/'
 broken "ジョブに引用符付きの鍵で continue-on-error を足す" "$reason" $Y 's/(\n  e2e:\n)/$1    "continue-on-error": true\n/'
@@ -260,7 +275,7 @@ broken "手順に continue-on-error を足す" "$reason" $Y 's/(      - name: �
 broken "手順に if を足す" "$reason" $Y 's/(      - name: 通し試験（web[^\n]*\n)/$1        if: matrix.part == 1\n/'
 broken "スクリプトに固定の番号を渡す" "$reason" $Y 's/(ci-e2e-tests\.sh) "\$ZERO_E2E_PART"/$1 1/'
 broken "スクリプトの失敗を握りつぶす（|| true）" "$reason" $Y 's/(ci-e2e-tests\.sh "\$ZERO_E2E_PART")/$1 || true/'
-broken "スクリプトを通さず、全体を流さない dev-app.sh の1つの組だけにする" "$reason" $Y 's/run: scripts\/ci-e2e-tests\.sh "\$ZERO_E2E_PART"/run: scripts\/dev-app.sh e2e --shard=1\/3/'
+broken "スクリプトを通さず、全体を流さない dev-app.sh の1つの組だけにする" "$reason" $Y 's/run: scripts\/ci-e2e-tests\.sh "\$ZERO_E2E_PART"/run: scripts\/dev-app.sh e2e --shard=1\/6/'
 broken "失敗の記録の名前を1つにする" "失敗の記録の名前が組ごとに" $Y 's/e2e-results-\$\{\{ matrix\.part \}\}/e2e-results/'
 broken "スクリプトが試験の失敗を握りつぶす" "組1の試験が落ちても、手順が失敗で返らない" $S 's/exit "\$run_rc"/exit 0/'
 broken "スクリプトのパイプの失敗を見ない" "組1の試験が落ちても、手順が失敗で返らない" $S 's/set -euo pipefail/set -eu/'

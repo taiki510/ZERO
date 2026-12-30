@@ -10,11 +10,12 @@ import { kindLabels, timeRange } from '../appointments/format'
 import type { PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, orNone, sexLabels } from '../patients/format'
-import { Notice, PatientNumber } from '../ui'
+import { Button, Mark, Notice, PatientNumber, SelectField, ZeroLook } from '../ui'
 import { existingAcceptedAt, fetchOptions, type ReceptionOptions, type StatusLabels, type VisitKind } from '../reception/api'
 import { formatServiceDate, formatTime, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { linkCandidates, otherEncounters, preselectedAppointment, problemText, receiptDepartmentText, receiptPhysicianText } from './receiptFormat'
+import styles from './ReceiptMatchScreen.module.css'
 import { createFromReceiptVisit, linkReceiptVisit, type LinkAnswer, type ReceiptVisitRow, type ZeroEncounter } from './receiptVisitsApi'
 import type { ApiResult, Problem } from '../patients/api'
 
@@ -222,24 +223,29 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
     }
   }
 
-  const heading = (
-    <div className="reception-head">
-      <h1 id="receipt-match-title" ref={headingRef} tabIndex={-1}>
-        レセコンの受付を照らし合わせる
-      </h1>
-      <span>
-        {formatServiceDate(row.serviceDate)} {row.visitTime ?? ''} のレセコンの受付
-      </span>
-      <button type="button" onClick={onBack}>
-        レセコンの受付に戻る
-      </button>
-    </div>
+  /** 画面の枠：見出しの行（何の画面か・どの受付か・戻る）は留め、中身だけをスクロールする。どの形でも同じ見出しを出す（#822 の画面の設計6節。V-01）。 */
+  const frame = (children: ReactNode) => (
+    <section aria-labelledby="receipt-match-title" className={styles.screen}>
+      <ZeroLook>
+        <div className={styles.head}>
+          <h1 id="receipt-match-title" ref={headingRef} tabIndex={-1}>
+            レセコンの受付を照らし合わせる
+          </h1>
+          <span>
+            {formatServiceDate(row.serviceDate)} {row.visitTime ?? ''} のレセコンの受付
+          </span>
+          <Button onClick={onBack}>レセコンの受付に戻る</Button>
+        </div>
+        <div className={styles.body}>
+          <div className={styles.column}>{children}</div>
+        </div>
+      </ZeroLook>
+    </section>
   )
 
   if (done !== null) {
-    return (
-      <section aria-labelledby="receipt-match-title">
-        {heading}
+    return frame(
+      <>
         <div ref={doneRef} tabIndex={-1}>
           <Notice kind="done">{done.text}</Notice>
           {done.notes.map((n) => (
@@ -249,22 +255,21 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
           ))}
         </div>
         <div className="form-actions">
-          <button type="button" onClick={onBack}>
+          <Button onClick={onBack}>
             レセコンの受付に戻る
-          </button>
-          <button type="button" onClick={() => onOpenBilling(done.encounterId)}>
+          </Button>
+          <Button variant="primary" onClick={() => onOpenBilling(done.encounterId)}>
             この受付の会計連携を開く
-          </button>
+          </Button>
         </div>
-      </section>
+      </>,
     )
   }
 
   // 形C：患者番号の対応がない（4.4）。帯2には患者を開いていない。
   if (zp === null) {
-    return (
-      <section aria-labelledby="receipt-match-title">
-        {heading}
+    return frame(
+      <>
         <p>レセコンの患者番号 <span className="patient-number">{row.externalPatientNumber}</span> は、ZERO の患者に対応づけられていません。</p>
         <p>
           レセコンの患者：{row.receiptIdentity.nameKana ?? '（カナなし）'} {row.receiptIdentity.birthDate === null ? '（生年月日なし）' : formatDate(row.receiptIdentity.birthDate)}
@@ -275,21 +280,20 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
           <li>レセコンの受付に戻り、一覧を読み直して、この行から照らし合わせ直します。</li>
         </ol>
         <div className="form-actions">
-          <button type="button" onClick={onSearchPatient}>
+          <Button variant="primary" onClick={onSearchPatient}>
             ZERO の患者を探す
-          </button>
+          </Button>
         </div>
-      </section>
+      </>,
     )
   }
 
   // 帯2の患者が、行の ZERO の患者と違うときは並べる段を出さない（4.1 の最後。record-context-mismatch と同じ文）。
   if (!samePatient) {
-    return (
-      <section aria-labelledby="receipt-match-title">
-        {heading}
+    return frame(
+      <>
         <Notice kind="error">開いている患者と、レセコンの患者番号から決まる患者が違います。レセコンの受付の一覧から開き直してください。</Notice>
-      </section>
+      </>,
     )
   }
 
@@ -309,10 +313,9 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   const createReady = confirmed && physician !== '' && visitKind !== null && appointment !== null && (!zp.hasActiveIdentityLink || acknowledged)
   const chosenAppt = Array.isArray(appointments) && appointment !== null && appointment !== 'none' ? appointments.find((a) => a.appointmentId === appointment) : undefined
 
-  return (
-    <section aria-labelledby="receipt-match-title">
-      {heading}
-      <table className="patient-table compare-table">
+  return frame(
+    <>
+      <table className={`patient-table compare-table ${styles.compare}`}>
         <caption className="visually-hidden">レセコンの受付の患者と、開いている ZERO の患者を並べた表</caption>
         <thead>
           <tr>
@@ -336,7 +339,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
           {compareRow('住所', notReturned, patient.address === null || patient.address === '' ? '（登録なし）' : orNone(patient.address))}
           {compareRow(
             '照らし合わせ',
-            identityStop ? '合わない（直前にサーバーが比べ直した結果）' : row.identityMatch === 'match' ? '合う（生年月日と読みが同じ）' : row.identityMatch === 'mismatch' ? '合わない' : '比べられない',
+            // くい違いは注意の印にする（HZ-108）。結果はサーバーの値だけを出し、項目ごとの違いは画面で比べ直さない
+            mismatch ? (
+              <Mark kind="caution">{identityStop ? '合わない（直前にサーバーが比べ直した結果）' : row.identityMatch === 'mismatch' ? '合わない' : '比べられない'}</Mark>
+            ) : (
+              '合う（生年月日と読みが同じ）'
+            ),
             '',
           )}
           {compareRow('診療科', `${row.receiptDepartment.code} → ${receiptDepartmentText(row)}`, '')}
@@ -364,7 +372,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
         </Notice>
       ) : (
         <>
-          <div className="form-row">
+          <div className={styles.confirm}>
             <input
               id="receipt-match-confirm"
               type="checkbox"
@@ -387,19 +395,19 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <p>注意：この患者には、本日すでに同じ診療科の ZERO の受付{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付）`}があり、レセコンの別の受付に結び付いています。</p>
                   <p>このレセコンの受付が同じ日の2回目の来院なら、次の2つの操作で受け付けてください：</p>
                   <ol>
-                    <li>患者の画面の［受付する］で、理由を付けて2つ目の ZERO の受付を作る</li>
+                    <li>患者の画面の［受付をもう1つ作る］で、理由を付けて2つ目の ZERO の受付を作る</li>
                     <li>この一覧に戻り、このレセコンの受付を、作った受付に結び付ける</li>
                   </ol>
                   <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
                 </Notice>
                 <div className="form-actions">
-                  <button type="button" onClick={onBack}>
+                  <Button onClick={onBack}>
                     やめる
-                  </button>
+                  </Button>
                   <span className="spacer" />
-                  <button type="button" onClick={onOpenPatientScreen}>
+                  <Button variant="primary" onClick={onOpenPatientScreen}>
                     患者の画面で受付を作る
-                  </button>
+                  </Button>
                 </div>
               </section>
             ) : (
@@ -413,19 +421,19 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 </Notice>
                 {error !== null && <Notice kind="error">{error}</Notice>}
                 <div className="form-actions">
-                  <button type="button" onClick={onBack} disabled={busy}>
+                  <Button onClick={onBack} disabled={busy}>
                     やめる
-                  </button>
+                  </Button>
                   <span className="spacer" />
-                  <button type="button" disabled={busy || !confirmed} onClick={() => void send({ kind: 'link', encounterId: sameDay.encounterId })}>
+                  <Button variant="primary" disabled={busy || !confirmed} onClick={() => void send({ kind: 'link', encounterId: sameDay.encounterId })}>
                     {sameDay.acceptedAt === null ? '既にある受付に結び付ける' : `${formatTime(sameDay.acceptedAt)} の受付に結び付ける`}
-                  </button>
+                  </Button>
                 </div>
               </section>
             )
           ) : form === 'B' ? (
             // 形B（4.3）：結び付けの候補がある。
-            <fieldset>
+            <fieldset className={styles.group}>
               <legend>この患者には、{date === today ? '本日' : formatServiceDate(date)}このレセコンの受付と同じ診療科の ZERO の受付があります。その受付に結び付けてください</legend>
               {candidates.map((c) => (
                 <div className="form-row" key={c.encounterId}>
@@ -441,7 +449,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <label htmlFor={`candidate-${c.encounterId}`}>
                     {encounterLine(c, statusLabels)}（結び付けなし）
                     {row.receiptPhysician?.staffId !== null && row.receiptPhysician !== null && c.attendingPhysician.staffId !== row.receiptPhysician.staffId && (
-                      <span className="attention-mark">担当医がレセコンの受付（{physicianLabel}）と違います</span>
+                      <Mark kind="caution">{`担当医がレセコンの受付（${physicianLabel}）と違います`}</Mark>
                     )}
                   </label>
                 </div>
@@ -454,12 +462,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
               )}
               {error !== null && <Notice kind="error">{error}</Notice>}
               <div className="form-actions">
-                <button type="button" onClick={onBack} disabled={busy}>
+                <Button onClick={onBack} disabled={busy}>
                   やめる
-                </button>
+                </Button>
                 <span className="spacer" />
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
                   disabled={busy || !confirmed || chosen === null}
                   onClick={() => {
                     if (phase === 'unknown' && lastAction !== null) void send(lastAction)
@@ -467,7 +475,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   }}
                 >
                   {busy ? '結び付けています…' : phase === 'unknown' ? '結び付けられたか確かめる' : 'この受付に結び付ける'}
-                </button>
+                </Button>
               </div>
             </fieldset>
           ) : form === 'past' ? (
@@ -479,7 +487,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             <Notice kind="info">ZERO の受付を作る権限がありません。既にある ZERO の受付への結び付けだけができます。必要なら管理者に頼んでください。</Notice>
           ) : (
             // 形A（4.2）：ZERO の受付を作る。
-            <fieldset>
+            <fieldset className={styles.group}>
               <legend>ZERO の受付を作る（作ると同時に、このレセコンの受付に結び付けます）</legend>
               {appointments === 'loading' && <p role="status">本日の予約を読み込んでいます…</p>}
               {appointments === 'failed' && <Notice kind="error">本日の予約を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}
@@ -519,9 +527,15 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 </div>
               )}
               <p>診療科　{receiptDepartmentText(row)}（レセコンの受付の診療科から決まります。ここでは変えられません）</p>
-              <div className="form-row">
-                <label htmlFor="receipt-match-physician">担当医*</label>
-                <select id="receipt-match-physician" value={physician} disabled={locked || options === 'loading'} onChange={(e) => setPhysician(e.target.value)} onKeyDown={blockEnter}>
+              <div className={styles.physician}>
+                <SelectField
+                  label="担当医*"
+                  hint={row.receiptPhysician !== null && row.receiptPhysician.staffId === null ? `レセコンの担当医（${row.receiptPhysician.code}）は ZERO の医師に対応づけられていません` : undefined}
+                  value={physician}
+                  disabled={locked || options === 'loading'}
+                  onChange={(e) => setPhysician(e.target.value)}
+                  onKeyDown={blockEnter}
+                >
                   <option value="">選んでください</option>
                   {options !== 'loading' &&
                     options !== 'failed' &&
@@ -531,15 +545,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                         {p.staffId === row.receiptPhysician?.staffId ? '（レセコンの受付の値）' : ''}
                       </option>
                     ))}
-                </select>
-                {row.receiptPhysician !== null && row.receiptPhysician.staffId === null && (
-                  <span className="field-hint">レセコンの担当医（{row.receiptPhysician.code}）は ZERO の医師に対応づけられていません</span>
-                )}
+                </SelectField>
                 {selectedPhysicianDiffers && row.receiptPhysician !== null && row.receiptPhysician.staffId !== null && (
-                  <span className="attention-mark">レセコンの受付の担当医（{physicianLabel}）と違います</span>
+                  <Mark kind="caution">{`レセコンの受付の担当医（${physicianLabel}）と違います`}</Mark>
                 )}
                 {chosenAppt?.attendingPhysician != null && physician !== '' && chosenAppt.attendingPhysician.staffId !== physician && (
-                  <span className="attention-mark">予約の担当医（{chosenAppt.attendingPhysician.displayName ?? ''}）と違います</span>
+                  <Mark kind="caution">{`予約の担当医（${chosenAppt.attendingPhysician.displayName ?? ''}）と違います`}</Mark>
                 )}
               </div>
               {options === 'failed' && <Notice kind="error">担当医の一覧を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}
@@ -563,12 +574,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
               {missing !== null && <span className="field-error">{missing}</span>}
               {error !== null && <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>}
               <div className="form-actions">
-                <button type="button" onClick={onBack} disabled={busy}>
+                <Button onClick={onBack} disabled={busy}>
                   やめる
-                </button>
+                </Button>
                 <span className="spacer" />
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
                   disabled={busy || !confirmed}
                   onClick={() => {
                     if (phase === 'unknown') {
@@ -583,12 +594,12 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   }}
                 >
                   {busy ? '作っています…' : phase === 'unknown' ? '作られたか確かめる' : chosenAppt?.status === 'noshow' ? '来院せずを戻して ZERO の受付を作る' : 'ZERO の受付を作る'}
-                </button>
+                </Button>
               </div>
             </fieldset>
           )}
         </>
       )}
-    </section>
+    </>,
   )
 }

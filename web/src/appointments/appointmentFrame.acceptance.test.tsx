@@ -5,6 +5,7 @@
 // 試験の名前の頭の【回帰】は、載せ替えの前から通る試験（振る舞いを変えない約束の確かめ）。頭に付いていないものは、実装がないと落ちる。
 // 見た目（px・重なり・隠れ・本物のフォーカスの落ち方・同じ座標の2度押し）は jsdom では測れないので、web/e2e/appointment-frame.e2e.ts に置いた。
 // API の形は変えないチケットなので、今の appointments.md 7.1節の形（web/src/appointments/api.ts の型）のまま返す。架空の患者だけを使う。
+// 「画面の側から行を選ばない」（#1409）に合わせ、行が選ばれている前提の試験には職員が行を選ぶ操作を足した。【回帰】の印は書いた時点（載せ替えの前）を基準にしたもの。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
@@ -127,6 +128,9 @@ function fakeServer(server: Server) {
       }
       if (url.startsWith('/api/appointments')) return server.list(url, lists++)
       if (/^\/api\/patients\/[^/?]+\/appointments/.test(url)) return server.patientAppointments?.() ?? json({ serverToday: '2026-12-06', items: [] })
+      // 患者の本日の受付（#1302）。0件
+      const today = /^\/api\/patients\/([^/?]+)\/encounters\/today/.exec(url)
+      if (today !== null) return json({ patientId: today[1], serviceDate: '2026-12-06', items: [] })
       if (url.startsWith('/api/encounters')) return json({ serviceDate: '2026-12-06', serverNow: '2026-12-06T01:42:00Z', items: [] })
       const m = /^\/api\/patients\/([^/?]+)(\?.*)?$/.exec(url)
       const p = all.find((x) => x.patientId === m?.[1])
@@ -166,6 +170,17 @@ async function openList() {
   fireEvent.click(within(navigation()).getByRole('button', { name: '予約一覧' }))
   await screen.findByText(/^\d\d:\d\d 時点の内容$/)
   await act(async () => {})
+}
+
+/** 職員が行を選ぶ。開いた直後と、日付・担当医・表示を変えた後は、画面の側ではどの行も選ばれていない（#1409）。 */
+const choose = (index = 0) => fireEvent.click(bodyRows()[index] as HTMLElement)
+
+/** どの行も選ばれておらず、帯にはどの患者も操作も出ていない。 */
+function expectNothingChosen(where = '') {
+  expect(selectedRows(), where).toHaveLength(0)
+  expect(band().textContent, where).toContain('予約を選んでいません。一覧の行を選んでください。')
+  for (const p of all) expect(band().textContent, where).not.toContain(num7(p))
+  expect(within(band()).queryAllByRole('button'), where).toHaveLength(0)
 }
 
 /** 押す（本物のブラウザと同じく、押したボタンにフォーカスを置いてから）。 */
@@ -337,6 +352,8 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
       sentence(hanako, '女', '本日 15:00〜15:15　内科　担当 試験 一郎　診察　来院せず'),
     ]
     const patients = [taro, taro2, hanako]
+    expectNothingChosen('開いた直後')
+    choose()
     for (const [i, p] of patients.entries()) {
       if (i > 0) fireEvent.keyDown(selectedRows()[0] as HTMLElement, { key: 'ArrowDown' })
       expect(band().textContent).toContain(expected[i])
@@ -391,6 +408,7 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
     const calls = fakeServer({ list: () => json(day([appt(taro), appt(taro2), appt(hanako)])) })
     renderWorkspace()
     await openList()
+    choose()
     expect(band().textContent).toContain(num7(taro))
     fireEvent.doubleClick(bodyRows()[2] as HTMLElement)
     await screen.findByRole('heading', { name: new RegExp(`基本情報：${hanako.name}`) })
@@ -408,12 +426,18 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
     })
     renderWorkspace()
     await openList()
+    choose()
+    expect(band().textContent).toContain(num7(taro))
     const date = screen.getByLabelText('予約の日') as HTMLInputElement
     for (const v of ['20261207', '20261208']) {
       fireEvent.change(date, { target: { value: v } })
       fireEvent.keyDown(date, { key: 'Enter' })
     }
-    await waitFor(() => expect(band().textContent).toContain(num7(hanako)))
+    await waitFor(() => expect(bodyRows().map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringContaining(num7(hanako))]))
+    // 前の日に選んでいた患者は帯に残らず、読んだ日の患者も画面の側からは選ばない（#1409）。職員が選んだ患者は、遅れて届いた応答で替わらない
+    expectNothingChosen('後に頼んだ日を読んだ後')
+    choose()
+    expect(band().textContent).toContain(num7(hanako))
     await act(async () => {
       slow.resolve(json(day([appt(taro2, { serviceDate: '2026-12-07' })], { date: '2026-12-07' })))
     })
@@ -450,6 +474,7 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
       const calls = fakeServer({ list: () => json(day(current)) })
       renderWorkspace()
       await openList()
+      expectNothingChosen(`種 ${seed}、開いた直後`)
 
       const patientOf = (r: HTMLElement): Patient => {
         const label = r.getAttribute('aria-label') ?? ''
@@ -459,7 +484,7 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
       }
       const ops: string[] = []
       const done = { down: 0, up: 0, click: 0, reload: 0, dialog: 0, lost: 0 }
-      let expected: Patient | null = taro // 開いたときは今の時刻（10:42）に一番近い予約
+      let expected: Patient | null = null // 開いたときは、今の時刻（10:42）に近い予約も選ばれていない（#1409）
       const names = ['down', 'up', 'click', 'reload', 'dialog'] as const
       for (let step = 0; step < 40; step++) {
         const op = pick(names)
@@ -496,12 +521,11 @@ describe('#823 患者の識別：選んだ行の帯（画面の設計⑤。HZ-01
         ops.push(op)
         done[op]++
         const where = `種 ${seed}、操作の列 ${ops.join(',')}`
-        const text = queryBand()?.textContent ?? ''
         if (expected === null) {
-          expect(selectedRows(), where).toHaveLength(0)
-          for (const p of all) expect(text, where).not.toContain(num7(p))
+          expectNothingChosen(where)
           continue
         }
+        const text = band().textContent ?? ''
         expect(selectedRows(), where).toHaveLength(1)
         expect(patientOf(selectedRows()[0] as HTMLElement), where).toBe(expected)
         expect(text, where).toContain(`患者ID ${num7(expected)}`)
@@ -544,6 +568,7 @@ describe('#823 選んだ行の帯のボタン（画面の設計⑤、appointment
       fakeServer({ list: () => json(day([appt(taro, c.row)])) })
       renderWorkspace()
       await openList()
+      choose()
       expect(within(band()).getAllByRole('button').map((b) => b.textContent)).toEqual(c.buttons)
       if (c.note !== null) expect(within(band()).getByText(c.note)).toBeTruthy()
     })
@@ -552,6 +577,7 @@ describe('#823 選んだ行の帯のボタン（画面の設計⑤、appointment
       fakeServer({ list: () => json(day([appt(taro, c.row)])) })
       renderWorkspace()
       await openList()
+      choose()
       const buttons = within(band()).getAllByRole('button')
       const names = new Map([['主', buttonClass('primary')], ['重い', buttonClass('heavy')], ['通常', buttonClass('normal')]])
       const kindOf = (b: HTMLElement) => [...names].find(([, k]) => k === b.className)?.[0] ?? `部品でない（${b.className}）`
@@ -611,6 +637,7 @@ describe('#823 状態ごとの表示と失敗したときの扱い（画面の�
     fakeServer({ list: () => json(day([appt(taro)])) })
     renderWorkspace(['patient.basic.read', 'appointment.manage.view'])
     await openList()
+    choose()
     expect(band().textContent).toContain(num7(taro))
     expect(within(band()).getAllByRole('button').map((b) => b.textContent)).toEqual(['患者を開く'])
   })
@@ -635,6 +662,7 @@ describe('#823 状態ごとの表示と失敗したときの扱い（画面の�
     const calls = fakeServer({ list: (_url, n) => (n === 0 ? json(day([appt(taro), appt(taro2)])) : hold.promise) })
     renderWorkspace()
     await openList()
+    choose()
     fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
     expect(await screen.findByText('読み込んでいます…')).toBeTruthy()
     expect(bodyRows()).toHaveLength(2)
@@ -668,6 +696,7 @@ describe('#823 状態ごとの表示と失敗したときの扱い（画面の�
     const calls = fakeServer({ list: (url) => json(url.includes('date=2026-12-08') ? day([appt(jiro, { serviceDate: '2026-12-08' })], { date: '2026-12-08' }) : day([appt(taro)])) })
     renderWorkspace()
     await openList()
+    choose()
     const field = () => screen.getByLabelText('予約の日') as HTMLInputElement
     const described = () => (field().getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join('｜')
     expect(field().getAttribute('aria-invalid')).not.toBe('true')
@@ -683,7 +712,10 @@ describe('#823 状態ごとの表示と失敗したときの扱い（画面の�
 
     fireEvent.change(field(), { target: { value: '20261208' } })
     fireEvent.keyDown(field(), { key: 'Enter' })
-    await waitFor(() => expect(band().textContent).toContain(num7(jiro)))
+    await waitFor(() => expect(bodyRows().map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringContaining(num7(jiro))]))
+    expectNothingChosen('直した日を読んだ後') // 前の日の患者は残らず、画面の側から別の患者も選ばない（#1409）
+    choose()
+    expect(band().textContent).toContain(num7(jiro))
     expect(field().getAttribute('aria-invalid')).not.toBe('true')
     expect(described()).not.toContain('の形で入れてください')
     expect(described()).toContain('（火）')
@@ -780,15 +812,24 @@ describe('#823 押したボタンからフォーカスを body に落とさな�
       await screen.findByRole('row', { name: new RegExp(num7(jiro)) })
       await act(async () => {})
     }
+    choose() // 前の一覧で行を選んでいる状態から押す
     armed = true
     return screen.getByRole('button', { name })
   }
 
   for (const name of ['表示する', '日ごとの一覧に戻る'] as const) {
-    it(`［${name}］は押すと消える：読んだ後は選んだ行へ、0件なら画面の見出しへフォーカスを移し、失敗でも body に落とさない`, async () => {
+    it(`［${name}］は押すと消える：読んだ後は一覧の区画へ（どの行も選ばず、↓で先頭の行に入って初めて選ばれる。#1409）、0件なら画面の見出しへフォーカスを移し、失敗でも body に落とさない`, async () => {
       press(await readyFor(name, () => json(day([appt(hanako, past)], { date: name === '表示する' ? null : '2026-12-06' }))))
       await screen.findByRole('row', { name: new RegExp(num7(hanako)) })
-      await waitFor(() => expect(document.activeElement).toBe(selectedRows()[0]))
+      await waitFor(() => expect(document.activeElement?.contains(table())).toBe(true))
+      const area = document.activeElement as HTMLElement
+      expect(area).not.toBe(document.body)
+      expect(main().contains(area) && area !== main(), '一覧の区画でなく、画面全体にフォーカスがある').toBe(true)
+      expect(area.contains(title()), 'フォーカスのある区画が、一覧より広い').toBe(false)
+      expectNothingChosen('読んだ後')
+      fireEvent.keyDown(area, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(bodyRows()[0])
+      expect(selectedRows()).toEqual([bodyRows()[0]])
       expect(band().textContent).toContain(num7(hanako))
       cleanup()
 
@@ -1047,6 +1088,7 @@ describe('#823 患者の基本情報の中の予約：共通部品のボタン�
     const calls = fakeServer({ list: () => json(day([appt(taro)])), patientAppointments: () => json({ serverToday: '2026-12-06', items }) })
     renderWorkspace()
     await openList()
+    choose()
     press(bandButton('患者を開く'))
     await screen.findByRole('heading', { name: new RegExp(`基本情報：${taro.name}`) })
     fireEvent.click(await screen.findByRole('row', { name: /2026\/12\/06/ }))

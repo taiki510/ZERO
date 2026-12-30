@@ -1,0 +1,209 @@
+/* 文書の設定（#550 の E2c。docs/specs/documents.md 20.12・29節。見本 design/mocks/do-template.html）。測定の項目の設定（MS）と同じ形。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* 様式を直している間、一覧は消さずに隠す（渡し方・見直しの月数の書きかけを失わない） */
+.screen[hidden] {
+  display: none;
+}
+
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.title:focus-visible,
+.notices:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 名前が長くて段が分かれても、右の端に置く */
+.back {
+  margin-inline-start: auto;
+}
+
+/* 様式を直す画面の知らせは、送る領域の外に置く：下まで送って保存しても、結果が見える */
+.message {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.notices {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.notices.notices > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  /* Shift+Tab で上へ戻ったとき、フォーカスのあるボタンが留めた列の見出しの下に隠れない分（UI-7-3） */
+  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + var(--zero-space-2));
+}
+
+.panels {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  align-content: start;
+}
+
+/* 保存のボタンは、欄の表の長さによらずいつも見える */
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.foot > .note {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gap {
+  display: grid;
+  gap: var(--zero-space-2);
+  min-width: 0;
+  align-content: start;
+}
+
+.gap p,
+.note p,
+.fieldForm p {
+  margin: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.block {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.acts {
+  display: flex;
+  gap: var(--zero-space-1);
+}
+
+.acts > .apart {
+  margin-left: var(--zero-space-4);
+}
+
+.names {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.wide {
+  width: 100%;
+}
+
+.addLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+/* ボタンを、欄の高さにそろえる（ラベル1行ぶん下げる） */
+.addButton {
+  padding-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+}
+
+/* 先に変わった所（409 の後）：1つの欄を1行で */
+.changes {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+  overflow-wrap: anywhere;
+}
+
+.fieldForm {
+  display: grid;
+  gap: var(--zero-space-3);
+  align-content: start;
+}
+
+.fieldForm > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.check {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+.picked,
+.items {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picked > li {
+  display: flex;
+  gap: var(--zero-space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-control);
+}
+
+.error {
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}

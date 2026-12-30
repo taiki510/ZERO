@@ -2,13 +2,14 @@
 // 器（#820 の画面の設計5節）：見出しの行 → 検索の行 → 件数と条件 → 結果の表（ここだけを送る）→ 選んだ行の帯。
 // 開くボタンは行ごとに置かず、選んだ患者の識別を大きく出した帯の［患者を開く］だけにする（隣の行を押す誤りを、押す前に読める形で減らす。HZ-001）。
 // 探すのは Enter か［探す］のときだけ。患者IDで1件だけ出ても自動では開かず、結果の行にフォーカスを移す（UI-3-11）。
+// 結果が2件以上のときは、画面の側から行を選ばない（#1409、HZ-015・HZ-001。同じ読みの先頭の患者を、続けての Enter で開かせない）。
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { searchPatients, type IdentityRow, type SearchQuery } from './api'
 import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
-import { Button, Notice, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
+import { Button, ListArea, Notice, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { RowIdentityMarks } from './RowIdentityMarks'
-import { BandIdentity } from './BandIdentity'
+import { BandIdentity, BandNotChosen } from './BandIdentity'
 import frame from './PatientFrame.module.css'
 import styles from './SearchScreen.module.css'
 
@@ -53,6 +54,8 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
   const failure = useFailureText()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
+  /** 結果が2件以上のときに、一覧の区画へフォーカスを移す求めの数（区画では Enter を押しても何も開かない）。 */
+  const [areaFocus, setAreaFocus] = useState(0)
   /** 探した回。先に頼んだ検索の応答が後から届いたら捨てる（帯と開く患者を、後に頼んだ検索のままにする。UI-6-12・HZ-001）。 */
   const asked = useRef(0)
 
@@ -114,6 +117,8 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
       ;(found.patientNumber ? numberRef : found.kana ? kanaRef : found.birthDate ? birthRef : numberRef).current?.focus()
       return
     }
+    // 待つ間に職員が別の欄へ移していたら、フォーカスを奪わない（UI-7-6）
+    const from = document.activeElement
     setOutcome({ kind: 'searching' })
     try {
       const result = await searchPatients(query)
@@ -130,9 +135,13 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
       }
       const rows = result.value.results
       setOutcome({ kind: 'done', rows, truncated: result.value.truncated, condition: condition.join('、') })
-      // 結果が出たら、最初の行を選んでフォーカスを移す（自動では開かない。UI-3-11）
-      setSelectedId(rows[0]?.patientId ?? null)
-      setFocusTarget(rows[0] === undefined ? null : { key: rows[0].patientId, n: round })
+      // 1件だけなら、条件に合うただ1人なので、その行を選ぶ（自動では開かない。UI-3-11）。2件以上なら、職員が選ぶまで、どの行も選ばない（前の検索の選びも残さない）
+      const only = rows.length === 1 ? rows[0] : undefined
+      setSelectedId(only?.patientId ?? null)
+      const active = document.activeElement
+      const free = active === null || active === document.body || active === from
+      setFocusTarget(free && only !== undefined ? { key: only.patientId, n: round } : null)
+      if (free && rows.length > 1) setAreaFocus((n) => n + 1)
     } catch (error) {
       if (asked.current !== round) return
       setOutcome({ kind: 'failed', message: failure(error, '探せませんでした').replace('もう一度試してください', 'もう一度［探す］を押してください') })
@@ -188,7 +197,7 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
             {outcome.truncated && <Notice kind="warning">51件以上あります。先頭の50件だけを出しています。条件を足して絞り込んでください。</Notice>}
           </div>
         )}
-        <div className={`${frame.area} ${frame.list}`}>
+        <ListArea className={`${frame.area} ${frame.list}`} focusRequest={areaFocus}>
           {outcome.kind === 'idle' && <p className={frame.message}>条件を入れて［探す］を押してください。</p>}
           {outcome.kind === 'searching' && (
             <p role="status" className={frame.message}>
@@ -222,7 +231,8 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
               onFocusRequestHandled={() => setFocusTarget(null)}
             />
           )}
-        </div>
+        </ListArea>
+        {selected === null && rows.length > 0 && <BandNotChosen text="患者を選んでいません。一覧の行を選んでください。" />}
         {selected !== null && (
           <section aria-label="選んだ行の操作" className={frame.band}>
             <BandIdentity row={selected} />

@@ -80,7 +80,7 @@ const drug = (drugName: string, itemNo = 1) => ({
   mode: 'uniform',
   amount: '2',
   unit: '錠',
-  per: 'day',
+  per: 'daily',
   timings: null,
   usageCode: 'U1',
   timesPerDay: 2,
@@ -104,7 +104,7 @@ const disease = (name: string) => ({
   outcome: 'none',
   outcomeOn: null,
 })
-const lab = (testName: string, itemNo = 1) => ({ itemNo, labOrderId: 'lo-0', versionId: 'lv-0', orderItemNo: itemNo, testCode: 'T1', testName, claimCode: '160000001', destination: 'in_house' })
+const lab = (testName: string, itemNo = 1) => ({ itemNo, labOrderId: 'lo-0', versionId: 'lv-0', orderItemNo: itemNo, testCode: 'T1', testName, claimCode: '160000001', destination: 'inside' })
 const guidance = { itemNo: 1, guidedAt: '2026-12-18T01:35:00Z', guidanceMinutes: 30, guidanceForm: 'individual', requested: true, recordedBy: 'n-1', recordedByName: '架空 栄子', versionNumber: 1 }
 const notSent = { labOrderId: 'lo-7', orderedOn: '2026-11-19', orderedBy: 'd-1', orderedByName: '架空 一郎', testNames: ['架空HbA1c前回', '架空尿中アルブミン'] }
 

@@ -17,6 +17,7 @@ import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTi
 import { lineSummary } from '../prescriptions/format'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
 import { formatServiceDate } from '../reception/format'
+import { visitText } from '../reception/visit'
 import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
 import { fieldLabels } from '../nutritionRecords/draftEdit'
@@ -25,7 +26,7 @@ import { VersionsPanel, VoidedContent } from './CorrectionParts'
 import { SoapView } from './SoapView'
 import type { LatePrint, PrintUse } from './RecordPrintDialog'
 import { AddendaSection } from './AddendaParts'
-import { useAddendaDirty } from './addendaDirty'
+import { useAddendaDirty, type AddendaChanged, type ReportAddendum } from './addendaDirty'
 import type { Reread } from './AddendumDraftEditor'
 import { draftKey, liveAddendaBadge } from './addendumFormat'
 import styles from './addenda.module.css'
@@ -59,6 +60,8 @@ type Props = {
   canWriteAddendum?: boolean
   /** 追記の下書きに保存していない入力があるかを Workspace に知らせる（別の患者を開く前などの確かめ。UI-3-8。#548 の画面の確認の必須3）。 */
   onDirtyChange?: (dirty: boolean) => void
+  /** 追記の下書きの書きかけの鍵が変わった（離れる前の確かめの文を、終わった保存に合わせるため）。 */
+  onAddendaChange?: AddendaChanged
   /** 検査結果の行の［検査結果の画面で開く］（lab-results-review.md 13.10。同じ患者の検査結果の画面 LR でその報告を開く）。なければボタンを出さない。 */
   onOpenLabReport?: (reportId: string) => void
   /** 栄養指導の記録の行の行き先（nutrition-records.md 15.10）。渡されたときだけボタンを出す。 */
@@ -105,7 +108,7 @@ const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) ===
 
 const noReason = () => Promise.resolve(null)
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onAddendaChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
   const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
@@ -128,7 +131,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const stayRef = useRef<HTMLButtonElement>(null)
 
   // 追記の下書きの書きかけ（下書きごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
-  const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty()
+  const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty(onAddendaChange)
   useEffect(() => {
     onDirtyChange?.(dirtyKeys.size > 0)
   }, [dirtyKeys, onDirtyChange])
@@ -394,7 +397,7 @@ type Entry =
   | { readonly kind: 'lab-report'; readonly row: HistoryLabReport }
   | { readonly kind: 'nutrition-request'; readonly row: HistoryNutritionRequest }
 
-/** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
+/** 記録と処方を、診療の日時（処方・検査の指示・栄養指導の依頼は受付の時刻）の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
 function mergeEntries(history: RecordHistory): Entry[] {
   const all: Entry[] = [
     ...history.records.map((row): Entry => ({ kind: 'record', row })),
@@ -431,7 +434,7 @@ function HistoryList({
   accessReason: string | null
   canWriteAddendum: boolean
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   onOpenLabReport?: (reportId: string) => void
   nutrition?: NutritionLinks
   print?: PrintUse
@@ -532,7 +535,7 @@ function HistoryItem({
   otherAddendumAuthors: readonly StaffRef[]
   canWriteAddendum: boolean
   onReread: Reread
-  onDirtyChange: (key: string, dirty: boolean) => void
+  onDirtyChange: ReportAddendum
   onOpenLabReport?: (reportId: string) => void
   print?: PrintUse
 }) {
@@ -635,6 +638,7 @@ function CancelledPrescriptionContent({ row, cancellation }: { row: HistoryPresc
 
 /**
  * 前回の処方（確定した今の版）。内容は処方の画面と同じ文で出し、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
+ * 見出しは受診の日（受付の値）。確定・訂正の日時は「確定：」の後にだけ出す（訂正した日を受診の日と読ませない。#1397）。
  * 「取消を表示」のときに返る取消した処方は、取消の帯を出して中身を畳む（HZ-139。prescriptions.md 15.7）。
  */
 function PrescriptionItem({ row }: { row: HistoryPrescription }) {
@@ -648,11 +652,12 @@ function PrescriptionItem({ row }: { row: HistoryPrescription }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}{'　'}
+        受診 {visitText(row)}　{recordTypeLabels.prescription}{'　'}
         <span className="history-status">{prescriptionStatusLabel(row)}</span>
       </h3>
       <p>
-        {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.clinicalAt)}
+        {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}
+        {row.versionNumber >= 2 && `（第${row.versionNumber}版。訂正の確定）`}
       </p>
       {cancelled === null && row.correctionInProgress !== null && (
         <p className="history-status">訂正中（{staffName(row.correctionInProgress.author)}が第{row.correctionInProgress.versionNumber}版を下書き中。確定するまでこの版が今の処方です）</p>
@@ -746,8 +751,8 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels['nutrition-request']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.clinicalAt)}）` : '取消'}</span>
+        受診 {visitText(row)}　{recordTypeLabels['nutrition-request']}{'　'}
+        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
       </h3>
       {cancelled === null ? (
         <RequestTextList text={row} />
@@ -762,7 +767,7 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
           {open && (
             <div className="voided-content">
               <p>
-                依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.clinicalAt)}
+                依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.finalizedAt)}
               </p>
               <RequestTextList text={row} />
             </div>
@@ -825,8 +830,8 @@ function LabOrderItem({ row }: { row: HistoryLabOrder }) {
       data-status={row.status}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels['lab-order']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.clinicalAt)}）` : '取消'}</span>
+        受診 {visitText(row)}　{recordTypeLabels['lab-order']}{'　'}
+        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
       </h3>
       {cancelled === null ? (
         <LabOrderContent row={row} />

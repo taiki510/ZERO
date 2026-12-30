@@ -79,7 +79,7 @@ async function searchAndAccept(page: Page, kana: string, number: string, shoot: 
   await panel.getByRole('radio', { name: '内科', exact: true }).check()
   await panel.getByLabel('担当医*').selectOption({ index: 1 })
   await panel.getByRole('radio', { name: '初診' }).check()
-  // この患者の本日の予約を読み終えるまで、段は Enter を受け付けない（#714。reception.e2e.ts と同じ）
+  // この患者の本日の予約と受付を読み終えるまで、段は Enter を受け付けない（#714。reception.e2e.ts と同じ）
   await expect(panel.getByRole('button', { name: '受付する', exact: true })).toBeEnabled()
   await shoot('reception-create')
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/encounters')
@@ -142,7 +142,8 @@ async function openBillingAndLink(page: Page, kana: string, number: string, exte
   await page.getByRole('textbox', { name: 'レセコンの患者番号' }).fill(external)
   await page.getByRole('button', { name: '対応づける…' }).click()
   const linkDialog = page.getByRole('dialog', { name: 'レセコンの患者番号を対応づける' })
-  await expect(linkDialog).toContainText(`ZERO の患者：患者ID ${number}`)
+  await expect(linkDialog).toContainText(/ZERO の患者：.+/)
+  await expect(linkDialog.locator('[data-part="dialog-patient"]')).toContainText(`患者ID ${number}`)
   await shoot('billing-link-dialog')
   await linkDialog.getByRole('button', { name: '対応づける', exact: true }).click()
   // 99007 のような故障の値は、1つの医療機関で1人にしか付けられない。同じ環境で2回流したときは、原因が分かるように止める。

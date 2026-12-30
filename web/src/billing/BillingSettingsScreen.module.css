@@ -1,0 +1,65 @@
+/* 会計連携の設定（#822 の画面の設計6節。詳細の型）。見出しを留め、札だけをスクロールさせる。見た目の値は変数だけを使う（visual-design.md）。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.head {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.head h1 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  line-height: var(--zero-line-height-dense);
+}
+
+.body {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+.column {
+  max-width: calc(64 * var(--zero-space-4));
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.text {
+  margin: 0;
+}
+
+.choices {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.message:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}

@@ -3,14 +3,17 @@
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
-import { Button, Dialog, DialogActions, formatDateOf, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, TextArea, ZeroLook } from '../ui'
+import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
+import { visitReceptionText } from '../reception/visit'
 import {
   cancelPrescription,
   createPrescription,
@@ -62,6 +65,8 @@ import {
   cancelStillUnknown,
   cancelUnknown,
   changedParts,
+  copiedFromText,
+  copySourceText,
   diffLines,
   dispensingText,
   doseText,
@@ -310,9 +315,6 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-// 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
-const formatDate = (iso: string) => formatDateOf(iso)
-
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
 /** 書き込みの答え。lost は、届いたかどうか・何が起きたかが分からないもの（通信の途絶、503、形の違う応答）。 */
@@ -339,31 +341,20 @@ const failed: Record<Op, string> = { save: '保存できませんでした', fin
 type CancelEntry = CancelRxState & { readonly open: boolean }
 type ConfirmEntry = ConfirmRxState & { readonly open: boolean }
 
-/** 要素を縦にスクロールする、いちばん近い区画。 */
-function scrollPane(el: Element): HTMLElement | null {
-  for (let p = el.parentElement; p !== null; p = p.parentElement) {
-    const y = getComputedStyle(p).overflowY
-    if (y === 'auto' || y === 'scroll') return p
-  }
-  return null
-}
-
 /** 操作の後の注意（14.7 の2〜4）。同じ受付を開いている間は残す（会計連携の注意だけは、次の操作で消す）。 */
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
 /** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。 */
 type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string; readonly saveOf?: string }
 
+/** 確定・取消へ進む操作を、窓を開かずに終えた処方と、その知らせ（HZ-191）。どの処方のことかを取り違えないよう、その処方のカードの中（押したボタンの行のすぐ上）に出す（UI-6-2）。 */
+type Held = { readonly id: string; readonly of: 'finalize' | 'cancel'; readonly text: string }
+
 /**
  * 次の描画の後に移すフォーカスの行き先（UI-7-6）。lost は、押した所が消えたり押せなくなったりしたときだけ移す。
  * unsaved は、押した［下書きを保存する］が失敗したとき（理由の欄・行の誤り・知らせの順に、直す所へ移す）。
  */
 type FocusTarget = { kind: 'notice' } | { kind: 'unsaved'; id: string } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
-
-const focusLost = () => {
-  const active = document.activeElement
-  return active === null || active === document.body || (active as HTMLButtonElement).disabled === true
-}
 
 type Current =
   | { kind: 'ok'; rx: FinalizedRx; encounter: EncounterDetail; data: EncounterPrescriptions }
@@ -400,12 +391,15 @@ export function PrescriptionPanel({
   const [discard, setDiscard] = useState<Card | null>(null)
   /** 確定の窓を開くための保存と読み直しの間（この間は欄を書き換えさせない。窓の中身と欄がずれるため。UI-5-2）。 */
   const [opening, setOpening] = useState<string | null>(null)
+  const openingRef = useRef(false)
   /** 取消の前の読み直しの間の処方（PU-9）。 */
   const [reading, setReading] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [after, setAfter] = useState<readonly AfterNote[]>([])
   const [message, setMessage] = useState<PanelMessage | null>(null)
+  const [held, setHeld] = useState<Held | null>(null)
+  const heldRef = useRef<HTMLDivElement>(null)
   const [panelBlock, setPanelBlock] = useState<string | null>(null)
   /** 開いている患者・受付と合わない、受付が取り消されている：この画面からの書き込みをすべて止める（PU-5・PU-11）。 */
   const [stopped, setStopped] = useState(false)
@@ -464,6 +458,11 @@ export function PrescriptionPanel({
     const target = nextFocus.current
     const root = rootRef.current
     if (target === null || root === null || windowOpen) return
+    // ほかの窓（離れる前の確かめなど）が出ている間は、後ろの面へ移さない。後から移すこともしない（閉じたときの行き先は、その窓が決める）
+    if (dialogIsOpen()) {
+      nextFocus.current = null
+      return
+    }
     const find = (attribute: string, id: string) => Array.from(root.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === id) ?? null
     const shown = () => (noticeRef.current?.firstElementChild ?? null) as HTMLElement | null
     let el: HTMLElement | null = null
@@ -482,8 +481,8 @@ export function PrescriptionPanel({
       el = root.querySelector('[data-rx-list="finalized"] [data-rx-head]') ?? root.querySelector('[data-rx-head]') ?? root.querySelector('[data-rx-other]') ?? shown() ?? root.querySelector('h3')
     else {
       nextFocus.current = null
-      if (!focusLost()) return
-      el = shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
+      if (!focusIsLost()) return
+      el = heldRef.current ?? shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
     }
     if (el === null) return
     nextFocus.current = null
@@ -491,14 +490,17 @@ export function PrescriptionPanel({
     // 知らせ・見出しが面の外に隠れたままにしない（14.10）
     el.scrollIntoView?.({ block: 'nearest' })
     // 処方のカードへ移ったときは、カードの頭を面の上にそろえる（訂正の下書きの理由と1行目の量が、開いた直後に見えるように。14.17 の PC-V15）
-    const card = target.kind === 'cancel' || target.kind === 'unsaved' ? null : el.closest('[data-rx-card]')
+    const card = target.kind === 'cancel' || target.kind === 'unsaved' || el === heldRef.current ? null : el.closest('[data-rx-card]')
     const pane = card === null ? null : scrollPane(card)
     if (card !== null && pane !== null) pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top
   })
 
+  useReveal(heldRef, held)
+
   const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error', saveOf?: string) => setMessage({ kind, text, saveOf }), [])
   const clearNotices = useCallback(() => {
     setMessage(null)
+    setHeld(null)
     setNotice(null)
     setAfter((now) => now.filter((a) => a.id !== 'billing'))
   }, [])
@@ -918,7 +920,11 @@ export function PrescriptionPanel({
 
   // ---- 確定（5節・14.5） ----
 
+  const windowGate = useWindowGate(rootRef)
   const openConfirm = async (id: string) => {
+    if (openingRef.current) return // もう進んでいる（窓は1つだけ開く）
+    openingRef.current = true
+    const mayOpen = windowGate()
     clearNotices()
     setOpening(id)
     try {
@@ -951,9 +957,15 @@ export function PrescriptionPanel({
       if (!draft.complete && draft.lines.length === 0) reasons.push('薬が1つもありません')
       setBlockers((b) => ({ ...b, [draftKey(draft)]: reasons }))
       if (reasons.length > 0) return
+      // 待つ間に離れようとした・ほかの窓が出た・別のタブへ移った：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1322）
+      if (!mayOpen()) {
+        setHeld({ id, of: 'finalize', text: notProceeded(draft.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する') })
+        return
+      }
       onRereadAllergy()
-      writeConfirms((now) => [...now.filter((c) => c.prescriptionId !== id), { prescriptionId: id, draft, requestId: newRequestId(), acks: [], phase: 'confirm', notice: null, sent: null, open: true }])
+      flushSync(() => writeConfirms((now) => [...now.filter((c) => c.prescriptionId !== id), { prescriptionId: id, draft, requestId: newRequestId(), acks: [], phase: 'confirm', notice: null, sent: null, open: true }]))
     } finally {
+      openingRef.current = false
       setOpening(null)
       if (nextFocus.current === null) focusSoon({ kind: 'lost', id })
     }
@@ -1205,6 +1217,7 @@ export function PrescriptionPanel({
   const openCancel = async (rx: FinalizedRx) => {
     if (busy.current !== null) return
     busy.current = 'read'
+    const mayOpen = windowGate()
     const id = rx.prescriptionId
     clearNotices()
     setReading(id)
@@ -1213,25 +1226,29 @@ export function PrescriptionPanel({
     if (!alive.current) return
     setReading(null)
     if (now.kind === 'ok') {
-      writeCancels((c) => [
-        ...c.filter((x) => x.prescriptionId !== id),
-        {
-          prescriptionId: id,
-          requestId: newRequestId(),
-          rx: now.rx,
-          encounter: now.encounter,
-          cause: null,
-          reason: '',
-          replaced: null,
-          reissueChecked: false,
-          phase: 'input',
-          notice: null,
-          causeError: null,
-          reasonError: null,
-          sent: null,
-          open: true,
-        },
-      ])
+      // 確定の窓と同じ：読み直しを待つ間に離れようとした・ほかの窓が出たなら、取消の窓を開かない（UI-5-11。#1322）
+      if (!mayOpen()) {
+        setHeld({ id, of: 'cancel', text: '取消へ進んでいません。取消すときは、もう一度［取消にする］を押してください。' })
+        focusSoon({ kind: 'lost', id })
+        return
+      }
+      const entry: CancelEntry = {
+        prescriptionId: id,
+        requestId: newRequestId(),
+        rx: now.rx,
+        encounter: now.encounter,
+        cause: null,
+        reason: '',
+        replaced: null,
+        reissueChecked: false,
+        phase: 'input',
+        notice: null,
+        causeError: null,
+        reasonError: null,
+        sent: null,
+        open: true,
+      }
+      flushSync(() => writeCancels((c) => [...c.filter((x) => x.prescriptionId !== id), entry]))
       return
     }
     focusSoon({ kind: 'notice' })
@@ -1617,9 +1634,16 @@ export function PrescriptionPanel({
   /** もう保存できない下書き。その処方の今のカードのすぐ下に置く（処方がもうないものは、書きかけの下書きの後）。 */
   const closedOf = (id: string) => cards.filter((c) => c.closed && c.prescriptionId === id).map(closedCard)
 
+  const heldNote = (id: string, of: Held['of']) =>
+    held?.id !== id || held.of !== of ? null : (
+      <div ref={heldRef} tabIndex={-1}>
+        <Notice kind="warning">{held.text}</Notice>
+      </div>
+    )
+
   const draftCard = (card: Card, index: number) => {
     const correction = card.versionNumber > 1
-    const held = card.block !== null || stopped || opening !== null || confirmOpen !== undefined || lockedIds.has(card.prescriptionId)
+    const stuck = card.block !== null || stopped || opening !== null || confirmOpen !== undefined || lockedIds.has(card.prescriptionId)
     return (
       <DraftCard
         key={`draft:${card.prescriptionId}`}
@@ -1627,9 +1651,10 @@ export function PrescriptionPanel({
         card={card}
         usages={usages ?? []}
         // 訂正の下書きは「診察終了」以後も書ける。版1の下書きは診察中だけ（14.4）
-        readOnly={held || !(started || (correction && finished))}
-        canDiscard={!held && encounterStatus !== 'cancelled'}
+        readOnly={stuck || !(started || (correction && finished))}
+        canDiscard={!stuck && encounterStatus !== 'cancelled'}
         blockers={blockers[draftKey(card)] ?? null}
+        heldNote={heldNote(card.prescriptionId, 'finalize')}
         onChange={(f) => updateCard(card.prescriptionId, f)}
         onSave={() => void saveCard(card.prescriptionId)}
         onSaveClick={() => void saveCard(card.prescriptionId).then((saved) => focusSoon({ kind: saved === null ? 'unsaved' : 'lost', id: card.prescriptionId }))}
@@ -1688,6 +1713,7 @@ export function PrescriptionPanel({
                   viewerStaffId={data.viewerStaffId}
                   locked={stopped || starting || (reading !== null && reading !== f.prescriptionId) || lockedIds.has(f.prescriptionId)}
                   reading={reading === f.prescriptionId}
+                  heldNote={heldNote(f.prescriptionId, 'cancel')}
                   readVersions={readVersions}
                   onStart={() => void startCorrection(f)}
                   onCancel={() => void openCancel(f)}
@@ -1737,13 +1763,13 @@ export function PrescriptionPanel({
             ) : (
               <>
                 <h3 id="rx-sources-title">
-                  患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。新しい順）
+                  患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。受診の新しい順）
                 </h3>
-                <table>
+                <table className={styles.sources}>
                   <thead>
                     <tr>
-                      <th scope="col">確定日</th>
-                      <th scope="col">医師</th>
+                      <th scope="col">受診の日</th>
+                      <th scope="col">確定</th>
                       <th scope="col">院外/院内</th>
                       <th scope="col">薬（量・用法・日数）</th>
                       <th scope="col">印</th>
@@ -1753,10 +1779,26 @@ export function PrescriptionPanel({
                   <tbody>
                     {sources.data.items.map((s) => (
                       <tr key={s.versionId}>
-                        <td>{formatDate(s.finalizedAt)}</td>
-                        <td>{staffName(s.finalizedBy)}</td>
-                        <td>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
-                        <td>{s.lines.map((l) => lineSummary(l)).join('／')}</td>
+                        {/* 選ぶ手がかりは受診の日。後の日に訂正した確定の日時は、隣の列に分けて出す（#1397） */}
+                        <td>
+                          <div>{formatDate(s.serviceDate)}</div>
+                          <div>{visitReceptionText(s)}</div>
+                          {s.encounterId === encounterId && <Mark kind="neutral">この受付</Mark>}
+                        </td>
+                        <td>
+                          <div>{staffName(s.finalizedBy)}</div>
+                          <div>{formatDateTime(s.finalizedAt)}</div>
+                          {s.versionNumber > 1 && <StateLabel kind="corrected">{`訂正あり（第${s.versionNumber}版）`}</StateLabel>}
+                        </td>
+                        <td className={styles.sourceDispensing}>{s.dispensing === 'inside' ? '院内' : '院外'}</td>
+                        {/* 1剤ごとに行を分ける。つなげると、狭い列で隣の受診の薬・量と読み違える（#1397） */}
+                        <td className={styles.sourceDrugs}>
+                          <ul>
+                            {s.lines.map((l) => (
+                              <li key={l.lineNo}>{lineSummary(l)}</li>
+                            ))}
+                          </ul>
+                        </td>
                         <td>
                           {/* 写すことは止めない。前の版の内容であることだけを、同じ行に出す（14.12。HZ-141） */}
                           {s.correctionInProgress !== null && (
@@ -1766,7 +1808,7 @@ export function PrescriptionPanel({
                           )}
                           {s.lines.some((l) => l.availability !== null && l.availability !== 'ok') ? '選び直しが要る行があります' : s.correctionInProgress === null ? 'なし' : ''}
                         </td>
-                        <td>
+                        <td className={styles.sourceAction}>
                           <button type="button" disabled={!canCreate} onClick={() => void create(s.versionId)}>
                             この処方を写す
                           </button>
@@ -1851,6 +1893,7 @@ function DraftCard({
   readOnly,
   canDiscard,
   blockers,
+  heldNote = null,
   onChange,
   onSave,
   onSaveClick,
@@ -1867,6 +1910,8 @@ function DraftCard({
   /** 破棄だけは、受付済み・予診済みに戻した受付でもできる（14.3。残った下書きを片付けるために診察を始めさせない）。 */
   canDiscard: boolean
   blockers: string[] | null
+  /** 確定の窓を開かずに終わった知らせ（なければ null）。［内容を確かめて確定する］の行のすぐ上に出す。 */
+  heldNote?: ReactNode
   onChange: (f: (c: Card) => Card) => void
   /** 欄を離れたとき・行の操作の保存。 */
   onSave: () => void
@@ -1937,7 +1982,7 @@ function DraftCard({
         {card.lastDraftedAt !== null && `（最後に保存 ${formatTime(card.lastDraftedAt)}）`}
         {!correction && !closed && card.copiedFrom !== null && (
           <>
-            　写し（元：{formatDate(card.copiedFrom.finalizedAt)} {staffName(card.copiedFrom.finalizedBy)} 確定）
+            　{copiedFromText(card.copiedFrom)}
             <button type="button" onClick={() => onChange((c) => ({ ...c, showSource: !c.showSource }))}>
               元を見る
             </button>
@@ -1970,9 +2015,7 @@ function DraftCard({
               <Mark kind="caution">訂正中</Mark>　訂正する前の内容です。
             </p>
           )}
-          <p>
-            元の処方：{formatDate(card.copiedFrom.finalizedAt)} {staffName(card.copiedFrom.finalizedBy)} 確定（第{card.copiedFrom.versionNumber}版）。写した元の処方は変わりません。
-          </p>
+          <p>{copySourceText(card.copiedFrom)}</p>
           <ul>{(card.copiedFrom.lines ?? []).map((l) => <li key={l.lineNo}>{lineSummary(l)}</li>)}</ul>
         </div>
       )}
@@ -2053,6 +2096,7 @@ function DraftCard({
         </p>
       )}
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
+      {!correction && heldNote}
       {!closed && (
         <div className={correction ? cardStyles.ops : 'form-actions'}>
           {correction && (
@@ -2083,6 +2127,7 @@ function DraftCard({
           )}
         </div>
       )}
+      {correction && heldNote}
       {correction && !closed && (
         <div className={cardStyles.ops}>
           <p className={cardStyles.text}>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>
@@ -2315,6 +2360,8 @@ function DrugPicker({ value, readOnly, onPick }: { value: LineForm['drug']; read
   }, [typed])
   const open = typed !== null
   const pick = (d: Drug) => {
+    // 候補を出したまま読むだけになった（確定へ進む準備を待つ間など）。候補は消さず（下の操作の位置を動かさない）、選べなくする（#1460）
+    if (readOnly) return
     onPick(d)
     setTyped(null)
     setOptions(null)
@@ -2345,10 +2392,10 @@ function DrugPicker({ value, readOnly, onPick }: { value: LineForm['drug']; read
         }}
       />
       {open && options !== null && (
-        <ul role="listbox" id={listId} className="drug-options">
+        <ul role="listbox" id={listId} className={`drug-options ${styles.options}`}>
           {options.length === 0 && <li>該当する薬はありません</li>}
           {options.map((d, i) => (
-            <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
+            <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
               {d.name}　{d.strength !== null && `${d.strength.amount}${d.strength.unit}／`}
               {d.units.find((u) => u.code === d.productUnit)?.label ?? d.productUnit}　{d.route === 'oral' ? '内服' : d.route === 'injection' ? '注射' : '外用'}　{d.code}
             </li>

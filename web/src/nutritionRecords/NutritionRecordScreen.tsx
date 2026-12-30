@@ -5,11 +5,13 @@
 // - 入力の欄を持つ書きかけは、いつも1つ。別の書きかけ・訂正を開くのは、今の入力を保存できてから（HZ-110・HZ-532）。
 // - 送る患者・受付・記録は、画面に出している下書き・札のもの（ID は、読んだ応答のものをそのまま使う）。
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { isEncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
+import { useWindowGate } from '../shell/leaving'
 import { Button, formatTime, Notice, PatientNumber, StateLabel, Tabs, ZeroLook, type NoticeKind } from '../ui'
 import { createRecord, fetchEncounterRecords, fetchLinkable, startCorrection, type EncounterRecords, type EncounterView, type FinalizedRecord, type Linkable, type MyDraft, type RequestLink } from './api'
 import { conclude, type Conclusion, type Outcome } from './conclusion'
@@ -452,16 +454,20 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     setMessage(null)
     setWin({ kind: 'finalize', editing: e, current: e.versionNumber > 1 ? (done.find((r) => r.recordId === e.recordId) ?? null) : null })
   }
+  const windowGate = useWindowGate()
   const askDiscard = () =>
     once(async () => {
+      const mayOpen = windowGate()
       const pressed = document.activeElement
       await saveDraftNow() // 送っている途中の保存を終わらせ、版をそろえる。保存できなくても破棄は止めない
       const e = peek()
       if (!alive.current || e === null) return
       // 保存を送って、別の画面で確定・破棄されていたと分かった：破棄の窓を出さず、欄の知らせを読ませる
       if (e.ended !== null) return focusIfStill('ended', pressed)
+      // 待つ間に離れようとした・ほかの窓が出た：破棄の窓を開かない（UI-5-11。#1322）
+      if (!mayOpen()) return focusIfStill('discard', pressed)
       setMessage(null)
-      setWin({ kind: 'discard', editing: e })
+      flushSync(() => setWin({ kind: 'discard', editing: e }))
     })
 
   const correct = (r: FinalizedRecord) =>

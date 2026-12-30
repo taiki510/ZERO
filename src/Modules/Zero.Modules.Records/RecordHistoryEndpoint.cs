@@ -326,7 +326,7 @@ internal static partial class RecordsEndpoints
         }
 
         // 他のモジュールの項目（処方など）は、各モジュールの口から集めて、同じ順に並べる（record-history.md 3節）。
-        var other = new List<(DateTimeOffset ClinicalAt, Guid Id, IReadOnlyDictionary<string, object?> Row)>();
+        var other = new List<(DateTimeOffset ClinicalAt, IReadOnlyDictionary<string, object?> Row)>();
         var query = new PatientTimelineQuery(patientId, profession, recordType, fromAt, beforeAt, HistoryLimit + 1, withVoided);
         var omittedItemTypes = new List<string>();
         foreach (var source in sourceList)
@@ -350,12 +350,14 @@ internal static partial class RecordsEndpoints
                     throw new InvalidOperationException("時系列の口が別の患者の項目を返しました。");
                 }
 
-                other.Add((item.At, item.ItemId, item.Row));
+                other.Add((item.At, item.Row));
             }
         }
 
-        var ordered = rows.Select(r => (r.ClinicalAt, r.Id, Row: (object)r.Row)).Concat(other.Select(o => (o.ClinicalAt, o.Id, Row: (object)o.Row)))
-            .OrderByDescending(r => r.ClinicalAt).ThenBy(r => r.Id).ToList();
+        // 同じ時刻は、Records の記録（記録の ID の順）、他のモジュールの項目（口が返した順）の順（安定な並べ替え）。同じ受付の処方2件は時刻が同じになるので、
+        // ID で並べ直さず口の順（最初に確定した順）を残す：訂正で入れ替わると、別の処方と取り違える（HZ-136、#1397）。
+        var ordered = rows.OrderBy(r => r.Id).Select(r => (r.ClinicalAt, r.Row)).Concat(other.Select(o => (o.ClinicalAt, Row: (object)o.Row)))
+            .OrderByDescending(r => r.ClinicalAt).ToList();
         var shown = ordered.Take(HistoryLimit).ToList();
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
         return Results.Ok(new
