@@ -2,7 +2,7 @@
 // （ui-guidelines.md UI-5-10 の(3)、lab-orders-ui.md 7節「内容を直して確定する経路を作らない」）。確かめ直しで、最初の確定がなかったと決まったときだけ、また書ける。
 // 架空の患者・架空の検査だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { LabOrderPanel } from './LabOrderPanel'
@@ -28,6 +28,8 @@ function serve() {
   const orders: Record<string, Order> = { 'lo-1': { revision: 1, destination: 'outside', finalizedBy: null }, 'lo-2': { revision: 1, destination: 'outside', finalizedBy: null } }
   const finalizes: { id: string; body: Body }[] = []
   const next: { wrote: boolean; answer: () => Response }[] = []
+  /** 次の一覧の読みの前に待つもの（返した答えがあれば、それを返す）。 */
+  const lists: Promise<Response | undefined>[] = []
   const content = (o: Order) => ({ timing: 'next_visit', scheduledOn: null, destination: o.destination, items: [item] })
   vi.stubGlobal(
     'fetch',
@@ -35,6 +37,8 @@ function serve() {
       const url = String(input)
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Body) : {}
       if (url === '/api/encounters/e-1/lab-orders') {
+        const instead = await lists.shift()
+        if (instead !== undefined) return instead
         const all = Object.entries(orders)
         return reply({
           encounterId: 'e-1', patientId: 'p-1', cancelled: [], otherDrafts: [], due: [],
@@ -63,11 +67,12 @@ function serve() {
       return reply({}, 404)
     }),
   )
-  return { orders, finalizes, next }
+  return { orders, finalizes, next, lists }
 }
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
 const press = async (el: HTMLElement) => {
+  if (!el.matches(':disabled')) el.focus() // 本物のブラウザと同じく、押したボタンにフォーカスを移す（fireEvent.click は移さない）
   fireEvent.click(el)
   await settle()
 }
@@ -85,8 +90,8 @@ const lost = (): Response => {
   throw new TypeError('network')
 }
 
-/** 1つ目の指示の確定の結果が分からないまま、窓を閉じる。 */
-async function closedUnknown(first: { wrote: boolean; answer: () => Response } = { wrote: true, answer: lost }) {
+/** 1つ目の指示の確定の窓を開く。 */
+async function opened() {
   const server = serve()
   const onForbidden = vi.fn()
   render(
@@ -100,6 +105,12 @@ async function closedUnknown(first: { wrote: boolean; answer: () => Response } =
   await waitFor(() => expect(maybeCard(1)).not.toBeNull())
   await settle()
   await press(button('内容を確かめて確定する', card()))
+  return { server, onForbidden }
+}
+
+/** 1つ目の指示の確定の結果が分からないまま、窓を閉じる。 */
+async function closedUnknown(first: { wrote: boolean; answer: () => Response } = { wrote: true, answer: lost }) {
+  const { server, onForbidden } = await opened()
   server.next.push(first)
   await press(button('確定する', screen.getByRole('dialog')))
   expect(screen.getByRole('dialog').textContent).toContain('確定できたかどうか確かめられませんでした')
@@ -202,5 +213,134 @@ describe('#1460 検査の指示の確定の結果が分からないまま窓を�
     expect(inside().disabled).toBe(true)
     await press(button('保存されている内容に切り替える', card()))
     expect([inside().checked, inside().disabled]).toEqual([true, false])
+  })
+})
+
+describe('#1460 確定を断られて窓が閉じたとき：答えの知らせまで面を送り、フォーカスを移す（UI-6-9・UI-7-6。PR #1466 の画面の確認 U1・P1）', () => {
+  /** 面を送った先の文字（送った順）。 */
+  const shown: string[] = []
+  beforeEach(() => {
+    shown.length = 0
+    // jsdom は配置を計算しない。見張り始めた要素は、見えているものとして1回だけ知らせる
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private on = true
+        private readonly tell: () => void
+        constructor(tell: () => void) {
+          this.tell = tell
+        }
+        observe = () => queueMicrotask(() => this.on && this.tell())
+        disconnect = () => void (this.on = false)
+      },
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40)
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      shown.push(this.textContent ?? '')
+    }
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
+  type Server = Awaited<ReturnType<typeof opened>>['server']
+  /** 確定の答えを受け取るまでの、3つの道。change は、答えを受け取る要求の前に起きること。 */
+  const ways: { way: string; go: (change: (s: Server) => void) => Promise<Server> }[] = [
+    {
+      way: '確定の窓の［確定する］',
+      go: async (change) => {
+        const { server } = await opened()
+        change(server)
+        await press(button('確定する', screen.getByRole('dialog')))
+        return server
+      },
+    },
+    {
+      way: '確定の窓の［確定されたか確かめる］',
+      go: async (change) => {
+        const { server } = await opened()
+        server.next.push({ wrote: false, answer: lost })
+        await press(button('確定する', screen.getByRole('dialog')))
+        change(server)
+        await press(button('確定されたか確かめる', screen.getByRole('dialog')))
+        return server
+      },
+    },
+    {
+      way: 'カードの［確定されたか確かめる］',
+      go: async (change) => {
+        const { server } = await closedUnknown({ wrote: false, answer: lost })
+        change(server)
+        shown.length = 0
+        await press(check())
+        return server
+      },
+    },
+  ]
+  const answers: { answer: string; change: (s: Server) => void; text: string }[] = [
+    { answer: 'draft-revision-conflict', change: (s) => Object.assign(s.orders['lo-1'], { revision: 9 }), text: 'この下書きは、別の画面で保存されています' },
+    { answer: 'draft-already-finalized', change: (s) => Object.assign(s.orders['lo-1'], { finalizedBy: 'other-request' }), text: 'この検査の指示は、既に確定されています' },
+    {
+      answer: 'master-entry-unavailable',
+      change: (s) => void s.next.push({ wrote: false, answer: () => problem(409, 'master-entry-unavailable', { items: [{ itemNo: 1, reason: 'unavailable' }] }) }),
+      text: '確定できない行があります',
+    },
+    { answer: 'lab-order-context-mismatch', change: (s) => void s.next.push({ wrote: false, answer: () => problem(409, 'lab-order-context-mismatch') }), text: 'この画面は、開いている患者・受付と合いません' },
+  ]
+  /** 答えの知らせにフォーカスがあり、最後に送った先もそこ。 */
+  function expectAnswered(text: string) {
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.querySelector('[role="alert"]')?.textContent).toContain(text)
+    expect(document.activeElement?.contains(card(2))).toBe(false) // 面の全体ではなく、知らせ
+    expect(shown.at(-1)).toContain(text)
+    expect(shown.at(-1)).toBe(document.activeElement?.textContent)
+  }
+
+  for (const { way, go } of ways)
+    it.each(answers)(`${way}が 409 $answer`, async ({ change, text }) => {
+      await go(change)
+      // 確定済みと分かった1つ目は、読み直しで下書きから消える（もう1つの下書きが1つ目に繰り上がる）
+      if (text.includes('既に確定')) {
+        expect(maybeCard(2)).toBeNull()
+        expect(document.activeElement?.textContent).toContain(text)
+        expect(shown.at(-1)).toContain(text)
+      } else expectAnswered(text)
+    })
+
+  it('403（確定の権限がない）でも同じ', async () => {
+    await ways[0].go((s) => void s.next.push({ wrote: false, answer: () => problem(403, 'forbidden') }))
+    expectAnswered('検査の指示を書く権限がありません')
+  })
+
+  it('答えを知らせに出さず欄の近くに出す断り（400）：フォーカスは押せるままの［内容を確かめて確定する］に戻る', async () => {
+    await ways[0].go((s) => void s.next.push({ wrote: false, answer: () => problem(400, null) }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(card().textContent).toContain('保存できませんでした（入力の誤り）')
+    expect(document.activeElement).toBe(button('内容を確かめて確定する', card()))
+  })
+
+  it('既に確定されていた：一覧の読み直しを待たずに答えへ移す。待つ間に職員が移った欄からは奪わない', async () => {
+    let release: (instead?: Response) => void = () => undefined
+    await ways[0].go((s) => {
+      s.orders['lo-1'].finalizedBy = 'other-request'
+      s.lists.push(new Promise((r) => (release = r)))
+    })
+    expectAnswered('この検査の指示は、既に確定されています')
+    inside(2).focus()
+    release()
+    await settle()
+    expect(maybeCard(2)).toBeNull()
+    expect(document.activeElement).toBe(inside())
+  })
+
+  it('既に確定されていた：一覧の読み直しに失敗して表示が替わっても、フォーカスは答えの知らせに残る', async () => {
+    await ways[2].go((s) => {
+      s.orders['lo-1'].finalizedBy = 'other-request'
+      s.lists.push(Promise.resolve(problem(500, null)))
+    })
+    expect(screen.getByText(/検査の指示を読み込めませんでした/)).toBeTruthy()
+    expect(document.activeElement?.textContent).toContain('この検査の指示は、既に確定されています')
   })
 })

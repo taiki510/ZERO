@@ -209,6 +209,10 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const [settled, setSettled] = useState<readonly string[]>([])
   /** 確定できたか分からないまま窓を閉じた指示。読むだけのままにし、カードの中に確かめる操作を残す（UI-5-10 の(3)、lab-orders-ui.md 7節）。 */
   const [unsure, setUnsure] = useState<readonly Confirm[]>([])
+  /** 確定を断られて窓を閉じた回数。増えるたびに、答えの知らせまで面を送る（UI-6-9。#1460）。 */
+  const [refused, setRefused] = useState<number | null>(null)
+  /** 面の上の、答えの知らせの置き場。 */
+  const answerRef = useRef<HTMLDivElement>(null)
   const [panelBlock, setPanelBlock] = useState<string | null>(null)
   const [openCancelled, setOpenCancelled] = useState<readonly string[]>([])
   /** 破棄の確かめの既定のフォーカス（［やめる］。4.9）。 */
@@ -606,6 +610,25 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     flushSync(() => setConfirm({ labOrderId: id, index, revision: draft.revision, draft, requestId: newRequestId(), phase: 'confirm', showOthers: false }))
   }
 
+  useReveal(answerRef, refused)
+  /**
+   * 確定を断られたとき：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
+   * 移すのは、フォーカスが失われたか、窓を閉じて押したボタンに戻ったときだけ（UI-7-9）。答えを行や欄の近くに出したときは、そのボタンに残すか、カードの見出しへ。
+   */
+  const closeRefused = async (id: string, answer: () => Promise<void> | void) => {
+    const rest = flushSync(() => {
+      setConfirm(null)
+      setRefused((n) => (n ?? 0) + 1)
+      return answer()
+    })
+    if (!dialogIsOpen() && (focusIsLost() || document.activeElement?.id === `lab-finalize-${id}`)) {
+      // 面を送るのは useReveal（ここで送ると、低い面で知らせの1行目が隠れる）
+      if (answerRef.current !== null) answerRef.current.focus({ preventScroll: true })
+      else if (focusIsLost()) document.getElementById(`lab-card-title-${id}`)?.focus()
+    }
+    await rest
+  }
+
   const sendFinalize = async (c: Confirm) => {
     /** 結果が分からない後の確かめ直し。最初の確定がなかったと決まる答えのほかは、分からないままにする（また書けるようにしない）。 */
     const again = c.phase === 'unknown'
@@ -642,35 +665,39 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         if (r.problem.type === 'encounter-cancelled') await onProblem(null, r.problem, '確定できませんでした')
         return
       }
-      setConfirm(null)
-      if (r.problem.type === 'master-entry-unavailable') {
-        const items = Array.isArray(r.problem.body.items) ? r.problem.body.items : []
-        const marks = new Map<number, LabAvailability>()
-        for (const x of items) {
-          if (typeof x === 'object' && x !== null && typeof (x as { itemNo?: unknown }).itemNo === 'number') {
-            const reason = (x as { reason?: unknown }).reason
-            marks.set((x as { itemNo: number }).itemNo, reason === 'not-in-current-release' ? 'not-in-current-release' : 'unavailable')
+      await closeRefused(c.labOrderId, async () => {
+        if (r.problem.type === 'master-entry-unavailable') {
+          const items = Array.isArray(r.problem.body.items) ? r.problem.body.items : []
+          const marks = new Map<number, LabAvailability>()
+          for (const x of items) {
+            if (typeof x === 'object' && x !== null && typeof (x as { itemNo?: unknown }).itemNo === 'number') {
+              const reason = (x as { reason?: unknown }).reason
+              marks.set((x as { itemNo: number }).itemNo, reason === 'not-in-current-release' ? 'not-in-current-release' : 'unavailable')
+            }
           }
+          updateCard(c.labOrderId, (card) => ({ ...card, rows: card.rows.map((row, i) => (marks.has(i + 1) ? { ...row, availability: marks.get(i + 1)! } : row)) }))
+          setMessage('確定できない行があります。印の付いた行を消して選び直してください。')
+          return
         }
-        updateCard(c.labOrderId, (card) => ({ ...card, rows: card.rows.map((row, i) => (marks.has(i + 1) ? { ...row, availability: marks.get(i + 1)! } : row)) }))
-        setMessage('確定できない行があります。印の付いた行を消して選び直してください。')
-        return
-      }
-      if (r.problem.type === 'lab-order-incomplete') {
-        setMessage('検査・検査の日・外注か院内かが揃っていないため、確定できませんでした。「確定できない理由」を見てください。')
-        await reloadAndTake([c.labOrderId])
-        return
-      }
-      await onProblem(c.labOrderId, r.problem, '確定できませんでした')
+        if (r.problem.type === 'lab-order-incomplete') {
+          setMessage('検査・検査の日・外注か院内かが揃っていないため、確定できませんでした。「確定できない理由」を見てください。')
+          await reloadAndTake([c.labOrderId])
+          return
+        }
+        await onProblem(c.labOrderId, r.problem, '確定できませんでした')
+      })
     } catch (error) {
       if (!alive.current) return
-      const refused = error instanceof UnauthorizedError || error instanceof ForbiddenError
+      const denied = error instanceof UnauthorizedError || error instanceof ForbiddenError
+      const tell = () => {
+        const text = failure(error, '確定できませんでした')
+        if (text !== '') setMessage(text)
+      }
       // 応答がない・応答の形が違うときも、確定できていることがある
-      if (!refused || again) stillUnknown()
-      else setConfirm(null)
-      if (!refused) return
-      const text = failure(error, '確定できませんでした')
-      if (text !== '') setMessage(text)
+      if (!denied || again) stillUnknown()
+      if (!denied) return
+      if (again) tell()
+      else await closeRefused(c.labOrderId, tell)
     }
   }
 
@@ -789,7 +816,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     return (
       <div>
         <Notice kind="error">検査の指示を読み込めませんでした。［読み直す］を押してください。</Notice>
-        {message !== null && <Notice kind="error">{message}</Notice>}
+        {message !== null && (
+          // 読み直しに失敗してこの表示に替わっても、答えの知らせに移したフォーカスを失わないように、下の面と同じ置き場（同じ key）にする
+          <div key="answer" ref={answerRef} tabIndex={-1}>
+            <Notice kind="error">{message}</Notice>
+          </div>
+        )}
         <button
           type="button"
           onClick={() =>
@@ -822,8 +854,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           </button>
         </div>
       )}
-      {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
-      {message !== null && <Notice kind="error">{message}</Notice>}
+      {(panelBlock !== null || message !== null) && (
+        <div key="answer" ref={answerRef} tabIndex={-1}>
+          {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
+          {message !== null && <Notice kind="error">{message}</Notice>}
+        </div>
+      )}
 
       <section aria-labelledby="lab-due-title" className="lab-due">
         <h3 id="lab-due-title">この受付に当たる、前の受付で出した検査の指示（{due.length}件）</h3>
