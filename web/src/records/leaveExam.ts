@@ -46,7 +46,18 @@ export function withoutPrescriptionUnknown(text: string): string | null {
   const head = examLeftHeads['prescription-unknown']
   if (!text.includes(head)) return text
   const rest = text.replace(head, '').replace(howPrescriptionUnknown, '').replace(alsoUnsaved, hasUnsaved)
-  return rest === notReverted || rest === notMovedToDocument ? null : rest
+  return rest === '' || rest === notReverted || rest === notMovedToDocument ? null : rest
+}
+
+/** 記録の保存の失敗の知らせ。前の知らせが「処方を作れたかどうか分かっていません」を出していたら、失敗の文の後ろに残す（置き換えると、処方のことが記録の面から消える。#821、PR #1529 の画面の確認 R3）。 */
+export function withSaveFailure(before: string | null, failure: string): string {
+  return `${failure}${withoutSaveFailure(before) ?? ''}`
+}
+
+/** 記録を保存できた後に、保存の失敗の知らせから残す文。処方を作れたかどうかがまだ分からなければ、そのことだけを残す。なければ null。 */
+export function withoutSaveFailure(text: string | null): string | null {
+  const head = examLeftHeads['prescription-unknown']
+  return text?.includes(head) === true ? `${head}${howPrescriptionUnknown}` : null
 }
 
 /**

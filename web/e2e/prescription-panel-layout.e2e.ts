@@ -225,6 +225,76 @@ for (const size of [STANDARD, WIDE])
     expect(await wider(pane(page, /^検査（/))).toEqual([])
   })
 
+/** 量の欄の中身が、欄の見えている幅に収まっているか。切れていれば「中身 > 見える幅」を返す（末尾の桁が切れると、別の数に見える）。 */
+const cut = (input: Locator) => input.evaluate((el: HTMLInputElement) => (el.scrollWidth > el.clientWidth ? `「${el.value}」中身 ${el.scrollWidth}px > 見える幅 ${el.clientWidth}px` : null))
+/** 選ぶ欄の、選んでいる文字が切れずに見えるか。その文字だけを持つ同じ見た目の欄が要る幅と比べる。 */
+const cutSelect = (select: Locator) =>
+  select.evaluate((el: HTMLSelectElement) => {
+    const probe = el.cloneNode(false) as HTMLSelectElement
+    const text = el.selectedOptions[0].textContent ?? ''
+    probe.add(new Option(text))
+    probe.style.cssText = 'position: absolute; visibility: hidden; width: max-content'
+    el.after(probe)
+    const need = probe.getBoundingClientRect().width
+    probe.remove()
+    const has = el.getBoundingClientRect().width
+    return need > has + 0.5 ? `「${text}」要る幅 ${Math.round(need)}px > 欄 ${Math.round(has)}px` : null
+  })
+
+for (const size of [STANDARD, WIDE])
+  test(`#821・HZ-114（PR #1571 の臨床安全 M1・R2）：${at(size)} で、量・時点ごとの量・投与総量の欄は、6桁と小数3桁（全角でも）の末尾まで見え、用法の名前は長くても切れず、面は横にはみ出さない`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    const m = await masters(page)
+    // 開発用のマスタの用法に、時点を並べた長い名前を1つ混ぜる（番号は本物のまま）
+    const LONG_USAGE = '1日2回 朝食後・夕食後'
+    await page.route('**/api/order-masters/usages*', async (route) => {
+      const response = await route.fetch()
+      const json = (await response.json()) as { items: { code: string; name: string }[] }
+      for (const u of json.items) if (u.code === 'ZU0104') u.name = LONG_USAGE
+      await route.fulfill({ response, json })
+    })
+    await draftRx(page, v, [
+      { ...m.drug('ZX0002'), dose: dose('1'), ...m.usage('ZU0102'), ...days },
+      { ...m.drug('ZX0001'), dose: byTiming, ...m.usage('ZU0103'), ...days },
+      { ...m.drug('ZX0101'), dose: dose('6', 'unit'), ...m.usage('ZU0201'), ...days },
+    ])
+    await openRx(page, v)
+
+    const fields: [string, Locator][] = [
+      ['量', control(page, 1, 'textbox', '量')],
+      ...['朝の量', '昼の量', '夕の量'].map((name): [string, Locator] => [name, control(page, 2, 'textbox', name)]),
+      ['投与総量', pane(page).getByRole('textbox', { name: '投与総量（製剤量）' })],
+    ]
+    for (const value of ['0.375', '10000', '100000', '1000.5', '123.45', '123456.789', '１２３４５６．７８９'])
+      for (const [name, field] of fields) {
+        await field.fill(value)
+        expect.soft(await cut(field), `${name}`).toBeNull()
+      }
+    await control(page, 1, 'textbox', '日数').fill('999')
+    expect.soft(await cut(control(page, 1, 'textbox', '日数')), '日数').toBeNull()
+    for (const [, field] of fields) await field.fill('123456.789')
+    await layoutSettled(page)
+    expect(await wider(pane(page))).toEqual([])
+    await control(page, 1, 'combobox', '薬').scrollIntoViewIfNeeded()
+    await snap(page, `rx-panel-long-amount-${size.height}`)
+
+    const usage = control(page, 1, 'combobox', '用法')
+    const names = (await usage.locator('option').allTextContents()).slice(1)
+    expect(names).toContain(LONG_USAGE)
+    for (const name of names) {
+      await usage.selectOption({ label: name })
+      expect.soft(await cutSelect(usage), '用法').toBeNull()
+      // 日数は、いつも用法の右の同じ段にある（Tab の順と見た目が同じ）
+      const [u, d] = [(await usage.boundingBox())!, (await control(page, 1, 'textbox', '日数').boundingBox())!]
+      expect.soft(Math.abs(u.y - d.y), `「${name}」：用法と日数の段`).toBeLessThanOrEqual(4)
+      expect.soft(d.x, `「${name}」：日数は用法の右`).toBeGreaterThanOrEqual(u.x + u.width)
+    }
+    await usage.selectOption({ label: LONG_USAGE })
+    await layoutSettled(page)
+    expect(await wider(pane(page))).toEqual([])
+    await snap(page, `rx-panel-long-usage-${size.height}`)
+  })
+
 for (const size of [SMALL, STANDARD, WIDE])
   test(`#821 2節・VD-4-2・UI-2-6：${at(size)} で、処方と検査の操作の列は、保存の前も「保存しました」の後も、確定のボタンが1行の高さで面の中にあり、保存から24px以上離れている`, async ({ page }) => {
     const v = await startedVisit(page, size)

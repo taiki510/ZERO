@@ -18,7 +18,7 @@
 /* 列：行の番号｜薬（残り全部）｜量（基準・数・単位）｜用法｜日数 */
 .table tr {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 236px 130px 68px;
+  grid-template-columns: 16px minmax(0, 1fr) 236px 134px 68px;
   column-gap: var(--zero-space-1);
   align-items: start;
 }
@@ -101,6 +101,18 @@
   white-space: nowrap;
 }
 
+/* 用法の名前が欄に入りきらないとき：用法と日数を次の段へ送って広げる（後ろの時点が切れると、別の用法と読み違える）。薬の候補・印の段（2・3段目）より下に置く */
+.main > .usageLong {
+  grid-row: 4;
+  grid-column: 3 / 5;
+  margin-top: var(--zero-space-half);
+}
+
+.main > .usageLong + .days {
+  grid-row: 4;
+  margin-top: var(--zero-space-half);
+}
+
 /* 欄：面の細い所で表からはみ出さないよう、置いた列の幅に合わせる */
 .table :is(input:not([type='checkbox']), select) {
   box-sizing: border-box;
@@ -137,8 +149,15 @@
   max-width: 100%;
 }
 
-.amount input {
-  width: 3.5em;
+/* 量・時点ごとの量・投与総量の欄：いつもの幅は短い量に合わせ、長い値（6桁・小数3桁など）は、入れた文字の分だけ広げる。
+   末尾の桁が切れると、100000 が 10000 のような別の数に見える（HZ-114）。--rx-chars は入れた文字の数（全角は2。TSX で入れる） */
+.quantity {
+  width: max(var(--rx-usual), calc((var(--rx-chars) + 0.5) * 1ch + 2 * (var(--zero-space-half) + var(--zero-border-width))));
+  max-width: 100%;
+}
+
+.amount .quantity {
+  --rx-usual: 3.5em;
 }
 
 .timing {
@@ -188,8 +207,8 @@
   gap: var(--zero-space-half) var(--zero-space-1);
 }
 
-.total input {
-  width: 4em;
+.total .quantity {
+  --rx-usual: 4em;
   margin-inline-start: var(--zero-space-1);
 }
 
@@ -284,5 +303,14 @@
 
   .main > .days {
     grid-column: 4;
+  }
+
+  .main > .usageLong {
+    grid-row: 6;
+    grid-column: 2 / 4;
+  }
+
+  .main > .usageLong + .days {
+    grid-row: 6;
   }
 }

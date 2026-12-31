@@ -2,7 +2,7 @@
 // その受付の患者 patientId だけを要求に入れる（PU-1）。読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
@@ -2579,6 +2579,13 @@ function DraftCard({
   )
 }
 
+/** 文字の幅の目安（半角を1、全角を2と数える）。 */
+const halfWidths = (text: string): number => Array.from(text).reduce((n, c) => n + (c >= ' ' && c <= '~' ? 1 : 2), 0)
+/** 量の欄の幅に使う、入れた文字の数（DraftCard.module.css の .quantity。末尾の桁を切らない。HZ-114）。 */
+const quantityWidth = (value: string) => ({ '--rx-chars': halfWidths(value) }) as CSSProperties
+/** 用法の名前がこれより長ければ、次の段へ送って広げる（「1日2回 朝夕食後」までは、いつもの欄に入る）。 */
+const usageUsual = 15
+
 function LineEditor({
   lineNo,
   line,
@@ -2657,6 +2664,8 @@ function LineEditor({
                     aria-label={`${timingLabels[t]}の量`}
                     inputMode="decimal"
                     size={6}
+                    className={draftStyles.quantity}
+                    style={quantityWidth(line.timed[t] ?? '')}
                     value={line.timed[t] ?? ''}
                     readOnly={doseReadOnly}
                     onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, timed: { ...l.timed, [t]: value } })) }}
@@ -2676,6 +2685,8 @@ function LineEditor({
                 aria-describedby={showDecimals ? hintId : undefined}
                 inputMode="decimal"
                 size={8}
+                className={draftStyles.quantity}
+                style={quantityWidth(line.amount)}
                 value={line.amount}
                 readOnly={doseReadOnly}
                 onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }}
@@ -2691,7 +2702,7 @@ function LineEditor({
             ))}
           </select>
         </td>
-        <td role="cell" className={draftStyles.usage} data-label="用法">
+        <td role="cell" className={halfWidths(line.usage?.name ?? '') > usageUsual ? `${draftStyles.usage} ${draftStyles.usageLong}` : draftStyles.usage} data-label="用法">
           <select
             aria-label="用法"
             value={line.usage?.code ?? ''}
@@ -2726,6 +2737,8 @@ function LineEditor({
                   aria-label="投与総量（製剤量）"
                   inputMode="decimal"
                   size={6}
+                  className={draftStyles.quantity}
+                  style={quantityWidth(line.totalAmount)}
                   value={line.totalAmount}
                   readOnly={doseReadOnly}
                   onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalAmount: value, totalNote: undefined })) }}

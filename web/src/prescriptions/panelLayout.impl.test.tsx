@@ -203,22 +203,53 @@ describe('#821(1) 文言と知らせ', () => {
     await waitFor(() => expectIn(lab, `まだ診察を始めていません（${label}）。記録の［診察を始める］を押すと、検査の指示を書けます。`))
   })
 
-  it('［状態を戻す］の「処方を作れたかどうか分かっていません」は、後の記録の自動の保存の失敗で消えず、保存の失敗と一緒に出る。作れたと分かったら、処方のことだけを外す', async () => {
-    const w = scene()
+  const CANNOT_TELL = '保存できたか確かめられませんでした。'
+  const RX_UNKNOWN = '処方を作れたかどうか分かっていません。処方のタブで、作れたかを確かめてください。'
+  const isRecordSave = (c: Call) => c.method === 'PUT' && c.path === '/api/records/rec-1/draft'
+  const recordSave = () => screen.getAllByRole<HTMLButtonElement>('button', { name: '下書きを保存する' }).find((b) => !panel().contains(b))!
+  /** 作れたか分からないまま［状態を戻す］を押し、続く記録の下書きの保存が 500 で失敗して、2つの知らせが並ぶ所まで進める。 */
+  async function doubtThenSaveFails(w: World) {
     await open(w)
     await doubt(w)
     fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
     await seen('処方を作れたかどうか分かっていません。状態を戻していません。')
-    w.hooks.push({ when: (c) => c.method === 'PUT' && c.path === '/api/records/rec-1/draft', reply: fail500 })
+    w.hooks.push({ when: isRecordSave, reply: fail500 })
     fireEvent.change(screen.getByLabelText('S（患者の訴え）'), { target: { value: '架空の訴えの続き' } })
-    fireEvent.click(screen.getAllByRole('button', { name: '下書きを保存する' }).find((b) => !panel().contains(b))!)
-    await seen('保存できたか確かめられませんでした')
-    await seen('処方を作れたかどうか分かっていません。処方のタブで、作れたかを確かめてください。')
+    fireEvent.click(recordSave())
+    await seen(CANNOT_TELL)
+    await seen(RX_UNKNOWN)
+  }
+  /** 記録の下書きをもう一度保存し、「保存しました」が出るまで待つ。 */
+  async function saveAgain(w: World) {
+    w.hooks.push({ when: isRecordSave, reply: () => json({ recordId: 'rec-1', versionNumber: 1, attemptNumber: 1, revision: 2, lastDraftedAt: '2026-12-23T01:44:00Z' }) })
+    fireEvent.click(recordSave())
+    await seen('保存しました')
+    await settle()
+  }
+  const checkMade = async (w: World) => {
     press(buttonIn(panel(), '作れたか確かめる'))
     await waitFor(() => expect(w.rxs.filter((r) => r.draft !== null)).toHaveLength(1))
     await settle()
+  }
+
+  it('［状態を戻す］の「処方を作れたかどうか分かっていません」は、後の記録の保存の失敗で消えず、一緒に出る。作れたと分かったら処方のことだけを外し、その後に記録を保存できたら、保存の失敗も消える（「保存しました」と並べない。UI-4-7）', async () => {
+    const w = scene()
+    await doubtThenSaveFails(w)
+    await checkMade(w)
     expectNotIn(document.body, '処方を作れたかどうか分かっていません')
-    await seen('保存できたか確かめられませんでした')
+    await seen(CANNOT_TELL)
+    await saveAgain(w)
+    expectNotIn(document.body, CANNOT_TELL)
+  })
+
+  it('処方がまだ分からないまま記録だけを保存できたら、保存の失敗だけを外し、処方のことは記録の面に残す。その後に作れたと分かったら、それも消える', async () => {
+    const w = scene()
+    await doubtThenSaveFails(w)
+    await saveAgain(w)
+    expectNotIn(document.body, CANNOT_TELL)
+    await seen(RX_UNKNOWN)
+    await checkMade(w)
+    expectNotIn(document.body, '処方を作れたかどうか分かっていません')
   })
 })
 

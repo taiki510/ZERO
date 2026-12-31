@@ -48,6 +48,14 @@
   min-width: 5em;
 }
 
+/* 幅の狭い面（1920 の3列の器）では、［この処方を写す］を2行に折る。1行のままだと、表が面から横にはみ出す */
+@media (min-width: 1600px) {
+  .sourceAction button {
+    padding: 0 var(--zero-space-1);
+    white-space: normal;
+  }
+}
+
 /* 薬の候補を出したまま読むだけになった間（確定へ進む準備を待つ間など。#1460）：選べない形にする */
 .options [role='option'][aria-disabled='true'] {
   color: var(--zero-color-disabled-text);

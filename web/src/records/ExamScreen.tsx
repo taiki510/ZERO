@@ -74,7 +74,7 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, notRevertedForUnsaved, withoutPrescriptionUnknown, withoutUnsavedInput, type ExamLeft } from './leaveExam'
+import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, notRevertedForUnsaved, withoutPrescriptionUnknown, withoutSaveFailure, withoutUnsavedInput, withSaveFailure, type ExamLeft } from './leaveExam'
 import { RxNow } from './RxNow'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
@@ -454,14 +454,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       return text === null ? null : { text, ofSave: false }
     })
   }, [])
-  const setSaveFailure = useCallback((text: string) => {
-    // 「処方を作れたかどうか分かっていません」を出したままなら、保存の失敗の後ろに残す（置き換えると、処方のことが記録の面から消える。#821、PR #1529 の画面の確認 R3）
-    setPaneMessage((now) => ({
-      text: now?.text.includes(examLeftHeads['prescription-unknown']) === true ? `${text}${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : text,
-      ofSave: true,
-    }))
+  const setSaveFailure = useCallback((text: string) => setPaneMessage((now) => ({ text: withSaveFailure(now?.text ?? null, text), ofSave: true })), [])
+  const clearSaveFailure = useCallback(() => {
+    setPaneMessage((now) => {
+      if (now?.ofSave !== true) return now
+      const text = withoutSaveFailure(now.text)
+      return text === null ? null : { text, ofSave: false }
+    })
   }, [])
-  const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
+  /** 出したままの知らせから、済んだ理由だけを外す。残る文が保存の失敗なら、保存できたときに消す印（ofSave）も残す（#821 の PR #1571 のコードレビュー M1）。 */
+  const dropFromMessage = useCallback((without: (text: string) => string | null) => {
+    setPaneMessage((now) => {
+      if (now === null) return now
+      const text = without(now.text)
+      return text === null ? null : text === now.text ? now : { ...now, text }
+    })
+  }, [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
   /** 診療の日時が読めないまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
   const [clinicalTries, setClinicalTries] = useState(0)
@@ -896,7 +904,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const unsaved = dirty || (clinicalInput !== null && readClinical(clinicalInput) === null)
   // 前の保存の失敗の知らせは、画面の文がすべて保存できたら、「保存しました」と出すのと同じ描き直しで消す（#1361、UI-4-7）。
   // 応答を待つ間に書いた続きが残るうちは消さない（消すと、続きも保存できたと読まれる）。
-  if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) setPaneMessage(null)
+  if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) clearSaveFailure()
   // 保存できて［下書きを保存する］が押せなくなるとき、フォーカスがそこにあれば、保存の状態の文へ移す（UI-7-9 の(2)）。書いている欄からは奪わない。
   // 保存できたことでフォーカスのあった所が消えたとき（診療の日時の欄、失敗の知らせなど）も移す（UI-7-6、#1361）。
   // 診療の日時は、欄のあった所に戻る［直す］へ。続きが残って消えなかったときは動かさない。
@@ -1308,7 +1316,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
   if (notRevertedTexts.some((t) => t === message) && (backgroundInput === 'none' || message !== notRevertedFor(backgroundInput))) setMessage(null)
   // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
-  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
+  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) dropFromMessage(withoutPrescriptionUnknown)
   // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
   // 断られて書けなくなった入力（block・kept）は、保存できていないので残す
   const inputLeft = unsaved || block !== null || kept.length > 0 || rxInputLeft || labInputLeft || nrInputLeft
@@ -1316,7 +1324,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const [inputWasLeft, setInputWasLeft] = useState(inputLeft)
   if (inputWasLeft !== inputLeft) setInputWasLeft(inputLeft)
   const inputSettled = inputWasLeft && !inputLeft
-  if (message !== null && !inputLeft && (inputSettled || message !== notRevertedForUnsaved) && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
+  if (message !== null && !inputLeft && (inputSettled || message !== notRevertedForUnsaved) && withoutUnsavedInput(message) !== message) dropFromMessage(withoutUnsavedInput)
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput
