@@ -1,6 +1,7 @@
 // #821 の (2)（リスクA）：検査の面を、本物のブラウザで確かめる（画面の設計 2026-12-30 の3節・8節）。開発担当が書いた。
 //   ［行を消す］の2度押し・続けての Enter で次の行まで消えない（HZ-104）／留まった見出しに、キーボードで戻った行が隠れない（UI-7-6）／
 //   前の受付の指示が並ぶ低い画面でも、取消の窓の患者と操作（V-07）と、知らせが頼むボタンの下の端（PR #1528 の画面の確認 R2）が見える。
+//   取消の窓で「取り違え」を選ぶと、低い画面でも、出し直しの文の全部が押す前に見える（PR #1587 の動作確認の推奨1）。
 // 札・窓・ボタンの部品は web/src/labOrders/labPanelLayout.acceptance.test.tsx、面の幅と操作の列は prescription-panel-layout が見る。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-panel-rows
 import type { Page } from '@playwright/test'
@@ -133,3 +134,38 @@ test('#821(2)・UI-6-2（1366×660）：前の受付の指示が2件並ぶ受付
   })
   expect(over, 'ボタンの下の端が面の下の端より下に出た長さ').toBeLessThanOrEqual(0)
 })
+
+for (const count of [2, 12])
+  test(`#821(2)・HZ-503（1366×660）：検査が${count}件の指示の取消の窓で「取り違え」を選ぶと、出し直しの文の全部・選んだ区分・患者・操作が、送らなくても見える。理由を先に書いてから選んでも同じ。理由の欄を書く間は、氏名・患者IDを書かない注意が見える`, async ({ page }) => {
+    const v = await visitWithLab(page, sizes[0]!, count, true)
+    await openLab(page, v)
+    const open = async () => {
+      await button(pane(page).getByRole('article', { name: /^確定した検査の指示/ }), '取消にする').click()
+      await layoutSettled(page)
+    }
+    const dialog = page.getByRole('dialog')
+    const mixup = dialog.getByRole('radio', { name: /^取り違え/ })
+    const reason = dialog.getByRole('textbox', { name: /^取消の理由/ })
+    const expectReissue = async (when: string) => {
+      await layoutSettled(page)
+      for (const text of [/取消は、正しい患者への指示ではありません。正しい患者への検査の指示は、まだ出ていません。/, /正しい患者に今日の受付があり、.*?新しく出してください。/, /今日の受付がない、または記録を確定した後なら、.*?次の受診のときに出してください。/])
+        expect.soft(await unseen(dialog, text), `${when}：${text.source}`).toBeNull()
+      for (const [what, target] of [['選んだ区分', dialog.getByText(/^取り違え（/)], ['患者', dialog.getByText(v.number)], ['［やめる］', button(dialog, 'やめる')], ['［取消にする］', button(dialog, '取消にする')]] as const)
+        expect.soft(await hiddenBecause(target), `${when}：${what}`).toBeNull()
+    }
+    await open()
+    await mixup.check()
+    await expectReissue('先に区分を選んだとき')
+    if (count === 12) await snap(page, 'lab-cancel-mixup')
+    await reason.click()
+    await layoutSettled(page)
+    expect.soft(await unseen(dialog, '取り違えた相手の患者の氏名・患者IDを書かないでください'), '理由の欄を書く間の注意').toBeNull()
+    expect.soft(await hiddenBecause(reason), '理由の欄').toBeNull()
+    await button(dialog, 'やめる').click()
+
+    await open()
+    await reason.fill('架空の理由')
+    await mixup.check()
+    await expect(button(dialog, '取消にする')).toBeEnabled()
+    await expectReissue('理由を先に書いたとき')
+  })

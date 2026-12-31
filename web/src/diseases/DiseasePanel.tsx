@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, StateLabel, Table, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -338,6 +338,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   }, [focusRequest, list, showClosed])
   const formRef = useRef<HTMLElement>(null)
   const confirmButtonRef = useRef<HTMLButtonElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   const sendingRef = useRef(false)
   const formHeadingId = useId()
   /** 読みの通し番号（DU-3：最後に頼んだ読みだけを当てる）。画面が閉じたら当てない。 */
@@ -627,7 +628,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       case 'correction-reason-required':
         setConfirm(null)
         setForm({ ...f, errors: { reason: '訂正の理由を1〜500文字で書いてください' } })
-        window.setTimeout(() => document.getElementById(`${formHeadingId}-reason`)?.focus(), 0)
+        window.setTimeout(() => reasonRef.current?.focus(), 0)
         return
       default:
         setConfirm(null)
@@ -973,7 +974,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       {pendingCancel !== null && (
         <Notice kind="warning">
           <span>{cancelUnknownText}</span>{' '}
-          <Button id={`${uid}-cancel-retry`} variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, pendingCancel.created, null)}>
+          <Button id={`${uid}-cancel-retry`} variant="heavy" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, pendingCancel.created, null)}>
             取消にできたか確かめる
           </Button>
         </Notice>
@@ -1122,6 +1123,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           headingId={formHeadingId}
           sectionRef={formRef}
           confirmButtonRef={confirmButtonRef}
+          reasonRef={reasonRef}
           readOnly={pending !== null || confirm?.phase === 'unknown' || panelBlock !== null || !canOperateForm(encounterStatus, finished, cancelled)}
           masterNotLoaded={masterNotLoaded}
           onChange={(f) => setForm(f)}
@@ -1417,6 +1419,7 @@ function FormSection({
   headingId,
   sectionRef,
   confirmButtonRef,
+  reasonRef,
   readOnly,
   masterNotLoaded,
   onChange,
@@ -1431,6 +1434,7 @@ function FormSection({
   headingId: string
   sectionRef: React.RefObject<HTMLElement | null>
   confirmButtonRef: React.RefObject<HTMLButtonElement | null>
+  reasonRef: React.RefObject<HTMLTextAreaElement | null>
   readOnly: boolean
   masterNotLoaded: boolean
   onChange: (f: Form) => void
@@ -1557,16 +1561,13 @@ function FormSection({
 
       {editOutcome && (
         <div className={styles.dateRow}>
-          <div className={styles.dateNote}>
-            <label htmlFor={`${headingId}-outcome`}>転帰</label>{' '}
-            <select id={`${headingId}-outcome`} value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
-              {outcomeOrder.map((o) => (
-                <option key={o} value={o}>
-                  {outcomeLabels[o]}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectField label="転帰" value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
+            {outcomeOrder.map((o) => (
+              <option key={o} value={o}>
+                {outcomeLabels[o]}
+              </option>
+            ))}
+          </SelectField>
           {f.outcome !== 'none' && (
             <div id={`${headingId}-outcomeOn`}>
               <DateField label="転帰日" required value={f.outcomeOn} readOnly={readOnly} onChange={(outcomeOn) => set({ outcomeOn })} />
@@ -1584,14 +1585,18 @@ function FormSection({
       </p>
 
       {f.mode === 'corrected' && (
-        <p>
-          <label htmlFor={`${headingId}-reason`}>訂正の理由</label>
-          <br />
-          <small>訂正を確定するには理由が要ります（何を、なぜ直したか）。</small>
-          <br />
-          <textarea id={`${headingId}-reason`} value={f.reason} readOnly={readOnly} maxLength={500} rows={2} onChange={(e) => set({ reason: e.target.value })} />
-          {f.errors.reason !== undefined && <Notice kind="error">{f.errors.reason}</Notice>}
-        </p>
+        <TextArea
+          ref={reasonRef}
+          label="訂正の理由"
+          hint="訂正を確定するには理由が要ります（何を、なぜ直したか）。500文字まで。"
+          fill
+          rows={2}
+          maxLength={500}
+          value={f.reason}
+          error={f.errors.reason}
+          readOnly={readOnly}
+          onChange={(e) => set({ reason: e.target.value })}
+        />
       )}
 
       <p>確定できない理由：{blockers.length === 0 ? 'なし' : blockers.join('／')}</p>

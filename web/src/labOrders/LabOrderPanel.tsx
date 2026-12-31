@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, PatientNumber, StateLabel, Table } from '../ui'
+import { Button, DateField, Dialog, DialogActions, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, PatientNumber, SelectField, StateLabel, Table, TextArea } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -1405,7 +1405,7 @@ function DraftCard({
       )}
       <div className={styles.add}>
         <LabTestPicker id={searchId} readOnly={readOnly} masterText={masterText} onPick={addTest} />
-        <span>
+        <span className={styles.setArea}>
           {sets.phase === 'loading' && <span>セットを読み込んでいます…</span>}
           {sets.phase === 'failed' && (
             <span>
@@ -1417,25 +1417,22 @@ function DraftCard({
           )}
           {sets.phase === 'ok' && sets.sets.length === 0 && <span>セットはまだ作られていません（管理者が設定します）</span>}
           {sets.phase === 'ok' && sets.sets.length > 0 && (
-            <>
-              <label>
-                セットから足す{' '}
-                <select value={setId} disabled={readOnly} onChange={(e) => setSetId(e.target.value)}>
-                  <option value="">セットを選ぶ</option>
-                  {sets.sets.map((s) => {
-                    const bad = s.items.filter((i) => i.availability !== 'ok').length
-                    return (
-                      <option key={s.setId} value={s.setId}>
-                        {s.name}（{s.items.length}項目{bad > 0 ? `。うち今は使えない ${bad}` : ''}）
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>{' '}
+            <span className={styles.sets}>
+              <SelectField label="セットから足す" labelBeside className={styles.setSelect} value={setId} disabled={readOnly} onChange={(e) => setSetId(e.target.value)}>
+                <option value="">セットを選ぶ</option>
+                {sets.sets.map((s) => {
+                  const bad = s.items.filter((i) => i.availability !== 'ok').length
+                  return (
+                    <option key={s.setId} value={s.setId}>
+                      {s.name}（{s.items.length}項目{bad > 0 ? `。うち今は使えない ${bad}` : ''}）
+                    </option>
+                  )
+                })}
+              </SelectField>
               <Button className={styles.small} disabled={readOnly || setId === ''} onClick={addSet}>
                 セットを足す
               </Button>
-            </>
+            </span>
           )}
         </span>
       </div>
@@ -1810,8 +1807,14 @@ function CancelDialog({
   onSend: () => void
 }) {
   const firstRadio = useRef<HTMLInputElement>(null)
+  const reissue = useRef<HTMLDivElement>(null)
   const name = useId()
   const sending = target.phase === 'sending'
+  const mixup = target.cause === 'mixup'
+  // 低い画面でも、「取り違え」を選んだ所で出し直しの文が見えるよう、区画をその文まで送る（正しい患者に指示を出したと思い込んだまま押さない。6節）
+  useLayoutEffect(() => {
+    if (mixup) reissue.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [mixup])
   const o = target.order
   const missing = [target.cause === null ? '区分を選んでいません' : null, target.reason.trim() === '' ? '取消の理由を入れていません' : null].filter((x) => x !== null)
   return (
@@ -1851,31 +1854,30 @@ function CancelDialog({
             </label>
           ))}
         </fieldset>
-        <div className="reason-field">
-          <label htmlFor={`${name}-reason`}>取消の理由*（500文字まで）</label>
-          <p className="field-hint">理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）</p>
-          <textarea
-            id={`${name}-reason`}
-            rows={2}
-            maxLength={500}
-            value={target.reason}
-            readOnly={sending || target.phase === 'unknown'}
-            onChange={(e) => onChange((t) => ({ ...t, reason: e.target.value }))}
-          />
-        </div>
+        {mixup && (
+          <div ref={reissue} className={styles.reissue}>
+            {reissueTexts.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        )}
+        {/* 書かないことの注意は、欄を書いている間も区画の下に隠れないよう、欄の上（名前の行）に置く */}
+        <TextArea
+          label="取消の理由*（500文字まで）"
+          labelNote="理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）"
+          fill
+          rows={2}
+          maxLength={500}
+          value={target.reason}
+          readOnly={sending || target.phase === 'unknown'}
+          onChange={(e) => onChange((t) => ({ ...t, reason: e.target.value }))}
+        />
         <p>取消した指示は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
         <p>取消すと、この指示は「本日の検査あり」に出なくなります。</p>
         {stale && (
           <p>
             <strong>{staleDisplayText}</strong>
           </p>
-        )}
-        {target.cause === 'mixup' && (
-          <div>
-            {reissueTexts.map((l) => (
-              <p key={l}>{l}</p>
-            ))}
-          </div>
         )}
       </div>
       {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}

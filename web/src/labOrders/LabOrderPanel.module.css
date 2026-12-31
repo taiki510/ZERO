@@ -79,6 +79,41 @@
   margin-block: var(--zero-space-1);
 }
 
+/* セットから足す欄と［セットを足す］。長い名前のセットは、欄を面の幅まで縮める */
+.setArea,
+.sets,
+.sets > :first-child {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sets {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+/* 選ぶ欄は中身（セットの名前）の幅より縮まないので、ラベルの右の列を縮められる列にする */
+.sets > :first-child {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.sets > :first-child > span {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sets label,
+.sets > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.setSelect {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* 下書きの検査の表。見出しは、面の余白のぶん上げて、面の上の端に留める（上げないと、見出しの上のすき間に、送った行が見える） */
 .rows {
   --zero-table-cell-padding-x: var(--zero-space-1);
@@ -157,6 +192,7 @@ div.cancelBody {
   margin-block-start: var(--zero-space-2);
 }
 
-.cancelBody textarea {
-  box-sizing: border-box;
+/* 出し直しの文。区画をここまで送ったときに、文の全部が見えるよう、段の間を詰める */
+.reissue p {
+  margin: 0 0 var(--zero-space-1);
 }
