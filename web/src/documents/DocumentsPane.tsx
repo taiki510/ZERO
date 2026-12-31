@@ -2,6 +2,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
+import { withoutPrescriptionUnknown } from '../records/leaveExam'
 import { LeavingContext } from '../shell/leaving'
 import { Button, formatDateTime, Notice, SelectField, StateLabel } from '../ui'
 import { createDocument, fetchActiveTemplates, type DocumentRow, type TemplateChoice } from './api'
@@ -56,6 +57,8 @@ type Props = {
   cancelled: boolean
   /** 作る・開く前に、診察の書きかけを保存する。残ったものがあれば、その文を返す。 */
   saveBefore: () => Promise<string | null>
+  /** 処方を作れたかが、まだ分かっていないか（分かったら、そのことを書いた理由を出したままにしない。#1507）。 */
+  rxUnknown: boolean
 }
 
 type Note = { readonly text: string; readonly openDraft: string | null }
@@ -66,9 +69,13 @@ const failureText = (p: Problem): string => {
   return `文書を作れませんでした。${typeof p.body.title === 'string' ? `${p.body.title}。` : ''}`
 }
 
-export function DocumentsPane({ encounterId, patientId, documents, use, cancelled, saveBefore }: Props) {
+export function DocumentsPane({ encounterId, patientId, documents, use, cancelled, saveBefore, rxUnknown }: Props) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  if (note !== null && !rxUnknown) {
+    const text = withoutPrescriptionUnknown(note.text)
+    if (text !== note.text) setNote(text === null ? null : { ...note, text })
+  }
   const [choosing, setChoosing] = useState<{ templates: readonly TemplateChoice[]; picked: string; carePlan: boolean } | null>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
   const carePlanRef = useRef<HTMLButtonElement>(null)

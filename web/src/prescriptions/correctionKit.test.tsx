@@ -62,7 +62,7 @@ export const twoLines = () => [line(1, 'ZX0001', drugX), line(2, 'ZX0014', drugY
 export type Ver = { versionId: string; versionNumber: number; finalizedAt: string; finalizedBy: Staff; correctionReason: string | null; dispensing: 'outside' | 'inside'; lines: Line[]; requestId: string }
 export type Draft = { versionNumber: number; attemptNumber: number; revision: number; reason: string | null; dispensing: 'outside' | 'inside'; lines: Line[]; requestId: string; createdAt: string }
 export type Cancellation = { cancelledVersionNumber: number; cancelledAt: string; cancelledBy: Staff; cause: 'mixup' | 'other'; reason: string; requestId: string }
-export type Rx = { id: string; encounterId: string; author: Staff; versions: Ver[]; draft: Draft | null; attempts: number; cancellation: Cancellation | null; copiedFrom: string | null; printed: boolean }
+export type Rx = { id: string; encounterId: string; author: Staff; versions: Ver[]; draft: Draft | null; attempts: number; cancellation: Cancellation | null; copiedFrom: string | null; printed: boolean; /** 作った要求（#1507）。画面の外で用意した処方にはない。 */ made?: { requestId: string; by: string } }
 export type Status = 'accepted' | 'pre_examined' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'settled' | 'cancelled'
 /** acceptedAt は受け付けた時刻（UTC の HH:mm。00:55 は日本時間 09:55）。 */
 export type Visit = { encounterId: string; who: Who; serviceDate: string; acceptedAt: string; status: Status; revert: Json | null; row: Json }
@@ -268,6 +268,30 @@ function readsReason(w: World, who: Who, c: Call, prescription: boolean): boolea
   return required && !c.query.has('accessReason')
 }
 
+/** 処方を作る・写す（PrescriptionsEndpoints.CreateCoreAsync と同じ順：患者の照らし → 同じ職員の同じ requestId → 受付の状態 → 写す元。#1507）。 */
+function createRx(w: World, v: Visit, body: Json): Response {
+  if (body.patientId !== v.who.patientId) return problem(409, 'prescription-context-mismatch')
+  const copyFrom = typeof body.copyFromVersionId === 'string' ? body.copyFromVersionId : null
+  const before = w.rxs.find((r) => r.made?.requestId === body.requestId && r.made?.by === w.me.staffId)
+  if (before !== undefined)
+    return before.encounterId === v.encounterId && before.copiedFrom === copyFrom ? json({ prescriptionId: before.id, revision: before.draft?.revision ?? 1 }) : problem(409, 'request-id-reused')
+  if (v.status === 'cancelled') return problem(409, 'encounter-cancelled')
+  if (v.status === 'examination_finished' || v.status === 'awaiting_billing' || v.status === 'settled') return problem(409, 'encounter-examination-finished')
+  const source = copyFrom === null ? undefined : w.rxs.find((r) => r.versions.some((x) => x.versionId === copyFrom))
+  if (copyFrom !== null) {
+    if (source === undefined) return problem(404, 'copy-source-not-found')
+    if (w.visits.find((x) => x.encounterId === source.encounterId)!.who.patientId !== v.who.patientId) return problem(409, 'copy-source-mismatch')
+    if (source.cancellation !== null || latest(source).versionId !== copyFrom) return problem(409, 'copy-source-not-current')
+  }
+  const id = `rx-made-${w.rxs.filter((r) => r.made !== undefined).length + 1}`
+  const lines = source === undefined ? [] : latest(source).lines
+  w.rxs.push({
+    id, encounterId: v.encounterId, author: w.me, versions: [], attempts: 1, cancellation: null, copiedFrom: copyFrom, printed: false, made: { requestId: String(body.requestId), by: w.me.staffId },
+    draft: { versionNumber: 1, attemptNumber: 1, revision: 1, reason: null, dispensing: source === undefined ? 'outside' : latest(source).dispensing, lines, requestId: String(body.requestId), createdAt: new Date().toISOString() },
+  })
+  return json({ prescriptionId: id, revision: 1 }, 201)
+}
+
 /** ふだんのサーバーの処理（要求1つ）。 */
 function answer(w: World, c: Call): Response {
   const { method, path, body } = c
@@ -316,6 +340,7 @@ function answer(w: World, c: Call): Response {
     }
     if (enc[2] === 'diseases' && method === 'GET') return json({ encounterId: v.encounterId, patientId: v.who.patientId, current: w.diseases[v.encounterId] ?? [], cancelled: [] })
     if (enc[2] === 'prescriptions' && method === 'GET') return readsReason(w, v.who, c, true) ? problem(403, 'access-reason-required') : json(listJson(w, v.encounterId))
+    if (enc[2] === 'prescriptions' && method === 'POST') return createRx(w, v, body)
     if (enc[2] === 'prescription-sources') {
       if (readsReason(w, v.who, c, true)) return problem(403, 'access-reason-required')
       const same = w.rxs.filter((r) => r.versions.length > 0 && r.cancellation === null && w.visits.find((x) => x.encounterId === r.encounterId)!.who.patientId === v.who.patientId)
@@ -479,6 +504,7 @@ export const isRxList = (who?: Who) => (c: Call) => c.method === 'GET' && new Re
 export const isEncounter = (who?: Who) => (c: Call) => c.method === 'GET' && new RegExp(`^/api/encounters/${enc(who)}$`).test(c.path) && c.path !== '/api/encounters/refresh'
 export const isSources = (c: Call) => c.path.endsWith('/prescription-sources')
 export const isVersions = (c: Call) => c.path.startsWith('/api/prescriptions/') && c.path.endsWith('/versions')
+export const isCreate = (who?: Who) => (c: Call) => c.method === 'POST' && new RegExp(`^/api/encounters/${enc(who)}/prescriptions$`).test(c.path)
 export const isStart = (c: Call) => c.method === 'POST' && c.path.endsWith('/corrections')
 export const isSave = (c: Call) => c.method === 'PUT' && c.path.startsWith('/api/prescriptions/')
 export const isFinalize = (c: Call) => c.method === 'POST' && c.path.startsWith('/api/prescriptions/') && c.path.endsWith('/finalize')
@@ -642,6 +668,32 @@ if (expect.getState().testPath?.endsWith('correctionKit.test.tsx') === true)
       expect((await send('POST', `${url}/cancel`, { ...who, requestId: 'c', versionId: 'rx-p-1-v2', cause: 'mixup', reason: 'x' }))[0]).toBe(200)
       expect((await send('POST', `${url}/cancel`, { ...who, requestId: 'd', versionId: 'rx-p-1-v2', cause: 'mixup', reason: 'x' }))[1]).toBe('prescription-already-cancelled')
       expect((listJson(w, 'e-p-1').cancelled as Json[]).length).toBe(1)
+      vi.unstubAllGlobals()
+    })
+
+    it('作成は、同じ requestId なら（元が訂正された・受付が進んだ後でも）前の処方を返して増やさず、内容が違えば断る（#1507）', async () => {
+      const w = world({ rxs: [rx(p1), rx(p1b)] })
+      serve(w)
+      const send = async (body: Json) => {
+        const r = await fetch('/api/encounters/e-p-1/prescriptions', { method: 'POST', body: JSON.stringify({ patientId: 'p-1', ...body }) })
+        const j = (await r.json()) as Json
+        return [r.status, typeof j.type === 'string' ? j.type.replace('urn:zero:problem:', '') : j.prescriptionId]
+      }
+      const copy = { requestId: 'a', copyFromVersionId: 'rx-p-1-v1' }
+      expect(await send({ ...copy, patientId: 'p-2' })).toEqual([409, 'prescription-context-mismatch'])
+      expect(await send({ requestId: 'x', copyFromVersionId: 'rx-p-2-v1' })).toEqual([409, 'copy-source-mismatch'])
+      expect(await send({ requestId: 'x', copyFromVersionId: 'rx-none' })).toEqual([404, 'copy-source-not-found'])
+      expect(await send(copy)).toEqual([201, 'rx-made-1'])
+      expect(await send({ requestId: 'a' })).toEqual([409, 'request-id-reused'])
+      w.rxs[0].versions.push(ver('rx-p-1', 2))
+      w.visits[0].status = 'examination_finished'
+      expect(await send(copy)).toEqual([200, 'rx-made-1'])
+      expect(await send({ ...copy, requestId: 'b' })).toEqual([409, 'encounter-examination-finished'])
+      w.visits[0].status = 'cancelled'
+      expect(await send({ ...copy, requestId: 'b' })).toEqual([409, 'encounter-cancelled'])
+      w.visits[0].status = 'in_examination'
+      expect(await send({ ...copy, requestId: 'b' })).toEqual([409, 'copy-source-not-current'])
+      expect((listJson(w, 'e-p-1').myDrafts as Json[]).map((d) => [d.prescriptionId, (d.lines as Json[]).length])).toEqual([['rx-made-1', 2]])
       vi.unstubAllGlobals()
     })
   })

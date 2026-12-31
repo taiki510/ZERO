@@ -26,6 +26,22 @@ export function drugsText(lines: readonly { readonly drugName: string }[]): stri
 }
 export const rxName = (lines: readonly { readonly drugName: string }[]): string => `処方（${drugsText(lines)}）`
 
+/** 処方を作る・写す操作の写す元（押したときに見ていた受診の日と薬。#1507）。新しく書くときは null。 */
+export type CreateSource = { readonly versionId: string; readonly serviceDate: string; readonly lines: readonly { readonly drugName: string }[] }
+/** 文字の幅の見積もり（全角を1、半角を0.6とする）。 */
+const widthOf = (text: string): number => Array.from(text).reduce((w, c) => w + (/[ -~｡-ﾟ]/.test(c) ? 0.6 : 1), 0)
+/** 知らせに添える薬の名前の幅の上限。1366×660 の処方の面（高さ 121px）に、知らせの全文と［作れたか確かめる］が一緒に入る長さ（通し試験 prescription-create-unknown-layout が測る）。 */
+const DRUGS_WIDTH = 22
+/** 作れたか分からないときの1つ目の文。何の操作の結果を待っているかを添える（写した行が一覧から消えても分かるように）。長い薬の名前は途中で切らずに省く（強さが切れて別の薬と読めないように）。brief は、知らせにほかの文が足されて行が増えるとき（薬の名前を先に省く）。 */
+export const createUnknownText = (source: CreateSource | null, brief = false): string => {
+  const drugs = source === null ? '' : drugsText(source.lines)
+  const what = source === null ? '新しい処方を書く操作' : `${formatDate(source.serviceDate)} の受診の${brief || widthOf(drugs) > DRUGS_WIDTH ? '処方' : `、${drugs}`}を写す操作`
+  return `処方を作れたか確かめられませんでした。（${what}）`
+}
+export const createUntellable = '処方を作れたか確かめられませんでした。この画面では確かめられません。受付一覧から開き直して、処方の下書きがあるかを確かめてください。'
+/** 結果が分からなくなった後に、作れていた（作れた）下書きを開いたときの知らせ。 */
+export const createdText = (source: CreateSource | null): string => (source === null ? '新しい処方の下書きを開きました。' : `${formatDate(source.serviceDate)} の受診の処方を写した下書きを開きました。`)
+
 /** 「氏名 日時」。 */
 export const whoWhen = (who: StaffRef, at: string): string => `${staffName(who)} ${formatDateOf(at)} ${formatTime(at)}`
 
