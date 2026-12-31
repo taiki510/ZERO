@@ -18,7 +18,8 @@ type Json = Record<string, unknown>
 
 const small = { width: 1366, height: 660 }
 const standard = { width: 1366, height: 768 }
-const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
+// 「ナ」「ハ」は使わない：症例の固定の読み（カクウ ナツオ・カクウ ハルコ）に先頭一致すると、後で流れる CASE-01・02 が落ちる（#1567）
+const letters = 'アイウエオカキクケコサシスセソタチツテトニヌネノヒフヘホマミムメモヤユヨラリルレロワ'
 const uniqueKana = (tail = '') => `カクウ　${Array.from({ length: 5 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}${tail}`
 
 // ---------------------------------------------------------------------------
