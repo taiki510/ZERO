@@ -207,16 +207,29 @@ describe('REQ-204 #1207 P1 を閉じる・P1 の画面を離れる操作と重�
     expect(server.reasoned).toEqual([])
   })
 
-  it('P1 の処方箋を離れた後に P2 を開くのが失敗しても、移った先の画面に、離れた画面のための P1 の窓を出さない', async () => {
+  it('P2 の読み込み中に P1 の処方箋を離れたら（#1539：押した時点で読み込みをやめる）、後から P2 の失敗が届いても、移った先の画面に、その失敗も、離れた画面のための P1 の窓も出さない', async () => {
     const server = await startBoth()
     await answer(server, 'slips', p1, reasonRequired())
     fireEvent.click(navItem('患者を探す（F2）'))
     await settle()
     await answer(server, 'detail', p2, json({ title: 'x', status: 500 }, 500))
 
-    expect(screenText()).toContain('患者の基本情報を読み込めませんでした')
+    expect(server.held, 'P2 の応答は届いている').toHaveLength(0)
+    expect(screenText()).not.toContain('患者の基本情報を読み込めませんでした')
     expect(screen.queryAllByRole('dialog')).toHaveLength(0)
     expect(squeeze(banner().textContent)).toContain(squeeze(p1.name))
+  })
+
+  it('#1539：P2 の読み込み中に、いま出ている P1 の処方箋をもう一度押して残ったら、待たせていた P1 の窓が出る（黙って読めないままにしない）', async () => {
+    const server = await startBoth()
+    await answer(server, 'slips', p1, reasonRequired())
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0)
+    fireEvent.click(navItem('この患者の処方箋'))
+    await settle()
+    expect(squeeze(screen.getByRole('dialog').textContent)).toContain(squeeze(p1.name))
+    await answer(server, 'detail', p2, json(detailOf(p2)))
+    expect(squeeze(banner().textContent)).toContain(squeeze(p1.name))
+    expect(squeeze(screen.getByRole('dialog').textContent)).toContain(squeeze(p1.name))
   })
 })
 

@@ -212,6 +212,34 @@ describe('documents.md 20.11：断りと、刷った後', () => {
     expect(document.activeElement).not.toBe(document.body)
   })
 
+  it('UI-4-7：#1539 の前の登録の結果の知らせは、過去の記録で、遅れた印刷の結果の知らせと同じ、面の上に留める1つの包みに並ぶ（別々に留めて重ねない）', async () => {
+    const server = start([record('r-1')], { ...physician, permissions: [...physician.permissions, 'patient.register', 'patient.register.view'] })
+    const registering = held()
+    let answer: Promise<Response> | null = null
+    const original = globalThis.fetch
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => (String(input) === '/api/patients' && init?.method === 'POST' ? (answer = registering.reply()) : original(input, init))) as typeof fetch
+    fireEvent.click(within(await screen.findByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '新しい患者を登録する' }))
+    for (const [label, value] of [['氏名（漢字またはアルファベット）*', '試験 花子'], ['氏名（カナ）*', 'シケン ハナコ'], ['生年月日*', '19900202']]) fireEvent.change(screen.getByLabelText(label!), { target: { value } })
+    fireEvent.click(screen.getByRole('radio', { name: '女' }))
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+    await waitFor(() => expect(answer).not.toBeNull())
+    fireEvent.click(nav().getByRole('button', { name: /患者を探す/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '入力を捨てて移る' }))
+    await openHistory(p1)
+    const d = await openPrint('r-1', 1)
+    const wait = held()
+    server.prints = [wait.reply]
+    run(d)
+    await waitFor(() => expect(wait.waiting()).toBe(1))
+    fireEvent.click(within(d).getByRole('button', { name: '閉じる' }))
+    await wait.release(server.created(server.printCalls()[0]!.path))
+    await registering.release(json({ patientId: 'p-9', patientNumber: '12399', demographicsVersionId: 'v-1', version: 1 }, 201))
+    const notice = (text: RegExp) => [...document.querySelectorAll<HTMLElement>('.notice')].find((n) => text.test(n.textContent))!
+    const [print, registered] = [notice(/印刷の窓を閉じたため/), notice(/に送った前の登録は、登録できました/)]
+    expect(print.parentElement).toBe(registered.parentElement)
+    expect(print.parentElement!.className).toContain('lateNotice')
+  })
+
   it('HZ-006：ロックで消えた問診の入力の知らせ（#546）と、遅れた印刷の結果の知らせは、どちらも出る。片方を閉じても、もう片方は残る', async () => {
     const server = start([record('r-1')])
     cleanup()

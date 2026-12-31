@@ -2194,6 +2194,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const number = formatPatientNumber(registered.patientNumber)
     let left = false
     setReg(null)
+    // 描き直しより先に読みの応答が届いても、終えた登録を「待っています」と知らせない
+    regNow.current = null
     const ok = await openPatient(registered.patientId, `患者ID ${number}`, {
       notices: [
         <span key="r">
