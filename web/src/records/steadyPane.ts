@@ -4,7 +4,13 @@
 // 区画の中の動き（読み直しで行が増えたなど）はブラウザが補う（scroll anchoring）が、区画そのものが動いた分は補わないので、ここで送りを足し引きする。
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 
-type Place = { readonly top: number; readonly bottom: number; readonly scroll: number }
+/** pad：区画の頭の余白。知らせの高さを先に空けておく画面では、知らせと入れ替わりに詰まるので、中身の始まり（top + pad）で動きを数える。 */
+type Place = { readonly top: number; readonly bottom: number; readonly pad: number; readonly scroll: number }
+
+function placeOf(pane: HTMLElement): Place {
+  const box = pane.getBoundingClientRect()
+  return { top: box.top, bottom: box.bottom, pad: Number.parseFloat(getComputedStyle(pane).paddingTop) || 0, scroll: pane.scrollTop }
+}
 
 /** フォーカスの印が端で切れないように空ける幅（px）。 */
 const ring = 4
@@ -16,20 +22,20 @@ function focusedIn(pane: HTMLElement): HTMLElement | null {
 }
 
 function keepPlace(pane: HTMLElement, before: Place): void {
-  const box = pane.getBoundingClientRect()
-  const moved = box.top - before.top
-  if (Math.abs(moved) < 0.5) return
+  const box = placeOf(pane)
+  const moved = box.top + box.pad - (before.top + before.pad)
+  if (Math.abs(moved) < 0.5 && Math.abs(box.top - before.top) < 0.5) return
   // 区画が広がると、下の端まで送っていた分はブラウザが先に送りを戻している。戻す前の送りから数え、二重に引かない。
   const atEnd = pane.scrollTop >= pane.scrollHeight - pane.clientHeight - 1
   const was = moved < 0 && atEnd ? Math.min(Math.max(before.scroll, pane.scrollTop), pane.scrollTop - moved) : pane.scrollTop
   // 一番上にあるときに知らせが出たら、そのまま下げる（絞り込みの欄の上を隠さない）。
-  if (was > 0) pane.scrollTop = Math.max(0, was + moved)
+  if (was > 0 && Math.abs(moved) >= 0.5) pane.scrollTop = Math.max(0, was + moved)
 
   // 見えていた欄・ボタンが、狭くなった区画の外に出たら、見える所まで送る（打っている欄を知らせの陰に入れない。UI-4-7）。
   const el = focusedIn(pane)
   if (el === null) return
   const now = el.getBoundingClientRect()
-  const beforeTop = before.top + (now.top - box.top + pane.scrollTop) - was
+  const beforeTop = before.top + before.pad + (now.top - box.top - box.pad + pane.scrollTop) - was
   if (beforeTop < before.top - 1 || beforeTop + now.height > before.bottom + 1) return
   if (now.top < box.top + ring) pane.scrollTop -= box.top + ring - now.top
   else if (now.bottom > box.bottom - ring) pane.scrollTop += Math.min(now.bottom - box.bottom + ring, now.top - box.top - ring)
@@ -42,8 +48,7 @@ export function useSteadyPane(ref: RefObject<HTMLElement | null>): void {
     const pane = ref.current
     if (pane === null) return
     if (last.current !== null) keepPlace(pane, last.current)
-    const box = pane.getBoundingClientRect()
-    last.current = { top: box.top, bottom: box.bottom, scroll: pane.scrollTop }
+    last.current = placeOf(pane)
   }, [ref])
   useLayoutEffect(keep)
   useLayoutEffect(() => {

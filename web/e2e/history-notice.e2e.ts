@@ -9,7 +9,7 @@ import { expectSeen, hiddenBecause } from './support/visible.ts'
 const lines = (what: string, n: number) => Array.from({ length: n }, (_, i) => `${what}の${i + 1}行目`).join('\n')
 const long = (who: string): Soap => ({ subjective: lines(`${who}の訴え`, 20), objective: `${who}の所見`, assessment: `${who}の評価`, plan: `${who}の計画` })
 
-test('#1415・UI-4-7：別の記録の追記で読み直しに失敗した後、一覧を下へ送った所の追記の欄に戻って書いている間も、知らせ（下の一覧がいつ時点か）と［もう一度読み直す］が全部見える。知らせが消えても、欄の画面の位置と入力は変わらない（1366×660）', async ({ browser, page }) => {
+test('#1415・UI-4-7：別の記録の追記の下書きを破棄した後の読み直しに失敗しても、一覧を下へ送った所の追記の欄に戻って書いている間も、知らせ（下の一覧がいつ時点か）と［もう一度読み直す］が全部見える。知らせが消えても、欄の画面の位置と入力は変わらない（1366×660）', async ({ browser, page }) => {
   await sameDay(page, 120_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const older = await prepareVisit(clerk.page, '架空 知らせ花子', '1958-03-14', uniqueKana())
@@ -23,16 +23,22 @@ test('#1415・UI-4-7：別の記録の追記で読み直しに失敗した後、
   await button(nav(m), /^過去の記録/).click()
   const card = (text: string) => main(m).getByRole('list', { name: /診療の日時の新しい順/ }).getByRole('article').filter({ hasText: text }).first()
 
-  // 上の記録に追記を書き始める
+  // 下の記録にも追記の下書きを作っておき（後で破棄する）、上の記録に追記を書き始める
+  await button(card('前の診察の計画'), '追記する').click()
+  await expect(card('前の診察の計画').getByRole('textbox', { name: /^S（患者の訴え）/ })).toBeFocused()
   await button(card('後の診察の計画'), '追記する').click()
   const field = card('後の診察の計画').getByRole('textbox', { name: /^S（患者の訴え）/ })
   await expect(field).toBeFocused()
   await field.fill('保存していない電話の内容')
 
-  // 下の記録の追記で起きた読み直しが失敗する。その後、上の追記の欄に戻って書き続ける
+  // 下の記録の追記の下書きを破棄した後の読み直しが失敗する。その後、上の追記の欄に戻って書き続ける
   const history = new RegExp(`/api/record-history/${older.patientId}(\\?|$)`)
   await m.route(history, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }))
-  await button(card('前の診察の計画'), '追記する').click()
+  await button(card('前の診察の計画'), '追記の下書きを破棄する').click()
+  const dialog = m.getByRole('dialog')
+  await dialog.getByLabel(/^破棄の理由/).fill('架空の理由')
+  await button(dialog, '破棄する').click()
+  await expect(dialog).toHaveCount(0)
   const notice = main(m).getByText(/過去の記録を読み直せませんでした。下の一覧は .+ 時点のものです。/)
   await expect(notice).toBeVisible()
   await field.click()
@@ -54,7 +60,7 @@ test('#1415・UI-4-7：別の記録の追記で読み直しに失敗した後、
   await close()
 })
 
-test('#1415・VD-5-16：絞り込みの欄を変えて「まだ一覧に当てていません」の知らせが出ても消えても、［絞り込む］と欄は動かない。一覧を少し送った所でも同じ（1366×660・1366×768・1920×1080）', async ({ browser, page }) => {
+test('#1415・VD-5-16：絞り込みの欄を変えて「まだ一覧に当てていません」の知らせが出ても消えても、［絞り込む］と欄は動かない。一覧を欄が知らせに重ならないだけ（20px）送った所でも同じ（1366×660・1366×768・1920×1080）', async ({ browser, page }) => {
   await sameDay(page, 120_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const v = await prepareVisit(clerk.page, '架空 知らせ太郎', '1958-03-14', uniqueKana())
@@ -71,7 +77,7 @@ test('#1415・VD-5-16：絞り込みの欄を変えて「まだ一覧に当て�
   const places = async () => [(await apply.boundingBox())!.y, (await voided.boundingBox())!.y]
   for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
     await resizeAndSettle(m, size)
-    for (const scroll of [0, 40]) {
+    for (const scroll of [0, 20]) {
       const when = `${size.width}×${size.height}、${scroll}px 送った所`
       await pane.evaluate((el, y) => (el.scrollTop = y), scroll)
       await layoutSettled(m)
