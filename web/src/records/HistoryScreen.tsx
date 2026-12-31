@@ -327,7 +327,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
           {editing.notice}
         </div>
       </ZeroLook>
-      {/* 送る側：絞り込みの欄と一覧。知らせの出し入れで作り直さない（書きかけの追記が消えるため、知らせと同じ親に置かない） */}
+      {/* 送る側：絞り込みの欄と一覧。知らせは上の固定の側だけに出し入れし、この区画は作り直さない（書きかけの追記が消えるため） */}
       <div ref={paneRef} className={`${frame.area} ${css.pane}`} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
         <form
           className={css.filter}
@@ -631,7 +631,7 @@ function HistoryItem({
       data-version-id={row.versionId ?? ''}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}　
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}{'　'}
         <RecordStatus row={row} />
         {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
         {liveAddendaBadge(row.addenda) !== null && `　${liveAddendaBadge(row.addenda)}`}
