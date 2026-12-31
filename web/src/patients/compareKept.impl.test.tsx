@@ -162,6 +162,27 @@ describe('#1510（HZ-005）：候補を閉じる・残す', () => {
     expect(within(await nav()).queryByRole('button', { name: '基本情報' })).toBeNull()
   })
 
+  it.each<[string, () => Promise<void>]>([
+    ['［患者を探す］へ移った', async () => {
+      click(/患者を探す/, await nav())
+      click(DISCARD)
+    }],
+    ['［入力に戻る］を押した', async () => void click('入力に戻る')],
+  ])('候補を読み込んでいる間に%s後に、開く理由を求める応答（403）が届いても、その候補の開く理由の窓を出さない', async (_name, leave) => {
+    const server = await start()
+    await fill()
+    click('登録する')
+    const held = server.hold()
+    fireEvent.click(await screen.findByRole('button', { name: OPEN }))
+    await held.asked()
+    await leave()
+    await settle()
+    await held.deliver(() => problem(403, 'access-reason-required'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(main().textContent).not.toContain('読み込んでいます')
+    expect(banner().textContent).not.toContain('0012365')
+  })
+
   it.each([
     ['左の列の［過去の記録］', async () => click('過去の記録', await nav())],
     ['［過去の記録を見る］', () => click('過去の記録を見る')],
