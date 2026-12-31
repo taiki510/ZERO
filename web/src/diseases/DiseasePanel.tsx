@@ -1008,23 +1008,25 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
         </div>
       )}
       <section aria-label="病名の一覧" className={list.phase === 'ok' && old ? styles.stale : undefined}>
-        <h3 id={headingId} tabIndex={-1}>
-          {patientHeading}{' '}
-          {showEntries && (
-            <Button className={styles.small} disabled={!canOperate} onClick={() => openForm('add', null)} id="disease-add">
-              病名を付ける
-            </Button>
+        <div className={styles.listHead}>
+          <h3 id={headingId} tabIndex={-1}>
+            {patientHeading}{' '}
+            {showEntries && (
+              <Button className={styles.small} disabled={!canOperate} onClick={() => openForm('add', null)} id="disease-add">
+                病名を付ける
+              </Button>
+            )}
+          </h3>
+          {list.phase === 'ok' && lastReadAt !== null && (
+            <p className={styles.fresh}>
+              <span>{readAtText} 時点</span>
+              {old && <Mark kind="caution">古い表示</Mark>}
+              <Button className={styles.small} variant={old ? 'primary' : 'normal'} onClick={() => void loadList()}>
+                読み直す
+              </Button>
+            </p>
           )}
-        </h3>
-        {list.phase === 'ok' && lastReadAt !== null && (
-          <p className={styles.fresh}>
-            <span>{readAtText} 時点</span>
-            {old && <Mark kind="caution">古い表示</Mark>}
-            <Button className={styles.small} variant={old ? 'primary' : 'normal'} onClick={() => void loadList()}>
-              読み直す
-            </Button>
-          </p>
-        )}
+        </div>
         {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt !== null && <Notice kind="error">{rereadFailedText(formatTime(rereadFailedAt), readAtText)}</Notice>}
         {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt === null && stale && <Notice kind="warning">{staleText(readAtText)}</Notice>}
         {list.phase === 'loading' && <p role="status">病名を読み込んでいます…</p>}
@@ -1068,6 +1070,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
             {showClosed && sorted.closed.length > 0 && (
               <DiseaseTable
                 caption={`転帰済み（${sorted.closed.length}件）`}
+                captionHidden
                 emptyText="転帰済みの病名はありません"
                 rows={sorted.closed}
                 done={done}
@@ -1186,6 +1189,7 @@ const outcomeText = (r: DiseaseVersion) => `${outcomeLabels[r.outcome]} ${format
  */
 function DiseaseTable({
   caption,
+  captionHidden = false,
   emptyText,
   rows,
   done,
@@ -1199,6 +1203,8 @@ function DiseaseTable({
   onHistory,
 }: {
   caption: string
+  /** すぐ上に同じ見出しの文があるとき、表の名前を読み上げだけにする。 */
+  captionHidden?: boolean
   emptyText: string
   rows: readonly DiseaseVersion[]
   done: { diseaseId: string; text: string } | null
@@ -1273,6 +1279,7 @@ function DiseaseTable({
     <div className={styles.tableArea}>
       <Table
         caption={caption}
+        captionHidden={captionHidden}
         columns={[
           { key: 'name', header: '病名', cell: nameCell },
           { key: 'startedOn', header: '開始日', noWrap: true, cell: (r) => formatDay(r.startedOn) },

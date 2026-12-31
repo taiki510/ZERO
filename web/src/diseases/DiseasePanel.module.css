@@ -67,11 +67,11 @@
   color: var(--zero-color-text);
 }
 
-/* 行の操作。1366 の幅では1段、細い3列の器では2段に折れる。段の間は、押し間違えないよう刻み2 */
+/* 行の操作。1366 の幅では1段、細い3列の器では2段に折れる。折れたときも、［取消にする］と上の段の［訂正する］の間を 24px 空ける（UI-2-6、VD-4-2） */
 .rowActions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--zero-space-2);
+  gap: var(--zero-space-5) var(--zero-space-2);
 }
 
 /* 1366 の幅で5つの操作を1段に収める（折れると、表に見える病名が減る）。重い操作の太い枠は残る（VD-5-1） */
@@ -110,13 +110,25 @@
   padding: var(--zero-space-2);
 }
 
+/* 一覧の見出しと「HH:MM 時点」。幅があれば1段に並べ、低い画面で開いた直後に、病名が見えるようにする */
+.listHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  margin-block-end: var(--zero-space-1);
+}
+
+.panel .listHead > * {
+  margin: 0;
+}
+
 /* 「HH:MM 時点」・古い表示の印・［読み直す］の行。 */
 .fresh {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-2);
-  margin: 0 0 var(--zero-space-2);
   color: var(--zero-color-text-muted);
 }
 

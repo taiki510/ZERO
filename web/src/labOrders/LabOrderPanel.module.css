@@ -36,18 +36,26 @@
 /* カードの1行目：見出し（または指示の日の行）と、右の端の［取消にする］。よく使う操作から離す（UI-2-6） */
 .head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--zero-space-1) var(--zero-space-5);
+  align-items: flex-start;
+  gap: var(--zero-space-5);
 }
 
+/* 文は、ボタンの左で折る（ボタンを次の段へ落とすと、カードが1段高くなる） */
 .head > :first-child {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
+.card .head > * {
+  margin-block: 0;
+}
+
 .end {
-  margin-inline-start: auto;
+  max-width: 50%;
+}
+
+.head > button {
+  flex: none;
 }
 
 .list {
@@ -144,4 +152,17 @@
 .weekday {
   margin-block-start: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
   line-height: var(--zero-control-height);
+}
+
+/* 取消の窓の中身。足りない分だけ縮める（高さの上限を決めると、足りている画面でも注意が隠れる） */
+div.cancelBody {
+  max-height: none;
+}
+
+.cancelBody > .card {
+  margin-block-start: var(--zero-space-2);
+}
+
+.cancelBody textarea {
+  box-sizing: border-box;
 }

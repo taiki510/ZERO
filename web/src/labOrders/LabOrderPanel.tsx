@@ -1826,55 +1826,58 @@ function CancelDialog({
       ) : (
         <p>指示を出した受付：{encounterLine}</p>
       )}
-      <div className={styles.card}>
-        <p>
-          {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
-        </p>
-        <p className={styles.items}>{groupBySpecimen(o.items)}</p>
-      </div>
-      <fieldset role="radiogroup" aria-labelledby={`${name}-cause`} className={styles.radio}>
-        <legend id={`${name}-cause`}>区分（必須）*</legend>
-        {(['mixup', 'other'] as const).map((c, i) => (
-          <label key={c}>
-            <input
-              ref={i === 0 ? firstRadio : undefined}
-              type="radio"
-              name={`${name}-cause`}
-              value={c}
-              checked={target.cause === c}
-              disabled={sending || target.phase === 'unknown'}
-              onChange={() => onChange((t) => ({ ...t, cause: c }))}
-            />
-            {cancelCauseLabels[c]}
-          </label>
-        ))}
-      </fieldset>
-      <div className="reason-field">
-        <label htmlFor={`${name}-reason`}>取消の理由*（500文字まで）</label>
-        <p className="field-hint">理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）</p>
-        <textarea
-          id={`${name}-reason`}
-          rows={2}
-          maxLength={500}
-          value={target.reason}
-          readOnly={sending || target.phase === 'unknown'}
-          onChange={(e) => onChange((t) => ({ ...t, reason: e.target.value }))}
-        />
-      </div>
-      <p>取消した指示は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
-      <p>取消すと、この指示は「本日の検査あり」に出なくなります。</p>
-      {stale && (
-        <p>
-          <strong>{staleDisplayText}</strong>
-        </p>
-      )}
-      {target.cause === 'mixup' && (
-        <div>
-          {reissueTexts.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
+      {/* 低い画面・長い注意でも、患者・押せない理由・操作の列が窓から出ないよう、中身だけを送る（V-07） */}
+      <div className={`confirm-content ${styles.cancelBody}`} role="region" tabIndex={0} aria-label="取消する検査の指示の内容">
+        <div className={styles.card}>
+          <p>
+            {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
+          </p>
+          <p className={styles.items}>{groupBySpecimen(o.items)}</p>
         </div>
-      )}
+        <fieldset role="radiogroup" aria-labelledby={`${name}-cause`} className={styles.radio}>
+          <legend id={`${name}-cause`}>区分（必須）*</legend>
+          {(['mixup', 'other'] as const).map((c, i) => (
+            <label key={c}>
+              <input
+                ref={i === 0 ? firstRadio : undefined}
+                type="radio"
+                name={`${name}-cause`}
+                value={c}
+                checked={target.cause === c}
+                disabled={sending || target.phase === 'unknown'}
+                onChange={() => onChange((t) => ({ ...t, cause: c }))}
+              />
+              {cancelCauseLabels[c]}
+            </label>
+          ))}
+        </fieldset>
+        <div className="reason-field">
+          <label htmlFor={`${name}-reason`}>取消の理由*（500文字まで）</label>
+          <p className="field-hint">理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）</p>
+          <textarea
+            id={`${name}-reason`}
+            rows={2}
+            maxLength={500}
+            value={target.reason}
+            readOnly={sending || target.phase === 'unknown'}
+            onChange={(e) => onChange((t) => ({ ...t, reason: e.target.value }))}
+          />
+        </div>
+        <p>取消した指示は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
+        <p>取消すと、この指示は「本日の検査あり」に出なくなります。</p>
+        {stale && (
+          <p>
+            <strong>{staleDisplayText}</strong>
+          </p>
+        )}
+        {target.cause === 'mixup' && (
+          <div>
+            {reissueTexts.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        )}
+      </div>
       {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}
       {target.error !== null && <Notice kind="error">{target.error}</Notice>}
       {target.phase === 'unknown' && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
