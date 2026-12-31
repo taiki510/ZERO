@@ -471,7 +471,7 @@ describe('#1521 受入条件2：［状態を戻す］の前の保存の結果が
     await press('状態を戻す')
     expect(dialogs()).toHaveLength(0)
     expect(noticesWith(revertUnknown('500'))).toHaveLength(1)
-    expect(noticesWith(notSaved), '確定の帯は、断られた答えでは今の文のまま（画面の設計の2節）').toHaveLength(0)
+    expect(noticesWith(notSaved), '確定の帯も、前の保存が分からないままなら、断られた答えで「保存できませんでした」に戻らない（画面の設計の13節）').toHaveLength(0)
     expect(s().value).toBe(`${typed}と続き`)
   })
 

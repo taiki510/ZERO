@@ -747,7 +747,7 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
     always('/api/encounters/e-p-1/lab-orders', { ...empty, due: [], myDrafts: [{ labOrderId: 'lab-1', revision: 1, lastDraftedAt: NOW.toISOString(), complete: true, timing: 'same_day', scheduledOn: null, destination: 'outside', items: [lab] }] })
     always('/api/encounters/e-p-1/nutrition-requests', { ...empty, serverNow: NOW.toISOString(), earlierOpen: [], earlierOpenTruncated: false, myDrafts: [{ nutritionRequestId: 'nr-1', revision: 1, lastDraftedAt: NOW.toISOString(), purpose: '架空の目的', requestedGuidance: '', cautions: '' }] })
   }
-  /** 記録か、処方・検査・依頼の下書きの保存が 500 で失敗したまま、［状態を戻す］を押した所まで進める。save は、同じ下書きをもう一度保存する。 */
+  /** 記録（400）か、処方・検査・依頼（500 か応答なし）の下書きの保存が失敗したまま、［状態を戻す］を押した所まで進める。save は、同じ下書きをもう一度保存する。 */
   async function pressRevertWith(unsaved: Unsaved | null) {
     const w = scene({ visits: [visit(p1, { revert: { to: 'accepted', operation: 'record.physician.write', blockedBy: null } }), visit(p1, { encounterId: 'e-old-a', serviceDate: YESTERDAY, status: 'settled' })] })
     w.rxs.push(before('写す'))
@@ -769,7 +769,7 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
       w.hooks.push({ when: isSave, reply: lost })
       fireEvent.change(within(panel()).getByRole('textbox', { name: '日数' }), { target: { value: '14' } })
     } else if (unsaved === '記録') {
-      w.hooks.push({ when: isRecordCreate, reply: () => json({ recordId: 'rec-new', revision: 1 }, 201) }, { when: isRecordSave, reply: () => problem(500, 'x') })
+      w.hooks.push({ when: isRecordCreate, reply: () => json({ recordId: 'rec-new', revision: 1 }, 201) }, { when: isRecordSave, reply: () => problem(400, 'x') }) // 5xx は「保存できなかった」と言い切らない（#1521。その組は records/examOutcomeUnknown.impl.test.tsx）
       fireEvent.change(screen.getByRole('textbox', { name: /^S/ }), { target: { value: '架空の訴え' } })
     }
     fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
