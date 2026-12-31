@@ -22,6 +22,16 @@
   padding: var(--zero-space-2) var(--zero-space-4);
 }
 
+/*
+ * 欄を変えると、固定の側に「まだ一覧に当てていません」の知らせ（1行）が出る。その高さを初めから区画の頭に空けておき、知らせが出たら詰める。
+ * 打っている欄や、押そうとした［絞り込む］が動かない（VD-5-16）。一覧を送れば画面の外に出るので、読む高さは減らない。
+ */
+.room {
+  padding-top: calc(
+    var(--zero-space-2) + var(--zero-space-2) * 4 + var(--zero-border-width) * 2 + var(--zero-font-size-body) * var(--zero-line-height-body)
+  );
+}
+
 .pane:focus-visible {
   outline: var(--zero-focus-width) solid var(--zero-color-focus);
   outline-offset: calc(-1 * var(--zero-focus-width));
@@ -31,12 +41,12 @@
   margin: var(--zero-space-2) 0;
 }
 
-/* 絞り込みの行（#777）。診療の日の欄は下に1行（例・誤りの文）を持つので、下でなく上でそろえる。 */
+/* 絞り込みの行（#777）。診療の日の欄は下に1行（例・誤りの文）を持つので、下でなく上でそろえる。1366 の幅で1行に入る間隔にする（折り返すと一覧の始まりが約60px 下がる） */
 .filter {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: var(--zero-space-3);
+  gap: var(--zero-space-2);
 }
 
 /* ラベルのない操作（取消を表示・絞り込む・やめる）は、ラベル1行の分だけ下げて欄の段にそろえる */
@@ -44,7 +54,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--zero-space-3);
+  gap: var(--zero-space-2);
   min-height: var(--zero-control-height);
   margin-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
 }

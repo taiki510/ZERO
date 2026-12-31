@@ -328,7 +328,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         </div>
       </ZeroLook>
       {/* 送る側：絞り込みの欄と一覧。知らせは上の固定の側だけに出し入れし、この区画は作り直さない（書きかけの追記が消えるため） */}
-      <div ref={paneRef} className={`${frame.area} ${css.pane}`} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
+      <div ref={paneRef} className={`${frame.area} ${css.pane}${pending ? '' : ` ${css.room}`}`} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
         <form
           className={css.filter}
           aria-label="記録の絞り込み"
@@ -415,7 +415,7 @@ function HistoryAlert({ alert, at, dirty, busy, onReread }: { alert: Alert; at: 
       {ended
         ? `書きかけの追記の下書き（${alert.labels.join('、')}）が、別の画面で確定または破棄されています。この入力はもう保存できません。要る文を写してから、［入力を捨てて読み直す］を押してください。`
         : `過去の記録を読み直せませんでした。下の一覧は ${formatTime(at)} 時点のものです。${dirty ? '書きかけの追記は残っています。' : ''}`}
-      <div className={styles.abandon}>
+      <div className={ended ? styles.abandon : css.actions}>
         <Button disabled={busy} onClick={() => onReread(ended ? alert.keys : [])}>
           {ended ? '入力を捨てて読み直す' : 'もう一度読み直す'}
         </Button>
