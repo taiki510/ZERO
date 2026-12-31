@@ -16,10 +16,12 @@ type Size = { width: number; height: number }
 const SMALL: Size = { width: 1366, height: 660 }
 const STANDARD: Size = { width: 1366, height: 768 }
 const WIDE: Size = { width: 1920, height: 1080 }
+const NARROW: Size = { width: 1280, height: 800 }
 const at = (s: Size) => `${s.width}×${s.height}`
 
 const CONFIRM = '内容を確かめて確定する'
 const SAVE = '下書きを保存する'
+const DISCARD = '下書きを破棄する'
 const ALLERGY = /アレルギー[：:]\s*あり/
 /** マスタの上限（200文字）の薬の名前。 */
 const LONG_DRUG = `架空の${'長い名前の'.repeat(38)}薬錠 250mg`.slice(0, 200)
@@ -106,7 +108,7 @@ const wider = (scope: Locator) =>
     return out
   })
 
-/** 操作の列：確定が1行の高さで、面の幅の中にあり、同じ段なら保存から24px以上離れている。 */
+/** 操作の列：確定が1行の高さで、面の幅の中にあり、同じ段なら保存から24px以上離れている。破棄は、確定と縦に並ばず、保存とは端の8px以内しか重ならない（上の文が伸び縮みしても、同じ所の押しが破棄に当たらない）。 */
 async function expectActions(scope: Locator, when: string): Promise<void> {
   const save = scope.getByRole('button', { name: SAVE })
   const confirm = scope.getByRole('button', { name: CONFIRM })
@@ -136,6 +138,9 @@ async function expectActions(scope: Locator, when: string): Promise<void> {
   expect(shape, when).toMatchObject({ saveLines: 1, confirmLines: 1, inside: true })
   if (shape.sameRow) expect(shape.fromSave, `${when}：保存と確定の間`).toBeGreaterThanOrEqual(24)
   expect(shape.nearest, `${when}：確定と、最も近いほかのボタンの間`).toBeGreaterThan(0)
+  const [s, d, c] = await Promise.all([SAVE, DISCARD, CONFIRM].map(async (name) => (await scope.getByRole('button', { name }).boundingBox())!))
+  expect(c.x - (d.x + d.width), `${when}：破棄と確定の横の間`).toBeGreaterThanOrEqual(24)
+  expect(s.x + s.width - d.x, `${when}：保存と破棄の横の重なり`).toBeLessThanOrEqual(8)
 }
 
 /** Tab で進み、フォーカスのある欄・ボタンの名前を順に返す。 */
@@ -295,8 +300,8 @@ for (const size of [STANDARD, WIDE])
     await snap(page, `rx-panel-long-usage-${size.height}`)
   })
 
-for (const size of [SMALL, STANDARD, WIDE])
-  test(`#821 2節・VD-4-2・UI-2-6：${at(size)} で、処方と検査の操作の列は、保存の前も「保存しました」の後も、確定のボタンが1行の高さで面の中にあり、保存から24px以上離れている`, async ({ page }) => {
+for (const size of [NARROW, SMALL, STANDARD, WIDE])
+  test(`#821 2節・VD-4-2・UI-2-6：${at(size)} で、処方と検査の操作の列は、保存の前も「保存しました」の後も、確定のボタンが1行の高さで面の中にあり、保存から24px以上離れ、破棄は確定と縦に並ばず、保存とは端の8px以内しか重ならない`, async ({ page }) => {
     const v = await startedVisit(page, size)
     await draftRx(page, v, await twoTablets(page))
     await draftLab(page, v, 1)
@@ -315,6 +320,123 @@ for (const size of [SMALL, STANDARD, WIDE])
       await expectActions(p, `${name}・「保存しました」の後`)
     }
   })
+
+/** 下の段の［時点ごとに量を変える］（文字も）と［行を消す］の、表の左上から測った場所。 */
+async function lowerButtons(page: Page, n: number) {
+  await layoutSettled(page)
+  const table = pane(page).getByRole('table').first()
+  const lower = table.getByRole('row').filter({ has: page.getByRole('button', { name: '行を消す' }) }).nth(n - 1)
+  const [t, c, r] = await Promise.all([table, lower.locator('label').filter({ hasText: '時点ごとに量を変える' }), lower.getByRole('button', { name: '行を消す' })].map(async (l) => (await l.boundingBox())!))
+  const at = (b: { x: number; y: number; width: number; height: number }) => ({ left: Math.round(b.x - t.x), right: Math.round(b.x + b.width - t.x), top: Math.round(b.y - t.y), bottom: Math.round(b.y + b.height - t.y) })
+  return { check: at(c), remove: at(r) }
+}
+/** 自動の保存（欄を離れたとき）が済むのを待つ。 */
+const saved = (page: Page) => page.waitForResponse((r) => r.request().method() === 'PUT' && /\/api\/prescriptions\/[^/]+\/draft$/.test(r.url()) && r.ok())
+const NOTE = '架空の長めの補足です'
+
+for (const size of [NARROW, STANDARD, WIDE])
+  test(`#821・UI-2-6（PR #1571 の画面の確認 U1）：${at(size)} で、量を打った瞬間も、保存できた後も、［行を消す］は動かず${size === STANDARD ? '（時点ごとの行は、左右に動かず）' : ''}、［時点ごとに量を変える］のどの場所とも重ならない（補足なし・長い補足・投与総量・時点ごと）`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    const m = await masters(page)
+    const [a, b] = await twoTablets(page)
+    await draftRx(page, v, [
+      a,
+      { ...b, note: NOTE },
+      { ...m.drug('ZX0101'), dose: dose('6', 'unit'), ...m.usage('ZU0201'), ...days, note: NOTE },
+      { ...m.drug('ZX0001'), dose: byTiming, ...m.usage('ZU0103'), ...days },
+    ])
+    await openRx(page, v)
+    for (const [n, name, value] of [[1, '量', '2'], [2, '量', '1'], [3, '量', '8'], [4, '朝の量', '2']] as const) {
+      const seen = [await lowerButtons(page, n)]
+      const field = control(page, n, 'textbox', name)
+      await field.fill(value)
+      seen.push(await lowerButtons(page, n))
+      const done = saved(page)
+      await field.blur()
+      await done
+      await expect(pane(page).getByText(/保存しました/)).toBeVisible()
+      seen.push(await lowerButtons(page, n))
+      for (const [i, when] of ['保存した形', '打った直後', '保存できた後'].entries()) {
+        const [now, first] = [seen[i].remove, seen[0].remove]
+        // 1366 の幅の「変換できない（時点ごとに量が違う）」は長く、保存の後だけ下の段が2段になる。左右の場所は、いつも同じ
+        if (n === 4 && size === STANDARD) expect.soft([now.left, now.right], `行${n}の${when}の［行を消す］の左右`).toEqual([first.left, first.right])
+        else expect.soft(now, `行${n}の${when}の［行を消す］`).toEqual(first)
+        for (const { check } of seen) expect.soft(seen[i].remove.left, `行${n}の${when}の［行を消す］は、チェックのどの場所よりも右`).toBeGreaterThanOrEqual(check.right)
+      }
+    }
+    if (size !== WIDE) return
+    // 撮影集：1行目は打った直後、ほかの行は保存した形
+    await control(page, 1, 'textbox', '量').fill('3')
+    await layoutSettled(page)
+    await snap(page, 'rx-panel-typing')
+  })
+
+for (const size of [STANDARD, WIDE])
+  test(`#821（PR #1571 の動作確認 M1）：${at(size)} で、2行とも長い補足のある処方の量・日数・補足を直し、すぐ［内容を確かめて確定する］を押すと（押している間に自動の保存が済む）、確定の窓が開く。半角に直した知らせ・補足の量の案内で行が伸びるときも、押しは失われない`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    const m = await masters(page)
+    const [a] = await twoTablets(page)
+    await draftRx(page, v, [{ ...a, note: NOTE }, { ...m.drug('ZX0101'), dose: dose('6', 'unit'), ...m.usage('ZU0201'), ...days, note: NOTE, total: { amount: '3', unit: 'kit' } }])
+    await openRx(page, v)
+    const p = pane(page)
+    const button = p.getByRole('button', { name: CONFIRM })
+    const heightOf = async () => Math.round((await p.getByRole('table').first().boundingBox())!.height)
+    for (const [name, value, same] of [
+      ['量', '2', true], ['量', '0.5', true], ['日数', '14', true], ['補足', '架空の補足を書き直しました', true],
+      // 上の文が増える：押している間は動かさない
+      ['量', '３', false], ['補足', '痛むとき1日3錠まで', false],
+    ] as const) {
+      const what = `${name}を「${value}」に直す`
+      const field = name === '補足' ? p.getByRole('textbox', { name: '補足' }).first() : control(page, 1, 'textbox', name)
+      await field.fill(value)
+      await button.scrollIntoViewIfNeeded()
+      await layoutSettled(page)
+      const typed = await heightOf()
+      const box = (await button.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      const done = saved(page)
+      await page.mouse.down()
+      await done
+      await page.waitForTimeout(100)
+      expect((await button.boundingBox())!, `${what}：押している間、確定のボタンは動かない`).toEqual(box)
+      await page.mouse.up()
+      const dialog = page.getByRole('dialog', { name: '処方を確定する' })
+      await expect(dialog, what).toBeVisible()
+      await dialog.getByRole('button', { name: 'やめる' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(p.getByText(/保存しました/)).toBeVisible()
+      await layoutSettled(page)
+      if (same) expect(await heightOf(), `${what}：保存の前後で、表の高さは変わらない`).toBe(typed)
+    }
+  })
+
+test(`#821・UI-5-6（PR #1571 の画面の確認 E1）：［行を消す］の2度押し（マウス・Enter）で消えるのは1行だけで、フォーカスは次の行の［行を消す］に移る。間をあければ、次の行も消せる`, async ({ page }) => {
+  const v = await startedVisit(page, WIDE)
+  const [a, b] = await twoTablets(page)
+  await draftRx(page, v, [a, b, a, b, a])
+  await openRx(page, v)
+  const removes = pane(page).getByRole('button', { name: '行を消す' })
+  await expect(removes).toHaveCount(5)
+  const box = (await removes.first().boundingBox())!
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.dblclick(x, y, { delay: 60 })
+  await expect(removes).toHaveCount(4)
+  await expect(removes.first()).toBeFocused()
+  // 2度押しの長さを過ぎた、続けての押しも受けない
+  await page.waitForTimeout(600)
+  await page.mouse.click(x, y)
+  await expect(removes).toHaveCount(4)
+  await page.waitForTimeout(1200)
+  await page.mouse.click(x, y)
+  await expect(removes).toHaveCount(3)
+  await page.waitForTimeout(1200)
+  await removes.first().focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await expect(removes).toHaveCount(2)
+  await expect(removes.first()).toBeFocused()
+})
 
 for (const size of [STANDARD, WIDE])
   test(`#821 2節・UI-7-2：${at(size)} で、処方の行の Tab の順が見た目と同じ（薬 → 基準・量・単位 → 用法 → 日数 → 補足 → 時点ごと → 行を消す。投与総量の要る薬では、日数の次に投与総量の数・単位）`, async ({ page }) => {

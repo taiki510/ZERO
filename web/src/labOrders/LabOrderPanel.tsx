@@ -1571,10 +1571,10 @@ function DraftCard({
           {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
           {card.save.kind === 'failed' && card.save.message}
         </span>
-        <Button className={actionStyles.button} disabled={readOnly} onClick={onDiscard}>
-          下書きを破棄する
-        </Button>
-        <span className={actionStyles.finalize}>
+        <span className={actionStyles.ends}>
+          <Button className={actionStyles.button} disabled={readOnly} onClick={onDiscard}>
+            下書きを破棄する
+          </Button>
           <Button
             variant="heavy"
             id={`lab-finalize-${card.labOrderId}`}

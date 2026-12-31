@@ -2,14 +2,14 @@
 // その受付の患者 patientId だけを要求に入れる（PU-1）。読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, formatDate, formatDateTime, formatTime, isUnpicked, Mark, Notice, PatientNumber, PickOptions, StateLabel, TextArea, UnpickedNotice, useShowPick, ZeroLook } from '../ui'
-import { repressMs } from '../ui/holdRepress'
+import { holdRepress, holdRepressKey, repressMs } from '../ui/holdRepress'
 import { dialogIsOpen, focusIsLost, notProceeded, scrollPane, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -2314,12 +2314,12 @@ function viewOfForm(l: LineForm): LineView | null {
 
 function DraftCard({
   index,
-  card,
+  card: latest,
   now = '',
   usages,
   readOnly,
   canDiscard,
-  blockers,
+  blockers: latestBlockers,
   openedNote = null,
   heldNote = null,
   onChange,
@@ -2350,6 +2350,29 @@ function DraftCard({
   onDiscard: () => void
   onReload: () => void
 }) {
+  /**
+   * ボタンを押している間（押してから離すまで）は、押した時点の見え方のままにする。欄を離れた自動の保存がその間に済むと、
+   * 上の文（半角に直した知らせ、量の誤りなど）が増減してボタンが動き、押しが失われる（PR #1571 の動作確認 M1）。操作は、いつも最新のカードに行う。
+   */
+  const [pressed, setPressed] = useState<{ readonly card: Card; readonly blockers: string[] | null } | null>(null)
+  const { card, blockers } = pressed ?? { card: latest, blockers: latestBlockers }
+  const holdWhilePressed = (e: PointerEvent<HTMLElement>) => {
+    if (e.button === 0 && e.target instanceof Element && e.target.closest('button') !== null) setPressed({ card: latest, blockers: latestBlockers })
+  }
+  useLayoutEffect(() => {
+    if (pressed === null) return
+    // 離した直後の click が、押したボタンに届いてから戻す
+    let timer = 0
+    const release = () => {
+      timer = window.setTimeout(() => setPressed(null), 0)
+    }
+    const ends = ['pointerup', 'pointercancel', 'blur'] as const
+    for (const end of ends) window.addEventListener(end, release)
+    return () => {
+      window.clearTimeout(timer)
+      for (const end of ends) window.removeEventListener(end, release)
+    }
+  }, [pressed])
   const key = cardKey(card)
   const dirty = key !== card.savedKey
   const review = card.reviewKey === key ? card.review : null
@@ -2364,6 +2387,20 @@ function DraftCard({
     const active = document.activeElement
     if (failedNow && active !== null && cardRef.current?.contains(active) === true) active.scrollIntoView?.({ block: 'nearest' })
   }, [failedNow])
+  /** 行を消した後のフォーカスの行き先（検査の面と同じ。lab-orders-ui.md 4.2）：次の行の［行を消す］、最後の行なら［薬を足す］、1行だけなら空になった薬の欄。 */
+  const afterRemove = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const to = afterRemove.current
+    if (to === null || pressed !== null) return
+    afterRemove.current = null
+    if (focusIsLost() && !dialogIsOpen()) cardRef.current?.querySelector<HTMLElement>(to)?.focus()
+  })
+  const removeLine = (i: number) => {
+    const { key: k } = card.lines[i]
+    const next = card.lines.at(i + 1)
+    afterRemove.current = next !== undefined ? `[data-rx-remove="${next.key}"]` : card.lines.length === 1 ? '[role="combobox"]' : '[data-rx-add]'
+    onChange((c) => ({ ...c, lines: c.lines.length === 1 ? [emptyLine()] : c.lines.filter((x) => x.key !== k) }))
+  }
   const baseVersion = base?.versionNumber ?? card.versionNumber - 1
   const setLine = (k: string, f: (l: LineForm) => LineForm) => onChange((c) => ({ ...c, lines: c.lines.map((l) => (l.key === k ? f(l) : l)) }))
   const reasons =
@@ -2390,6 +2427,7 @@ function DraftCard({
   return (
     <article
       ref={cardRef}
+      onPointerDown={holdWhilePressed}
       className={`${cardStyles.card} ${closed ? cardStyles.voided : cardStyles.correction}${failedNow ? ` ${cardStyles.hasUnsaved}` : ''}`}
       aria-label={closed ? `もう保存できない${correction ? '訂正の' : ''}下書き` : `処方${index}`}
       data-rx-card={closed ? undefined : card.prescriptionId}
@@ -2504,7 +2542,7 @@ function DraftCard({
                 errors={card.errors.filter((e) => e.lineNo === i + 1)}
                 review={review?.find((r) => r.lineNo === i + 1) ?? null}
                 onChange={(f) => setLine(l.key, f)}
-                onRemove={() => onChange((c) => ({ ...c, lines: c.lines.length === 1 ? [emptyLine()] : c.lines.filter((x) => x.key !== l.key) }))}
+                onRemove={() => removeLine(i)}
                 onBlur={onSave}
               />
               {diffAt(i) !== null && (
@@ -2524,7 +2562,7 @@ function DraftCard({
       {card.normalizedNote !== null && <p className="field-hint">{card.normalizedNote}</p>}
       {!correction && !closed && (
         <p>
-          <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
+          <Button className={cardStyles.small} data-rx-add="" disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
             薬を足す
           </Button>
         </p>
@@ -2534,7 +2572,7 @@ function DraftCard({
       {!closed && (
         <div className={actionStyles.actions}>
           {correction && (
-            <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
+            <Button className={cardStyles.small} data-rx-add="" disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
               薬を足す
             </Button>
           )}
@@ -2549,16 +2587,16 @@ function DraftCard({
             {unsaved !== null && <span className="visually-hidden">{unsaved}</span>}
             {unpicked.length > 0 && <span>{`${unpicked.map((n) => `行${n}`).join('・')}の薬の欄の文字は保存していません`}</span>}
           </span>
-          <Button className={correction ? `${cardStyles.small} ${cardStyles.end}` : cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
-            {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
-          </Button>
-          {!correction && (
-            <span className={actionStyles.finalize}>
+          <span className={actionStyles.ends}>
+            <Button className={cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
+              {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
+            </Button>
+            {!correction && (
               <Button variant="heavy" className={cardStyles.small} disabled={readOnly || unpicked.length > 0 || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
                 内容を確かめて確定する
               </Button>
-            </span>
-          )}
+            )}
+          </span>
         </div>
       )}
       {correction && heldNote}
@@ -2765,17 +2803,25 @@ function LineEditor({
             補足
             <input value={line.note} maxLength={200} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, note: value })) }} onBlur={onBlur} />
           </label>
-          {review === null ? (
-            line.drug !== null && <span>1日量：保存すると出ます</span>
-          ) : (
-            <span>
-              <KeepPairs>
-                {review.daily.kind !== 'none' && review.daily.kind === 'value' && review.daily.entered
-                  ? `1回量 ${quantityText(review.once)}（保存した内容から）`
-                  : `1日量 ${quantityText(review.daily)}（保存した内容から）`}
-              </KeepPairs>
-            </span>
-          )}
+          {/* 保存の前後で文の長さが変わっても、ほかの欄・ボタンが動かないよう、1日量と桁の案内は同じ場所に出す */}
+          <span className={draftStyles.daily}>
+            {review === null ? (
+              line.drug !== null && <span>1日量：保存すると出ます</span>
+            ) : (
+              <span>
+                <KeepPairs>
+                  {review.daily.kind !== 'none' && review.daily.kind === 'value' && review.daily.entered
+                    ? `1回量 ${quantityText(review.once)}（保存した内容から）`
+                    : `1日量 ${quantityText(review.daily)}（保存した内容から）`}
+                </KeepPairs>
+              </span>
+            )}
+            {showDecimals && (
+              <span id={hintId} className="field-hint">
+                {decimals}
+              </span>
+            )}
+          </span>
           {review?.noteHasQuantity === true && <span className="field-hint">補足に量が書かれています（確定の前に確かめます）</span>}
           {line.availability !== null && line.availability !== 'ok' && <strong className="rx-mark">{availabilityLabels[line.availability]}</strong>}
           {dropped.map((t) => (
@@ -2788,18 +2834,25 @@ function LineEditor({
               {lineErrorText(e.code, e.allowedDecimals)}
             </span>
           ))}
-          {showDecimals && (
-            <span id={hintId} className="field-hint">
-              {decimals}
-            </span>
-          )}
-          <label>
-            <input type="checkbox" checked={line.timedMode} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
-            時点ごとに量を変える
-          </label>
-          <Button variant="quiet" disabled={readOnly} onClick={onRemove}>
-            行を消す
-          </Button>
+          <span className={draftStyles.lineActions}>
+            <label>
+              <input type="checkbox" checked={line.timedMode} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
+              時点ごとに量を変える
+            </label>
+            <Button
+              variant="quiet"
+              data-rx-remove={line.key}
+              disabled={readOnly}
+              onClick={(e) => {
+                // 次の行がこの行の場所へ上がってくる。続けての押し（マウスは同じ所、キーボードはフォーカスの移った先）で、その行まで消さない
+                if (e.detail === 0) holdRepressKey()
+                else holdRepress(e)
+                onRemove()
+              }}
+            >
+              行を消す
+            </Button>
+          </span>
         </td>
       </tr>
     </>

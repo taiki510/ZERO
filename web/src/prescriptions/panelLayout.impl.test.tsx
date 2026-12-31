@@ -270,3 +270,42 @@ describe('#821(1) 時点と量の組（HZ-104。折れるかは通し試験 pres
     expect(Array.from(container.querySelectorAll('wbr')).every((b) => b.previousElementSibling?.tagName === 'SPAN')).toBe(true)
   })
 })
+
+describe('#821(1) 行を消した後と、ボタンを押している間（PR #1571 の画面の確認 E1・動作確認 M1。大きさと2度押しは通し試験 prescription-panel-layout）', () => {
+  const rows = (n: number) => rx(p1, 'rx-mine', { versions: [], draft: draft(1, { lines: Array.from({ length: n }, (_, i) => line(i + 1, 'ZX0014', '架空降圧薬Y錠 5')) }) })
+  const removes = () => within(panel()).queryAllByRole<HTMLButtonElement>('button', { name: '行を消す' })
+
+  it('フォーカスは、次の行の［行を消す］、最後の行を消したら［薬を足す］、1行だけを消したら空になった薬の欄に移る（body に落ちない。UI-7-6）', async () => {
+    await open(scene([rows(3)]))
+    const second = removes()[1]
+    press(removes()[0])
+    expect(removes()).toHaveLength(2)
+    expect(document.activeElement).toBe(second)
+    press(removes()[1])
+    expect(removes()).toHaveLength(1)
+    expect(document.activeElement).toBe(buttonIn(panel(), '薬を足す'))
+    press(removes()[0])
+    expect(removes()).toHaveLength(1)
+    const drug = within(panel()).getByRole<HTMLInputElement>('combobox', { name: '薬' })
+    expect(drug.value).toBe('')
+    expect(document.activeElement).toBe(drug)
+  })
+
+  it('ボタンを押している間に自動の保存が済んでも、離すまでは見え方を変えない。離したら、保存した内容になる', async () => {
+    const w = scene([rows(1)])
+    await open(w)
+    const before = w.rxs.find((r) => r.id === 'rx-mine')!.draft!.revision
+    const confirm = within(panel()).getAllByRole('button', { name: CONFIRM })[0]
+    const days = within(panel()).getByRole('textbox', { name: '日数' })
+    fireEvent.change(days, { target: { value: '１４' } })
+    fireEvent.pointerDown(confirm, { button: 0 })
+    fireEvent.blur(days)
+    await waitFor(() => expect(w.rxs.find((r) => r.id === 'rx-mine')!.draft!.revision).toBeGreaterThan(before))
+    await settle()
+    expectIn(panel(), '1日量：保存すると出ます')
+    expectNotIn(panel(), '保存しました')
+    fireEvent.pointerUp(confirm, { button: 0 })
+    await seen('保存しました')
+    expectNotIn(panel(), '1日量：保存すると出ます')
+  })
+})

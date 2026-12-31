@@ -223,9 +223,43 @@
   width: 0;
 }
 
+/* 1日量と、量の桁の案内（保存の前だけ） */
+.daily {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-2);
+}
+
+/* ［時点ごとに量を変える］［行を消す］は、1組で、いつも段の右の端に置く。文の長さで左右に動いたり分かれて折れたりすると、
+   チェックのあった所に［行を消す］が来て、押し間違いで薬の行が消える（PR #1571 の画面の確認 U1） */
+.lineActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin-inline-start: auto;
+}
+
 /* 訂正の下書き：元の版との違い（薬の下の段のすぐ下） */
 .diff {
   font-size: var(--zero-font-size-sub);
+}
+
+/* 1366 より狭い画面と、指示の面が細い3列の器：下の段に1日量まで1段では入らない。補足と2つの操作を先に置き、
+   保存の前後や入力で変わる文（1日量・案内・誤り）をその下へ送る。1日量は、いつも1段を使う（書いた瞬間・保存できた瞬間に段の数が変わると、下のボタンが動く） */
+@media (max-width: 1365px), (min-width: 1600px) {
+  .rest > * {
+    order: 1;
+  }
+
+  .rest > :is(.total, .note, .lineActions) {
+    order: 0;
+  }
+
+  .rest > .daily {
+    flex: 1 0 100%;
+    min-height: calc(1em * var(--zero-line-height-dense));
+  }
 }
 
 /* 指示の面が細い3列の器：薬を行いっぱいに出し、列の見出しの代わりに欄ごとの名前を見せる */
