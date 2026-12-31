@@ -183,7 +183,7 @@ function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientD
                   {r.name} <span className={styles.sub}>{r.source}</span>
                 </th>
                 {Array.from({ length: pointsShown }, (_, i) => r.cells[i]).map((c, i) => (
-                  <td key={c?.key ?? `none-${i}`}>
+                  <td key={c?.key ?? `none-${i}`} className={r.cells.length === 1 && c?.marks.join() === '未確認' ? styles.oneLine : undefined}>
                     {c === undefined ? (
                       '―'
                     ) : (
