@@ -1,0 +1,46 @@
+/* 今回の指示（処方・検査）の下書きのカードの操作の列（#821。画面の設計2節・3節、VD-4-2・VD-5-1）。見た目の値は変数だけを使う。 */
+
+/*
+ * 操作の列：［保存する］保存の状態［破棄する］←24px 以上の空き→［内容を確かめて確定する］。ボタンの文字は折らず、入らないときは破棄と確定を次の段へ送る。
+ * 保存の状態の文は、幅と高さ（2行分）を取っておく：欄を離れて保存が始まった瞬間に文が変わっても、右と下のボタンが動かない（動くと、押したつもりの操作が外れる）。
+ */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.actions .state.state {
+  box-sizing: border-box;
+  display: grid;
+  flex: none;
+  align-content: center;
+  width: 10.75em;
+  min-width: 0;
+  min-height: 2.7em;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  white-space: normal;
+}
+
+/* 文が長いとき（「行1の薬の欄の文字は保存していません」（#1475）、保存の失敗の理由） */
+.actions .state.long {
+  flex: 1 1 18em;
+}
+
+/* 面で使う小さいボタン（28px・14px）。1366 の幅で操作の列を1段に収める */
+.button {
+  min-height: var(--zero-control-height-small);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 破棄と確定：右の端に、24px 空けて並べる（VD-4-2）。1段に入らないときは、2つ一緒に次の段へ送る：
+   確定だけを送ると破棄の真下に来て、上の文が伸び縮みしたときに、同じ所の押しが破棄に当たる（PR #1571 の動作確認 M1） */
+.ends {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--zero-space-5);
+  margin-inline-start: auto;
+}

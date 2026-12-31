@@ -1,0 +1,8 @@
+/* 1行の文の中の注意の印。1366×660 でも窓のボタンが切れないよう、長い文は文の中で折る（印は既定では折れない） */
+.line [data-mark] {
+  display: inline;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0 var(--zero-space-1);
+  white-space: normal;
+}

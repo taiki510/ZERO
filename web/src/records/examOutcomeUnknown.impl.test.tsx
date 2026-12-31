@@ -441,6 +441,61 @@ describe('#1521・#1507：記録を保存できたかと、処方を作れたか
     expect(reason()).toHaveLength(0)
   })
 
+  // #821（PR #1571）は処方のことを保存の失敗の文の後ろに残し、#1521 は保存の結果が分からない間の文を替える。その2つが重なる所
+  it.each([
+    ['また分からない（500）', fail500, `${cannotTell}${pressAgain}`],
+    ['断られた（400）', () => problem(400, 'validation'), `${cannotTell}入力を確かめて、${pressAgain}`],
+  ])('［状態を戻す］の後、記録の次の保存が%s：保存の知らせと処方のことを一緒に出す。記録を保存できたら処方のことだけが残り、処方が分かったら消える', async (_, answer, notice) => {
+    const desk = await bothUnknown()
+    unknownOnce(desk, '500', false)
+    await push('状態を戻す')
+    desk.answer(recordSave, answer)
+    await pressSave()
+    expect(notices(RX).map(said)).toEqual([squeeze(`${notice}${RX}${RX_HOW}`)])
+    expect(band()).toContain(unknownBand)
+    await pressSave()
+    expect(notices(RX).map(said)).toEqual([squeeze(`${RX}${RX_HOW}`)])
+    expect(has('保存できたか')).toBe(false)
+    await settleRx()
+    expect(has(RX)).toBe(false)
+  })
+
+  it('［状態を戻す］の後、記録の保存がまた分からず、その次が衝突した：押せない［下書きを保存する］を頼む文だけを外し、処方のことは残す', async () => {
+    const desk = await bothUnknown()
+    unknownOnce(desk, '500', false)
+    await push('状態を戻す')
+    unknownOnce(desk, '500', true)
+    await pressSave()
+    desk.answer(recordSave, () => problem(409, 'draft-revision-conflict', { currentRevision: desk.recordRevision, lastDraftedAt: '2026-12-12T01:20:00Z' }))
+    await pressSave()
+    expect(has('この画面の保存かもしれません')).toBe(true)
+    expect(notices(RX).map(said)).toEqual([squeeze(`${RX}${RX_HOW}`)])
+    expect(has(pressAgain)).toBe(false)
+  })
+
+  it.each([
+    ['記録が先に保存できた', true],
+    ['処方が先に分かった', false],
+  ])('%s：残る理由に文を縮めるだけで、記録の面をその知らせまで送らない（書いている欄を動かさない）', async (_, recordFirst) => {
+    const desk = await bothUnknown()
+    unknownOnce(desk, '500', false)
+    const shown: Element[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this)
+    }
+    const sent = () => shown.filter((e) => said(e).startsWith(RX) || said(e).includes('状態を戻していません'))
+    try {
+      await push('状態を戻す')
+      expect(sent()).not.toHaveLength(0)
+      shown.length = 0
+      await (recordFirst ? pressSave() : settleRx())
+      expect(notices('状態を戻していません')).toHaveLength(1)
+      expect(sent()).toHaveLength(0)
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
   it('文書へ移る：1つの知らせに両方を書き、記録を保存できたら、処方の分だけが残る', async () => {
     const desk = await bothUnknown()
     await openDocTab()
