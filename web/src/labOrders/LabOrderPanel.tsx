@@ -880,6 +880,21 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   /** この取消で古い表示の文を出すか（6節：今日の受付の「本日の検査あり」に出ている指示。前の受付の指示は必ず）。 */
   const isStale = (t: CancelTarget) => t.kind === 'due' || t.order.timing === 'same_day'
 
+  /**
+   * 取消を断られたとき：窓を閉じて答えを出し、答えの知らせまで面を送ってフォーカスを移す（UI-6-9・UI-7-6。読み直しを待たない）。
+   * 知らせは面の先頭に出るので、送らないと、取消せなかったと思って、繰り上がった残りの指示を続けて取消しうる（#821、HZ-503）。
+   */
+  const closeRefusedCancel = async (t: CancelTarget, answer: () => Promise<void> | void) => {
+    const rest = flushSync(() => {
+      setCancel(null)
+      setRefused((n) => (n ?? 0) + 1)
+      return answer()
+    })
+    // 窓を閉じると、フォーカスは押した［取消にする］に戻る。面を送るのは useReveal
+    if (!dialogIsOpen() && (focusIsLost() || document.activeElement?.getAttribute('data-cancel-order') === t.order.labOrderId)) answerRef.current?.focus({ preventScroll: true })
+    await rest
+  }
+
   const sendCancel = async (t: CancelTarget) => {
     if (t.cause === null) return
     /** 結果が分からない後の確かめ直し。最初の取消がなかったと決まる答えのほかは、分からないままにする（理由を書き直した別の取消を送らせない。#1508）。 */
@@ -937,36 +952,37 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         setCancel({ ...t, phase: 'input', error: '区分を選び、取消の理由を入れてください（500文字まで）。' })
         return
       }
-      setCancel(null)
       clearUnsettled(t.order.labOrderId)
-      switch (r.problem.type) {
-        case 'not-order-author':
-          setMessage('取消できるのは指示した医師だけです。')
-          await reloadAndTake()
-          return
-        case 'already-cancelled':
-          setMessage('この検査の指示は、既に取消されています。')
-          await reloadAndTake()
-          return
-        case 'lab-order-version-conflict':
-          setMessage('この検査の指示は、別の画面で変わっています。読み直しました。もう一度確かめてから取消してください。')
-          await reloadAndTake()
-          return
-        case 'lab-order-not-finalized':
-          setMessage('確定していない指示は取消せません。下書きの破棄を使ってください。')
-          await reloadAndTake()
-          return
-        case 'encounter-cancelled':
-          if (t.kind === 'due') {
-            setMessage(`指示を出した受付（${t.orderedOn.replaceAll('-', '/')}）は取り消されているため、この画面から取消せません。管理者に知らせてください。`)
+      await closeRefusedCancel(t, async () => {
+        switch (r.problem.type) {
+          case 'not-order-author':
+            setMessage('取消できるのは指示した医師だけです。')
+            await reloadAndTake()
             return
-          }
-          await onProblem(null, r.problem, '取消できませんでした')
-          return
-        default:
-          // request-id-reused では「取消しました」と出さない（検査メモ 6.4 の2）。
-          await onProblem(null, r.problem, '取消できませんでした')
-      }
+          case 'already-cancelled':
+            setMessage('この検査の指示は、既に取消されています。')
+            await reloadAndTake()
+            return
+          case 'lab-order-version-conflict':
+            setMessage('この検査の指示は、別の画面で変わっています。読み直しました。もう一度確かめてから取消してください。')
+            await reloadAndTake()
+            return
+          case 'lab-order-not-finalized':
+            setMessage('確定していない指示は取消せません。下書きの破棄を使ってください。')
+            await reloadAndTake()
+            return
+          case 'encounter-cancelled':
+            if (t.kind === 'due') {
+              setMessage(`指示を出した受付（${t.orderedOn.replaceAll('-', '/')}）は取り消されているため、この画面から取消せません。管理者に知らせてください。`)
+              return
+            }
+            await onProblem(null, r.problem, '取消できませんでした')
+            return
+          default:
+            // request-id-reused では「取消しました」と出さない（検査メモ 6.4 の2）。
+            await onProblem(null, r.problem, '取消できませんでした')
+        }
+      })
     } catch (error) {
       if (!alive.current) return
       // 応答がない・応答の形が違うときも、取消できていることがある
@@ -979,8 +995,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         unknown(text === '' ? null : text)
         return
       }
-      setCancel(null)
-      if (text !== '') setMessage(text)
+      await closeRefusedCancel(t, () => {
+        if (text !== '') setMessage(text)
+      })
     }
   }
 
@@ -1269,7 +1286,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 /** 確定した指示の［取消にする］（カードの右の端。UI-2-6）。取消できるのは指示した医師だけで、ほかの医師にはその理由を出す。 */
 function CancelEntry({ order, disabled, onOpen }: { order: FinalizedLab | DueLab; disabled: boolean; onOpen: () => void }) {
   return order.authoredByMe ? (
-    <Button variant="heavy" className={`${styles.small} ${styles.end}`} disabled={disabled} onClick={onOpen}>
+    <Button variant="heavy" className={`${styles.small} ${styles.end}`} data-cancel-order={order.labOrderId} disabled={disabled} onClick={onOpen}>
       取消にする
     </Button>
   ) : (

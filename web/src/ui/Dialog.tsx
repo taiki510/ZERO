@@ -54,7 +54,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
   useEffect(() => {
     const el = ref.current
     if (el === null || !focusLost(el)) return
-    if (document.activeElement !== null && document.activeElement !== document.body) {
+    if (el.contains(document.activeElement)) {
       el.focus()
       return
     }
@@ -64,7 +64,14 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
     return () => window.clearTimeout(timer)
   })
   return (
-    <div className={zero ? styles.backdrop : 'dialog-backdrop'}>
+    <div
+      className={zero ? styles.backdrop : 'dialog-backdrop'}
+      // 窓の外（背景）を押しても、フォーカスを動かさない（窓を開くボタンの2度押しの2回目もここに当たる）。背景は後ろの画面の枠
+      // （タブの中身など、フォーカスを受ける要素）の中にあり、止めないとフォーカスがその枠へ移って、後ろの操作へ Tab で移れる（#821、HZ-006・HZ-104）。
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) e.preventDefault()
+      }}
+    >
       <div
         ref={ref}
         role="dialog"
@@ -87,28 +94,19 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
             return
           }
           if (e.key !== 'Tab' || ref.current === null) return
-          const items = Array.from(
-            ref.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea, select, [tabindex="0"]'),
-          )
+          const items = tabStops(ref.current)
           // 押せる操作がない間（送信中など）は、フォーカスをダイアログの中に留める。
           if (items.length === 0) {
             e.preventDefault()
             return
           }
-          const first = items[0]
-          const last = items[items.length - 1]
           const active = document.activeElement
+          const at = items.findIndex((item) => item === active || sameRadioGroup(item, active))
           // ダイアログそのもの・文（tabIndex=-1）にフォーカスがあるときも、外へ出さず中の操作へ移す。
-          if (!(active instanceof HTMLElement) || !items.includes(active)) {
-            e.preventDefault()
-            ;(e.shiftKey ? last : first).focus()
-          } else if (e.shiftKey && active === first) {
-            e.preventDefault()
-            last.focus()
-          } else if (!e.shiftKey && active === last) {
-            e.preventDefault()
-            first.focus()
-          }
+          const wrap = at === -1 || (e.shiftKey ? at === 0 : at === items.length - 1)
+          if (!wrap) return
+          e.preventDefault()
+          items[e.shiftKey ? items.length - 1 : 0].focus()
         }}
       >
         <h2 id={id} ref={titleRef} tabIndex={focusTitle === true || focusTitleOnChange ? -1 : undefined} className={zero ? styles.title : undefined}>
@@ -120,14 +118,35 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
   )
 }
 
+/** 1つの選択肢の組（同じ名前のラジオボタン）は、Tab では1か所にしか止まらない（中は矢印で移る）。 */
+function sameRadioGroup(a: Element | null, b: Element | null): boolean {
+  return a instanceof HTMLInputElement && b instanceof HTMLInputElement && a.type === 'radio' && b.type === 'radio' && a.name !== '' && a.name === b.name && a.form === b.form
+}
+
 /**
- * ダイアログの中のフォーカスが失われたか（どこにもない・body に落ちた、または中の押せなくなった要素に残っている）。
- * 別の重なる画面など、外の要素にあるフォーカスは奪わない。
+ * Tab で止まる所（画面の順）。端で折り返すのに使う。選択肢の組は、選んでいる1つ（なければ最初の1つ）だけを数える：全部を数えると、
+ * 2つ目を選んでいるとき Shift+Tab で組の先頭とみなされず、窓の後ろへ出る（検査の取消の窓。#821）。
+ */
+function tabStops(dialog: HTMLElement): HTMLElement[] {
+  const all = Array.from(dialog.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], summary, [tabindex="0"]')).filter(
+    (el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.closest('[hidden]') === null,
+  )
+  return all.filter((el) => {
+    if (!(el instanceof HTMLInputElement) || el.type !== 'radio') return true
+    const group = all.filter((other) => other === el || sameRadioGroup(other, el)) as HTMLInputElement[]
+    return el === (group.find((r) => r.checked) ?? group[0])
+  })
+}
+
+/**
+ * 開いている窓からフォーカスが失われたか：どこにもない・body に落ちた、中の押せなくなった要素に残っている、窓を包む後ろの枠（タブの中身など）へ出た。
+ * 別の重なる画面など、外の別の要素にあるフォーカスは奪わない。
  */
 function focusLost(dialog: HTMLElement): boolean {
   const active = document.activeElement
   if (active === null || active === document.body) return true
-  return dialog.contains(active) && (active as HTMLButtonElement | HTMLInputElement).disabled === true
+  if (dialog.contains(active)) return (active as HTMLButtonElement | HTMLInputElement).disabled === true
+  return active.contains(dialog)
 }
 
 /** 確かめのダイアログの、対象の患者の枠（5.9節の2。UI-5-1）。氏名は見出しと同じ大きさの太字にし、見出しより小さくしない（VD-3-3）。 */
