@@ -20,7 +20,7 @@
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 236px 130px 68px;
   column-gap: var(--zero-space-1);
-  align-items: center;
+  align-items: start;
 }
 
 .table th,
@@ -37,18 +37,19 @@
   line-height: var(--zero-line-height-dense);
 }
 
-/* 1つの薬の始まり。前の薬の下の段より、次の薬との間を広くして、欄がどの薬のものかを分ける（HZ-104） */
-.table .main {
-  margin-top: var(--zero-space-1);
-}
-
+/* 1つの薬の中（1段目と下の段）は詰め、次の薬との間は線を引いて、欄がどの薬のものかを分ける（HZ-104） */
 .table .main + .sub {
-  margin-top: var(--zero-space-1);
+  margin-top: var(--zero-space-half);
 }
 
 .table tbody .main:not(:first-child) {
-  padding-top: var(--zero-space-1);
-  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  margin-top: var(--zero-space-half);
+  padding-top: var(--zero-space-half);
+  border-top: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.main > .number {
+  line-height: var(--zero-control-height-small);
 }
 
 .table .sub > td:last-child {
@@ -147,9 +148,10 @@
   white-space: nowrap;
 }
 
-/* 単位は残りの幅。「mg（成分量）」まで読める幅を割るときは、次の段へ送る */
+/* 単位は切らない（「（製剤量）」「（成分量）」が切れると量を読み違える）。「カプセル（製剤量）」のように入らないときは、次の段へ送る */
 .unit {
-  flex: 1 1 7.5em;
+  flex: 1 0 auto;
+  max-width: 100%;
 }
 
 .days input {
@@ -171,6 +173,9 @@
 }
 
 .rest label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-1);
   white-space: nowrap;
 }
 
@@ -189,10 +194,12 @@
 }
 
 .note {
-  display: flex;
-  flex: 1 1 9em;
-  align-items: center;
-  gap: var(--zero-space-1);
+  flex: 1 1 7em;
+}
+
+/* 書いた補足が短い欄に入りきらないときは、補足だけで1段を使う（書いている欄の左の端は動かない） */
+.rest .noteLong {
+  flex-basis: 100%;
 }
 
 .note input {
@@ -207,8 +214,7 @@
 /* 指示の面が細い3列の器：薬を行いっぱいに出し、列の見出しの代わりに欄ごとの名前を見せる */
 @media (min-width: 1600px) {
   .table tr {
-    grid-template-columns: 16px minmax(0, 1fr) 148px 84px;
-    align-items: end;
+    grid-template-columns: 16px minmax(0, 1fr) 140px 84px;
   }
 
   .table thead {
@@ -217,10 +223,6 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-
-  .main > .number {
-    align-self: center;
   }
 
   .main > .drug::before,

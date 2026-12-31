@@ -183,7 +183,7 @@
   flex-wrap: wrap;
   align-items: stretch;
   gap: var(--zero-space-1);
-  margin-bottom: var(--zero-space-2);
+  margin-bottom: var(--zero-space-1);
 }
 
 .pane .allergyRow > * {

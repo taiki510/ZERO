@@ -2605,6 +2605,8 @@ function LineEditor({
   const unit = line.drug?.units.find((u) => u.code === line.unit)
   /** 量の単位で入れられる小数の桁（分からなければ null）。 */
   const decimals = unit === undefined || unit.decimals < 0 ? null : unit.decimals === 0 ? '整数で' : `小数は${unit.decimals}桁まで`
+  /** 保存した内容の量が出ている間（そのまま保存できている）は、桁の案内を出さない（下の段を1段に収める。V-03）。書き直すとまた出る。 */
+  const showDecimals = decimals !== null && review === null
   const hintId = useId()
   const totalUnit = line.totalUnits.find((u) => u.code === line.totalUnit)
   const errorFor = (prefix: string) => errors.filter((e) => e.field === prefix || e.field.startsWith(`${prefix}.`) || (prefix === 'dose' && e.field.startsWith('doses[')))
@@ -2671,7 +2673,7 @@ function LineEditor({
               </select>
               <input
                 aria-label="量"
-                aria-describedby={decimals === null ? undefined : hintId}
+                aria-describedby={showDecimals ? hintId : undefined}
                 inputMode="decimal"
                 size={8}
                 value={line.amount}
@@ -2746,7 +2748,7 @@ function LineEditor({
               )}
             </span>
           )}
-          <label className={draftStyles.note}>
+          <label className={line.note.length > 5 ? `${draftStyles.note} ${draftStyles.noteLong}` : draftStyles.note}>
             補足
             <input value={line.note} maxLength={200} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, note: value })) }} onBlur={onBlur} />
           </label>
@@ -2773,9 +2775,9 @@ function LineEditor({
               {lineErrorText(e.code, e.allowedDecimals)}
             </span>
           ))}
-          {decimals !== null && (
+          {showDecimals && (
             <span id={hintId} className="field-hint">
-              量：{decimals}
+              {decimals}
             </span>
           )}
           <label>
