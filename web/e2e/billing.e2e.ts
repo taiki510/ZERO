@@ -8,7 +8,8 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { apiHeaders, loginByScreen } from './support/devApp.ts'
 
-const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
+// 「ナ」「ハ」は使わない：症例の固定の読み（カクウ ナツオ・カクウ ハルコ）に先頭一致すると、後で流れる CASE-01・02 が落ちる（#1567）
+const letters = 'アイウエオカキクケコサシスセソタチツテトニヌネノヒフヘホマミムメモヤユヨラリルレロワ'
 
 function uniqueKana(): string {
   let given = ''

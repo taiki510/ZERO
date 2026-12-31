@@ -26,7 +26,8 @@ export async function apiOk(page: Page, method: string, path: string, body?: unk
 }
 const newId = () => crypto.randomUUID()
 const pick = (from: string, n: number) => Array.from({ length: n }, () => from[Math.floor(Math.random() * from.length)]).join('')
-export const uniqueKana = (length = 6) => `カクウ ${pick('アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ', length)}`
+// 「ナ」「ハ」は使わない：症例の固定の読み（カクウ ナツオ・カクウ ハルコ）に先頭一致すると、後で流れる CASE-01・02 が落ちる（#1567）
+export const uniqueKana = (length = 6) => `カクウ ${pick('アイウエオカキクケコサシスセソタチツテトニヌネノヒフヘホマミムメモヤユヨラリルレロワ', length)}`
 export const suffix = () => pick('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6)
 
 export type Staff = { page: Page; close: () => Promise<void> }
@@ -39,7 +40,8 @@ export async function staffPage(browser: Browser, userId: DevUserId, clientNow?:
   if (clientNow !== undefined) await page.clock.install({ time: clientNow })
   await page.goto('/')
   await loginByScreen(page, userId, { exact: true })
-  return { page, close: () => context.close() }
+  // 途中の差し替えを残して閉じない（理由は support/test.ts の settledRoutes。#1567）
+  return { page, close: () => page.unrouteAll({ behavior: 'ignoreErrors' }).then(() => context.close()) }
 }
 /**
  * 流している途中で日付をまたぐと、本日の受付が一覧から消える。日付の変わる前は、変わるまで待つ（caseClock.ts）。
