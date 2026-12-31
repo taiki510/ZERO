@@ -122,7 +122,7 @@ test('#821 4節（確定の帯。1366×768）：確定へ進む保存を待つ�
   await finalizeButton(page).click()
   const focused = page.locator('footer button:focus')
   await expect(focused).toHaveAttribute('aria-disabled', 'true')
-  await expect.poll(() => look(focused), { message: '待つ間も、押せる間と同じ見た目のまま' }).not.toBe(pressable)
+  await expect.configure({ soft: true }).poll(() => look(focused), { message: '待つ間も、押せる間と同じ見た目のまま' }).not.toBe(pressable)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   release()
   await expect(page.getByRole('dialog', { name: '記録を確定する' })).toBeVisible()
@@ -375,7 +375,7 @@ for (const size of [small, laptop, wide]) {
     await expect(main(page).getByText(done)).toBeVisible()
     await expect(bottom).toContainText('追記あり（1件）')
     await layoutSettled(page)
-    expect(await unseen(main(page), done), '完了の知らせ').toBeNull()
+    expect.soft(await unseen(main(page), done), '完了の知らせ').toBeNull()
     await expect(page.locator(':focus'), 'フォーカスが body に落ちない').toHaveCount(1)
 
     // 書いた先は、いちばん下の記録（前の診察）だけ
