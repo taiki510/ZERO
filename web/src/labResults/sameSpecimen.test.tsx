@@ -245,7 +245,7 @@ describe('HZ-528・LI-V24：取消の囲みの文（LX・LR・LC）', () => {
   it('取消の中身が返らない職員（応答に previousUnlinks がない）：事実と「医師に確かめてください」だけを出し、開く所もボタンも出さない', async () => {
     const report = await showLR({ ...x, marked: true })
     const b = box(report, ELSEWHERE)
-    expect(squeeze(b.textContent)).toBe(squeeze(`注意：${ELSEWHERE}この患者の結果として説明する前に、医師に確かめてください。`))
+    expect(squeeze(b.textContent)).toBe(squeeze(`注意${ELSEWHERE}この患者の結果として説明する前に、医師に確かめてください。`))
     expect(b.querySelector('details, button')).toBeNull()
   })
 
