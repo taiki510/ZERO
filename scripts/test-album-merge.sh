@@ -154,5 +154,66 @@ broken "albumPages.ts の型だけの読み込みを、実行時の読み込み�
 broken "build.ts が動的に読み込む" "読めない読み込み" web/e2e/album/build.ts "1i const x = await import('../support/other.ts')"
 broken "album-merge.sh が一覧にないスクリプトを呼ぶ" "関門の一覧にない：scripts/other.sh" scripts/album-merge.sh '$ a bash scripts/other.sh'
 
+# cleanup（組ごとの撮影集を消す。#1059）：消す権限はこのジョブだけが持ち、リポジトリのコードも外部のアクションも動かさない。
+# 決まった形から外れたところを出す（何も出なければよい）
+cleanup_job() { awk '/^  cleanup:$/{f=1; next} f && /^ ? ?[^ #]/{exit} f' "$1" | grep -vE '^ *(#|$)'; }
+cleanup_run() { cleanup_job "$1" | awk 'f { sub(/^ {10}/, ""); print } /^        run: \|$/ { f = 1 }'; }
+cleanup_bad() {
+  local y="$1" job
+  job="$(cleanup_job "$y")"
+  grep -qxF '    needs: [build, publish]' <<<"$job" || echo "publish の後でない"
+  grep -qxF '    if: ${{ always() }}' <<<"$job" || echo "いつも動く形でない"
+  [[ "$(grep -A2 -xF '    permissions:' <<<"$job")" == $'    permissions:\n      actions: write\n    steps:' ]] || echo "権限が actions: write だけでない"
+  [[ "$(grep -vE '^ *#' "$y" | grep -cE 'actions["'\'']? *: *["'\'']?write|write-all')" == 1 ]] || echo "消す権限を持つジョブが1つでない"
+  [[ "$(grep -cE '^      - ' <<<"$job")" == 1 ]] && ! grep -q 'uses' <<<"$job" || echo "手順が1つでない"
+  grep -qE '(^|[^A-Za-z_/])(scripts|web|\.)/' <<<"$job" && echo "リポジトリのファイルを動かす"
+  grep -qxF '          RUN_ID: ${{ github.run_id }}' <<<"$job" || echo "自分の実行を見ていない"
+}
+found="$(cleanup_bad "$Y")"
+check "cleanup は、いつも動き、消す権限を1つだけのジョブで持ち、リポジトリのコードを動かさない" '[[ -z "$found" ]]'
+[[ -z "$found" ]] || sed 's/^/       /' <<<"$found"
+cleanup_broken() {
+  local reason="$1"
+  sed "$2" "$Y" >"$T/broken.yml"
+  check "壊すと落ちる：cleanup（$1）" '! cmp -s "$Y" "$T/broken.yml" && [[ "$(cleanup_bad "$T/broken.yml")" == *"$reason"* ]]'
+}
+cleanup_broken "いつも動く形でない" 's/if: ${{ always() }}/if: ${{ !cancelled() }}/'
+cleanup_broken "publish の後でない" 's/needs: \[build, publish\]/needs: [build]/'
+cleanup_broken "権限が actions: write だけでない" 's/^      actions: write$/&\n      contents: write/'
+cleanup_broken "消す権限を持つジョブが1つでない" 's/^      contents: write$/&\n      actions: write/'
+cleanup_broken "手順が1つでない" '/^  cleanup:$/,$ s/^    steps:$/&\n      - uses: actions\/checkout@0123/'
+cleanup_broken "リポジトリのファイルを動かす" '/^  cleanup:$/,$ s/^        run: |$/&\n          scripts\/other.sh/'
+cleanup_broken "自分の実行を見ていない" 's/RUN_ID: ${{ github.run_id }}/RUN_ID: 1/'
+
+# 消す手順を、偽の gh で動かす。$C/<番号> が成果物（中身は名前）、$C/list-fails と $C/delete-fails は失敗させる残りの回数
+C="$T/artifacts"
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+flaky() { local n; n="$(cat "$C/$1" 2>/dev/null || echo 0)"; (( n > 0 )) || return 1; echo $((n - 1)) >"$C/$1"; }
+echo "$*" >>"$C/log"
+case "$*" in
+  "api --paginate repos/o/r/actions/runs/77/artifacts?per_page=100 --jq "*)
+    flaky list-fails && exit 1
+    for f in "$C"/[0-9]*; do [[ -f "$f" ]] && jq -n --arg n "$(cat "$f")" --argjson i "${f##*/}" '{name: $n, id: $i}'; done \
+      | jq -s '{artifacts: .}' | jq -r "${!#}" ;;
+  "api -X DELETE repos/o/r/actions/artifacts/"*) flaky delete-fails && exit 1; rm "$C/${4##*/}" ;;
+  *) echo "知らない呼び方: $*" >&2; exit 9 ;;
+esac
+EOF
+printf '#!/bin/sh\n' >"$T/bin/sleep"
+chmod +x "$T/bin/gh" "$T/bin/sleep"
+cleanup_run "$Y" >"$T/cleanup.sh"
+# GitHub の「shell: bash」と同じ形で動かす。引数は、一覧の失敗の回数と、消す操作の失敗の回数
+clean() {
+  rm -rf "$C"; mkdir "$C"
+  echo screen-album-part-1 >"$C/11"; echo screen-album-part-2 >"$C/12"; echo other >"$C/13"
+  echo "$1" >"$C/list-fails"; echo "$2" >"$C/delete-fails"
+  env C="$C" REPOSITORY=o/r RUN_ID=77 PATH="$T/bin:$PATH" bash --noprofile --norc -eo pipefail "$T/cleanup.sh" >"$T/msg" 2>&1; rc=$?
+}
+clean 0 0; check "この実行の screen-album-part-* だけを消し、ほかの成果物は残す" '[[ $rc == 0 && ! -e "$C/11" && ! -e "$C/12" && -e "$C/13" ]]'
+clean 1 1; check "一覧・消す操作が1回ずつ失敗しても、やり直して消す" '[[ $rc == 0 && ! -e "$C/11" && ! -e "$C/12" ]]'
+clean 9 0; check "一覧を読めないままなら、消せたことにせず落ちる" '[[ $rc == 1 && -e "$C/11" ]] && grep -q "確かめられません" "$T/msg"'
+clean 0 99; check "消せないままなら落ちる" '[[ $rc == 1 && -e "$C/11" ]] && grep -q "確かめられません" "$T/msg"'
+
 if (( fails > 0 )); then echo "test-album-merge:${fails} 件失敗" >&2; exit 1; fi
 echo "test-album-merge: すべて通過"

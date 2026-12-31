@@ -10,6 +10,8 @@
 # アプリと通し試験を動かす build は読み取りだけで、組ごとの撮影集を成果物として publish に渡す。publish は scripts/album-merge.sh で
 # 1つにまとめ（トークンは渡さない）、scripts/album-publish.sh で撮影集の形（ページと PNG）に合うことを確かめてから、
 # screen-album だけに送る（ブランチの名前は決め打ち）。
+# 組ごとの撮影集は、使い終えたら cleanup のジョブが消す（#1059）。成果物を消す権限（actions: write）は cleanup だけが持ち、
+# cleanup はリポジトリのコードも外部のアクションも動かさない。
 # publish で動くリポジトリのコードは、読み込む先も含めてすべて関門のファイル（scripts/protected-paths.regex）にする。一覧にないコードは、
 # 同じ作業フォルダの後の手順（トークンを持つ）を書き換えても関門の変更検知にかからないため。足すときは一覧にも足す
 # （scripts/test-album-merge.sh が確かめる）。
@@ -107,8 +109,8 @@ jobs:
         with:
           name: screen-album-part-${{ matrix.part }}
           path: ${{ steps.album.outputs.dir }}
-          # publish に渡すだけなので短くする。最新の撮影集はブランチ screen-album に残る。1回で約80MBあり、
-          # 7日分を残すと、オーナーのアカウントの保存容量の無料枠を使い切る（2026-12-22 に39件で約2.2GB）
+          # publish に渡すだけで、終われば cleanup が消す（#1059）。最新の撮影集はブランチ screen-album に残る。
+          # 期限は cleanup が消せなかったときの控え（1回で約280MBあり、残すと保存容量の無料枠を使い切る）
           retention-days: 1
           if-no-files-found: error
       - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）
@@ -174,3 +176,36 @@ jobs:
       - name: 片付け（セルフホストランナーに撮影集を残さない）
         if: always()
         run: rm -rf "$RUNNER_TEMP/screen-album-parts" "$RUNNER_TEMP/screen-album-publish"
+
+  # 組ごとの撮影集（publish に渡すだけの成果物。1回で約280MB）を消す（#1059）。
+  # always()：build・publish が落ちた、飛ばされた、実行が取り消された（新しい main による concurrency の取り消しを含む）ときも消す。
+  # 消した後は「失敗したジョブだけのやり直し」では組がそろわず、publish が止まる（前の撮影集は残る）。やり直すときは全部のジョブを流す
+  cleanup:
+    name: 受け渡しの成果物を消す（この実行の screen-album-part-* だけ）
+    needs: [build, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # この実行の成果物を消すためだけに使う。リポジトリの中身は読まない（チェックアウトしない）
+      actions: write
+    steps:
+      - name: この実行の screen-album-part-* を消し、残っていないことを確かめる
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          for pause in 0 5 15 30; do
+            sleep "$pause"
+            ids="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name | startswith("screen-album-part-")) | .id')" || continue
+            if [ -z "$ids" ]; then echo "残っている screen-album-part-* はありません"; exit 0; fi
+            for id in $ids; do
+              echo "消す：$id"
+              gh api -X DELETE "repos/$REPOSITORY/actions/artifacts/$id" || true
+            done
+          done
+          echo "::error::screen-album-part-* を消しきれたことを確かめられません（1日たてば期限で消える）"
+          exit 1

@@ -315,7 +315,8 @@ jobs:
         with:
           name: e2e-results-${{ matrix.part }}
           path: ${{ runner.temp }}/zero-screens
-          retention-days: 7
+          # 成果物の保存容量の無料枠に収めるため短くする（#1059）
+          retention-days: 3
       - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）
         working-directory: web
         run: node e2e/support/checkJobBudget.ts
@@ -374,11 +375,20 @@ jobs:
           format: cyclonedx-json
           output-file: sbom.cdx.json
           upload-artifact: false
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # 下のアップロードは失敗しても落ちず、PRでは動かないので、部品表ができたことはここで確かめる
+      - name: 部品表に中身があるか確かめる
+        run: jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' sbom.cdx.json
+      # 残すのは main の分だけ（PRでも作れることは上で確かめる）。保存容量の無料枠を使い切ってアップロードを断られても、
+      # 関門（イメージのビルドと部品表の作成）とは関係がないので、ジョブは落とさない（#1059）。
+      # main へのプッシュでこのジョブを飛ばした回は残らない。毎日の全件（schedule）の分が残る
+      - name: 部品表を残す（main だけ。残せなくても落とさない）
+        if: ${{ github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: sbom.cdx.json
-          retention-days: 90
+          retention-days: 14
       - name: イメージの片付け（セルフホストランナーにイメージを溜めない）
         if: always()
         run: docker image rm -f "zero:ci-${{ github.run_id }}" || true
