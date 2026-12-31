@@ -126,6 +126,34 @@ describe('#1492 受入条件3（HZ-110・UI-5-10）：継続管理の窓で、�
     expect(alerts()).toContain(says)
   })
 
+  it('誤記の印：理由を直して送り直したら断られた（409 client-request-id-reused）。案内のとおりにもう一度押すと、新しい番号で送り、窓が終わる', async () => {
+    const server = await open()
+    const w = windows.誤記の印!
+    w.open()
+    await settle()
+    w.fill()
+    const lostReply = hold(server, w.path)
+    click(w.run, dialog())
+    await lostReply(problem(500, 'internal-error'))
+    change(memo(dialog()), '架空の直した理由')
+    const reused = hold(server, w.path)
+    click(w.run, dialog())
+    await reused(problem(409, 'client-request-id-reused'))
+    expect(within(dialog()).getByText(/もう一度［誤記の印を付ける］を押してください。$/)).toBeTruthy()
+    expect(memo(dialog()).value).toBe('架空の直した理由')
+    // 印は1回目の理由で付いている（本物のサーバーは、番号が新しければこう答える）
+    const retracted = hold(server, w.path)
+    click(w.run, dialog())
+    await retracted(problem(409, 'already-retracted'))
+    const ids = server.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/retraction')).map((c) => c.body.clientRequestId)
+    expect(ids).toHaveLength(3)
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(alerts()).toContain('すでに誤記の印が付いています')
+    expect(alerts()).toContain('いま送った理由は記録していません。')
+  })
+
   it('担当を決める：メモを入れていなければ、メモのことは書かない', async () => {
     const server = await open()
     click('担当を決める')

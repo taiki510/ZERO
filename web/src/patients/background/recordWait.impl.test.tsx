@@ -3,8 +3,9 @@
 // 架空の患者・薬だけを使う。
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { doctor, jst, problem, reply, show, type Call, type Json, type Server } from '../../questionnaires/testkit.test'
-import { addressForm, before, change, click, clinicNurse, openBasics, sectionOf, serveClinic, settle } from '../../shell/unsavedKit.test'
+import type { Session } from '../../auth/session'
+import { doctor, jst, openFromReception, problem, reply, show, type Call, type Json, type Server } from '../../questionnaires/testkit.test'
+import { addressForm, before, change, click, clinicDoctor, clinicNurse, expectLeaveDialog, navButton, openBasics, openHistoryInExam, sectionOf, serveClinic, settle, stay } from '../../shell/unsavedKit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })
@@ -48,6 +49,12 @@ function held() {
       await settle()
     },
   }
+}
+/** 窓に戻ったときの自動の読み直し。 */
+const reread = async () => {
+  vi.setSystemTime(new Date(Date.now() + 60_000))
+  fireEvent.focus(window)
+  await settle()
 }
 const newEntries = /\/p-1\/allergies\/entries$/
 const newHistory = /\/p-1\/medical-background\/medical-history\/entries$/
@@ -107,7 +114,7 @@ describe('#1492 HZ-110・UI-5-10：応答を待つ間は、送った段・窓の
     expect(within(medical()).getAllByRole<HTMLInputElement>('radio').map((r) => r.disabled)).toEqual([false, false])
   })
 
-  it('取り消しの窓：理由が止まり、［やめる］でも Esc でも閉じない。失敗したら、理由を残して窓の中に書き、また書ける', async () => {
+  it('取り消しの窓：理由が止まり、［やめる］でも Esc でも閉じない。記録できたか分からなければ、理由を止めたまま、わけと送り直し方を窓の中に書く', async () => {
     const server = await open()
     const gate = held()
     answers(server, retraction, gate.answer)
@@ -122,7 +129,8 @@ describe('#1492 HZ-110・UI-5-10：応答を待つ間は、送った段・窓の
     await gate.release(problem(500, 'internal-error'))
     expect(within(dialog()).getByText(/^記録できたかどうか分かりません/)).toBeTruthy()
     expect(screen.getAllByText(/^記録できたかどうか分かりません/)).toHaveLength(1)
-    expect(box(dialog(), /^取り消す理由/)).toMatchObject({ readOnly: false, value: '架空の聞き違い' })
+    expect(within(dialog()).getByText('記録できたか分かるまで書き換えられません。もう一度［取り消す］を押すと、同じ内容で確かめます（二重には記録されません）。')).toBeTruthy()
+    expect(box(dialog(), /^取り消す理由/)).toMatchObject({ readOnly: true, value: '架空の聞き違い' })
     expect(button(dialog(), 'やめる').disabled).toBe(false)
   })
 
@@ -224,20 +232,145 @@ describe('#1492 patient-background.md 13.7（HZ-110。途中で止まった）�
   })
 })
 
-describe('#1492 R6（HZ-110）：直していた件・操作しようとしていた件がなくなったら、書いていた中身を見せる', () => {
-  /** ほかの職員が、薬のアレルギーを取り消した。 */
-  const retractedElsewhere = (server: Server) => {
-    const rest = server.first
-    server.first = (c) => {
-      if (c.method === 'GET' && /\/p-1\/allergies/.test(c.path))
-        return Promise.resolve(rest(c)!).then(async (r) => {
+/** ほかの職員が、薬のアレルギーを取り消した。 */
+const retractedElsewhere = (server: Server) => {
+  const rest = server.first
+  server.first = (c) => {
+    if (c.method === 'GET' && /\/p-1\/allergies/.test(c.path))
+      return Promise.resolve(rest(c)!).then(async (r) => {
+        const body = (await r.json()) as Json
+        return reply({ ...body, categories: (body.categories as Json[]).map((x) => ({ ...x, entries: [], status: 'unconfirmed' })) })
+      })
+    return rest(c)
+  }
+}
+
+/** ほかの職員が、既往歴を取り消した。 */
+const historyRetractedElsewhere = (server: Server) => {
+  const rest = server.first
+  server.first = (c) =>
+    c.method === 'GET' && /\/p-1\/medical-background/.test(c.path)
+      ? Promise.resolve(rest(c)!).then(async (r) => {
           const body = (await r.json()) as Json
-          return reply({ ...body, categories: (body.categories as Json[]).map((x) => ({ ...x, entries: [], status: 'unconfirmed' })) })
+          return reply({ ...body, medicalHistory: { ...(body.medicalHistory as Json), entries: [], status: 'unconfirmed' } })
         })
-      return rest(c)
-    }
+      : rest(c)
+}
+/** 他院の薬が1件ある患者にしておく（画面を開く前に）。 */
+const addOutsideDrug = async (server: Server) => {
+  await fetch('/api/patients/p-1/medical-background/outside-medications/entries', {
+    method: 'POST',
+    body: JSON.stringify({ requestId: 'r-1', patientId: 'p-1', drugName: '架空薬B', dosage: null, prescriber: { kind: 'otc_supplement' }, source: 'self_report' }),
+  })
+  server.calls.length = 0
+}
+
+describe('#1492 patient-background.md 13.7（HZ-110。PR #1543 の必須）：窓から送って記録できたか分からない間は、理由を止め、同じ版・同じ理由で送り直す', () => {
+  const sendReason = async () => {
+    click('取り消す', allergy())
+    change(box(dialog(), /^取り消す理由/), '架空の聞き違い')
+    click('取り消す', dialog())
+    await settle()
   }
 
+  it('窓を閉じて開き直しても、前の理由のまま止まっていて、わけが出る。版が進んでいても、前と同じ要求を送る', async () => {
+    const server = await open()
+    const sent = answers(server, retraction, offline)
+    await sendReason()
+    click('やめる', dialog())
+    // その間に、ほかの職員が同じ件を訂正した
+    const rest = server.first
+    server.first = (c) =>
+      c.method === 'GET' && /\/p-1\/allergies/.test(c.path)
+        ? Promise.resolve(rest(c)!).then(async (r) => reply(JSON.parse(JSON.stringify(await r.json()).replaceAll('"versionId":"', '"versionId":"new-')) as Json))
+        : rest(c)
+    await reread()
+    click('取り消す', allergy())
+    expect(box(dialog(), /^取り消す理由/)).toMatchObject({ readOnly: true, value: '架空の聞き違い' })
+    expect(within(dialog()).getByText(/^記録できたか分かるまで書き換えられません。もう一度［取り消す］を押すと、/)).toBeTruthy()
+    click('取り消す', dialog())
+    await settle()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+  })
+
+  it.each([
+    ['403', () => problem(403, 'forbidden')],
+    ['400（中身を見る前の断り）', () => new Response('', { status: 400 })],
+  ] as const)('送り直しが %s でも、前の分は分からないままと書き、理由は止めたまま', async (_what, second) => {
+    const server = await open()
+    answers(server, retraction, offline, second)
+    await sendReason()
+    click('取り消す', dialog())
+    await settle()
+    expect(within(dialog()).getByText(/前に送った分を記録できたかどうかは、まだ分かっていません。$/)).toBeTruthy()
+    expect(box(dialog(), /^取り消す理由/).readOnly).toBe(true)
+  })
+
+  it('入力の誤り（400）で断られたら、記録されていないと分かるので、また書ける', async () => {
+    const server = await open()
+    answers(server, retraction, offline, () => reply({ status: 400, errors: { reason: ['理由を入れてください'] } }, 400))
+    await sendReason()
+    click('取り消す', dialog())
+    await settle()
+    expect(box(dialog(), /^取り消す理由/)).toMatchObject({ readOnly: false, value: '架空の聞き違い' })
+    expect(within(dialog()).queryByText(/^記録できたか分かるまで/)).toBeNull()
+  })
+
+  it('409 で断られたら、開き直した窓に理由が残り、また書ける', async () => {
+    const server = await open()
+    answers(server, retraction, offline, () => problem(409, 'version-conflict'))
+    await sendReason()
+    click('取り消す', dialog())
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    click('取り消す', allergy())
+    expect(box(dialog(), /^取り消す理由/)).toMatchObject({ readOnly: false, value: '架空の聞き違い' })
+  })
+
+  it('「なし（確認済み）」の窓も同じ：出どころを止め、わけを書く', async () => {
+    const server = await open()
+    const sent = answers(server, /\/none-confirmations$/, offline, () => reply({ versionId: null, stateEventId: 'n-1', recordedBy: doctor }))
+    const other = () => within(allergy()).getByRole('row', { name: /^その他/ })
+    click('なし（確認済み）を記録する', other())
+    change(within(dialog()).getByRole('combobox'), 'self_report')
+    click('なし（確認済み）を記録する', dialog())
+    await settle()
+    expect(within(dialog()).getByRole<HTMLSelectElement>('combobox')).toMatchObject({ disabled: true, value: 'self_report' })
+    expect(within(dialog()).getByText(/^記録できたか分かるまで書き換えられません。もう一度［なし（確認済み）を記録する］を押すと、/)).toBeTruthy()
+    click('なし（確認済み）を記録する', dialog())
+    await settle()
+    expect(sent[1]).toEqual(sent[0])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('分からないまま窓を閉じて離れようとすると、記録できたか分かっていないと確かめる', async () => {
+    const server = await open()
+    answers(server, retraction, offline)
+    await sendReason()
+    click('やめる', dialog())
+    fireEvent.click(navButton('受付一覧'))
+    expect((await expectLeaveDialog('窓を閉じた後')).textContent).toContain('アレルギーを記録できたか分かっていません')
+    await stay()
+  })
+
+  it('分からないまま閉じた後に件がなくなった：自分の取り消しか、ほかの職員のものか言い切らず、送った理由を見せる。もうできない操作は頼まない', async () => {
+    const server = await open()
+    answers(server, retraction, offline)
+    await sendReason()
+    retractedElsewhere(server)
+    await reread()
+    click('やめる', dialog())
+    await settle()
+    expect(
+      within(allergy()).getByText('「架空抗菌薬K」の取り消しを送りましたが、その内容で記録できたかどうかは分かっていません（ほかの職員か、別の画面で先に記録されたのかもしれません）。履歴で確かめてください。送った内容：理由 架空の聞き違い'),
+    ).toBeTruthy()
+    expect(text()).not.toContain('もう一度同じ操作をしてください')
+    expect(text()).not.toContain('記録していません')
+  })
+})
+
+describe('#1492 R6（HZ-110）：直していた件・操作しようとしていた件がなくなったら、書いていた中身を見せる', () => {
   it('訂正が断られて（409）件がなくなった：中身を書き、フォーカスをそこへ移す。閉じると消え、フォーカスは節の見出しへ', async () => {
     const server = await open()
     beginCorrection('架空の発疹とかゆみ')
@@ -282,14 +415,77 @@ describe('#1492 R6（HZ-110）：直していた件・操作しようとして�
   })
 })
 
+describe('#1492 HZ-110・UI-3-8（PR #1543 の必須）：件がなくなった知らせを閉じるまで、離れる・画面を開き直す前に止める', () => {
+  it('離れる前の確かめは、どの患者の何の知らせかを書き、「記録していない入力」「もう一度操作」と書かない（戻っても記録できないため）', async () => {
+    const server = await open()
+    beginCorrection('架空の発疹とかゆみ')
+    retractedElsewhere(server)
+    await reread()
+    fireEvent.click(navButton('受付一覧'))
+    const asked = (await expectLeaveDialog('知らせを閉じていない')).textContent
+    expect(asked).toMatch(/架空.+さんのアレルギーに、書いていた内容の知らせが残っています（今の記録には入っていないことがあります）。離れると、その内容は読めなくなります。先に、アレルギーの知らせを確かめてください。/)
+    expect(asked).not.toMatch(/記録していない入力|もう一度/)
+    await stay()
+  })
+
+  it('ほかの件の「変わりない」の応答を待つ間に件がなくなり、知らせがまだ出ていないときに離れても、確かめる', async () => {
+    const { server } = serveClinic()
+    await addOutsideDrug(server)
+    show(clinicNurse)
+    await openBasics('e-1')
+    await settle()
+    const row = (name: string) => within(medical()).getByText(name, { exact: false }).closest('li')!
+    fireEvent.click(within(row('胃潰瘍')).getByRole('button', { name: '直す' }))
+    change(box(medical(), /^補足/), '架空の大事な補足')
+    const gate = held()
+    answers(server, /\/reconfirmation$/, gate.answer)
+    fireEvent.click(within(row('架空薬B')).getByRole('button', { name: '変わりない' }))
+    await settle()
+    historyRetractedElsewhere(server)
+    await reread()
+    expect(within(medical()).queryByRole('textbox', { name: /^補足/ }), '段が残っている').toBeNull()
+    expect(text()).not.toContain('架空の大事な補足')
+    fireEvent.click(navButton('受付一覧'))
+    expect((await expectLeaveDialog('待つ間に件がなくなった')).textContent).toContain('書いていた内容の知らせが残っています')
+    await stay()
+    await gate.release(reply({ versionId: 'v', stateEventId: null, recordedBy: doctor }, 201))
+    expect(within(medical()).getByText(/補足：架空の大事な補足/)).toBeTruthy()
+  })
+
+  it('診察画面の［状態を戻す］：見えないタブに知らせが残っている間は進まず、どこで何をするかを書く。閉じれば窓が開く', async () => {
+    const physician: Session = { ...clinicDoctor, permissions: [...clinicDoctor.permissions, 'record.physician.write'] }
+    const { server } = serveClinic()
+    before(server, (c) =>
+      c.method === 'GET' && c.path === '/api/encounters/e-1'
+        ? reply({
+            encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-17', acceptedAt: jst('09:55'), department: { id: 'dep-1', code: '01', name: '糖尿病内科' }, attendingPhysician: { staffId: 'd-1', displayName: '架空 一郎' }, visitKind: 'return',
+            status: 'in_examination', statusSequence: 2, everExaminationFinished: false, manualRevertCount: 0, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, openWork: [],
+          })
+        : undefined)
+    show(physician)
+    await openFromReception('e-1', '診察画面を開く')
+    await openHistoryInExam()
+    fireEvent.click(within(medical()).getAllByRole('button', { name: '直す' })[0]!)
+    change(box(medical(), /^補足/), '架空の大事な補足')
+    fireEvent.click(screen.getByRole('tab', { name: /^検査結果/ }))
+    historyRetractedElsewhere(server)
+    await reread()
+    click('状態を戻す')
+    await screen.findByText(/のタブの既往歴・他院の処方薬に、書いていた内容の知らせが残っています.*状態を戻していません。内容を確かめ、［この知らせを閉じる］を押してから、もう一度［状態を戻す］を押してください。$/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /^病名・既往歴/ }))
+    expect(within(medical()).getByText(/補足：架空の大事な補足/)).toBeTruthy()
+    click('この知らせを閉じる', medical())
+    expect(screen.queryByText(/状態を戻していません/)).toBeNull()
+    click('状態を戻す')
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+  })
+})
+
 describe('#1492 他院の処方薬：記録の段と直す段を同時に出しても、処方元の選びが混ざらない（HZ-110）', () => {
   it('記録の段で選んだ処方元が、選ばれた表示になる。直す段の選びも変わらない', async () => {
     const { server } = serveClinic()
-    await fetch('/api/patients/p-1/medical-background/outside-medications/entries', {
-      method: 'POST',
-      body: JSON.stringify({ requestId: 'r-1', patientId: 'p-1', drugName: '架空薬B', dosage: null, prescriber: { kind: 'otc_supplement' }, source: 'self_report' }),
-    })
-    server.calls.length = 0
+    await addOutsideDrug(server)
     show(clinicNurse)
     await openBasics('e-1')
     await settle()
@@ -346,6 +542,18 @@ describe('#1492 コメント1（HZ-110・HZ-006）：基本情報の読み直し
     const alert = screen.getAllByRole('alert').map((e) => e.textContent).join()
     expect(alert).toMatch(/のアレルギーは、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。/)
     expect(alert).not.toContain('記録していない内容')
+  })
+
+  it('件がなくなった知らせを閉じていないとき：その知らせが失われたと書く', async () => {
+    const server = await open()
+    beginCorrection('架空の発疹とかゆみ')
+    retractedElsewhere(server)
+    await reread()
+    failReload(server)
+    click('住所・電話番号を変更する')
+    change(screen.getByLabelText('住所'), '架空県架空市9-9')
+    click('保存する', addressForm())
+    await waitFor(() => expect(screen.getAllByRole('alert').map((e) => e.textContent).join()).toMatch(/さん（患者ID \d+）のアレルギーに出ていた、書いていた内容の知らせは失われました。開き直して、今の記録を確かめてください。/))
   })
 
   it('入力がなければ、失われたとは書かない', async () => {
