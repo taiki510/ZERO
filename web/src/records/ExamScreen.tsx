@@ -3130,7 +3130,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                   return (
                     <article key={v.versionId} className={`finalized-record ${styles.card} ${v.voiding !== null ? styles.cardVoided : ''}`} data-record-id={v.recordId}>
                       <h4>
-                        記録{i + 1}　
+                        {`記録${i + 1}　`}
                         {/* 状態は札の文字で読ませる（ui-guidelines.md 4節）。札は折り返さないので、職員・日時・理由は札の外に置く */}
                         {v.voiding !== null ? <StateLabel kind="voided" /> : v.versionNumber >= 2 ? <StateLabel kind="corrected">訂正あり</StateLabel> : <StateLabel kind="confirmed" />}
                         {v.voiding !== null
