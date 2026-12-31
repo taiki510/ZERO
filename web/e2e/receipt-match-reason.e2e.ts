@@ -121,6 +121,8 @@ test('#1407・HZ-108・UI-6-2：1366×660 と 1366×768、帯2が最も高い患
       await main(page).getByLabel('担当医*').selectOption({ label: '架空 医師' })
       await main(page).getByRole('radio', { name: '再診' }).check()
       await main(page).getByRole('checkbox', { name: /同一人物の疑いの印があります/ }).check()
+      // 本日の予約を読み終える前に押すと、画面は「どの予約で受け付けるかを選んでください」と出して何も送らない（作るボタンは読み込み中も押せる。#1580）
+      await expect(main(page).getByText('本日の予約を読み込んでいます…')).toBeHidden()
       await button(main(page), 'ZERO の受付を作る').click()
       if (linked) {
         await expectTogether(when, /レセコンの別の受付に結び付いています/, '患者の画面で受付を作る')
