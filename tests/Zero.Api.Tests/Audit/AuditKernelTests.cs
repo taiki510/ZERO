@@ -1,5 +1,8 @@
 using System.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Kernel.Chain;
@@ -217,6 +220,63 @@ public sealed class AuditKernelTests : AuditTestBase
 
         Assert.Equal(status, actualStatus);
         Assert.Equal(type, actualType);
+    }
+
+    /// <summary>EF Core は読み・保存の一時的な失敗を InvalidOperationException に包む（#1515）。中の DB の失敗で分ける。</summary>
+    [Theory]
+    [Trait("Req", "NFR-016-3")]
+    [InlineData("55P03", false, 503, ProblemTypes.TemporarilyUnavailable)] // 読みのロック待ちの時間切れ
+    [InlineData("55P03", true, 503, ProblemTypes.TemporarilyUnavailable)] // 保存のとき（二重の包み）
+    [InlineData("40P01", true, 503, ProblemTypes.TemporarilyUnavailable)]
+    [InlineData("08006", false, 503, ProblemTypes.TemporarilyUnavailable)]
+    [InlineData("42501", false, 500, ProblemTypes.InternalError)]
+    [InlineData("23505", true, 500, ProblemTypes.InternalError)]
+    public void Wrapped_database_failures_are_classified_by_the_failure_inside(string sqlState, bool whileSaving, int status, string type)
+    {
+        Exception inner = new PostgresException("試験", "ERROR", "ERROR", sqlState);
+        if (whileSaving) inner = new DbUpdateException("試験", inner);
+
+        var (actualStatus, actualType, _) = DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験", inner));
+
+        Assert.Equal(status, actualStatus);
+        Assert.Equal(type, actualType);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-016-3")]
+    public void A_wrapped_disconnection_is_503_and_other_invalid_operations_stay_500()
+    {
+        Assert.Equal(503, DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験", new NpgsqlException("切断（試験）"))).Status);
+        Assert.Equal(503, DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験", new TimeoutException())).Status);
+        Assert.Equal(500, DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験")).Status);
+        Assert.Equal(500, DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験", new ArgumentException("試験"))).Status);
+        Assert.Equal(500, DatabaseFailureExceptionHandler.Classify(new InvalidOperationException("試験", new DbUpdateException("試験"))).Status);
+    }
+
+    /// <summary>500 の原因の型は、アプリのログに残る。例外の文言・DB の詳細（患者の値が入りうる）は出さない（#1424）。</summary>
+    [Fact]
+    [Trait("Issue", "1424")]
+    public async Task A_500_leaves_the_exception_types_in_the_log_without_messages_or_the_request_path()
+    {
+        const string Secret = "架空の秘密の目印";
+        using var sink = new LogSink();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(sink));
+        var handler = new DatabaseFailureExceptionHandler(factory.CreateLogger<DatabaseFailureExceptionHandler>());
+        var context = new DefaultHttpContext { TraceIdentifier = "trace-1424" };
+        context.Request.Path = $"/api/patients/{Secret}";
+        context.Response.Body = new MemoryStream();
+        var postgres = new PostgresException(Secret, "ERROR", "ERROR", "23514", detail: Secret);
+        var exception = new InvalidOperationException(Secret, new DbUpdateException(Secret, postgres));
+        exception.Data["patient"] = Secret;
+
+        Assert.True(await handler.TryHandleAsync(context, exception, Ct));
+
+        var line = Assert.Single(sink.Lines);
+        Assert.Contains("trace-1424", line, StringComparison.Ordinal);
+        Assert.Contains("System.InvalidOperationException", line, StringComparison.Ordinal);
+        Assert.Contains("Microsoft.EntityFrameworkCore.DbUpdateException", line, StringComparison.Ordinal);
+        Assert.Contains("Npgsql.PostgresException SQLSTATE=23514", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, line, StringComparison.Ordinal);
     }
 
     [Fact]

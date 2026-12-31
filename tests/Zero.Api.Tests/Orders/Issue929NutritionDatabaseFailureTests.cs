@@ -10,7 +10,7 @@ namespace Zero.Api.Tests.Orders;
 /// <summary>
 /// 栄養指導の記録の口で DB の障害が起きたときの応答と、書き込みの残り方（#929。設計メモ docs/specs/nutrition-records.md 9節、共通の処理は DatabaseFailureExceptionHandler）。
 /// チケットは「503 commit-outcome-unknown（ロック待ちの時間切れ）」と1つに書くが、共通の処理では別の2つなので、分けて確かめる：
-/// ロック待ちの時間切れ（SQLSTATE 55P03）は 503 temporarily-unavailable で、取り消し済みなので何も書かれない（受付の行の待ちは今 500 になる。下の試験の注）。
+/// ロック待ちの時間切れ（SQLSTATE 55P03）は 503 temporarily-unavailable で、取り消し済みなので何も書かれない。
 /// コミットの結果が分からない（COMMIT の後の切断）は 503 commit-outcome-unknown で、書かれたかどうかは決まらない。どちらでも、同じ requestId の送り直しで1件になる。
 /// </summary>
 [Trait("Issue", "929")]
@@ -75,14 +75,13 @@ public sealed class Issue929NutritionDatabaseFailureTests : Issue538NutritionRec
     // ---------- ロック待ちの時間切れ（55P03） ----------
 
     /// <summary>
-    /// 受付の行のロックを別のトランザクションが持ち続けると、受付をロックする操作は待ちの上限（5秒）で失敗し、何も書かれない。放した後の同じ要求は通る。
-    /// 確かめていないこと：応答が 503 temporarily-unavailable であること。今の製品は、5つの操作のどれも 500 internal-error を返す（#929 で見つけた欠陥。EF Core の読みの文で起きた
-    /// 55P03 は InvalidOperationException に包まれ、DatabaseFailureExceptionHandler が中を見ない）。直した PR で、下の 5xx の照らしを AssertUnavailableAsync(…, "temporarily-unavailable") に替える。
+    /// 受付の行のロックを別のトランザクションが持ち続けると、受付をロックする操作は待ちの上限（5秒）で 503 temporarily-unavailable になり、何も書かれない。
+    /// 放した後の同じ要求は通る（#1515。EF Core の読みの 55P03 は InvalidOperationException に包まれる）。
     /// 既読・取消の確かめは受付のロックを取らない（6.6・6.8）ので、この場面では止まらず、下の監査の錠の場面で確かめる。
     /// </summary>
     [Fact]
     [Trait("Req", "M3-09")]
-    public async Task DB_when_the_encounter_row_stays_locked_the_operations_that_lock_it_fail_write_nothing_and_pass_afterwards_the_503_is_not_checked_here()
+    public async Task DB503_when_the_encounter_row_stays_locked_the_operations_that_lock_it_are_503_temporarily_unavailable_write_nothing_and_pass_afterwards()
     {
         var (c, all) = await OperationsAsync();
         var operations = all.Where(o => o.Name is "create" or "finalize" or "start_correction" or "void" or "cancel_request").ToList();
@@ -99,13 +98,7 @@ public sealed class Issue929NutritionDatabaseFailureTests : Issue538NutritionRec
                 Assert.Equal(1, await command.ExecuteScalarAsync(Ct));
             }
 
-            foreach (var operation in operations)
-            {
-                var response = await operation.Send();
-                var body = await response.Content.ReadAsStringAsync(Ct);
-                Assert.True((int)response.StatusCode >= 500, $"{operation.Name}：ロックの待ちの上限で失敗するはずが {(int)response.StatusCode} {body}");
-                Assert.Equal(["status", "title", "traceId", "type"], JsonNode.Parse(body)!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
-            }
+            await AssertAllTimeOutAsync(operations);
 
             await tx.RollbackAsync(Ct);
         }
