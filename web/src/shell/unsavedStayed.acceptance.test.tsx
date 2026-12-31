@@ -28,7 +28,8 @@ const medical = () => sectionOf(/^既往歴・他院の処方薬/)
 /** ログアウトの要求は、いつも失敗する（この画面のまま知らせる）。 */
 const show = (who: Session) => render(<Workspace session={who} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={() => Promise.reject(new Error('架空の失敗'))} />)
 
-type Scene = { who: Session; patient: string | null; to: string; open: (server: Server) => Promise<unknown>; field: () => HTMLInputElement; empty: string; clear?: () => void }
+/** unsure：離れる前の保存の結果が分からない（500）。右のボタンは［入力を捨てて…］でなく［このまま…］になる（#1521）。 */
+type Scene = { unsure?: true; who: Session; patient: string | null; to: string; open: (server: Server) => Promise<unknown>; field: () => HTMLInputElement; empty: string; clear?: () => void }
 const patientScenes: Record<string, Scene> = {
   '問診（主訴）': {
     who: clinicNurse, patient: haruko, to: '受付一覧', empty: 'のどが渇く', field: () => text('主訴'),
@@ -61,8 +62,9 @@ const patientScenes: Record<string, Scene> = {
   },
   '予診（聞き取り。前から確かめが出る画面）': { who: clinicNurse, patient: haruko, to: '受付一覧', empty: '', field: () => text('聞き取り'), open: () => openP('e-1') },
 }
-/** 診察の記録：離れる前の保存が失敗し続ける。下書きは保存できるまで「入力なし」に戻せないので、消した後の確かめは試さない。 */
+/** 診察の記録：離れる前の保存が 500 で終わり続ける。下書きは保存できるまで「入力なし」に戻せないので、消した後の確かめは試さない。 */
 const examScene: Scene = {
+  unsure: true,
   who: clinicDoctor, patient: null, to: '受付一覧', empty: '', field: () => text(/^S（患者の訴え）/),
   open: async (server) => {
     before(server, (c) => (c.method === 'POST' && c.path === '/api/encounters/e-1/records' ? problem(500, 'internal-error') : undefined))
@@ -101,36 +103,36 @@ const start = async (scene: Scene, value = typed): Promise<Server> => {
 
 const reasonDialog = () => screen.findByRole('dialog', { name: /この患者を開く理由を選んでください/ })
 /** 書きかけの画面から P2 を直に開き、［入力を捨てて移る］を選ぶ。P2 の読みは answer で終わる。 */
-const openP2AndDiscard = async (server: Server, answer: () => Response, where: string) => {
+const openP2AndDiscard = async (server: Server, answer: () => Response, where: string, unsure = false) => {
   nextOpenOfP2(server, answer)
   openLinkedPatient('e-2')
   await expectLeaveDialog(where)
-  discard()
+  discard(unsure ? 'このまま移る' : undefined)
   await waitFor(() => expect(leaveDialog()).toBeNull())
 }
-const failures: Record<string, (server: Server) => Promise<void>> = {
-  '別の患者を開く理由の窓で［やめる］': async (server) => {
-    await openP2AndDiscard(server, () => problem(403, 'access-reason-required'), '理由の窓の前')
+const failures: Record<string, (server: Server, unsure?: boolean) => Promise<void>> = {
+  '別の患者を開く理由の窓で［やめる］': async (server, unsure) => {
+    await openP2AndDiscard(server, () => problem(403, 'access-reason-required'), '理由の窓の前', unsure)
     click('やめる', await reasonDialog())
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   },
-  '別の患者の読み込みの失敗（500）': async (server) => {
-    await openP2AndDiscard(server, () => problem(500, 'internal-error'), '読み込みの前')
+  '別の患者の読み込みの失敗（500）': async (server, unsure) => {
+    await openP2AndDiscard(server, () => problem(500, 'internal-error'), '読み込みの前', unsure)
     await screen.findByText(/患者の基本情報を読み込めませんでした/)
   },
-  '別の患者の読み込みの失敗（通信が切れた）': async (server) => {
-    await openP2AndDiscard(server, () => { throw new TypeError('offline') }, '読み込みの前')
+  '別の患者の読み込みの失敗（通信が切れた）': async (server, unsure) => {
+    await openP2AndDiscard(server, () => { throw new TypeError('offline') }, '読み込みの前', unsure)
     await screen.findByText(/患者の基本情報を読み込めませんでした。通信を確かめて/)
   },
-  '別の患者を開けない（404）': async (server) => {
-    await openP2AndDiscard(server, () => problem(404, 'not-found'), '読み込みの前')
+  '別の患者を開けない（404）': async (server, unsure) => {
+    await openP2AndDiscard(server, () => problem(404, 'not-found'), '読み込みの前', unsure)
     await screen.findByText(/この患者を開けませんでした/)
   },
 }
-const failLogout = async () => {
+const failLogout = async (unsure = false) => {
   click('ログアウト')
   await expectLeaveDialog('ログアウトの前', logoutTitle)
-  discard('入力を捨ててログアウトする')
+  discard(unsure ? 'このままログアウトする' : '入力を捨ててログアウトする')
   await screen.findByText(/ログアウトできませんでした/)
 }
 /** 画面に残った入力が、次の移動・再読み込みの前にも確かめられる。残った入力に続きを書いても同じ。 */
@@ -164,7 +166,7 @@ describe('#1386 受入条件3（UI-3-8・UI-6-3・HZ-110）：捨てて移るを
     it.each(Object.entries({ ...patientScenes, '診察の記録（保存できない S）': examScene }))('%s：P1 のまま入力が残り、次に移る前にも確かめが出る', async (name, scene) => {
       const server = await start(scene)
       const at = currentNav()
-      await fail(server)
+      await fail(server, scene.unsure)
       expect(banner().textContent).toContain(visits['e-1'].number)
       expect(currentNav()).toEqual(at)
       await expectStillGuarded(scene, `${name}・${how}`)
@@ -194,7 +196,7 @@ describe('#1386 受入条件3（UI-3-8・UI-6-3・HZ-110）：捨てて移るを
 describe('#1386 受入条件3：入力を捨ててログアウトするを選んだ後に、ログアウトできなかった', () => {
   it.each(Object.entries({ ...patientScenes, ...settings, 継続管理の連絡の記録: careScene, '診察の記録（保存できない S）': examScene }))('%s：入力が残り、次に移る前にも確かめが出る', async (name, scene) => {
     await start(scene)
-    await failLogout()
+    await failLogout(scene.unsure)
     await expectStillGuarded(scene, `${name}・ログアウトの失敗`)
     if (scene !== examScene) await expectReleased(scene, `${name}・ログアウトの失敗`)
   })
@@ -272,7 +274,7 @@ describe('#1386・HZ-110（順番を変えても成り立つ）：画面に入�
       }),
       '理由の窓で［やめる］': here(true, () => failures['別の患者を開く理由の窓で［やめる］']!(server)),
       読み込みの失敗: here(true, () => failures['別の患者の読み込みの失敗（500）']!(server)),
-      ログアウトの失敗: here(true, failLogout),
+      ログアウトの失敗: here(true, () => failLogout()),
       一覧へ移る: here(false, async (s) => {
         const asked = dirty()
         fireEvent.click(navButton(s.to))

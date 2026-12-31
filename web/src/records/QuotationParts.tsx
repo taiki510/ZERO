@@ -24,6 +24,7 @@ import {
   type QuotationPlace,
   type QuotedValue,
   type Quotation,
+  type QuoteLine,
 } from './quotations'
 import styles from './quotations.module.css'
 import { PreinterviewView } from './PreinterviewView'
@@ -50,6 +51,39 @@ function Value({ values }: { values: readonly QuotedValue[] }) {
   )
 }
 
+/** 取り消された検査結果の囲み（値の前に読ませる。HZ-528）。children は次にすること。 */
+function WithdrawnLab({ children }: { children: ReactNode }) {
+  return (
+    <div className={styles.withdrawnLab}>
+      <b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。{children}
+    </div>
+  )
+}
+
+/** 保存の衝突の見比べの「引用した値」（#1508・#1521）。値の行は文で出し、状態の印は O の欄の引用と同じ文・同じ形で添える（14.7）。操作は置かない。 */
+export function ConflictQuotes({ lines }: { lines: readonly QuoteLine[] }) {
+  return (
+    <div className={`soap-text ${styles.conflictQuotes}`}>
+      <strong>引用した値</strong>：{lines.length === 0 && '（なし）'}
+      {lines.map((l, i) => (
+        <div key={i}>
+          {l.withdrawnLab && <WithdrawnLab>選んだ後に、この引用を外してください。</WithdrawnLab>}
+          {l.text}
+          {l.marks.length > 0 && (
+            <span className={styles.marks}>
+              {l.marks.map((m) => (
+                <span key={m} className={styles.mark}>
+                  {m}
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /**
  * 引用の1行。actions は値の右の操作、below は印の下（今の値など）。
  * advice：取り消された検査結果の囲みの、次にすること。既定の文の操作（引用を外す・記録を訂正する）ができない所（追記。#658）では、できることだけを渡す。
@@ -64,9 +98,7 @@ export function QuotationItem({ group, place, actions, below, advice }: { group:
   return (
     <li className={[styles.row, stopped ? styles.stopped : ''].filter(Boolean).join(' ')} data-source-state={q.sourceState}>
       {labWithdrawn && (
-        <div className={styles.withdrawnLab}>
-          <b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。{advice ?? (working ? 'この引用を外してください。' : '記録を直すときは訂正してください。')}
-        </div>
+        <WithdrawnLab>{advice ?? (working ? 'この引用を外してください。' : '記録を直すときは訂正してください。')}</WithdrawnLab>
       )}
       <Value values={group} />
       <span className={styles.actions}>{actions}</span>

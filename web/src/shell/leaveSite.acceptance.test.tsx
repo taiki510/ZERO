@@ -331,8 +331,9 @@ describe('#1363 受入条件1・2：保存・記録の後と、送っている�
     expect(sends(), '確かめのために保存を送り始めた').toBe(0)
     click('下書きを保存する')
     await waitFor(() => expect(sends()).toBeGreaterThan(0))
-    expect((await screen.findAllByText(/保存できませんでした/)).length).toBeGreaterThan(0)
-    await expectAsks('下書きを保存できなかった後')
+    // 500 は、サーバーで保存し終わっていることがある（#1521）
+    expect((await screen.findAllByText(/保存できたか確かめられませんでした/)).length).toBeGreaterThan(0)
+    await expectAsks('下書きを保存できたか分からない後')
     broken = false
     click('下書きを保存する')
     await screen.findByText(/保存しました/)
