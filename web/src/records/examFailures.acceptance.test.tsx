@@ -730,6 +730,25 @@ describe('#1508 受入条件7：この画面で診療の日時を書き換えて
   })
 })
 
+describe('#1508 受入条件7：日時・訂正の理由・引用の3つを、この画面で変えて衝突した', () => {
+  it('3つとも見比べに出て、［この画面の入力で保存する］で、3つとも見せたとおりに保存される', async () => {
+    const { server } = await open({ correction: true, quotations: [quotation('m-pulse')], candidates: ['m-weight', 'm-pulse'] })
+    server.otherScreen({ soap: { ...before, subjective: theirS }, clinicalAt: '2026-12-12T01:20:00Z', reason: '別の画面で直した理由', quotations: [] })
+    type('subjective', mineS)
+    fireEvent.change(document.getElementById('correction-reason')!, { target: { value: 'この画面で書き換えた理由' } })
+    await press(button('直す'))
+    fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:05' } })
+    await press(await screen.findByRole('button', { name: quoteWeight }))
+    const view = conflictView()
+    for (const value of ['10:05', '10:20', 'この画面で書き換えた理由', '別の画面で直した理由', '脈拍 72', '体重 64.2']) expect(text(view)).toContain(value)
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(server.state.draft).toMatchObject({ reason: 'この画面で書き換えた理由', soap: { subjective: mineS } })
+    expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse('2026-12-12T01:05:00Z'))
+    expect(server.state.draft!.quotations.map((q) => q.sourceId).sort()).toEqual(['m-pulse', 'm-weight'])
+  })
+})
+
 describe('#1508 受入条件7：衝突が続けて2回起きても、見比べに「この画面の入力」として出した引用が、そのまま保存される', () => {
   const sent = (put: Json) => ((put.quotations ?? []) as { sourceId: string }[]).map((q) => q.sourceId)
   /** 1回目の見比べで［この画面の入力で保存する］を選んだ後、その保存が届く前に、別の画面がもう一度保存していた。 */
