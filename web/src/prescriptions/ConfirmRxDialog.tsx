@@ -1,5 +1,6 @@
 // 処方の確定の窓（画面P3。docs/specs/prescriptions-ui.md 5節）と、訂正の形（14.5）。見本 design/mocks/pc-correct-confirm.html。
 // 中身はサーバーから読み直した下書き（confirm.draft）だけで出す。確定の要求は、この下書きの版・試み・revision を指す（UI-5-2）。
+import { useLayoutEffect, useRef } from 'react'
 import type { PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterDetail, StatusLabels } from '../reception/api'
@@ -51,6 +52,12 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
   const sending = confirm.phase === 'sending'
   const unknown = confirm.sent !== null
   const now = `第${d.versionNumber}版`
+  // 写した元がない注意が、窓を開いた後に届いた：下へ送っていても見えるよう、区画を先頭まで送る（フォーカスは動かさない）
+  const contentRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pane = sourceGone ? contentRef.current?.parentElement : null
+    if (pane != null) pane.scrollTop = 0
+  }, [sourceGone])
   return (
     <ZeroLook>
       <Dialog title={correction ? '処方の訂正を確定する' : '処方を確定する'} onCancel={sending ? undefined : onCancel} focusTitle fit>
@@ -77,13 +84,13 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
               {dispensingText(d.dispensing)}
               {d.copiedFrom !== null && `　${copiedFromText(d.copiedFrom)}`}
             </p>
-            {/* 中身の区画の外に留める：後から届いたとき、区画を下へ送っていても見え、確かめのチェックの位置もずれない（#821） */}
-            {sourceGone && <Notice kind="warning">{copySourceGoneText}</Notice>}
             <p className={styles.line}>確定すると、この処方は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は変わりません。</p>
           </>
         )}
         <DialogBody label="確定する内容">
-          <div className={styles.content}>
+          <div className={styles.content} ref={contentRef}>
+            {/* 区画の外に留めると、1366×660 で内容の区画が 96px を下回る（87px。#821 の決定）ので、区画の先頭に置く */}
+            {sourceGone && <Notice kind="warning">{copySourceGoneText}</Notice>}
             {correction && (
               <>
                 <h3 className={styles.sectionTitle}>訂正の理由</h3>

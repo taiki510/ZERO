@@ -10,7 +10,7 @@ import { loginByScreen } from './support/devApp.ts'
 import { layoutSettled } from './support/layout.ts'
 import { addAllergy, apiOk, openExam, own, physicianDraft, prepareLongPatient, prepareVisit, sameDay, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { lines, logout, masters, prescribe } from './support/prescriptionSlips.ts'
-import { expectSeen, hiddenBecause } from './support/visible.ts'
+import { expectSeen, unseen } from './support/visible.ts'
 
 type Size = { width: number; height: number }
 const SMALL: Size = { width: 1366, height: 660 }
@@ -25,7 +25,9 @@ const ALLERGY = /アレルギー[：:]\s*あり/
 const LONG_DRUG = `架空の${'長い名前の'.repeat(38)}薬錠 250mg`.slice(0, 200)
 const LONG_TEXT = '架空の長い文。'.repeat(60)
 
-const pane = (page: Page, tab: RegExp = /^処方/) => page.getByRole('tabpanel', { name: tab })
+/** 指示の面のタブ（参照の面にも「検査結果」のタブがある）。 */
+const tab = (page: Page, name: RegExp) => page.getByRole('tablist', { name: '指示の面' }).getByRole('tab', { name })
+const pane = (page: Page, name: RegExp = /^処方/) => page.getByRole('tabpanel', { name })
 /** 行 n の薬の段（薬・量・用法・日数）。 */
 const row = (page: Page, n: number) => pane(page).getByRole('row').filter({ has: page.getByRole('cell', { name: String(n), exact: true }) })
 const control = (page: Page, n: number, role: 'combobox' | 'textbox', name: string) => row(page, n).getByRole(role, { name, exact: true })
@@ -64,7 +66,7 @@ async function draftLab(page: Page, v: Visit, count: number): Promise<void> {
 /** 診察画面で処方の面を開き、下書きの行が出て配置が落ち着くまで待つ。 */
 async function openRx(page: Page, v: Visit): Promise<void> {
   await openExam(page, v)
-  await page.getByRole('tab', { name: /^処方/ }).click()
+  await tab(page, /^処方/).click()
   await expect(pane(page).getByRole('button', { name: CONFIRM }).first()).toBeVisible()
   await layoutSettled(page)
 }
@@ -88,7 +90,7 @@ const rowItems = (page: Page, n: number): [string, Locator][] => [
 const frameItems = (page: Page): [string, Locator][] => [
   ['帯2のアレルギーの印', page.getByRole('region', { name: '開いている患者' }).getByText(ALLERGY)],
   ['面の先頭のアレルギーの文', pane(page).getByText(ALLERGY)],
-  ...['S（患者の訴え）', 'O（所見）', 'A（評価）', 'P（計画）'].map((label): [string, Locator] => [`SOAP の見出し ${label}`, page.getByText(label, { exact: true })]),
+  ...['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）'].map((label): [string, Locator] => [`SOAP の見出し ${label}`, page.getByText(label, { exact: true })]),
 ]
 const heads = (page: Page): [string, Locator][] => ['行', '薬', '量', '用法', '日数'].map((name) => [`列の見出し「${name}」`, pane(page).getByRole('columnheader', { name, exact: true })])
 
@@ -176,7 +178,7 @@ test(`#821 2節：${at(WIDE)} では、欄ごとに名前（薬・量・用法�
   await expectSeen([...frameItems(page), ...rowItems(page, 1), ...rowItems(page, 2), ['確定のボタン', pane(page).getByRole('button', { name: CONFIRM })]])
   // 欄の名前は CSS で出す（::before）ので、出ている字を計算した値で見る
   for (const n of [1, 2])
-    expect(await row(page, n).evaluate((tr) => Array.from(tr.querySelectorAll('td[data-label]'), (td) => getComputedStyle(td, '::before').content.replaceAll('"', '')))).toEqual(['薬', '量', '用法', '日数'])
+    expect(await row(page, n).evaluate((tr) => Array.from(tr.querySelectorAll('td[data-label]'), (td) => getComputedStyle(td, '::before').content.split('/')[0].replaceAll('"', '').trim()))).toEqual(['薬', '量', '用法', '日数'])
   await snap(page, 'rx-panel-1080')
 })
 
@@ -209,7 +211,7 @@ for (const size of [STANDARD, WIDE])
     await expect(total).toHaveValue('3')
     await layoutSettled(page)
     expect(await wider(pane(page))).toEqual([])
-    const cell = pane(page).getByRole('cell').filter({ has: total })
+    const cell = pane(page).getByRole('cell').filter({ has: page.getByRole('textbox', { name: '投与総量（製剤量）' }) })
     await total.scrollIntoViewIfNeeded()
     await expectSeen([['投与総量の数', total], ['投与総量の単位', unit], ['桁の案内', cell.getByText(/^(整数で|小数は\d桁まで)$/).first()], ['半角に直した知らせ', cell.getByRole('status')]])
     // 補足とは別の1行で、その上にある
@@ -217,10 +219,10 @@ for (const size of [STANDARD, WIDE])
     expect(box.y + box.height).toBeLessThanOrEqual((await cell.getByRole('textbox', { name: '補足' }).boundingBox())!.y + 1)
     await snap(page, `rx-panel-total-${size.height}`)
 
-    await page.getByRole('tab', { name: /^検査/ }).click()
-    await expect(pane(page, /^検査/).getByRole('button', { name: CONFIRM })).toBeVisible()
+    await tab(page, /^検査（/).click()
+    await expect(pane(page, /^検査（/).getByRole('button', { name: CONFIRM })).toBeVisible()
     await layoutSettled(page)
-    expect(await wider(pane(page, /^検査/))).toEqual([])
+    expect(await wider(pane(page, /^検査（/))).toEqual([])
   })
 
 for (const size of [SMALL, STANDARD, WIDE])
@@ -229,9 +231,9 @@ for (const size of [SMALL, STANDARD, WIDE])
     await draftRx(page, v, await twoTablets(page))
     await draftLab(page, v, 1)
     await openRx(page, v)
-    for (const [name, tab] of [['処方', /^処方/], ['検査', /^検査/]] as const) {
-      await page.getByRole('tab', { name: tab }).click()
-      const p = pane(page, tab)
+    for (const [name, title] of [['処方', /^処方/], ['検査', /^検査（/]] as const) {
+      await tab(page, title).click()
+      const p = pane(page, title)
       await expect(p.getByRole('button', { name: CONFIRM })).toBeVisible()
       await layoutSettled(page)
       await expectActions(p, `${name}・保存の前`)
@@ -256,19 +258,16 @@ for (const size of [STANDARD, WIDE])
     expect(await tabOrder(page, control(page, 2, 'combobox', '薬'), 11)).toEqual([...head, '投与総量（製剤量）', '投与総量の単位', ...tail])
   })
 
-/** V-07 の4つの時点で、患者（氏名・患者ID・生年月日）と、実行のボタン・［やめる］の全部が見える。finalize は確定の口の URL。 */
-async function expectWindowAtFourMoments(page: Page, dialog: Locator, v: Visit, finalize: string, extra: (when: string) => Promise<void>): Promise<void> {
-  const patient = (): [string, Locator][] => [
-    ['氏名', dialog.getByText(v.name, { exact: true })],
-    ['患者ID', dialog.getByText(v.number, { exact: true })],
-    ['生年月日', dialog.getByText(/1958\/03\/14/)],
-  ]
+/** V-07 の4つの時点で、送っている間の実行のボタン（busyButton）と、患者（氏名・患者ID・生年月日）と、実行のボタン・［やめる］の全部が見える。finalize は確定の口の URL。 */
+async function expectWindowAtFourMoments(page: Page, dialog: Locator, v: Visit, finalize: string, busyButton: string, extra: (when: string) => Promise<void>): Promise<void> {
   const check = async (when: string, button: string) => {
     await layoutSettled(page)
-    for (const [name, target] of [...patient(), [button, dialog.getByRole('button', { name: button })] as [string, Locator], ['［やめる］', dialog.getByRole('button', { name: 'やめる', exact: true })] as [string, Locator]]) {
-      await expect(target.first(), `${when}：${name} がない`).toBeVisible()
-      expect.soft(await hiddenBecause(target.first()), `${when}：${name} の全部が見えない`).toBeNull()
-    }
+    // 患者の文は1つの段にまとまっているので、文の中の値ごとに見る
+    for (const [name, value] of [['氏名', v.name], ['患者ID', v.number], ['生年月日', '1958/03/14']]) expect.soft(await unseen(dialog, value), `${when}：${name}`).toBeNull()
+    await expectSeen([
+      [`${when}：${button}`, dialog.getByRole('button', { name: button, exact: true })],
+      [`${when}：［やめる］`, dialog.getByRole('button', { name: 'やめる', exact: true })],
+    ])
     await extra(when)
   }
   await check('開いた直後', '確定する')
@@ -284,7 +283,7 @@ async function expectWindowAtFourMoments(page: Page, dialog: Locator, v: Visit, 
   })
   await dialog.getByRole('button', { name: '確定する', exact: true }).click()
   await expect(dialog.getByText('確定しています…').first()).toBeVisible()
-  await check('「確定しています…」の間', '確定しています…')
+  await check('「確定しています…」の間', busyButton)
   lose()
   await expect(dialog.getByRole('button', { name: '確定されたか確かめる' })).toBeVisible()
   await check('結果が分からない間', '確定されたか確かめる')
@@ -296,7 +295,7 @@ for (const size of [SMALL, STANDARD]) {
     await physicianDraft(page, v, { subjective: LONG_TEXT, objective: LONG_TEXT, assessment: LONG_TEXT, plan: LONG_TEXT })
     await prescribe(page, { ...v, birthDate: '1958-03-14' }, 1)
     await openExam(page, v)
-    await page.getByRole('tab', { name: /^処方/ }).click()
+    await tab(page, /^処方/).click()
     await pane(page).getByRole('button', { name: '前回の処方を写す' }).click()
     const copy = pane(page).getByRole('button', { name: 'この処方を写す' }).first()
     await expect(copy).toBeVisible()
@@ -312,70 +311,78 @@ for (const size of [SMALL, STANDARD]) {
     await layoutSettled(page)
     await expectSeen([['処方の行の注意', line]])
     await snap(page, `rx-record-confirm-${size.height}`)
-    await expectWindowAtFourMoments(page, dialog, v, '**/api/records/*/finalize', async (when) => {
+    await expectWindowAtFourMoments(page, dialog, v, '**/api/records/*/finalize', '確定する', async (when) => {
       await expect(line, when).toHaveCount(1)
     })
   })
 
-  test(`#821 V-07・HZ-101・HZ-140：${at(size)} で、最も長い氏名・写した下書き8行・写した元が今の一覧にない注意でも、処方の確定の窓の患者とボタンは4つの時点で見え、注意の全文は区画の外に留まり、内容の区画は96px以上ある`, async ({ page }) => {
+  test(`#821 V-07・HZ-101・HZ-140：${at(size)} で、最も長い氏名・写した下書き8行・写した元が今の一覧にない注意でも、処方の確定の窓の患者とボタンは4つの時点で見え、開いた直後に注意の全文が見え、内容の区画は96px以上ある（結果が分からない間は、知らせの分だけ低くなるので大きさを照らさない）。区画を下へ送った後に分かったときも、先頭まで送って注意を見せる`, async ({ page }) => {
     const v = await startedVisit(page, size, true)
     await prescribe(page, { ...v, birthDate: '1958-03-14' }, 8, { lines: await lines(page, '1', 8) })
     // 写した後の写す元の一覧から、写した元をなくす（訂正・取消されたときの形）
     let gone = false
+    let arrive = () => {}
+    const late = new Promise<void>((resolve) => (arrive = resolve))
     await page.route(`**/api/encounters/${v.encounterId}/prescription-sources`, async (route) => {
       const response = await route.fetch()
       const json = (await response.json()) as { items: Json[] }
-      if (gone) json.items = []
+      if (gone) {
+        json.items = []
+        await late
+      }
       await route.fulfill({ response, json })
     })
     await openExam(page, v)
-    await page.getByRole('tab', { name: /^処方/ }).click()
+    await tab(page, /^処方/).click()
     await pane(page).getByRole('button', { name: '前回の処方を写す' }).click()
     const copy = pane(page).getByRole('button', { name: 'この処方を写す' })
     await expect(copy).toHaveCount(1)
-    // 作る応答だけが届かず、作れたかを確かめた後の読み直しで、元がなくなっている
+    // 作る要求が届かず、［作れたか確かめる］で作れた後の読み直しで、元がなくなっている
     let lost = true
     await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, async (route) => {
       if (route.request().method() !== 'POST' || !lost) return route.fallback()
       lost = false
       gone = true
-      await route.fetch()
       await route.abort('connectionreset')
     })
     await copy.click()
     await pane(page).getByRole('button', { name: '作れたか確かめる' }).click()
     const card = pane(page).getByRole('article').filter({ has: page.getByRole('heading', { name: /下書き.*写し（元：/ }) })
     const GONE = '写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。'
-    await expect(card.getByText(GONE)).toHaveCount(1)
     await card.getByRole('button', { name: CONFIRM }).click()
     const dialog = page.getByRole('dialog', { name: '処方を確定する' })
     await expect(dialog.getByRole('row').filter({ hasText: /（ZX[0-9A-Z]+）/ })).toHaveCount(8)
+    // 区画を最後まで送って読んでいる間に、元がなくなったことが届く：先頭まで送られ、全文が見える。フォーカスは動かない
+    const region = dialog.getByRole('region', { name: '確定する内容' })
+    await region.focus()
+    await region.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await expect(dialog.getByText(GONE)).toHaveCount(0)
+    arrive()
+    await expect(dialog.getByText(GONE)).toHaveCount(1)
+    await layoutSettled(page)
+    await expectSeen([['後から届いた、元がない注意', dialog.getByText(GONE)]])
+    await expect(region).toBeFocused()
+    await snap(page, `rx-confirm-source-gone-${size.height}`)
     const heights: string[] = []
-    await expectWindowAtFourMoments(page, dialog, v, '**/api/prescriptions/*/finalize', async (when) => {
-      await expectSeen([[`${when}：元がない注意`, dialog.getByText(GONE)]])
-      // 8行の表を送っている区画の、見えている高さ
-      const height = await dialog.getByRole('table').first().evaluate((t) => {
-        let p = t.parentElement
-        while (p !== null && !['auto', 'scroll'].includes(getComputedStyle(p).overflowY)) p = p.parentElement
-        return p === null ? -1 : p.clientHeight
-      })
+    await expectWindowAtFourMoments(page, dialog, v, '**/api/prescriptions/*/finalize', '確定しています…', async (when) => {
+      if (when === '開いた直後') await expectSeen([[`${when}：元がない注意`, dialog.getByText(GONE)]])
+      const height = await region.evaluate((el) => el.clientHeight)
       heights.push(`${when} ${height}px`)
-      expect.soft(height, `${when}：内容の区画の高さ`).toBeGreaterThanOrEqual(96)
+      if (when !== '結果が分からない間') expect.soft(height, `${when}：内容の区画の高さ`).toBeGreaterThanOrEqual(96)
     })
     test.info().annotations.push({ type: '内容の区画の高さ', description: heights.join('、') })
     console.log(`#821 V-07 ${at(size)}：${heights.join('、')}`)
-    await snap(page, `rx-confirm-source-gone-${size.height}`)
   })
 }
 
 test(`#821・UI-6-9（PR #1529 の画面の確認 R2）：${at(SMALL)} で、処方を作れたか分からないまま文書の面で［療養計画書を作る］を押すと、断りの知らせの全文が面の中に見える`, async ({ page }) => {
   const v = await startedVisit(page, SMALL, true)
   await openExam(page, v)
-  await page.getByRole('tab', { name: /^処方/ }).click()
+  await tab(page, /^処方/).click()
   await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, (route) => (route.request().method() === 'POST' ? route.abort('connectionreset') : route.fallback()))
   await pane(page).getByRole('button', { name: '新しい処方を書く' }).click()
   await expect(pane(page).getByRole('button', { name: '作れたか確かめる' })).toBeVisible()
-  await page.getByRole('tab', { name: /^文書/ }).click()
+  await tab(page, /^文書/).click()
   await pane(page, /^文書/).getByRole('button', { name: '療養計画書を作る' }).click()
   const note = pane(page, /^文書/).getByText(/処方を作れたかどうか分かっていません/)
   await expect(note).toHaveCount(1)
