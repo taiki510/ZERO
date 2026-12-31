@@ -18,9 +18,11 @@ type Props = {
   setState: Dispatch<SetStateAction<RegState>>
   onRegistered: (registered: Registered, afterUnknown: boolean) => void
   onOpenCandidate: (candidate: Candidate) => void
+  /** 読み込んでいる候補を開くのをやめる（入力に戻った・別人として登録した後に届いても、候補を開かない。#1510） */
+  onStopOpening?: () => void
 }
 
-export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate }: Props) {
+export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate, onStopOpening }: Props) {
   const failure = useFailureText()
   const b2Ref = useRef<HTMLHeadingElement>(null)
   const { form, phase } = state
@@ -37,8 +39,9 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate 
     if (phase === 'candidates') b2Ref.current?.focus()
   }, [phase, state.candidates])
   const pressInBand = (clicks: number, run: () => void) => {
-    if (takesPress(replacedAt, clicks)) run()
-    else b2Ref.current?.focus()
+    if (!takesPress(replacedAt, clicks)) return b2Ref.current?.focus()
+    onStopOpening?.()
+    run()
   }
 
   const fields = useRef<Record<string, HTMLInputElement | null>>({})
