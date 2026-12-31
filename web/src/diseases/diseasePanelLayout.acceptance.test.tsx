@@ -100,10 +100,10 @@ function serve(diseases: Disease[]) {
 
 // ---- 画面の操作 ----
 
-const settle = () =>
-  act(async () => {
-    for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0))
-  })
+/** 応答と描画が落ち着くまで待つ（描画は act の終わりに進むので、短い act に分ける）。 */
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+}
 const taro = { patientId: 'p-1', patientNumber: '12340', name: '架空　太郎', nameKana: 'カクウ　タロウ', birthDate: '1980-01-01', sex: 'male', age: 46, hasSameKana: true } as unknown as PatientDetail
 async function open(diseases: Disease[], prepare: (server: ReturnType<typeof serve>) => void = () => undefined) {
   const server = serve(diseases)
