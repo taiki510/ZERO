@@ -163,7 +163,7 @@ function onScreen(n = 1): Content {
   const rows = within(within(card(n)).getByRole('table')).getAllByRole('row').slice(1)
   return {
     timing,
-    scheduledOn: timing === 'date' ? (dateField(n)?.value ?? '') : null,
+    scheduledOn: timing === 'date' ? (dateField(n)?.value ?? '').replaceAll('/', '-') : null,
     destination: (['outside', 'inside'] as const).find((d) => radio(destinationNames[d], n).checked) ?? null,
     items: rows.flatMap((r) => master.map((t) => t.name).filter((name) => r.textContent?.includes(name) === true)),
   }

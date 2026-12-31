@@ -21,6 +21,7 @@ import { shownWithoutScroll } from '../records/shownWithoutScroll'
 import { Choice, Choices } from '../patients/Choices'
 import { Button, Notice, PatientNumber, SelectField, TextField } from '../ui'
 import styles from './AcceptPanel.module.css'
+import { ChosenUserId } from './ChosenUserId'
 import {
   createEncounter,
   existingAcceptedAt,
@@ -32,6 +33,7 @@ import {
   type VisitKind,
 } from './api'
 import { formatTime, visitKindLabels } from './format'
+import { namesakeUserId, physicianLabel } from './physicianLabel'
 import { useStatusLabels } from './statusLabelsContext'
 import { isLive, physicianName, readFailedText } from './todayEncounters'
 
@@ -349,7 +351,8 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   /** 受け付けた後：受付時刻はサーバーの値で出す（読めなければ時刻を出さない）。 */
   const finish = async (encounterId: string, body: CreateBody) => {
     const departmentName = options?.departments.find((d) => d.id === body.departmentId)?.name ?? ''
-    const physicianName = options?.physicians.find((s) => s.staffId === body.attendingPhysician)?.displayName ?? ''
+    const chosen = options?.physicians.find((s) => s.staffId === body.attendingPhysician)
+    const physicianText = options === null || chosen === undefined ? '' : physicianLabel(options.physicians, chosen)
     let time = ''
     try {
       const r = await fetchEncounter(encounterId)
@@ -359,7 +362,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     }
     const from = body.appointmentId === undefined ? '' : `（予約 ${appointment?.startTime ?? ''} から${body.revertNoShow === true ? '。来院せずを戻しました' : ''}）`
     onAccepted(
-      `受付しました：患者ID ${formatPatientNumber(target.patientNumber)} ${target.name}　${departmentName}　担当 ${physicianName}　${visitKindLabels[body.visitKind]}${time}${from}`,
+      `受付しました：患者ID ${formatPatientNumber(target.patientNumber)} ${target.name}　${departmentName}　担当 ${physicianText}　${visitKindLabels[body.visitKind]}${time}${from}`,
     )
   }
 
@@ -426,6 +429,8 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   const titleId = useId()
   const reasonTrimmed = reason.trim()
   const ackMissing = needsAck && !acknowledged
+  const fromBooking = appointment !== null && physician !== '' && physician === prefilledValues.physician
+  const chosenUserId = options === null ? null : namesakeUserId(options.physicians, physician)
 
   // 選択肢を読み終えるまでは段（region）を出さない（読み込み中の段で、対象の患者と結び付ける予約だけが先に出て、欄のない段を操作させないため）。
   if (options === null && optionsError === null) return <p role="status">受付の選択肢を読み込んでいます…</p>
@@ -529,13 +534,21 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               value={physician}
               disabled={locked}
               error={errors.attendingPhysician}
-              hint={appointment !== null && physician !== '' && physician === prefilledValues.physician ? '（予約の値）' : undefined}
+              className={styles.physician}
+              hint={
+                fromBooking || chosenUserId !== null ? (
+                  <>
+                    {fromBooking && '（予約の値）'}
+                    {chosenUserId !== null && <ChosenUserId userId={chosenUserId} />}
+                  </>
+                ) : undefined
+              }
               onChange={(e) => setPhysician(e.target.value)}
             >
               <option value="">選んでください</option>
               {options.physicians.map((s) => (
                 <option key={s.staffId} value={s.staffId}>
-                  {s.displayName ?? '（名前のない職員）'}
+                  {physicianLabel(options.physicians, s)}
                 </option>
               ))}
             </SelectField>
@@ -624,6 +637,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               やめる
             </Button>
             <span className={styles.spacer} />
+            {todaysLoading && <span className={styles.hint}>予約を読み込み終わると押せます</span>}
             {checking && <span className={styles.hint}>本日の受付を確かめ終わると押せます</span>}
             {ackMissing && <span className={styles.hint}>先に、この患者で受け付けるかを選んでください</span>}
             {needsChoice && <span className={styles.hint}>先に、どの予約で受け付けるかを選んでください</span>}
