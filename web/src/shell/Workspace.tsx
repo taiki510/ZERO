@@ -823,6 +823,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setNutritionEncounter(null)
   }, [keepEncounterScreens, endReasons])
 
+  /** 読み込んでいる途中の別の患者（と、その開く理由の求め）をやめる。開いている患者と、その読み直しはそのまま（世代を進めない。#1510）。 */
+  const cancelOpening = useCallback(() => {
+    if (pendingOpen.current === null) return
+    pendingOpen.current = null
+    dropWaitingReasons('open')
+    setOpening(null)
+    // 待たせていた、開いている患者の読みの求めを出す
+    showNextReason()
+  }, [dropWaitingReasons, showNextReason])
+
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
     async (
@@ -842,16 +852,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       try {
         let reason: AccessReason | null = null
         let result = await loadDetail(patientId, null)
-        // 後から別の患者を開き始めた・閉じたときは、この応答を捨てる（後から頼んだほうだけを当てる）。
-        if (generation.current !== mine) return false
+        // 後から別の患者を開き始めた・閉じた・読み込みをやめた（cancelOpening）ときは、この応答を捨てる（後から頼んだほうだけを当てる）。
+        if (pendingOpen.current !== mine) return false
         if (result.kind === 'reason') {
           setOpening(null)
           const chosen = await askReason({ kind: 'open', token: mine, identity })
-          if (chosen === null || generation.current !== mine) return false
+          if (chosen === null || pendingOpen.current !== mine) return false
           reason = chosen
           setOpening('患者の基本情報を読み込んでいます…')
           result = await loadDetail(patientId, reason)
-          if (generation.current !== mine) return false
+          if (pendingOpen.current !== mine) return false
         }
         setOpening(null)
         if (result.kind !== 'ok') {
@@ -866,6 +876,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 前の患者の求めは要らない。窓が出ていれば閉じる（切り替えた後の帯2の上に、前の患者の窓を残さない。#1207）
         endReasons()
         setOpenError(null)
+        // 「照らし合わせていた患者を閉じました」は、次の患者を開けたら役目を終える（残すと、いま開いている患者を閉じたと読める）
+        setSearchNotice((cur) => (cur === CANDIDATE_CLOSED ? null : cur))
         setOpened((previous) => {
           if (previous === null || previous.ref.patientId !== result.detail.patientId) {
             setBannerNotice(`${SWITCHED}：${result.detail.name}`)
@@ -2120,6 +2132,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               setView('register')
             },
             onSame: () => {
+              // 押す直前に別の患者へ替わっていたら（描き直しの前）、その患者を「同じ人」にしない
+              if (openedToken.current !== opened.token) return
+              // 後に押した「同じ人」を優先する。読み込み中の別の患者が後から届いても、替わらない
+              cancelOpening()
               const differs =
                 digitsOnly(body.postalCode) !== digitsOnly(candidate.postalCode) ||
                 !sameText(body.address, candidate.address) ||

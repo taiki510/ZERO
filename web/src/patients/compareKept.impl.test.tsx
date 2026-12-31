@@ -24,6 +24,7 @@ const detail = (linked = true): Json => ({
   ...p1, demographicsVersion: { versionId: 'v-1', version: 1, changeKind: 'registration', recordedAt: at, recordedBy: staff }, postalCode: null, address: '架空県架空市本町1-1-1', phone: null, registeredAt: at, registeredBy: staff,
   pendingCorrectionReview: false, versions: [], identityLinkHistory: [], identityLinks: linked ? [{ linkId: 'l-1', otherPatient: p3, reason: '架空の理由', createdAt: at, createdBy: staff, removal: null }] : [],
 })
+const otherDetail = (): Json => ({ ...detail(false), ...p3, hasSameKana: false, hasActiveIdentityLink: false, address: '架空県架空市港町3-3-3' })
 /** 取り消されて、レセコンとの確かめを待っている保険1件。 */
 const insurances = (): Json => {
   const version = (n: number, changeKind: string, status: string, reason: string | null) => ({
@@ -44,6 +45,14 @@ class Server {
   posts: string[] = []
   /** 候補の詳細の読み。 */
   detail: () => Answer = () => json(detail())
+  /** ログインしている職員の権限と、候補の今日の受付の読み（権限を足した試験だけが読む）。 */
+  permissions = session.permissions
+  today: () => Answer = () => json({}, 404)
+  /** 印を外す要求の答えと、患者を探した結果。 */
+  removal: () => Answer = () => json({}, 200)
+  results: Json[] = []
+  /** 「同一人物の疑い」の相手の詳細の読み。 */
+  other: () => Answer = () => json(otherDetail())
   /** 登録の1回目の答え。 */
   register: () => Answer = () => problem(409, 'duplicate-candidates', { candidates: [{ ...p1, lastVisitDate: null }], truncated: false, visitInfoAvailable: false })
   constructor() {
@@ -54,7 +63,7 @@ class Server {
     }))
   }
   answer(url: string, method: string): Answer {
-    if (url === '/api/auth/session') return json(this.locked ? { locked: true, userId: session.userId, tenantCode: session.tenantCode } : session)
+    if (url === '/api/auth/session') return json(this.locked ? { locked: true, userId: session.userId, tenantCode: session.tenantCode } : { ...session, permissions: this.permissions })
     if (url === '/api/auth/lock') this.locked = true
     if (url === '/api/auth/login') {
       this.locked = false
@@ -63,10 +72,12 @@ class Server {
     if (url.startsWith('/api/auth/')) return new Response(null, { status: 204 })
     if (this.locked) return problem(403, 'session-locked')
     if (url === '/api/patients' && method === 'POST') return this.register()
-    if (url.endsWith('/removal')) return json({}, 200)
-    if (url === '/api/patients/search') return json({ results: [], truncated: false })
+    if (url.endsWith('/removal')) return this.removal()
+    if (url === '/api/patients/search') return json({ results: this.results, truncated: false })
     if (/^\/api\/patients\/p-1(\?.*)?$/.test(url)) return this.detail()
+    if (/^\/api\/patients\/p-3(\?.*)?$/.test(url)) return this.other()
     if (url.startsWith('/api/patients/p-1/insurances')) return json(insurances())
+    if (url.startsWith('/api/patients/p-1/encounters/today')) return this.today()
     return json({}, 404)
   }
   /** 次からの候補の読みを止める。戻り値で届ける。 */
@@ -98,8 +109,9 @@ const NAME = '氏名（漢字またはアルファベット）*'
 const OPEN = '患者ID 0012365 を開いて確かめる（まだ登録しません）'
 const DISCARD = '入力を捨てて移る'
 
-const start = async () => {
+const start = async (permissions: readonly string[] = []) => {
   const server = new Server()
+  server.permissions = [...session.permissions, ...permissions]
   render(<App />)
   await nav()
   return server
@@ -208,6 +220,159 @@ describe('#1510（HZ-005）：候補を閉じる・残す', () => {
     click(DISCARD)
     await settle()
     expect(screen.getByLabelText('患者ID')).toBeTruthy()
+    expect(main().textContent).not.toContain(CANDIDATE_CLOSED)
+  })
+})
+
+describe('PR #1537 の必須（HZ-005・HZ-007・患者の識別）：別の患者を読み込んでいる間に［同じ人だった］と決める', () => {
+  const SAME = '同じ人だった：登録をやめる'
+  const LOADING = '患者の基本情報を読み込んでいます'
+  /** 段の間に「同一人物の疑い」の相手を開こうとして、応答を待っている。戻り値で相手の応答を届ける。 */
+  const openOther = async (server: Server) => {
+    const waiting: ((r: Answer) => void)[] = []
+    server.other = () => new Promise<Response>((r) => void waiting.push(r))
+    click(/0012399/, banner())
+    click(DISCARD)
+    await waitFor(() => expect(waiting).toHaveLength(1))
+    expect(stage(), '待つ間は段が残る').not.toBeNull()
+    expect(main().textContent).toContain(LOADING)
+    return { waiting, deliver: async (answer: Response) => {
+      await act(async () => waiting.splice(0).forEach((r) => r(answer)))
+      await settle()
+    } }
+  }
+  /** 決めた患者（0012365）が、ふだんどおり記録できる形で開いたまま。 */
+  const expectDecided = () => {
+    expect(stage()).toBeNull()
+    expect(banner().textContent).toContain('0012365')
+    expect(contactButton().disabled).toBe(false)
+    expect(main().textContent).toContain('登録をやめ、既にある患者（患者ID 0012365）を開いています')
+    expect(main().textContent).not.toContain(LOADING)
+    expect(document.body.textContent).not.toContain('患者を切り替えました')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
+  const answers: [string, () => Response][] = [
+    ['200（開けた）', () => json(otherDetail())],
+    ['403（開く理由が要る）', () => problem(403, 'access-reason-required')],
+    ['500（読めなかった）', () => problem(500, 'internal-error')],
+  ]
+
+  it.each(answers)('後から相手の応答 %s が届いても、決めた患者のまま。書きかけも知らせも残り、理由の窓も失敗の知らせも出ない', async (_name, answer) => {
+    const server = await start()
+    await toStage()
+    const other = await openOther(server)
+    click(SAME)
+    expectDecided()
+    fireEvent.click(contactButton())
+    change('住所', '架空県架空市書きかけ1-2-3')
+    await other.deliver(answer())
+    expect(banner().textContent).toContain('0012365')
+    expect((screen.getByLabelText('住所') as HTMLInputElement).value).toBe('架空県架空市書きかけ1-2-3')
+    expect(main().textContent).toContain('登録をやめ、既にある患者（患者ID 0012365）を開いています')
+    expect(main().textContent).not.toContain('患者の基本情報を読み込めませんでした')
+    expect(document.body.textContent).not.toContain('患者を切り替えました')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('開く理由を選んだ後の読み込みを待つ間に決めても、後から届いた相手に替わらない', async () => {
+    const server = await start()
+    await toStage()
+    const other = await openOther(server)
+    await other.deliver(problem(403, 'access-reason-required'))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getAllByRole('radio')[0]!)
+    click(/開く/, dialog)
+    await waitFor(() => expect(other.waiting).toHaveLength(1))
+    click(SAME)
+    expectDecided()
+    await other.deliver(json(otherDetail()))
+    expectDecided()
+  })
+
+  it('対照：決めなければ、届いた相手が開く。決めた後にもう一度押せば、相手を開ける', async () => {
+    const server = await start()
+    await toStage()
+    const first = await openOther(server)
+    click(SAME)
+    await first.deliver(json(otherDetail()))
+    expectDecided()
+    server.other = () => json(otherDetail())
+    click(/0012399/, banner())
+    await waitFor(() => expect(banner().textContent).toContain('患者を切り替えました：試験　桃子'))
+    expect(main().textContent).not.toContain('登録をやめ、既にある患者')
+  })
+
+  it('相手を待つ間に頼んだ、決めた患者の読み直しは捨てない（印を外した後の内容が出る）', async () => {
+    const server = await start()
+    await toStage()
+    // 印を外す窓を送ってから、相手を開き始める。外す応答は、相手を待つ間に届く
+    const other = await (async () => {
+      let removed: (r: Response) => void = () => undefined
+      server.removal = () => new Promise<Response>((r) => void (removed = r))
+      await removeLink()
+      const opening = await openOther(server)
+      return { ...opening, removed: () => act(async () => removed(json({}))) }
+    })()
+    const held = server.hold()
+    await other.removed()
+    await held.asked()
+    click(SAME)
+    await held.deliver(() => json(detail(false)))
+    await screen.findByText('同一人物の疑いの印はありません。')
+    await other.deliver(json(otherDetail()))
+    expect(banner().textContent).toContain('0012365')
+    expect(stage()).toBeNull()
+  })
+
+  it('相手を待つ間に届いた、決めた患者の今日の受付の読みの「開く理由が要る」は捨てず、決めたら決めた患者の理由の窓を出す', async () => {
+    const server = await start(['appointment.manage.view'])
+    const today: ((r: Response) => void)[] = []
+    server.today = () => new Promise<Response>((r) => void today.push(r))
+    await toStage()
+    const other = await openOther(server)
+    expect(today).toHaveLength(1)
+    await act(async () => today.splice(0).forEach((r) => r(problem(403, 'access-reason-required'))))
+    await settle()
+    expect(screen.queryByRole('dialog'), '相手を開く途中は待たせる').toBeNull()
+    click(SAME)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('0012365')
+    await other.deliver(problem(403, 'access-reason-required'))
+    expect(screen.getAllByRole('dialog')).toEqual([dialog])
+    expect(dialog.textContent).not.toContain('0012399')
+  })
+
+  it('相手の応答が当たった直後（描き直しの前）に押した［同じ人だった］は、相手を「既にある患者」と書かない', async () => {
+    const server = await start()
+    await toStage()
+    const other = await openOther(server)
+    await act(async () => {
+      other.waiting.splice(0).forEach((r) => r(json(otherDetail())))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(stage(), 'まだ描き直していない（この場面を作れている）').not.toBeNull()
+      click(SAME)
+    })
+    await settle()
+    expect(banner().textContent).toContain('0012399')
+    expect(main().textContent).not.toContain('登録をやめ、既にある患者')
+  })
+})
+
+describe('PR #1537 の推奨 R1：候補を閉じた知らせ', () => {
+  it('別の患者を開けたら役目を終え、F2 で患者を探す画面に戻っても、もう出ない', async () => {
+    const server = await start()
+    server.results = [{ ...p3, hasSameKana: false, hasActiveIdentityLink: false, address: null, lastVisitDate: null }]
+    await toStage()
+    click('過去の記録', await nav())
+    click(DISCARD)
+    await settle()
+    expect(main().textContent).toContain(CANDIDATE_CLOSED)
+    change('患者ID', '12399')
+    fireEvent.submit(screen.getByLabelText('患者ID').closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: /開く/ }))
+    await waitFor(() => expect(banner().textContent).toContain('0012399'))
+    fireEvent.keyDown(window, { key: 'F2' })
+    await screen.findByLabelText('患者ID')
     expect(main().textContent).not.toContain(CANDIDATE_CLOSED)
   })
 })
