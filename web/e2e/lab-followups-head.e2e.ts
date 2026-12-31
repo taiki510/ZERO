@@ -167,6 +167,55 @@ test('#1415・HZ-570・UI-5-6（結果への対応。医師）：種類と状態
   for (const s of [admin, clerk, doctor]) await s.close()
 })
 
+test('#1415・HZ-570（結果への対応。医師）：開いた指示が4件・5件の患者で、1件目を画面から取り下げ、指示の並びを下まで送ってから、開いている最後の指示を150ms の間隔で2度押しすると、押した指示が開く。取り下げた指示の行は消えず、並びの送りの位置と行の順も変わらない（1366×660・1920×1080）', async ({ page, browser }) => {
+  await sameDay(page, 300_000)
+  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
+  const p = doctor.page
+  for (const count of [4, 5])
+    for (const size of [{ width: 1366, height: 660 }, { width: 1920, height: 1080 }]) {
+      const at = `指示${count}件・${size.width}×${size.height}`
+      await test.step(at, async () => {
+        const v = await prepareVisit(clerk.page, '試験　花子', birthDate, uniqueKana())
+        for (const d of [3, 10]) await importLab(admin.page, clerk.page, v, birthDate, daysAgo(d))
+        await instruct(p, v, 0, count === 5 ? ['explain_at_visit', 'phone', 'visit_guidance'] : ['phone', 'visit_guidance'])
+        await instruct(p, v, 1, ['phone', 'visit_guidance'])
+        await resizeAndSettle(p, size)
+        await openFollowUps(p, v)
+        const rows = orders(p).getByRole('listitem')
+        await expect(rows).toHaveCount(count)
+        await rows.first().getByRole('button').click()
+        await button(main(p), '指示を取り下げる').click()
+        const dialog = p.getByRole('dialog', { name: '指示を取り下げる' })
+        await dialog.getByRole('textbox', { name: /取り下げる理由/ }).fill('架空の理由')
+        await dialog.getByRole('button', { name: '取り下げる', exact: true }).click()
+        await expect(dialog).toHaveCount(0)
+        // 取り下げた指示は、選ばれたまま、開いている指示の後ろへ移る
+        await expect(rows.nth(count - 1)).toContainText(/取り下げ/)
+        await expect(current(p)).toContainText(/取り下げ/)
+
+        const last = rows.nth(count - 2)
+        await last.hover()
+        await p.mouse.wheel(0, 500)
+        await layoutSettled(p)
+        const scrolled = () => orders(p).locator('ul').evaluate((ul) => ul.parentElement!.scrollTop)
+        const [top, texts] = [await scrolled(), await rows.allTextContents()]
+        expect(top, `${at}：場面：並びが下まで送られていない`).toBeGreaterThan(0)
+        const b = (await last.getByRole('button').boundingBox())!
+        const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+        await p.mouse.click(x, y)
+        await p.waitForTimeout(150)
+        await p.mouse.click(x, y)
+        await expect(main(p).getByText(/^電話番号：/)).toBeVisible()
+        await layoutSettled(p)
+        const selected = await rows.evaluateAll((all) => all.findIndex((li) => li.querySelector('[aria-current="true"]') !== null))
+        expect.soft(selected + 1, `${at}：上から${count - 1}番目の指示を2度押しした後に開いている指示（上から）`).toBe(count - 1)
+        expect.soft(await scrolled(), `${at}：指示を選んだ後の並びの送りの位置`).toBe(top)
+        expect.soft(await rows.allTextContents(), `${at}：指示を選んだ後の並びの行`).toEqual(texts)
+      })
+    }
+  for (const s of [admin, clerk, doctor]) await s.close()
+})
+
 test('#1415・HZ-574（結果への対応。医師）：開いた指示が5件の患者で、1366×660・1366×768・1920×1080 のどれでも、5件目が並びの下に隠れている間も「開いている指示 5件」が見え、Tab で5件目へ移ると5件目が見え、件数も残る。1件を取り下げると4件になる', async ({ page, browser }) => {
   await sameDay(page, 240_000)
   const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]

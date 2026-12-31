@@ -151,17 +151,51 @@ describe('#1415・HZ-570・HZ-574：見出しの行の場所取りと、開い�
     followUp({ followUpId: 'f-4', name: '手紙で連絡', state: 'completed', linkUnlinked: null }),
   ]
   const rooms = () => [...headRow().querySelectorAll('[data-head-room]')]
-  const show = async (session: Session) => {
+  /** first：最初に開く指示の種類。initial：一覧の行から開いたときの指示。記録（POST）すると、1件目が対応済みになる。 */
+  const show = async (session: Session, { first = '電話で連絡', initial = null }: { first?: string; initial?: string | null } = {}) => {
+    let now = list
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const one = list.find((f) => String(input).startsWith(`/api/patients/p-1/lab-followups/${String(f.followUpId)}`))
-        return json(one ?? { patientId: 'p-1', openCount: 2, openExplainAtVisitCount: 0, reports: [{ reportId: 'r-1', collectedOn: '2026-12-14', followUps: list }] })
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          now = list.map((f) => (f.followUpId === 'f-1' ? { ...f, ...completed(), followUpId: 'f-1' } : f))
+          return json({ followUpId: 'f-1', state: 'completed' }, 201)
+        }
+        const one = now.find((f) => String(input).startsWith(`/api/patients/p-1/lab-followups/${String(f.followUpId)}`))
+        return json(one ?? { patientId: 'p-1', openCount: 2, openExplainAtVisitCount: 0, reports: [{ reportId: 'r-1', collectedOn: '2026-12-14', followUps: now }] })
       }),
     )
-    render(<LabFollowUpsScreen patient={patient} session={session} onBackToList={() => undefined} />)
-    await waitFor(() => expect(inHead('電話で連絡')).toBeTruthy())
+    render(<LabFollowUpsScreen patient={patient} session={session} initialFollowUpId={initial} onBackToList={() => undefined} />)
+    await waitFor(() => expect(inHead(first)).toBeTruthy())
   }
+  /** 指示の並びの行（種類と状態）と、［閉じたものを表示］。 */
+  const rows = () => within(screen.getByRole('navigation', { name: '指示の並び' })).getAllByRole('button').map((b) => b.textContent!.split('　指示 ')[0])
+  const choose = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }))
+    await waitFor(() => expect(inHead(name)).toBeTruthy())
+  }
+
+  it('HZ-570：対応済みにした指示の行は、別の指示を選んでも並びから消えず、行の順も変わらない。まだ出していない閉じた指示は［閉じたものを表示］の後に出る', async () => {
+    await show(nurse)
+    fireEvent.click(screen.getByRole('button', { name: '対応済みにする' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('伝えた方法'), { target: { value: 'phone' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '対応済みにする' }))
+    const after = ['受診の案内　連絡がつかず残す', '電話で連絡　対応済み', '閉じたものを表示']
+    await waitFor(() => expect(rows()).toEqual(after))
+    await choose('受診の案内')
+    expect(rows(), '別の指示を選んだら、対応済みにした指示の行が消えた').toEqual(after)
+    fireEvent.click(screen.getByRole('button', { name: '閉じたものを表示' }))
+    expect(rows()).toEqual(['受診の案内　連絡がつかず残す', '電話で連絡　対応済み', '受診時に説明　取り下げ', '手紙で連絡　対応済み'])
+  })
+
+  it('HZ-570：一覧の行から開いた閉じた指示の行は、別の指示を選んでも並びから消えない', async () => {
+    await show(nurse, { first: '手紙で連絡', initial: 'f-4' })
+    const opened = ['電話で連絡　対応待ち', '受診の案内　連絡がつかず残す', '手紙で連絡　対応済み', '閉じたものを表示']
+    expect(rows()).toEqual(opened)
+    await choose('電話で連絡')
+    expect(rows(), '別の指示を選んだら、閉じた指示の行が消えた').toEqual(opened)
+  })
 
   it('件数は、対応待ちと連絡がつかず残すだけを数える（取り下げ・対応済みを数えない）。閉じたものを表示しても変わらない', async () => {
     await show(doctor)

@@ -149,8 +149,10 @@ function FollowUpsOfPatient({ patient, session, accessReason = null, initialFoll
   }, [selected, load.kind])
 
   const items = load.kind === 'ok' ? load.items : []
-  const shown = items.filter((i) => showClosed || isOpen(i) || i.followUpId === selected)
-  const closedCount = items.filter((i) => !isOpen(i)).length
+  // 一度並びに出した指示は、閉じても、別の指示を選んでも、この画面を開いている間は消さない：行が消えると、下まで送った並びが戻って残りの行がずれ、2度押しの2回目が別の指示に当たる（HZ-570）
+  const [everShown, setEverShown] = useState<ReadonlySet<string>>(new Set())
+  const shown = items.filter((i) => showClosed || isOpen(i) || i.followUpId === selected || everShown.has(i.followUpId))
+  if (shown.some((i) => !everShown.has(i.followUpId))) setEverShown(new Set([...everShown, ...shown.map((i) => i.followUpId)]))
   return (
     <ZeroLook>
       <div className={`${frame.head} ${styles.headRow}`}>
@@ -172,7 +174,8 @@ function FollowUpsOfPatient({ patient, session, accessReason = null, initialFoll
                   </Button>
                 </li>
               ))}
-              {!showClosed && closedCount > 0 && (
+              {/* まだ出していない閉じた指示があるときだけ。押しても何も増えないボタンを残さない */}
+              {shown.length < items.length && (
                 <li>
                   <Button onClick={() => setShowClosed(true)}>閉じたものを表示</Button>
                 </li>
