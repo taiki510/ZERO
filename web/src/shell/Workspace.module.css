@@ -251,6 +251,13 @@
 .main:has(> .lateNotice) {
   scroll-padding-top: calc(var(--zero-control-height) * 3);
 }
+/* 知らせが並んだときは、その件数ぶん（1件は2行まで）空ける。Tab で戻った先が、留めた知らせに隠れない（#1539） */
+.main:has(> .lateNotice > :nth-child(2)) {
+  scroll-padding-top: calc(var(--zero-control-height) * 6);
+}
+.main:has(> .lateNotice > :nth-child(3)) {
+  scroll-padding-top: calc(var(--zero-control-height) * 9);
+}
 
 /* 作業の型の画面（診察画面 X）と一覧の型の画面（受付一覧 R1。#819）：本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする（4節） */
 .mainWork {
