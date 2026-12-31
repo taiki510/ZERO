@@ -50,7 +50,7 @@ for (const size of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]
     if (before === null || after === null) throw new Error('ボタンが画面にない')
     expect(Math.abs(after.x - before.x)).toBeLessThan(1)
     expect(Math.abs(after.y - before.y)).toBeLessThan(before.height / 2)
-    expect(held).toHaveLength(1)
+    await expect.poll(() => held.length).toBe(1) // 要求が止める所に届くのは、待つ文が出るより後のことがある
     await kana.click()
     await page.keyboard.type('アアア')
     await expect(kana).toHaveValue(new RegExp(`${given}ン$`))
