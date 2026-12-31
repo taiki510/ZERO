@@ -558,9 +558,12 @@ describe('画面D・E：断られた後の読み直しも失敗した（#1351。
     expect(notice.textContent).not.toContain('保存していません')
   })
 
-  it('受け付けられた後の読み直しが失敗した：断られたとは出さない', async () => {
-    await send('identity', [], () => Promise.resolve(json({}, 500)))
-    await screen.findByText(/^患者の基本情報を読み込めませんでした。/)
+  it.each([
+    ['氏名の訂正', 'identity', /^訂正しました（氏名）。患者の基本情報を読み込めませんでした。/],
+    ['住所の変更', 'contact', /^保存しました（住所・電話番号）。患者の基本情報を読み込めませんでした。/],
+  ] as const)('%sが受け付けられた後の読み直しが失敗した：保存できたことを、読めなかったことと一緒に出す。断られたとは出さない（#1391）', async (_, mode, text) => {
+    await send(mode, [], () => Promise.resolve(json({}, 500)))
+    await screen.findByText(text)
     expect(said()).toBeNull()
   })
 

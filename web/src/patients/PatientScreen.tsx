@@ -2,7 +2,7 @@
 // 画面E（氏名・カナ・生年月日・性別の訂正）、確かめ待ちの記録、変更・訂正の履歴、B2 から開いたときの「開いて確かめる段」を含む。
 // 器（#820 の画面の設計2・3節）：見出しの行だけを留め、「本日」の札と2列（広い画面は3列）の札を送る。操作の結果の知らせは、押した札の先頭に出す（UI-6-9）。
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Can } from '../auth/Can'
 import type { PatientId } from './patientId'
@@ -10,6 +10,7 @@ import {
   acknowledgeReview,
   correctPatient,
   fieldLabels,
+  ForbiddenError,
   NetworkError,
   searchPatients,
   staffName,
@@ -20,13 +21,16 @@ import {
   type PatientDetail,
   type Version,
 } from './api'
-import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, storedKana, storedName, type Sex } from './format'
+import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, storedKana, storedName } from './format'
+import { carryInput, inputOf, isTouched, type CorrectionInput, type CorrectionKey } from './correctionInput'
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
-import { useFailureText } from './env'
+import { PatientsEnvContext, useFailureText } from './env'
+import { takesPress } from './pressGuard'
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
 import { useHasPermission } from '../auth/permissions'
-import { useReveal, useWindowGate } from '../shell/leaving'
+import { UnauthorizedError } from '../auth/session'
+import { dialogIsOpen, focusIsLost, useReveal, useWindowGate } from '../shell/leaving'
 import type { AppointmentRow } from '../appointments/api'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { PatientAppointmentsSection } from '../appointments/PatientAppointments'
@@ -49,7 +53,7 @@ export type CompareRequest = {
 /**
  * 画面Cの読み直し。氏名・カナ・生年月日が変わっていたときの帯2の文を、呼ぶ側が必ず選ぶ（#1351）。
  * corrected：この画面の訂正が受け付けられた後だけ。others：それ以外（訂正が断られた後、印や確かめの記録の後）。変わっていれば、ほかの人の訂正である。
- * lead：読み直しも失敗して画面Cを閉じるときに、読めなかったことの前に出す文（断られたことが、画面と一緒に消えないように）。
+ * lead：読み直しも失敗して画面Cを閉じるときに、読めなかったことの前に出す文（断られたこと・保存できたことが、画面と一緒に消えないように）。
  */
 export type ReloadPatient = (cause: 'corrected' | 'others', lead?: string) => Promise<void>
 
@@ -57,6 +61,8 @@ type Props = {
   detail: PatientDetail
   /** 開いたときに選んだ理由で、同じ include の詳細を読み直す。 */
   reload: ReloadPatient
+  /** ログインしている職員の ID。先に変えたのが自分（別のタブ・二度押し）かを、表示名でなく ID で見分ける（UI-6-7）。 */
+  myStaffId?: string
   /** 枠が残す知らせ（「登録しました。患者ID …」など）。 */
   notices: readonly ReactNode[]
   compare: CompareRequest | null
@@ -116,7 +122,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onOpenEncounter, accessReason = null, askReason, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
+export function PatientScreen({ detail, reload, myStaffId, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onOpenEncounter, accessReason = null, askReason, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -320,6 +326,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
                       setMode('view')
                     }}
                     reload={reload}
+                    myStaffId={myStaffId}
                     onSaved={(text) => {
                       setMode('view')
                       show('basic', { kind: 'done', text })
@@ -510,24 +517,49 @@ type EditProps = {
   onCancel: () => void
   onSaved: (text: string) => void
   reload: ReloadPatient
+  myStaffId?: string
 }
 
-/** 画面D・E1（4.6節）。送る本文は、変えない側の項目を、読んだ詳細の値のまま入れる（部分の更新ではないため）。 */
-function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
-  const [name, setName] = useState(detail.name)
-  const [kana, setKana] = useState(detail.nameKana)
-  const [birth, setBirth] = useState(formatDate(detail.birthDate))
-  const [sex, setSex] = useState<Sex>(detail.sex)
-  const [postal, setPostal] = useState(detail.postalCode ?? '')
-  const [address, setAddress] = useState(detail.address ?? '')
-  const [phone, setPhone] = useState(detail.phone ?? '')
+/** 基本情報を先に変えた人と時刻。 */
+type ChangedBy = { readonly staffId?: string; readonly name: string; readonly at: string }
+
+/** 先に変えたのが自分なら「別の人」と読ませない（UI-6-7。4.6節）。自分かを ID で決められないときは、自分のこともあると添える。 */
+function changedByText({ staffId, name, at }: ChangedBy, myStaffId: string | undefined): { by: string; mine: boolean; when: string } {
+  if (myStaffId === undefined || staffId === undefined) return { by: name, mine: false, when: `（${at}。あなた自身なら、別のタブか二度押しの可能性があります）` }
+  return staffId === myStaffId ? { by: 'あなた', mine: true, when: `（${at}。別のタブか、二度押しの可能性があります）` } : { by: name, mine: false, when: `（${at}）` }
+}
+
+const REPLACED = '触っていない欄は、いまの内容に替えました。'
+
+/** 画面D・E1（4.6節）。送る本文は、変えない項目を、読んだ詳細の値のまま入れる（部分の更新ではないため）。 */
+function EditForm({ mode, detail, onCancel, onSaved, reload, myStaffId }: EditProps) {
+  const [input, setInput] = useState<CorrectionInput>(() => inputOf(detail))
+  /** 欄のもとになっている、読んだ内容。 */
+  const [read, setRead] = useState(detail)
+  /** 欄を開いている間の読み直し（断られた後・印を付けた後など）で、版が替わったこと。次に送るまで知らせる。 */
+  const [moved, setMoved] = useState<(ChangedBy & { readonly versionId: string }) | null>(null)
+  /** 断られた（409）ことを知らせた版。その版に替わったことは、断りの文が言っているので、重ねて出さない。 */
+  const [refusedBy, setRefusedBy] = useState<unknown>(null)
+  if (read !== detail) {
+    setRead(detail)
+    if (read.currentVersionId !== detail.currentVersionId) {
+      // 描く前に替える：読み直しを待つ間に打った分も含めて触った欄は残し、触っていない欄を前の値のまま見せない・送らない（#1391）
+      setInput(carryInput(input, read, detail))
+      const v = detail.versions.find((x) => x.versionId === detail.currentVersionId)
+      setMoved({ versionId: detail.currentVersionId, staffId: v?.recordedBy.staffId, name: v?.recordedBy.displayName ?? '職員', at: v === undefined ? '' : formatDateTime(v.recordedAt) })
+    }
+  }
+  const { name, nameKana: kana, birthDate: birth, sex, postalCode: postal, address, phone } = input
+  const put = (key: Exclude<CorrectionKey, 'sex'>) => (v: string) => setInput((cur) => ({ ...cur, [key]: v }))
+  const touched = (key: CorrectionKey) => isTouched(input, detail, key)
   const [reason, setReason] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [notice, setNotice] = useState<Message>(null)
   const [sending, setSending] = useState(false)
   /** 結果が分からない要求（同じ内容で送り直す。6節）。 */
   const [unknown, setUnknown] = useState<CorrectionBody | null>(null)
-  const [confirm, setConfirm] = useState<{ body: CorrectionBody; same: string | null } | null>(null)
+  /** 確かめの窓に出すもの。before は「前 → 後」の前（窓を開いた後に読み直しても、見せた中身を替えない。送れば 409 になる）。 */
+  const [confirm, setConfirm] = useState<{ body: CorrectionBody; same: string | null; before: PatientDetail } | null>(null)
   /** 確かめの準備（同じ患者を探す検索）を待っているか。 */
   const [preparing, setPreparing] = useState(false)
   /**
@@ -535,13 +567,35 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
    * 知らせは窓が開くまで残す（押したときに消すと、下のボタンが動いて、2度押しの2回目がほかの所に当たる）。
    */
   const [notOpened, setNotOpened] = useState(0)
-  const notOpenedRef = useRef<HTMLDivElement>(null)
-  useReveal(notOpenedRef, notOpened > 0 ? notOpened : null)
+  const besideRef = useRef<HTMLDivElement>(null)
+  useReveal(besideRef, notOpened > 0 ? notOpened : null)
   const windowGate = useWindowGate()
   const versionNow = useRef(detail.currentVersionId)
   useLayoutEffect(() => {
     versionNow.current = detail.currentVersionId
   }, [detail.currentVersionId])
+
+  /** 送った結果の知らせを出した回数と、受けなかった押しの回数。増えるたびに、知らせへフォーカスを移す。 */
+  const [told, setTold] = useState(0)
+  const tell = (m: NonNullable<Message>) => {
+    setNotice(m)
+    setTold((n) => n + 1)
+  }
+  const formRef = useRef<HTMLFormElement>(null)
+  const noticeRef = useRef<HTMLDivElement>(null)
+  const unknownRef = useRef<HTMLDivElement>(null)
+  // 送っている間は欄もボタンも押せないので、フォーカスは body に落ちる（UI-7-6・UI-7-9）。知らせへ移すと、知らせが面の中へ送られ（UI-6-9）、
+  // 続けての Enter でも送られない。待つ間に職員がほかの所へ移っていたら奪わない。
+  useEffect(() => {
+    if (told === 0 || dialogIsOpen()) return
+    if (focusIsLost() || formRef.current?.contains(document.activeElement) === true) (unknownRef.current ?? noticeRef.current ?? besideRef.current)?.focus()
+  }, [told])
+  /** 知らせが出た時刻。読む前の、続けての押しで、ほかの職員の値を上書きしない（UI-5-6。住所・電話番号には確かめの窓がない）。 */
+  const toldAt = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (notice !== null || moved !== null) toldAt.current = performance.now()
+  }, [notice, moved])
+  const env = useContext(PatientsEnvContext)
   const failure = useFailureText()
   const firstRef = useRef<HTMLInputElement>(null)
 
@@ -554,6 +608,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
 
   const build = (): CorrectionBody | null => {
     const found: Record<string, string> = {}
+    const typed = (key: 'postalCode' | 'address' | 'phone') => (!touched(key) ? detail[key] : input[key].trim() === '' ? null : input[key].trim())
     if (mode === 'contact') {
       if (postal.trim() !== '' && !/^\d{7}$/.test(digitsOnly(postal))) found.postalCode = '郵便番号は7桁の数字で入れてください'
       setErrors(found)
@@ -564,9 +619,9 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
         nameKana: detail.nameKana,
         birthDate: detail.birthDate,
         sex: detail.sex,
-        postalCode: postal.trim() === '' ? null : postal.trim(),
-        address: address.trim() === '' ? null : address.trim(),
-        phone: phone.trim() === '' ? null : phone.trim(),
+        postalCode: typed('postalCode'),
+        address: typed('address'),
+        phone: typed('phone'),
         reason: reason.trim() === '' ? null : reason.trim(),
       }
     }
@@ -591,70 +646,78 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     }
   }
 
-  // 変えたかどうかは、サーバーの保存の形にそろえて比べる（空白の種類・数の違いは変更にしない。4.6節）。
-  // 「変更あり」の印、［訂正の内容を確かめる］を押せるか、E2 の前→後、完了の文は、どれもこの比べ方による。
-  const nameChanged = storedName(name) !== detail.name
-  const kanaChanged = storedKana(kana) !== detail.nameKana
-  const birthChanged = (birthParsed.kind === 'ok' ? birthParsed.iso : birth) !== detail.birthDate
-  const changedIdentity = nameChanged || kanaChanged || birthChanged || sex !== detail.sex
+  // 変えたかどうかは、サーバーの保存の形にそろえて比べる（空白の種類・数の違いは変更にしない。4.6節。correctionInput.ts）。
+  // 「変更あり」の印、［訂正の内容を確かめる］を押せるか、E2 の前→後、完了の文、読み直した後に残す入力は、どれもこの比べ方による。
+  const nameChanged = touched('name')
+  const kanaChanged = touched('nameKana')
+  const birthChanged = touched('birthDate')
+  const sexChanged = touched('sex')
+  const changedIdentity = nameChanged || kanaChanged || birthChanged || sexChanged
 
   const send = async (body: CorrectionBody) => {
     setSending(true)
     setNotice(null)
+    setMoved(null)
     try {
       const r = await correctPatient(detail.patientId, body)
       if (r.ok) {
         setUnknown(null)
-        await reload('corrected')
         const same = r.value.sameKanaAndBirthDatePatientCount
-        onSaved(
+        const done =
           mode === 'contact'
             ? '保存しました（住所・電話番号）。'
             : `訂正しました（${(['name', 'nameKana', 'birthDate', 'sex'] as const).filter((f) => body[f] !== detail[f]).map((f) => fieldLabels[f]).join('・') || '基本情報'}）。` +
-                (same !== null && same > 0 ? `訂正後のカナ・生年月日と同じ患者が ${same} 人います。同じ人なら同一人物の疑いの印を付けてください。` : ''),
-        )
+              (same !== null && same > 0 ? `訂正後のカナ・生年月日と同じ患者が ${same} 人います。同じ人なら同一人物の疑いの印を付けてください。` : '')
+        await reload('corrected', done)
+        onSaved(done)
         return
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'version-conflict') {
-        const by = (p.body.recordedBy as { displayName?: string } | undefined)?.displayName ?? '職員'
-        const at = typeof p.body.recordedAt === 'string' ? formatDateTime(p.body.recordedAt) : ''
+        const who = p.body.recordedBy as { staffId?: string; displayName?: string } | undefined
+        const { by, mine, when } = changedByText({ staffId: who?.staffId, name: who?.displayName ?? '職員', at: typeof p.body.recordedAt === 'string' ? formatDateTime(p.body.recordedAt) : '' }, myStaffId)
         setUnknown(null)
-        const who = `（${at}。あなた自身なら、別のタブか二度押しの可能性があります）`
         // 結果が分からない後の確かめ直しでは、最初の送信が届いていて、その後に変えられたこともある。「保存していません」と言い切らない（UI-6-2）
         await reload(
           'others',
-          unknown === null ? `${by}が先に基本情報を変えたため${who}、入力した内容は保存していません。` : `${by}が基本情報を変えています${who}。入力した内容が保存されたかどうかは、確かめられませんでした。`,
+          unknown === null ? `${by}が先に基本情報を変えたため${when}、入力した内容は保存していません。` : `${by}が基本情報を変えています${when}。入力した内容が保存されたかどうかは、確かめられませんでした。`,
         )
-        setNotice({
+        setRefusedBy(p.body.versionId)
+        tell({
           kind: 'warning',
-          text: `${by}が先に基本情報を変えました${who}。いまの内容を確かめて、入れ直してください。入力は残っています。`,
+          text:
+            (mine ? `あなたが先に基本情報を変えています${when}。` : `${by}が先に基本情報を変えました${when}。`) +
+            (unknown === null ? '' : 'その前に、さきほど送った内容が保存されていることもあります。') +
+            `いまの内容を確かめて${mine ? '' : '、入れ直して'}ください。入力は残っています。${REPLACED}`,
         })
         return
       }
       if (p.status === 404) {
-        setNotice({ kind: 'error', text: 'この患者の基本情報を保存できませんでした。患者を開き直してください。' })
+        tell({ kind: 'error', text: 'この患者の基本情報を保存できませんでした。患者を開き直してください。' })
         return
       }
       if (p.status >= 500) {
         setUnknown(body)
+        setTold((n) => n + 1)
         return
       }
       if (p.status === 400) {
         if (mode === 'contact' && p.errors.reason) {
-          setNotice({ kind: 'error', text: '保存できませんでした。画面を読み直してから、もう一度変更してください。' })
+          tell({ kind: 'error', text: '保存できませんでした。画面を読み直してから、もう一度変更してください。' })
           return
         }
         setErrors(p.errors)
-        setNotice({ kind: 'error', text: '保存できませんでした。入力は残っています。欄の近くの文を見て直してください。' })
+        tell({ kind: 'error', text: '保存できませんでした。入力は残っています。欄の近くの文を見て直してください。' })
         return
       }
-      setNotice({ kind: 'error', text: '保存できませんでした。入力は残っています。時間をおいてもう一度試してください。' })
+      tell({ kind: 'error', text: '保存できませんでした。入力は残っています。時間をおいてもう一度試してください。' })
     } catch (e) {
-      if (e instanceof NetworkError) setUnknown(body)
-      else {
+      if (e instanceof NetworkError) {
+        setUnknown(body)
+        setTold((n) => n + 1)
+      } else {
         const text = failure(e, '保存できませんでした。入力は残っています')
-        if (text !== '') setNotice({ kind: 'error', text })
+        if (text !== '') tell({ kind: 'error', text })
       }
     } finally {
       setSending(false)
@@ -678,7 +741,14 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
             : others.length > 0
               ? `訂正後のカナ・生年月日と同じ患者がいます（${others.map((o) => `患者ID ${formatPatientNumber(o.patientNumber)}、氏名 ${o.name}`).join('／')}）。同じ人なら、訂正の後に同一人物の疑いの印を付けてください。別の人なら、訂正の内容が正しいかをもう一度確かめてください。`
               : null
-      } catch {
+      } catch (e) {
+        if (e instanceof UnauthorizedError) {
+          setPreparing(false)
+          env.onUnauthorized()
+          return
+        }
+        // ロック中かもしれないので、セッションを問い直す（UI-6-6）。ロック中でなければ、訂正は止めない（4.6節）
+        if (e instanceof ForbiddenError) env.onForbidden()
         same = '同じ患者がいるかを確かめられませんでした。'
       }
     }
@@ -686,7 +756,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     flushSync(() => {
       setPreparing(false)
       setNotOpened((n) => (open ? 0 : n + 1))
-      if (open) setConfirm({ body, same })
+      if (open) setConfirm({ body, same, before: detail })
     })
   }
 
@@ -705,6 +775,8 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       </td>
     </tr>
   )
+  /** 読み直しで版が替わったことは、押すボタンのすぐ上に出す。送っている間と、結果が分からない間は出さない（自分の訂正が入った版のこともある）。 */
+  const movedText = moved === null || moved.versionId === refusedBy || locked ? null : changedByText(moved, myStaffId)
   const text = (label: string, value: string, onChange: (v: string) => void, error: string | undefined) => ({
     label,
     labelHidden: true,
@@ -718,19 +790,29 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
 
   return (
     <form
+      ref={formRef}
       aria-label={mode === 'contact' ? '住所・電話番号の変更' : '氏名・生年月日・性別の訂正'}
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
         if (locked) return
         if (mode === 'contact') {
+          // 欄やボタンの Enter も、知らせが出てから1秒は受けない（読み直しは、欄に打っている間にも終わる）
+          if (!takesPress(toldAt, 1)) {
+            setTold((n) => n + 1)
+            return
+          }
           const body = build()
           if (body !== null) void send(body)
         }
       }}
     >
       <h3 className={styles.subtitle}>{mode === 'contact' ? '住所・電話番号を変更する' : '氏名・生年月日・性別を訂正する'}</h3>
-      {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
+      {notice !== null && (
+        <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
+          <Notice kind={notice.kind}>{notice.text}</Notice>
+        </div>
+      )}
       <fieldset disabled={locked} className={styles.plain}>
         <table className={styles.table}>
           <thead>
@@ -745,19 +827,19 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
           <tbody>
             {mode === 'contact' ? (
               <>
-                {line('郵便番号', orNone(detail.postalCode), <TextField ref={firstRef} {...text('郵便番号', postal, setPostal, errors.postalCode)} />)}
-                {line('住所', orNone(detail.address), <TextField {...text('住所', address, setAddress, errors.address)} />)}
-                {line('電話番号', orNone(detail.phone), <TextField {...text('電話番号', phone, setPhone, errors.phone)} />)}
+                {line('郵便番号', orNone(detail.postalCode), <TextField ref={firstRef} {...text('郵便番号', postal, put('postalCode'), errors.postalCode)} />)}
+                {line('住所', orNone(detail.address), <TextField {...text('住所', address, put('address'), errors.address)} />)}
+                {line('電話番号', orNone(detail.phone), <TextField {...text('電話番号', phone, put('phone'), errors.phone)} />)}
                 {line('理由（任意）', '', <TextField {...text('理由（任意）', reason, setReason, undefined)} />)}
               </>
             ) : (
               <>
-                {line('氏名', detail.name, <TextField ref={firstRef} {...text('氏名', name, setName, errors.name)} />, changed(nameChanged))}
-                {line('カナ', detail.nameKana, <TextField {...text('カナ', kana, setKana, errors.nameKana)} onBlur={() => setKana(storedKana(kana))} />, changed(kanaChanged))}
+                {line('氏名', detail.name, <TextField ref={firstRef} {...text('氏名', name, put('name'), errors.name)} />, changed(nameChanged))}
+                {line('カナ', detail.nameKana, <TextField {...text('カナ', kana, put('nameKana'), errors.nameKana)} onBlur={() => put('nameKana')(storedKana(kana))} />, changed(kanaChanged))}
                 {line(
                   '生年月日',
                   formatBirth(detail.birthDate, detail.age),
-                  <TextField {...text('生年月日', birth, setBirth, errors.birthDate)} hint={birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : undefined} />,
+                  <TextField {...text('生年月日', birth, put('birthDate'), errors.birthDate)} hint={birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : undefined} />,
                   changed(birthParsed.kind === 'ok' && birthChanged),
                 )}
                 {line(
@@ -766,12 +848,12 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   <div role="radiogroup" aria-label="訂正後の性別" className={styles.sexes}>
                     {sexOrder.map((s) => (
                       <Choice key={s}>
-                        <input type="radio" name="edit-sex" checked={sex === s} disabled={readOnly} onChange={() => setSex(s)} />
+                        <input type="radio" name="edit-sex" checked={sex === s} disabled={readOnly} onChange={() => setInput((cur) => ({ ...cur, sex: s }))} />
                         {sexLabels[s]}
                       </Choice>
                     ))}
                   </div>,
-                  changed(sex !== detail.sex),
+                  changed(sexChanged),
                 )}
                 {line('訂正の理由*', '', <TextField {...text('訂正の理由*', reason, setReason, errors.reason)} />)}
               </>
@@ -781,11 +863,16 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       </fieldset>
       {/* 押すボタンの名前を挙げる知らせは、そのボタンのすぐ上に出す（UI-6-2） */}
       {unknown !== null && (
-        <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
+        <div ref={unknownRef} tabIndex={-1} className={styles.focusable}>
+          <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
+        </div>
       )}
-      {notOpened > 0 && (
-        <div ref={notOpenedRef}>
-          <Notice kind="warning">訂正の確かめへ進んでいません。訂正するときは、もう一度［訂正の内容を確かめる］を押してください。</Notice>
+      {(movedText !== null || notOpened > 0) && (
+        <div ref={besideRef} tabIndex={-1} className={styles.focusable}>
+          {movedText !== null && (
+            <Notice kind="warning">{`${movedText.by}が基本情報を変えました${movedText.when}。いまの内容を確かめてください。入力は残っています。${REPLACED}`}</Notice>
+          )}
+          {notOpened > 0 && <Notice kind="warning">訂正の確かめへ進んでいません。訂正するときは、もう一度［訂正の内容を確かめる］を押してください。</Notice>}
         </div>
       )}
       <div className={styles.actions}>
@@ -822,7 +909,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
       </div>
       {confirm !== null && (
         <CorrectionConfirm
-          detail={detail}
+          detail={confirm.before}
           body={confirm.body}
           same={confirm.same}
           sending={sending}
