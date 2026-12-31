@@ -37,6 +37,8 @@ const blank = { subjective: '', objective: '', assessment: '', plan: '' }
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const problem = (status: number, type: string, extra: Record<string, unknown> = {}) => reply({ type: `urn:zero:problem:${type}`, title: 'x', status, ...extra }, status)
 const fail500 = () => problem(500, 'internal-error')
+// 500 の失敗の知らせ（#1508：サーバーで保存が終わっていることがあるので「保存できませんでした」と言い切らない）
+const cannotTell = '保存できたか確かめられませんでした。入力は残っています。'
 
 type Answer = () => Response | Promise<Response>
 type Mine = { recordId: string; revision: number; subjective: string }
@@ -168,7 +170,7 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     await pressSave()
     write('架空の訴えと続き')
     await release()
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
     write('架空の訴え')
     await settle()
     expect(pageText()).toContain('保存しました（')
@@ -190,7 +192,7 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     await release()
     expect(pageText()).not.toContain('保存しました（')
     expect(pageText()).toContain('保存していない変更があります')
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
   })
 
   it('新しい記録を作れなかった失敗の後、前に確定した記録を取消にして下書きが替わった：替わった後の欄に、前の失敗の知らせを残さない。書いた文は「保存できなかった入力」に残る', async () => {
@@ -200,7 +202,7 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     server.creates.push(fail500, fail500, fail500) // 取消の窓を開くと、書いていた欄を離れた保存も失敗する
     write('新しい記録の訴え')
     await pressSave()
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
     fireEvent.click(screen.getByRole('button', { name: '取消にする' }))
     const dialog = await screen.findByRole('dialog', { name: '記録を取消にする' })
     fireEvent.change(within(dialog).getByLabelText(/取消の理由/), { target: { value: '架空の理由' } })
@@ -210,7 +212,7 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     expect(box('subjective').value).toBe('')
     expect(pageText()).toContain('保存できなかった入力')
     expect(pageText()).toContain('新しい記録の訴え')
-    expect(pageText()).not.toContain('保存できませんでした。')
+    expect(pageText()).not.toContain(cannotTell)
   })
 })
 
@@ -287,7 +289,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     const input = editClinical('2026-12-12T09:50')
     if (failFirst) {
       await pressSave()
-      expect(pageText()).toContain('保存できませんでした。')
+      expect(pageText()).toContain(cannotTell)
       expect(document.activeElement).toBe(input)
     }
     await pressSave() // fireEvent.click はフォーカスを動かさないので、欄にいる間の自動の保存と同じになる
@@ -321,7 +323,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     write('架空の訴え')
     server.saves.push(fail500)
     await pressSave()
-    const notice = screen.getAllByRole('alert').find((n) => n.textContent?.includes('保存できませんでした。'))!.closest<HTMLElement>('[tabindex="-1"]')!
+    const notice = screen.getAllByRole('alert').find((n) => n.textContent?.includes(cannotTell))!.closest<HTMLElement>('[tabindex="-1"]')!
     const release = hold(server, okSave)
     await pressSave()
     write('架空の訴えと続き')
@@ -383,7 +385,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     expect(document.activeElement).toBe(document.body)
     await release()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
     expect(document.activeElement).toBe(revert)
   })
 })
@@ -440,12 +442,12 @@ describe('#1361 ［状態を戻す］の前の保存で、消える前の失敗�
     write('架空の訴え')
     server.saves.push(fail500)
     await pressSave()
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
     fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
     await settle()
     expect(saveState().textContent).toMatch(/^保存しました（/)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(pageText()).not.toContain('保存できませんでした。')
+    expect(pageText()).not.toContain(cannotTell)
     expect(pageText()).toContain('保存できなかった入力があるため、状態を戻していません。')
   })
 })

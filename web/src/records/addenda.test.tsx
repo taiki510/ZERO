@@ -437,6 +437,22 @@ describe('画面H：追記の取消（6.3、AD-5 の「先に追記を取消」�
     expect(screen.getByText('新しい記録への追記')).toBeTruthy() // 別の記録の追記は残る
   })
 
+  // 過去の記録の応答は、引用を件数だけで返す（quotations は null。RecordHistoryEndpoint）
+  it.each([
+    ['引用がある', 1, '（文はありません。引用した値だけです）', '（空）O'],
+    ['引用もない', 0, '（空）', '（文はありません。引用した値だけです）'],
+  ] as const)('#1508 受入条件9：過去の記録で、取消した追記の O に文がなく、%s（件数 %d）：「%s」と出る', async (_, quotationCount, shown, not) => {
+    const voided = { ...finalizedAddendum('a-1', '取消した追記の訴え'), quotations: null, quotationCount, quotationSourceChanged: false, voiding: { voidedBy: doctor, voidedAt: '2026-12-05T03:00:00Z', reason: '架空の理由' } }
+    fakeHistoryServer({ rows: [historyRow('r-1', 'e-1', '2026-11-20T01:00:00Z', '古い受付の訴え', { addenda: [voided] })] })
+    render(<HistoryScreen patient={patientDetail} accessReason={null} canWriteAddendum />)
+    await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const card = document.querySelector<HTMLElement>('[data-addendum-record-id="a-1"]')!
+    fireEvent.click(within(card).getByRole('button', { name: '取消した内容を開く', hidden: true }))
+    const objective = [...card.querySelectorAll('.soap-text')][1]
+    expect(objective.textContent).toBe(shown)
+    expect(objective.textContent).not.toContain(not)
+  })
+
   it('ADR-0005：書き手でない医師が追記を取消そうとすると、サーバーの 403 を受けて、書いた医師だけが取消せる旨を出し、追記は残る', async () => {
     fakeHistoryServer(
       { rows: [historyRow('r-1', 'e-1', '2026-11-20T01:00:00Z', '古い受付の訴え', { addenda: [{ ...finalizedAddendum('a-1', '古い記録への追記'), author: doctor2 }] })] },

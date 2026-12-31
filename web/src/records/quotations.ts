@@ -337,6 +337,51 @@ export function sourcesToSend(live: readonly Quotation[], adds: readonly QuoteAd
   return [...kept, ...added].map((q) => ({ sourceKind: q.sourceKind, sourceId: q.sourceId }))
 }
 
+// ---- 別の画面での保存との衝突の見比べ（visit-flow.md 14.6。#1508） ----
+
+const sourceKey = (v: SourceRef): string => `${v.sourceKind}:${v.sourceId}`
+
+/** この画面の引用：下書きの引用から、外す分・引用し直しで替える分を除き、まだ保存していない引用を足したもの。 */
+export function quotesOnScreen(live: readonly Quotation[], pending: PendingQuotes): readonly (Quotation | QuotedValue)[] {
+  const gone = new Set([...pending.removes, ...pending.adds.flatMap((a) => a.replaces)])
+  const kept = live.filter((q) => !gone.has(q.sourceId))
+  const have = new Set(kept.map(sourceKey))
+  return [...kept, ...pending.adds.flatMap((a) => a.values).filter((v) => !have.has(sourceKey(v)))]
+}
+
+/** 同じ出所の引用の集まりか（並びの順は比べない）。 */
+export function sameSources(a: readonly SourceRef[], b: readonly SourceRef[]): boolean {
+  const keys = new Set(a.map(sourceKey))
+  return keys.size === new Set(b.map(sourceKey)).size && b.every((v) => keys.has(sourceKey(v)))
+}
+
+/** 見比べに出す引用の文（1行に1つ。同じ値でも出所が違えば見分けられるよう、出所の札の文を添える）。 */
+export function quotesText(values: readonly (Quotation | QuotedValue)[]): string {
+  if (values.length === 0) return '（なし）'
+  const saved = values.filter((v): v is Quotation => 'quotationId' in v)
+  const unsaved = values.filter((v) => !('quotationId' in v))
+  return [
+    ...groupQuotations(saved).map((g) => `${valueText(g)}（${sourceTag(g[0], 'draft').text}）`),
+    ...pairBloodPressure(unsaved, () => true).map((g) => `${valueText(g)}（まだ保存していない引用）`),
+  ].join('\n')
+}
+
+/** この画面の引用を、サーバーの今の引用（server）からの足し引きに置き換える（次の保存で、この画面の引用がそのまま残る）。 */
+export function rebasePending(live: readonly Quotation[], pending: PendingQuotes, server: readonly Quotation[]): PendingQuotes {
+  const mine = quotesOnScreen(live, pending)
+  const stored = new Set(server.map(sourceKey))
+  const wanted = new Set(mine.map(sourceKey))
+  // 続けて2回衝突したときは、1回目に足し直した引用が、もう足す分に入っている。二重に足すと、サーバーが断って引用が落ちる
+  const adding = new Set(pending.adds.flatMap((a) => a.values).map(sourceKey))
+  const lost = mine.filter((v): v is Quotation => 'quotationId' in v && !stored.has(sourceKey(v)) && !adding.has(sourceKey(v)))
+  const adds: QuoteAdd[] = [
+    ...groupQuotations(lost).map((values): QuoteAdd => ({ values, state: 'unsent', replaces: [] })),
+    ...pending.adds.filter((a) => a.values.some((v) => !stored.has(sourceKey(v)))).map((a): QuoteAdd => ({ ...a, state: 'unsent' })),
+  ]
+  const replaced = new Set(adds.flatMap((a) => a.replaces))
+  return { adds, removes: server.filter((q) => !wanted.has(sourceKey(q)) && !replaced.has(q.sourceId)).map((q) => q.sourceId) }
+}
+
 /** 保存の断りから、引用が原因かどうかと、当たった位置（1始まり）→ 状態を読む。引用が原因でなければ null。 */
 export function quotationRefusal(type: string, body: Record<string, unknown>): { readonly kind: 'not-of-patient' | 'not-current' | 'other'; readonly hit: ReadonlyMap<number, unknown> } | null {
   if (type === 'quotation-source-not-of-patient') {
