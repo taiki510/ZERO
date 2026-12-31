@@ -86,7 +86,7 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 画面の確かめ用のブラウザ（担当が画面を開いて撮影する道具と、ブラウザの通し試験。#165）は、Chromium・共有ライブラリ・日本語のフォントの入った Playwright の公式コンテナのイメージ（`deploy/compose.yaml` の `browser`）を使う。仮想マシンには何も入れないので、sudo は要らない。初回は docker の権限がまだないので取ってこないが、ログインし直した後に `setup-dev.sh` をもう一度実行するか、手順9で取ってくる（約3.6GB）。
 
-すでに動いている仮想マシンに後から足すときは、何もしなくてよい（sudo も要らない）。担当が初めて `scripts/dev-app.sh browse`・`e2e` を動かしたときに、Docker がイメージを取ってくる。先に取っておくなら、利用者 zero で `cd ~/ZERO && git pull && docker compose -f deploy/compose.yaml pull browser` を実行する。ランナー（利用者 ghrunner）は同じ Docker を使うので、別に入れなくてよい。
+すでに動いている仮想マシンに後から足すときは、何もしなくてよい（sudo も要らない）。担当が初めて `scripts/dev-app.sh browse`・`e2e` を動かしたときに、Docker がイメージを取ってくる。先に取っておくなら、利用者 zero で `cd ~/ZERO && git pull && docker compose -f deploy/compose.yaml pull browser` を実行する。
 
 #### FHIR パッケージ（製品の検証の試験。#307）
 
@@ -138,7 +138,7 @@ VMware Workstation Pro で、仮想マシンのスナップショットを取る
 
 ### 11. ランナーの登録（行わない）
 
-CI は GitHub のホストランナーで動く。公開リポジトリなので、セルフホストランナーは登録しない（外部からのPRのコードがこの仮想マシンで動きうるため。ADR-0061）。`scripts/host/setup-runner.sh` は使わない。
+CI は GitHub のホストランナーで動く。公開リポジトリなので、セルフホストランナーは登録しない（外部からのPRのコードがこの仮想マシンで動きうるため。ADR-0061）。
 
 ### 12. オーナーのアカウントでの操作
 
