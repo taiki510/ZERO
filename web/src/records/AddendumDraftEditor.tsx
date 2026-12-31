@@ -7,13 +7,14 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
-import { Button, Dialog, formatTime, Notice } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
+import parts from './recordParts.module.css'
 import type { ReportAddendum } from './addendaDirty'
 import { AddendumSoap } from './AddendumContent'
 import { addendumBillingNote, cannotFinalizeQuotation, draftKey, outcomeUnknown, staleVersionNote } from './addendumFormat'
 import { blankReason, correctionReasonCaution } from './correctionFormat'
-import { PatientLine, ReasonDialogFrame, ReasonField } from './CorrectionParts'
+import { PatientLine, ReasonDialogFrame, ReasonField, WindowPatient } from './CorrectionParts'
 import { CarriedQuotations } from './QuotationParts'
 import { applyChangedStates, type Quotation } from './quotations'
 import quoteStyles from './quotations.module.css'
@@ -420,13 +421,13 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const quotationText = `引用した値 ${draft.quotationCount}件（${isCorrection ? '前の版から引き継ぎます。' : ''}追記の画面では、引用を足す・外すことはできません）`
 
   return (
-    <article className="addendum addendum-draft" data-addendum-record-id={draft.recordId}>
+    <article className={`addendum addendum-draft ${styles.card} ${styles.draft} ${parts.draft}`} data-addendum-record-id={draft.recordId}>
       <h5>{title}</h5>
       <PatientLine patient={patient} />
       {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
-      <p className="field-hint">{addendumBillingNote}</p>
+      <p className={parts.hint}>{addendumBillingNote}</p>
       {fields.map((f) => (
-        <div key={f} className="soap-box">
+        <div key={f} className={`${parts.box} soap-box`}>
           <label htmlFor={`addendum-${draft.recordId}-${f}`}>
             {soapLabels[f]}
             {base !== null && form[f] !== base[f] && '（変更あり）'}
@@ -468,22 +469,20 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       )}
       {isCorrection && (
         <>
-          <div className={styles.reason}>
-            <ReasonField
-              id={`addendum-${draft.recordId}-reason`}
-              label="訂正の理由*"
-              caution={correctionReasonCaution}
-              value={reason}
-              inputRef={reasonRef}
-              readOnly={readOnly}
-              onChange={(v) => {
-                setReason(v)
-                setReasonMissing(false)
-              }}
-            />
-          </div>
+          <ReasonField
+            id={`addendum-${draft.recordId}-reason`}
+            label="訂正の理由*"
+            caution={correctionReasonCaution}
+            value={reason}
+            inputRef={reasonRef}
+            readOnly={readOnly}
+            onChange={(v) => {
+              setReason(v)
+              setReasonMissing(false)
+            }}
+          />
           {reasonMissing && <Notice kind="error">訂正の理由を入れてください</Notice>}
-          <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
+          <p className={parts.hint}>訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
         </>
       )}
       <div ref={messageRef} tabIndex={-1} className="addenda-notice">
@@ -506,15 +505,14 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         {status}
       </p>
       {locked === null && (
-        <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+        <div ref={actionsRef} className={parts.actions}>
           <Button disabled={busy || !dirty} onClick={() => void save(false)}>
             下書きを保存する
           </Button>
           <Button ref={confirmRef} disabled={busy || allBlank(form) || blankWhy} disabledReason={busy ? undefined : allBlank(form) ? 'どれかの欄を書くと確定へ進めます' : '訂正の理由が空のため、確定できません'} onClick={() => void openConfirm()}>
             {isCorrection ? '内容を確かめて訂正を確定する' : '確定へ進む'}
           </Button>
-          <span className="spacer" />
-          <Button variant="heavy" disabled={busy} onClick={() => setPhase({ kind: 'discard', sending: false, error: null })}>
+          <Button variant="heavy" className={parts.heavy} disabled={busy} onClick={() => setPhase({ kind: 'discard', sending: false, error: null })}>
             {discardTitle}
           </Button>
         </div>
@@ -596,34 +594,37 @@ function ConfirmDialog({
   const { form, reason } = confirm.content
   const unchanged = base !== null && soapFields.every((f) => form[f] === base[f])
   return (
-    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <PatientLine patient={patient} />
+    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
       <p>{target}</p>
       {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
-      <div className="confirm-content" role="region" tabIndex={0} aria-label={regionLabel}>
-        {isCorrection && <p className="soap-text">訂正の理由：{reason}</p>}
+      <DialogBody label={regionLabel}>
+        {isCorrection && <p className={parts.text}>訂正の理由：{reason}</p>}
         {unchanged && <p>4欄は今の版と同じです</p>}
         <AddendumSoap soap={form} base={base ?? undefined} quotations={quotations.length === 0 ? null : <CarriedQuotations quotations={quotations} place="confirm" />} />
-      </div>
+      </DialogBody>
       <p>
         {closing}
         {addendumBillingNote}
       </p>
       {text !== null && !sending && <Notice kind={mode === 'stopped' ? 'error' : 'warning'}>{text}</Notice>}
       {sending && <p role="status">{mode === 'unknown' ? '確かめています…' : '確定しています…'}</p>}
-      <div className="dialog-actions">
-        <Button disabled={sending} onClick={onCancel}>
-          やめる
-        </Button>
-        <span className="spacer" />
-        {mode === 'unsure' ? (
-          <Button onClick={onReread}>一覧を読み直す</Button>
-        ) : (
-          <Button variant="heavy" disabled={sending || mode === 'stopped'} onClick={onSend}>
-            {mode === 'unknown' ? '確定されたか確かめる' : actionLabel}
+      <DialogActions
+        cancel={
+          <Button disabled={sending} onClick={onCancel}>
+            やめる
           </Button>
-        )}
-      </div>
+        }
+        action={
+          mode === 'unsure' ? (
+            <Button onClick={onReread}>一覧を読み直す</Button>
+          ) : (
+            <Button variant="heavy" disabled={sending || mode === 'stopped'} onClick={onSend}>
+              {mode === 'unknown' ? '確定されたか確かめる' : actionLabel}
+            </Button>
+          )
+        }
+      />
     </Dialog>
   )
 }

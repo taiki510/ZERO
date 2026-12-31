@@ -103,7 +103,7 @@ export function FinalizedCard({
           {operable && (
             <span className={`${styles.ops} ${styles.end}`}>
               {reading && <span role="status">処方を読み込んでいます…</span>}
-              <Button className={styles.small} data-rx-cancel={rx.prescriptionId} disabled={locked || reading} onClick={onCancel}>
+              <Button variant="heavy" className={styles.small} data-rx-cancel={rx.prescriptionId} disabled={locked || reading} onClick={onCancel}>
                 取消にする
               </Button>
             </span>

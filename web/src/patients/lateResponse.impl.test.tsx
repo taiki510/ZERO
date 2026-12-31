@@ -182,7 +182,7 @@ const lockAndUnlock = async (server: Server) => {
 
 const CLOSE = 'この知らせを閉じる'
 /** 前の登録の知らせ（種類の見出しと文。ボタンの名前は除く）。 */
-const lates = () => [...document.querySelectorAll<HTMLElement>('.notice')].filter((n) => /に送った前の登録/.test(n.textContent))
+const lates = () => [...document.querySelectorAll<HTMLElement>('.notice, [data-kind]')].filter((n) => /に送った前の登録/.test(n.textContent))
 const texts = () => lates().map((n) => n.textContent.replace(CLOSE, '').trim())
 const shownHeading = () => within(main()).getAllByRole('heading', { level: 1 })[0]!.textContent
 const TIME = '10:12'

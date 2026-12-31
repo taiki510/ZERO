@@ -206,7 +206,7 @@ async function openConfirm(): Promise<HTMLElement> {
 const sendFinalize = async () => press(within(dialog()!).getByRole('button', { name: /^(訂正を)?確定する$/ }))
 const text = (el: Element = document.body) => (el.textContent ?? '').replace(/\s+/g, ' ')
 /** 知らせの文が画面の中に1つ以上あるか（窓の中を含む。目に見えない読み上げだけの文は数えない）。 */
-const shows = (part: string | RegExp) => [...document.querySelectorAll('.notice')].some((n) => (typeof part === 'string' ? text(n).includes(part) : part.test(text(n))))
+const shows = (part: string | RegExp) => [...document.querySelectorAll('.notice, [data-kind]')].some((n) => (typeof part === 'string' ? text(n).includes(part) : part.test(text(n))))
 const notOnBody = () => expect(document.activeElement === null || document.activeElement === document.body, 'フォーカスが body に落ちた').toBe(false)
 
 // ---- 受入条件2 ----

@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from 'react'
 import { DiseaseReadStage } from '../diseases/DiseaseReadStage'
 import { LabDueStage } from '../labOrders/LabDueStage'
 import type { AccessReason, PatientDetail } from '../patients/api'
-import { PatientNumber } from '../ui'
+import { Button, PatientNumber } from '../ui'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import styles from './PreinterviewScreen.module.css'
 
@@ -61,10 +61,8 @@ export function PreinterviewScreen({ encounterId, patient, accessReason, myStaff
                 </aside>
               )}
             </div>
-            <div className="form-actions">
-              <button type="button" onClick={back.onPress}>
-                {back.label}
-              </button>
+            <div className={styles.back}>
+              <Button onClick={back.onPress}>{back.label}</Button>
             </div>
           </div>
           {bar}

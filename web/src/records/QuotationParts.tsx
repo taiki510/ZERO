@@ -27,6 +27,7 @@ import {
   type QuoteLine,
 } from './quotations'
 import styles from './quotations.module.css'
+import parts from './recordParts.module.css'
 import { PreinterviewView } from './PreinterviewView'
 import { QuoteButton } from './QuoteButton'
 
@@ -45,8 +46,12 @@ function Value({ values }: { values: readonly QuotedValue[] }) {
   const p = valueParts(values)
   return (
     <span className={styles.value}>
-      <span className={styles.name}>{p.name}</span> <span className={styles.num}>{p.value}</span>
-      {p.unit !== '' && ` ${p.unit}`}
+      <span className={styles.name}>{p.name}</span>{' '}
+      {/* 値と単位は折らない（別の行に分かれると、値を読み違える。UI-8-5。#821） */}
+      <span className={styles.amount}>
+        <span className={styles.num}>{p.value}</span>
+        {p.unit !== '' && ` ${p.unit}`}
+      </span>
     </span>
   )
 }
@@ -63,7 +68,7 @@ function WithdrawnLab({ children }: { children: ReactNode }) {
 /** 保存の衝突の見比べの「引用した値」（#1508・#1521）。値の行は文で出し、状態の印は O の欄の引用と同じ文・同じ形で添える（14.7）。操作は置かない。 */
 export function ConflictQuotes({ lines }: { lines: readonly QuoteLine[] }) {
   return (
-    <div className={`soap-text ${styles.conflictQuotes}`}>
+    <div className={`${parts.text} ${styles.conflictQuotes}`}>
       <strong>引用した値</strong>：{lines.length === 0 && '（なし）'}
       {lines.map((l, i) => (
         <div key={i}>

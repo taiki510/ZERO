@@ -51,7 +51,7 @@ const text = (el: Element = document.body) => squeeze(el.textContent)
 const has = (part: string) => text().includes(squeeze(part))
 /** 知らせの文（読み上げ用の種類の語を除く）。 */
 const said = (n: Element | undefined) => text(n).replace(/^(エラー|注意)：?/, '')
-const notices = (part: string) => [...document.querySelectorAll('.notice')].filter((n) => text(n).includes(squeeze(part)))
+const notices = (part: string) => [...document.querySelectorAll('.notice, [data-kind]')].filter((n) => text(n).includes(squeeze(part)))
 const push = async (name: string, scope?: HTMLElement) => {
   press(name, scope)
   await pause()
@@ -68,8 +68,8 @@ const makeDocument = async () => {
 }
 
 const cannotTell = '保存できたか確かめられませんでした。入力は残っています。'
-const unknownBand = '保存できたか不明（下を見てください）'
-const failedBand = '保存できませんでした（下を見てください）'
+const unknownBand = '保存できたか不明（上の知らせを見てください）'
+const failedBand = '保存できませんでした（上の知らせを見てください）'
 const pressAgain = 'もう一度［下書きを保存する］を押してください。'
 const invalidDate = '診療の日時が正しくありません。'
 

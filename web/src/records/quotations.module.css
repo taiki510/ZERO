@@ -47,6 +47,17 @@
   overflow-wrap: anywhere;
 }
 
+/* 値と単位の1組。参照の面・引用の行のどちらでも、途中で折らない */
+.amount {
+  white-space: nowrap;
+}
+
+/* 参照の面の値の文字。長い項目名は、値と［O欄に引用］を押し出さずに折る */
+.refValue {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .name {
   font-weight: var(--zero-font-weight-bold);
 }

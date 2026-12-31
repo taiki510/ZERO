@@ -1,6 +1,6 @@
 // 重なる画面（ダイアログ）と、確かめのダイアログの組み立て（UI-5-1・5-3・5-4・5-7・7-6、visual-design.md 5.9節）。
 // Dialog は web/src/patients/ui.tsx から移したもの（#664）。フォーカスの扱いはそのまま。見た目は ZeroLook の中でだけ見た目の決まりの形になる。
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type Ref, type RefObject } from 'react'
 import { useZeroLook } from './lookContext'
 import styles from './Dialog.module.css'
 
@@ -221,9 +221,9 @@ export function DialogContext({ children }: { children: ReactNode }) {
 }
 
 /** 内容の全体（5.9節の5）。ダイアログの中でここだけがスクロールし、見出し・患者・操作の列は見えたままにする。 */
-export function DialogBody({ label, children }: { label: string; children: ReactNode }) {
+export function DialogBody({ label, children, bodyRef }: { label: string; children: ReactNode; /** 開いた後に区画を送る窓だけが渡す（記録の確定の窓。#821）。 */ bodyRef?: Ref<HTMLElement> }) {
   return (
-    <section className={styles.body} aria-label={label} tabIndex={0}>
+    <section ref={bodyRef} className={styles.body} aria-label={label} tabIndex={0}>
       {children}
     </section>
   )

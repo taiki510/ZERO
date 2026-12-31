@@ -5,7 +5,7 @@ import { Button, formatDateTime, StateLabel } from '../ui'
 import { measurementText, type Measurement, type PreinterviewRow } from './preinterview'
 import styles from './PreinterviewView.module.css'
 import { QuoteButton } from './QuoteButton'
-import { pairBloodPressure, valueText, type QuotedValue } from './quotations'
+import { pairBloodPressure, valueParts, type QuotedValue } from './quotations'
 import quoteStyles from './quotations.module.css'
 
 function quotedValueOf(m: Measurement): QuotedValue {
@@ -23,6 +23,20 @@ export type PreinterviewActions = {
   readonly authorOnly?: boolean
 }
 
+/** 参照の面の値の1行。項目名は折ってよいが、値と単位は折らない（別の行に分かれると、値を読み違える。UI-8-5）。 */
+function ValueText({ values }: { values: readonly QuotedValue[] }) {
+  const p = valueParts(values)
+  return (
+    <span className={quoteStyles.refValue}>
+      {p.name}{' '}
+      <span className={quoteStyles.amount}>
+        {p.value}
+        {p.unit !== '' && ` ${p.unit}`}
+      </span>
+    </span>
+  )
+}
+
 /** 値と聞き取り（比較の印・計算値を付けない。REQ-106 の6・7）。quoting は、値の行ごとに［O欄に引用］を出す（record-quotations.md 14.3）。 */
 export function PreinterviewContent({ row, quoting = false, recorded }: { row: PreinterviewRow; quoting?: boolean; /** 値と聞き取りの間に置く行（診察画面の参照の面）。 */ recorded?: ReactNode }) {
   return (
@@ -32,7 +46,7 @@ export function PreinterviewContent({ row, quoting = false, recorded }: { row: P
           {quoting
             ? pairBloodPressure(row.measurements.map(quotedValueOf), () => true).map((g) => (
                 <li key={g[0].sourceId} className={quoteStyles.refRow}>
-                  <span>{valueText(g)}</span>
+                  <ValueText values={g} />
                   <QuoteButton sourceIds={g.map((v) => v.sourceId)} canReread />
                 </li>
               ))

@@ -117,7 +117,7 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await save.focus() // 欄を離れたときの保存が、前の revision のまま送られて衝突する
     const mine = page.getByRole('button', { name: 'この画面の入力で保存する' })
     await expect(mine).toBeVisible()
-    await expect(state).toHaveText('保存できませんでした（下を見てください）')
+    await expect(state).toHaveText('保存できませんでした（上の知らせを見てください）')
     await frames()
     // 前の保存の結果が分かっていないので、「別の画面で」とは言わない（#1521）
     await expect(page.locator(':focus')).toContainText('結果を確かめられなかった、この画面の保存かもしれません')
@@ -141,7 +141,7 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await box('A').fill('この画面の評価')
     const mine = page.getByRole('button', { name: 'この画面の入力で保存する' })
     await expect(mine).toBeVisible()
-    await expect(state).toHaveText('保存できませんでした（下を見てください）')
+    await expect(state).toHaveText('保存できませんでした（上の知らせを見てください）')
     await frames()
     await expect(page.locator(':focus')).toContainText('この画面の入力は、まだ保存されていません')
     await mine.click()

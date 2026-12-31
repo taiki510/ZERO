@@ -113,7 +113,7 @@ const dialog = () => screen.queryByRole('dialog')
 const inDialog = (name: string) => within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('button', { name })
 const pageText = () => document.body.textContent ?? ''
 /** 知らせ（完了・注意・エラー）の文。見出しやボタンの文は数えない。 */
-const notices = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status'), ...document.querySelectorAll('.notice')].map((n) => n.textContent ?? '').join('\n')
+const notices = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status'), ...document.querySelectorAll('.notice, [data-kind]')].map((n) => n.textContent ?? '').join('\n')
 const notOnBody = () => expect(document.activeElement === null || document.activeElement === document.body, 'フォーカスが body に落ちた').toBe(false)
 
 const cannotTellCancel = /取消できたか(どうか)?確かめられませんでした/
@@ -322,7 +322,7 @@ describe('#1508 受入条件1：続けて2件の取消が分からなかった�
     fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('radio')[1])
     fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/取消の理由/), { target: { value: '架空の理由' } })
   }
-  const notes = () => [...document.querySelectorAll<HTMLElement>('.notice')].filter((n) => /検査の指示/.test(n.textContent ?? '') && /取消|作れたか/.test(n.textContent ?? ''))
+  const notes = () => [...document.querySelectorAll<HTMLElement>('.notice, [data-kind]')].filter((n) => /検査の指示/.test(n.textContent ?? '') && /取消|作れたか/.test(n.textContent ?? ''))
 
   it('1件目は取消が終わっていて、2件目は終わっていなかった：2件目の答えだけが先頭に出る（1件目の「取消されていました」を、2件目の答えと読ませない）。どの指示のことかが、検査の名前で分かる', async () => {
     const { server } = await cancel('前の受付の指示', { wrote: true, answer: failures[0][1] })

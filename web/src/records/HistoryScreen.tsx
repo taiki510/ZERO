@@ -638,54 +638,57 @@ function HistoryItem({
   const draft = row.status === 'draft'
   const versions = useVersionsToggle()
   return (
-    <article
-      className={cardClass(shapeOf(row))}
-      data-record-id={row.recordId}
-      data-patient-id={row.patientId}
-      data-version-id={row.versionId ?? ''}
-    >
-      <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}{'　'}
-        <RecordStatus row={row} />
-        {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
-        {liveAddendaBadge(row.addenda) !== null && `　${liveAddendaBadge(row.addenda)}`}
-      </h3>
-      <p className={css.line}>
-        書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
-        {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
-      </p>
-      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} quoted={row.quotationCount > 0} /> : <SoapView soap={row} quoted={row.quotationCount > 0} />}
-      {/* 引用は件数だけ（値は版の中身で見る）。確かめられないだけのものも含むので「変わった」と言い切らない（record-quotations.md 14.7） */}
-      {row.quotationCount > 0 && (
-        <p className={styles.quotationLine}>
-          引用 {row.quotationCount}件{row.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
+    // 記録・版・追記の部品も共通の見た目で出す（DOM は作らない）
+    <ZeroLook>
+      <article
+        className={cardClass(shapeOf(row))}
+        data-record-id={row.recordId}
+        data-patient-id={row.patientId}
+        data-version-id={row.versionId ?? ''}
+      >
+        <h3>
+          診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}{'　'}
+          <RecordStatus row={row} />
+          {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
+          {liveAddendaBadge(row.addenda) !== null && `　${liveAddendaBadge(row.addenda)}`}
+        </h3>
+        <p className={css.line}>
+          書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
+          {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
         </p>
-      )}
-      {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0 || print !== undefined) && (
-        <div className={css.actions}>
-          <Button {...versions.toggle}>{row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : row.quotationCount > 0 ? '引用した値を見る' : '版を開く'}</Button>
-        </div>
-      )}
-      {versions.open && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={versions.close} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
-      {!draft && row.versionId !== null && row.encounterId !== null && (
-        <AddendaSection
-          original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: originalLabel(row) }}
-          patient={patient}
-          encounterId={row.encounterId}
-          addenda={row.addenda}
-          myDrafts={row.addenda.flatMap((a) => (a.status === 'draft' && a.revision !== null ? [{ ...a, revision: a.revision }] : []))}
-          otherDraftAuthors={otherAddendumAuthors}
-          hiddenVoidedCount={row.voidedAddendumCount}
-          canWrite={canWriteAddendum}
-          place="other"
-          accessReason={accessReason}
-          onOpenLabReport={onOpenLabReport}
-          print={print}
-          onReread={onReread}
-          onDirtyChange={onDirtyChange}
-        />
-      )}
-    </article>
+        {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} quoted={row.quotationCount > 0} /> : <SoapView soap={row} quoted={row.quotationCount > 0} />}
+        {/* 引用は件数だけ（値は版の中身で見る）。確かめられないだけのものも含むので「変わった」と言い切らない（record-quotations.md 14.7） */}
+        {row.quotationCount > 0 && (
+          <p className={styles.quotationLine}>
+            引用 {row.quotationCount}件{row.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
+          </p>
+        )}
+        {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0 || print !== undefined) && (
+          <div className={css.actions}>
+            <Button {...versions.toggle}>{row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : row.quotationCount > 0 ? '引用した値を見る' : '版を開く'}</Button>
+          </div>
+        )}
+        {versions.open && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={versions.close} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
+        {!draft && row.versionId !== null && row.encounterId !== null && (
+          <AddendaSection
+            original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: originalLabel(row) }}
+            patient={patient}
+            encounterId={row.encounterId}
+            addenda={row.addenda}
+            myDrafts={row.addenda.flatMap((a) => (a.status === 'draft' && a.revision !== null ? [{ ...a, revision: a.revision }] : []))}
+            otherDraftAuthors={otherAddendumAuthors}
+            hiddenVoidedCount={row.voidedAddendumCount}
+            canWrite={canWriteAddendum}
+            place="other"
+            accessReason={accessReason}
+            onOpenLabReport={onOpenLabReport}
+            print={print}
+            onReread={onReread}
+            onDirtyChange={onDirtyChange}
+          />
+        )}
+      </article>
+    </ZeroLook>
   )
 }
 

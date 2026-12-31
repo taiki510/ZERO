@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -1797,6 +1797,17 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
     setTyped('')
     setOptions(null)
   }
+  const listRef = useRef<HTMLOListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const remove = (i: number, press: React.MouseEvent) => {
+    // 次の修飾語がこの行の場所へ上がってくる。続けての押しで、その修飾語まで外さない（検査の［行を消す］と同じ。HZ-104。#821）
+    if (press.detail === 0) holdRepressKey()
+    else holdRepress(press)
+    flushSync(() => onChange(mods.filter((_, j) => j !== i)))
+    // 押した［外す］は行と一緒に消える：次の行の［外す］、なければ修飾語の検索の欄へ（UI-7-6）
+    const next = listRef.current?.children[i]?.querySelector<HTMLElement>('[data-modifier-remove]') ?? inputRef.current
+    next?.focus()
+  }
   const move = (i: number, d: -1 | 1) => {
     const next = [...mods]
     const [x] = next.splice(i, 1)
@@ -1806,7 +1817,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
   return (
     <div>
       <span>修飾語：{mods.length === 0 && 'なし'}</span>
-      <ol>
+      <ol ref={listRef}>
         {mods.map((m, i) => {
           const err = form.modifierErrors.find((e) => e.key === modifierKey(m, i))
           return (
@@ -1818,7 +1829,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
               <Button className={styles.small} aria-label={`${m.name}を下へ`} disabled={readOnly || i === mods.length - 1} onClick={() => move(i, 1)}>
                 ↓
               </Button>{' '}
-              <Button className={styles.small} disabled={readOnly} onClick={() => onChange(mods.filter((_, j) => j !== i))}>
+              <Button className={styles.small} data-modifier-remove="" disabled={readOnly} onClick={(e) => remove(i, e)}>
                 外す
               </Button>
               {err !== undefined && <Notice kind="error">{err.text}</Notice>}
@@ -1828,6 +1839,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
       </ol>
       <span className="drug-picker">
         <input
+          ref={inputRef}
           role="combobox"
           aria-label="修飾語を探す"
           aria-expanded={shown !== null}

@@ -9,7 +9,7 @@ import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { fieldLabels as nutritionFieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, minutesText, readStateText, requestText } from '../nutritionRecords/text'
-import { Button, Dialog, formatTime, Notice, StateLabel } from '../ui'
+import { Button, Dialog, DialogActions, DialogCannot, DialogPatient, formatTime, Notice, PatientNumber, StateLabel } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { ReasonDeclinedError, useAlive, type WithReason } from '../prescriptions/slipFlow'
 import { AtHead, TroubleAtHead, type VersionsPlace } from '../prescriptions/VersionsPlace'
@@ -20,6 +20,7 @@ import { SoapView } from './SoapView'
 import printStyles from './RecordPrint.module.css'
 import { revealBelowHeader } from './reveal'
 import styles from './CorrectionParts.module.css'
+import parts from './recordParts.module.css'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
 import {
   fetchRewriteSources,
@@ -36,7 +37,7 @@ import {
 
 export function ReasonHint({ value, maxLength = reasonMaxLength }: { value: string; maxLength?: number }) {
   const left = maxLength - value.length
-  return left < maxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
+  return left < maxLength * 0.1 ? <p className={parts.hint}>あと {left} 文字</p> : null
 }
 
 /**
@@ -46,13 +47,13 @@ export function ReasonHint({ value, maxLength = reasonMaxLength }: { value: stri
 export function VoidedContent({ voiding, soap, quotations, quoted, labels }: { voiding: Voiding; soap: Soap; quotations?: ReactNode; quoted?: boolean; labels?: Readonly<Record<SoapField, string>> }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="voided-record">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <div>
+      <Button aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? '取消した内容を閉じる' : '取消した内容を開く'}
-      </button>
+      </Button>
       {open && (
-        <div className="voided-content">
-          <p className="voided-band">{voidingBand(voiding)}</p>
+        <div className={parts.voided}>
+          <p className={parts.band}>{voidingBand(voiding)}</p>
           <SoapView soap={soap} quotations={quotations} quoted={quoted} labels={labels} />
         </div>
       )}
@@ -249,15 +250,14 @@ export function VersionsPanel({
       )
   }
   return (
-    <section className="versions-panel" aria-labelledby={`versions-${recordId}`}>
-      <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef}>
-        版の一覧
-        {state.kind === 'ok' && `：${what}（書いた職員：${staffName(state.data.author)}）`}
+    <section className={`${parts.panel} versions-panel`} aria-labelledby={`versions-${recordId}`}>
+      <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef} className={parts.panelTitle}>
+        {`版の一覧${state.kind === 'ok' ? `：${what}（書いた職員：${staffName(state.data.author)}）` : ''}`}
         {/* 参照の面では、記録の見出しの［古い版を閉じる］で閉じる */}
         {!inPane && (
-          <button type="button" onClick={onClose}>
+          <Button variant="quiet" onClick={onClose}>
             閉じる
-          </button>
+          </Button>
         )}
       </h5>
       {state.kind === 'loading' && <p role="status">版の一覧を読み込んでいます…</p>}
@@ -274,7 +274,7 @@ export function VersionsPanel({
       )}
       {state.kind === 'ok' && (
         <>
-          {state.data.voiding !== null && <p className="voided-band">{voidingBand(state.data.voiding)}</p>}
+          {state.data.voiding !== null && <p className={parts.band}>{voidingBand(state.data.voiding)}</p>}
           {state.data.nutrition !== null && (
             <p>
               依頼：{requestText(state.data.nutrition.request, now)}
@@ -295,12 +295,12 @@ export function VersionsPanel({
                   <span>
                     確定：{staffName(v.finalizedBy)} {formatDateTime(v.finalizedAt)}
                   </span>
-                  {v.correctionReason !== null && <span className="soap-text">訂正の理由：{v.correctionReason}</span>}
+                  {v.correctionReason !== null && <span className={parts.text}>訂正の理由：{v.correctionReason}</span>}
                 </li>
               ))}
             </ul>
           ) : (
-          <table className="versions-table">
+          <table className={parts.table}>
             <thead>
               <tr>
                 <th scope="col">版</th>
@@ -315,16 +315,18 @@ export function VersionsPanel({
             <tbody>
               {state.data.versions.map((v) => (
                 <tr key={v.versionId}>
-                  <td>第{v.versionNumber}版</td>
-                  <td>{versionStatusText(v, state.data.versions)}</td>
-                  <td>
+                  <td className={parts.keep}>第{v.versionNumber}版</td>
+                  <td className={parts.keep}>
+                    <StateLabel kind={v.status === 'current' ? 'confirmed' : 'superseded'}>{versionStatusText(v, state.data.versions)}</StateLabel>
+                  </td>
+                  <td className={parts.keep}>
                     {staffName(v.finalizedBy)} {formatDateTime(v.finalizedAt)}
                   </td>
                   <td>{v.correctionReason ?? '―'}</td>
                   <td>
-                    <button type="button" onClick={() => void open(v, state.reason)}>
+                    <Button variant="quiet" onClick={() => void open(v, state.reason)}>
                       この版を開く
-                    </button>
+                    </Button>
                   </td>
                 </tr>
               ))}
@@ -332,12 +334,12 @@ export function VersionsPanel({
           </table>
           )}
           {opened !== null && (
-            <div ref={openedRef} className={opened.content?.status === 'current' ? 'version-content' : 'version-content old-version'}>
+            <div ref={openedRef} className={`${opened.content?.status === 'current' ? parts.version : `${parts.version} ${parts.voided}`} version-content`}>
               {opened.message !== null && <Notice kind="error">{opened.message}</Notice>}
               {opened.content === null && opened.message === null && <p role="status">版を読み込んでいます…</p>}
               {opened.content !== null && (
                 <>
-                  <p className="version-band">{versionBand(opened.content, state.data.versions)}</p>
+                  <p className={`${parts.band} version-band`}>{versionBand(opened.content, state.data.versions)}</p>
                   {print !== undefined && (
                     <div className={printStyles.entry}>
                       <Button
@@ -410,6 +412,19 @@ export function PatientLine({ patient }: { patient: PatientDetail }) {
   )
 }
 
+/** 窓の、対象の患者の枠（記録・追記の確定・取消・破棄で同じ形。visual-design.md 5.9節）。 */
+export function WindowPatient({ patient }: { patient: PatientDetail }) {
+  return (
+    <DialogPatient
+      name={patient.name}
+      nameKana={patient.nameKana}
+      patientNumber={<PatientNumber value={patient.patientNumber} />}
+      birth={formatBirth(patient.birthDate, patient.age)}
+      sex={sexLabels[patient.sex]}
+    />
+  )
+}
+
 /** 理由の欄（取消・破棄・訂正）。Enter では送らない。readOnly は、もう送れない入力を写せる形で残すとき・同じ理由で送り直すとき。 */
 export function ReasonField({
   id,
@@ -436,7 +451,7 @@ export function ReasonField({
   caution?: string
 }) {
   return (
-    <div className={oneLine ? styles.oneLine : 'reason-field'}>
+    <div className={oneLine ? styles.oneLine : parts.reason}>
       <label htmlFor={id}>
         {label}（{maxLength}文字まで{caution !== undefined && `。${caution}`}）
       </label>
@@ -514,12 +529,12 @@ export function RewritePanel({
 
   const chosen = sources.kind === 'ok' ? sources.items.find((i) => i.recordId === selected) : undefined
   return (
-    <section className="rewrite-panel" aria-labelledby="rewrite-title" ref={panelRef}>
-      <h4 id="rewrite-title" tabIndex={-1} ref={headingRef}>
+    <section className={parts.panel} aria-labelledby="rewrite-title" ref={panelRef}>
+      <h4 id="rewrite-title" tabIndex={-1} ref={headingRef} className={parts.panelTitle}>
         取消した記録から書き直す
-        <button type="button" onClick={onClose}>
+        <Button variant="quiet" onClick={onClose}>
           やめる
-        </button>
+        </Button>
       </h4>
       <p>
         書き直す先（この受付）：患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
@@ -535,7 +550,7 @@ export function RewritePanel({
       {sources.kind === 'ok' && sources.items.length > 0 && (
         <>
           <p>あなたが取消し、まだ書き直していない記録（この受付と同じ診療日 {serviceDate} のものだけ）</p>
-          <table className="rewrite-sources">
+          <table className={parts.table}>
             <thead>
               <tr>
                 <th scope="col">写す元の患者（取消した記録の患者）</th>
@@ -561,7 +576,7 @@ export function RewritePanel({
             </tbody>
           </table>
           {chosen !== undefined && (
-            <div className="rewrite-chosen">
+            <div className={parts.chosen}>
               <p>
                 選んだ記録：患者ID {formatPatientNumber(chosen.patient.patientNumber)} {chosen.patient.name} さんの、{formatDateTime(chosen.clinicalAt)} の記録（
                 {formatDateTime(chosen.voidedAt)} 取消）
@@ -575,9 +590,9 @@ export function RewritePanel({
               <p>
                 この記録の文章を、患者ID {formatPatientNumber(patient.patientNumber)} {patient.name} さんの新しい下書きに写します。写した下書きは、確かめて確定するまで記録になりません。写したことは両方の患者の記録に残ります。
               </p>
-              <button type="button" className="primary" disabled={sending} onClick={() => onCopy(chosen.recordId)}>
+              <Button variant="primary" disabled={sending} onClick={() => onCopy(chosen.recordId)}>
                 この記録を写す
-              </button>
+              </Button>
             </div>
           )}
         </>
@@ -621,26 +636,29 @@ export function ReasonDialogFrame({
   const [reason, setReason] = useState('')
   const blank = blankReason(reason)
   return (
-    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <PatientLine patient={patient} />
+    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
       {lines.map((l) => (
         <p key={l}>{l}</p>
       ))}
       {children}
       {/* 最初のフォーカスは見出し（UI-5-4、16.5）。理由の欄に置くと、開いた直後に下へスクロールし、見出し・対象の患者が見えなくなる。 */}
       <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} readOnly={sending || unknown} />
-      {blank && <p className="field-hint">理由を入れると［{actionLabel}］を押せます</p>}
       {error !== null && <Notice kind={unknown ? 'warning' : 'error'}>{error}</Notice>}
       {sending && <p role="status">{sendingLabel}</p>}
-      <div className="dialog-actions">
-        <Button disabled={sending} onClick={onCancel}>
-          やめる
-        </Button>
-        <span className="spacer" />
-        <Button variant="heavy" disabled={sending || blank} onClick={() => onSubmit(reason)}>
-          {unknown ? 'もう一度送って確かめる' : actionLabel}
-        </Button>
-      </div>
+      {blank && <DialogCannot>理由を入れると［{actionLabel}］を押せます</DialogCannot>}
+      <DialogActions
+        cancel={
+          <Button disabled={sending} onClick={onCancel}>
+            やめる
+          </Button>
+        }
+        action={
+          <Button variant="heavy" disabled={sending || blank} onClick={() => onSubmit(reason)}>
+            {unknown ? 'もう一度送って確かめる' : actionLabel}
+          </Button>
+        }
+      />
     </Dialog>
   )
 }
