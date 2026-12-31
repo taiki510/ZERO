@@ -709,7 +709,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                       {contact.result === null && <span className={styles.hint}>結果を選ぶと記録できます。</span>}
                       {contactSending && (
                         <span role="status" className={styles.hint}>
-                          終わるまで、入力は変えられません。
+                          終わるまで書き換えられません。
                         </span>
                       )}
                       {/* 送っている間も、押したボタンからフォーカスを落とさない（disabled にしない。UI-7-9） */}

@@ -155,12 +155,12 @@ describe('#1492 受入条件1・2・3（HZ-110）：連絡の記録の書式', (
     await settle()
     expect(within(contact()).getAllByRole<HTMLInputElement>('textbox').map((b) => b.readOnly)).toEqual([true, true, true])
     expect(within(contact()).getAllByRole<HTMLInputElement>('radio').filter((r) => !r.disabled)).toEqual([])
-    expect(within(contact()).getByText('終わるまで、入力は変えられません。')).toBeTruthy()
+    expect(within(contact()).getByText('終わるまで書き換えられません。')).toBeTruthy()
     fireEvent.blur(date)
     expect(date.value).toBe('20261216')
     await release(problem(500, 'internal-error'))
     expect(within(contact()).getAllByRole<HTMLInputElement>('textbox').map((b) => b.readOnly)).toEqual([false, false, false])
-    expect(within(contact()).queryByText('終わるまで、入力は変えられません。')).toBeNull()
+    expect(within(contact()).queryByText('終わるまで書き換えられません。')).toBeNull()
   })
 
   it('409 client-request-id-reused：入力を残し、記録を読み直し、前の分が記録されていることがあると書く。次は新しい clientRequestId で送る', async () => {

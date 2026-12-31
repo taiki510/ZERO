@@ -354,12 +354,12 @@ function useRecording<D extends { readonly kind: string }>({
 /** 段の入力を止めているわけ。sending：応答を待っている。unclear：記録できたか分からず、同じ内容を送り直して確かめる。 */
 type FormLock = 'sending' | 'unclear' | null
 
-/** 段の入力を止めているわけを、欄の下に書く（visual-design.md 5.2節の「読むだけ」）。button：送り直すボタンの名前。 */
+/** 段の入力を止めているわけ（visual-design.md 5.2節の「読むだけ」）。押したボタンが動かないように、ボタンの後ろに置く。button：送り直すボタンの名前。 */
 function FormLockText({ lock, button }: { lock: FormLock; button: string }) {
   if (lock === null) return null
   return (
     <p role="status" className={styles.hint}>
-      {lock === 'sending' ? '記録しています。終わるまで、入力は変えられません。' : `記録できたか分かるまで、入力は変えられません。もう一度［${button}］を押すと、同じ内容で確かめます（二重には記録されません）。`}
+      {lock === 'sending' ? '記録しています。終わるまで書き換えられません。' : `記録できたか分かるまで書き換えられません。もう一度［${button}］を押すと、同じ内容で確かめます（二重には記録されません）。`}
     </p>
   )
 }
@@ -624,7 +624,6 @@ export function AllergySection({
                               <p className={styles.text}>分類（{categoryLabels[category]}）は変えられません。分類を誤ったときは取り消して、正しい分類で記録し直してください。</p>
                               <TextField label="原因（必須）" value={editing.cause} readOnly={editingLock !== null} onChange={(ev) => setEditing({ ...editing, cause: ev.target.value })} />
                               <TextField label="症状" value={editing.symptom} readOnly={editingLock !== null} onChange={(ev) => setEditing({ ...editing, symptom: ev.target.value })} />
-                              <FormLockText lock={editingLock} button="訂正を確かめる" />
                               <div className={styles.actions}>
                                 <Button
                                   variant="primary"
@@ -637,6 +636,7 @@ export function AllergySection({
                                   やめる
                                 </Button>
                               </div>
+                              <FormLockText lock={editingLock} button="訂正を確かめる" />
                             </div>
                           ) : (
                             <div key={e.entryId} className={styles.entry}>
@@ -660,7 +660,6 @@ export function AllergySection({
                             </h3>
                             <TextField label="原因（必須）" value={adding.cause} readOnly={addingLock !== null} error={errors.cause} onChange={(ev) => setAdding({ ...adding, cause: ev.target.value })} />
                             <TextField label="症状" value={adding.symptom} readOnly={addingLock !== null} onChange={(ev) => setAdding({ ...adding, symptom: ev.target.value })} />
-                            <FormLockText lock={addingLock} button="記録する" />
                             {adding.cause.trim() === '' && <p className={styles.hint}>原因を入れると記録できます。</p>}
                             <div className={styles.actions}>
                               <Button
@@ -683,6 +682,7 @@ export function AllergySection({
                                 やめる
                               </Button>
                             </div>
+                            <FormLockText lock={addingLock} button="記録する" />
                           </div>
                         )}
                         {writable && (
@@ -1059,13 +1059,13 @@ export function MedicalSectionView({
       editing !== null && editing.entry.entryId === e.entryId ? (
         <li key={e.entryId} className={styles.form}>
           <MedFormFields section={section} form={editing.form} setForm={(f) => setEditing({ ...editing, form: f })} locked={editingLock !== null} />
-          <FormLockText lock={editingLock} button="訂正を確かめる" />
           <Button disabled={!formReady(section, editing.form)} onClick={() => openDialog(editingLock === 'unclear' && editing.sentAs !== undefined ? editing.sentAs : { kind: 'correct', section, entry: e, form: editing.form })}>
             訂正を確かめる
           </Button>
           <Button disabled={editingLock === 'sending'} onClick={() => setEditing(null)}>
             やめる
           </Button>
+          <FormLockText lock={editingLock} button="訂正を確かめる" />
         </li>
       ) : (
         <li key={e.entryId} className={styles.entry}>
@@ -1128,7 +1128,6 @@ export function MedicalSectionView({
               {outside ? '他院の薬を記録する' : '既往を記録する'}：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
             </h4>
             <MedFormFields section={section} form={adding.form} setForm={(f) => setAdding({ ...adding, form: f })} locked={addingLock !== null} />
-            <FormLockText lock={addingLock} button="記録する" />
             <Button variant="primary"
               disabled={busy || !formReady(section, adding.form)}
               busy={addingLock === 'sending'}
@@ -1147,6 +1146,7 @@ export function MedicalSectionView({
             <Button disabled={addingLock === 'sending'} onClick={() => setAdding(null)}>
               やめる
             </Button>
+            <FormLockText lock={addingLock} button="記録する" />
           </div>
         )}
         {writable && (
