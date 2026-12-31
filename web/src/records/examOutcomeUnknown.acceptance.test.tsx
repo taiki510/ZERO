@@ -1,5 +1,5 @@
 // #1521（リスクA）の受入テスト（実装前。テスト担当）：診察の記録の保存・確定が、結果の分からない失敗（応答なし・5xx・読めない 200）で終わったとき。
-// 見せ方は #1521 の画面の設計のコメント（1〜4節）。文はコメントの原文で照らし、class・部品の作りは決めない（知らせの強さだけは、注意の形かを見る）。
+// 見せ方は #1521 の画面の設計のコメント（1〜4節と、追記の10節。追記の9節＝離れる・戻す・文書へ移るときは examLeaveUnknown.acceptance.test.tsx）。文はコメントの原文で照らし、class・部品の作りは決めない（知らせの強さだけは、注意の形かを見る）。
 // サーバーの答えは、RecordsEndpoints.cs の順を写す：確定は、同じ requestId で確定した版があれば、下書きの判定より先にその版を 200 で返す（取消・訂正の後でも同じ）。
 // 記録の作成は、同じ requestId なら1回目の記録を 200 で返す。保存は requestId を持たず、revision が違えば 409。
 // 画面の大きさごとの見え方と本物のフォーカスは、通し試験 web/e2e/exam-outcome-unknown.e2e.ts が受け持つ。架空の患者・架空の値だけを使う。
@@ -101,7 +101,8 @@ function serve({ draft, correction = false, quotations = [], candidates = ['m-we
   const finalizes: Json[] = []
   let calls = 0
   let reads = 0
-  const plans: { put: Special[]; create: Special[]; finalize: Special[] } = { put: [], create: [], finalize: [] }
+  /** read は、受付の記録の読み（書き込みと同じ形で、答えを差し替える・止める）。 */
+  const plans: { put: Special[]; create: Special[]; finalize: Special[]; read: Special[] } = { put: [], create: [], finalize: [], read: [] }
   const created = new Map<string, string>()
   const finalizedBy = new Map<string, Version>()
 
@@ -173,7 +174,7 @@ function serve({ draft, correction = false, quotations = [], candidates = ['m-we
       if (url === '/api/encounters/e-1/records') {
         reads++
         // 一覧に出るのは、記録ごとに最新の確定した版だけ（取消した記録も含む。record-corrections.md 7.2）
-        return reply({ encounterId: 'e-1', patientId: 'p-1', otherDrafts: [], finalizedVersions: state.versions.slice(-1), myDrafts: state.draft === null ? [] : [draftRow(state.draft)] })
+        return write('read', () => reply({ encounterId: 'e-1', patientId: 'p-1', otherDrafts: [], finalizedVersions: state.versions.slice(-1), myDrafts: state.draft === null ? [] : [draftRow(state.draft)] }))
       }
       if (url.startsWith('/api/encounters/e-1/preinterviews'))
         return reply({ patientId: 'p-1', encounterId: 'e-1', preinterviews: [{ preinterviewId: 'pi-1', versionId: 'pv-1', versionNumber: 1, measuredAt: openedAt, recordedAt: openedAt, recordedBy: nurse, profession: 'nurse', interview: null, withheld: false, voiding: null, measurements: candidates.map((id) => ({ ...measurement(id), measurementId: id, itemId: `i-${id}` })) }] })
@@ -602,6 +603,114 @@ describe('#1521 受入条件1：確かめ直して、確定していないと決
     expect(shows('この画面は、開いている患者・受付と合いません。')).toBe(true)
     expectSettled()
     expectReadOnly()
+  })
+})
+
+describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録を読み直す間・読み直せなかったとき（200 は「前の確定が終わっていた」ことの答えで、今の状態ではない。画面の設計の追記 10節）', () => {
+  const landed = (correction: boolean) => `${correction ? '訂正の' : ''}確定は終わっていました（10:41）。`
+  const readingText = (correction: boolean) => `${landed(correction)}今の状態を読み込んでいます…`
+  const unreadText = (correction: boolean) => `${landed(correction)}その後に取消・訂正されていないかは、確かめられていません。［受付一覧に戻る］を押し、この受付を開き直して確かめてください。`
+  /** 「確定しました」「受付の状態」を、読み直す前・読み直せないうちに出さない。 */
+  function expectNotDone() {
+    expect(has('確定しました（')).toBe(false)
+    expect(has('受付の状態')).toBe(false)
+    expect(has(failedText)).toBe(false)
+    expect(dialog()).toBeNull()
+    expect(checkButtons()).toHaveLength(0)
+    expect(document.activeElement, 'フォーカスが body に落ちた').not.toBe(document.body)
+  }
+  function expectUnread(correction: boolean, reason: string | null) {
+    expectNotDone()
+    const notices = noticesWith(landed(correction))
+    expect(notices, '知らせは1つ').toHaveLength(1)
+    expect(text(notices[0])).toContain(unreadText(correction))
+    expect(notices[0].classList.contains('notice-warning'), '注意の形').toBe(true)
+    if (reason !== null) expect(shows(reason), '読めなかった理由は今のまま').toBe(true)
+    expect(screen.getByRole('heading', { name: '診察' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '受付一覧に戻る' })).toBeTruthy()
+    // 前に読んだ記録・下書きを、今の状態として出さない
+    expect(document.getElementById('soap-subjective')).toBeNull()
+    expect(has(written.subjective)).toBe(false)
+  }
+  const unreadable = [
+    ['500', fail500, '診察画面を開けませんでした。'],
+    ['応答がない', lost, '診察画面を開けませんでした。通信を確かめて、もう一度試してください。'],
+    ['403（権限がない）', () => problem(403, 'forbidden'), 'この操作の権限がありません。'],
+    ['403（開く理由を選ばない）', () => problem(403, 'access-reason-required'), 'この患者を開く理由を選んでいないため、診察画面を開いていません。'],
+    ['200 だが別の患者の記録', () => reply({ encounterId: 'e-1', patientId: 'p-2', otherDrafts: [], finalizedVersions: [], myDrafts: [] }), 'この受付は、開いている患者のものではありません。'],
+  ] as const
+
+  it.each(records.flatMap(([kind, correction]) => unreadable.map(([how, answer, reason]) => [kind, how, correction, answer, reason] as const)))(
+    '%sの確定を確かめ直した後の読み直しが %s：完了の形にせず、受付の状態も書かず、その後の取消・訂正を確かめられていないことを注意の形で書く。理由の知らせは今のまま。版は1つ',
+    async (_, __, correction, answer, reason) => {
+      const { server } = await open({ correction })
+      await sendFirst(server, { wrote: true, answer: lost })
+      server.plans.read.push({ answer })
+      await recheck(server)
+      await waitFor(() => expect(document.getElementById('soap-subjective')).toBeNull())
+      expectUnread(correction, reason)
+      expectOneVersion(server, correction)
+    },
+  )
+
+  it('読み直しが 401：ログインへ移すよう知らせ、完了とは書かない', async () => {
+    const { server, onUnauthorized } = await open()
+    await sendFirst(server, { wrote: true, answer: lost })
+    server.plans.read.push({ answer: () => problem(401, null) })
+    await recheck(server)
+    expect(onUnauthorized).toHaveBeenCalled()
+    expect(has('確定しました（')).toBe(false)
+    expect(has('受付の状態')).toBe(false)
+  })
+
+  it.each(
+    records.flatMap(([kind, correction]) =>
+      ([
+        ['読み直せた', () => undefined, undefined, 'done'],
+        ['読み直すと取消されていた', (s: Server) => s.voidRecord(), undefined, 'voided'],
+        ['読み直せなかった', () => undefined, fail500, 'unread'],
+      ] as const).map(([then, meanwhile, answer, end]) => [kind, then, correction, meanwhile, answer, end] as const),
+    ),
+  )('%sの確定を確かめ直し、読み直しの応答が遅れ、%s：待つ間は「終わっていました」「読み込んでいます」だけを情報の形で書き、完了の形と受付の状態を出さず、欄は書けない。届いた後の文に替わる', async (_, __, correction, meanwhile, answer, end) => {
+    const { server } = await open({ correction })
+    await sendFirst(server, { wrote: true, answer: lost })
+    meanwhile(server)
+    const release = server.hold('read', answer === undefined ? {} : { answer })
+    await recheck(server)
+    expectNotDone()
+    const waiting = noticesWith(readingText(correction))
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0].classList.contains('notice-info'), '情報の形').toBe(true)
+    if (document.getElementById('soap-subjective') !== null) {
+      expectReadOnly(correction)
+      for (const name of names) expect(tryType(name, '待つ間の文'), name).toBe(false)
+    }
+
+    await release()
+    expect(has('今の状態を読み込んでいます')).toBe(false)
+    if (end === 'done') expect(shows(doneText(correction))).toBe(true)
+    if (end === 'voided') {
+      expect(noticesWith('その後、この記録は取消されています。下で確かめてください。')).toHaveLength(1)
+      expectNotDone()
+    }
+    if (end === 'unread') expectUnread(correction, '診察画面を開けませんでした。')
+    expect(checkButtons()).toHaveLength(0)
+    expect(document.activeElement).not.toBe(document.body)
+    expectOneVersion(server, correction)
+  })
+
+  it.each(records)('最初の%sの確定がそのまま 200 で、読み直しに失敗した：今終わった確定の答えなので、今の完了の知らせと理由のまま（今も通る）', async (_, correction) => {
+    const { server } = await open({ correction })
+    type('subjective', written.subjective)
+    type('plan', written.plan)
+    await openConfirm()
+    server.plans.read.push({ answer: fail500 })
+    await press(sendButton())
+    await waitFor(() => expect(document.getElementById('soap-subjective')).toBeNull())
+    expect(shows(doneText(correction))).toBe(true)
+    expect(shows('診察画面を開けませんでした。')).toBe(true)
+    expect(has('確定は終わっていました')).toBe(false)
+    expectOneVersion(server, correction)
   })
 })
 

@@ -191,19 +191,22 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
     expect(screen.queryByText(/入力を捨てて移りますか|保存できませんでした/)).toBeNull()
   })
 
-  it('HZ-110：離れる前の保存に失敗したら、移らずに確かめを出す（既定は「この画面に残る」）', async () => {
+  it('HZ-110：離れる前の保存に失敗したら（500。保存できたか分からない。#1521）、移らずに確かめを出す（既定は「この画面に残る」）', async () => {
     fakeServer({ saves: [() => problem(500, 'internal-error')] })
     await openExamOf(/架空　太郎/)
     await screen.findByRole('heading', { name: /診察　対象/ })
     fireEvent.change(field(/S（患者の訴え）/), { target: { value: '保存できない入力' } })
     fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
     const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
-    expect(dialog.textContent).toContain('下書きとして保存できませんでした')
+    // 500 は、サーバーで保存し終わっていることがある。「保存できませんでした」「入力を捨てて」と言い切らない（#1521）
+    expect(dialog.textContent).toContain('診察の記録の入力を、下書きとして保存できたか確かめられませんでした。離れると、確かめられないまま、入力が失われるか、下書きに残ります。残すときも、消すときも、先に［この画面に残る］を押してください。')
+    expect(dialog.textContent).not.toContain('保存できませんでした')
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['この画面に残る', 'このまま移る'])
     fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
     expect(field(/S（患者の訴え）/).value).toBe('保存できない入力')
   })
 
-  it('HZ-110：帯1の［ログアウト］でも、先に下書きを保存してからログアウトを頼む。保存できなければ「ログアウトすると」と書いて確かめる', async () => {
+  it('HZ-110：帯1の［ログアウト］でも、先に下書きを保存してからログアウトを頼む。保存できたか分からなければ（500。#1521）「ログアウトすると」と書いて確かめる', async () => {
     const calls = fakeServer({ saves: [() => problem(500, 'internal-error')] })
     const onLogout = vi.fn(async () => undefined)
     await openExamOf(/架空　太郎/, onLogout)
@@ -212,7 +215,9 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
     fireEvent.click(screen.getByRole('button', { name: 'ログアウト' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })
-    expect(dialog.textContent).toContain('下書きとして保存できませんでした。ログアウトすると、保存していない入力は失われます。')
+    expect(dialog.textContent).toContain('診察の記録の入力を、下書きとして保存できたか確かめられませんでした。ログアウトすると、確かめられないまま、入力が失われるか、下書きに残ります。残すときも、消すときも、先に［この画面に残る］を押してください。')
+    expect(dialog.textContent).not.toContain('保存できませんでした')
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['この画面に残る', 'このままログアウトする'])
     fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
     expect(onLogout).not.toHaveBeenCalled()
     expect(field(/S（患者の訴え）/).value).toBe('ログアウトの前の入力')

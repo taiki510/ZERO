@@ -171,7 +171,7 @@ describe('#1386・HZ-110：診察画面を開き直す［状態を戻す］は�
 })
 
 describe('#1386・HZ-110：1つの確かめに答えた後、患者の残りの入力も続けて確かめる', () => {
-  it('診察の S が保存できず、既往歴の書きかけもある：2つ続けて確かめ、2つ目で残れば、どちらの入力も残る', async () => {
+  it('診察の S を保存できたか分からず（500。右のボタンは［このまま移る］。#1521）、既往歴の書きかけもある：2つ続けて確かめ、2つ目で残れば、どちらの入力も残る', async () => {
     const { server } = serveClinic()
     before(server, (c) => (c.method === 'POST' && c.path === '/api/encounters/e-1/records' ? problem(500, 'internal-error') : undefined))
     show(clinicDoctor)
@@ -184,7 +184,7 @@ describe('#1386・HZ-110：1つの確かめに答えた後、患者の残りの�
     const at = currentNav()
     fireEvent.click(navButton('受付一覧'))
     const first = (await expectLeaveDialog('1つ目（診察の下書き）')).textContent
-    discard()
+    discard('このまま移る')
     const second = await expectLeaveDialog('2つ目（既往歴の書きかけ）')
     expect(second.textContent).not.toBe(first)
     expect(second.textContent).toContain('架空　春子さんの既往歴・他院の処方薬に、記録していない入力があります')
@@ -224,7 +224,8 @@ const pressEnter = () => {
   if (fireEvent.keyDown(at, { key: 'Enter' })) fireEvent.click(at, { detail: 0 })
 }
 const pause = (ms: number) => act(async () => new Promise((r) => setTimeout(r, ms)))
-const leaveButton = (name = '入力を捨てて移る') => within(screen.getByRole('dialog')).getByRole('button', { name })
+/** 出ている窓の、移る方のボタン（診察の下書きを保存できたか分からない1つ目は［このまま移る］。#1521）。 */
+const leaveButton = (name: string | RegExp = /^(入力を捨てて|このまま)移る$/) => within(screen.getByRole('dialog')).getByRole('button', { name })
 
 describe('#1386 受入条件1・HZ-110（UI-5-4・UI-5-6）：続けて出る2つ目の確かめを、1つ目への続けての押しで読まずに抜けない', () => {
   const openTwo = async () => {
@@ -238,7 +239,9 @@ describe('#1386 受入条件1・HZ-110（UI-5-4・UI-5-6）：続けて出る2�
     change(text(/^S（患者の訴え）/), '架空の訴え')
     await settle()
     fireEvent.click(navButton('受付一覧'))
-    return expectLeaveDialog('1つ目（診察の下書き）')
+    const first = await expectLeaveDialog('1つ目（診察の下書き）')
+    expect(leaveButton().textContent).toBe('このまま移る')
+    return first
   }
 
   it.each<[string, () => Promise<void>]>([

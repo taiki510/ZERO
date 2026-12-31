@@ -8,6 +8,8 @@ import { expect, test } from './support/test.ts'
 
 const disease = '架空の書きかけの病名'
 const complaint = '架空の書きかけの訴え'
+// 1つ目は、診察の記録を保存できたか分からない（500）ときの名前（#1521）。2つ目より短いので、押す位置のずれも確かめに入る
+const firstName = 'このまま移る'
 const leaveName = '入力を捨てて移る'
 const dialog = (page: Page) => page.getByRole('dialog', { name: '画面を移る前に確かめてください' })
 const history = (page: Page) => page.getByRole('region', { name: /^既往歴・他院の処方薬/ })
@@ -28,7 +30,7 @@ async function expectSecondStays(page: Page, how: string): Promise<void> {
   await expect(name, how).toHaveValue(disease)
 }
 
-test('#1386 受入条件1・HZ-110：長い氏名の患者で、1つ目の確かめの［入力を捨てて移る］を続けて2回押しても（マウスの中央・右寄り、Enter）、2つ目の確かめと入力が残る。間を置いて押し直せば移れる', async ({ browser, page }) => {
+test('#1386 受入条件1・HZ-110：長い氏名の患者で、1つ目の確かめの［このまま移る］を続けて2回押しても（マウスの中央・右寄り、Enter）、2つ目の確かめと入力が残る。間を置いて押し直せば移れる', async ({ browser, page }) => {
   await sameDay(page, 180_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const v = await prepareVisit(clerk.page, '架空 長名前春子左衛門尉子', '1958-03-14', uniqueKana())
@@ -51,7 +53,7 @@ test('#1386 受入条件1・HZ-110：長い氏名の患者で、1つ目の確か
       const how = `${size.width}×${size.height} マウス2回（${where}）`
       await test.step(how, async () => {
         await askFirst(m)
-        const at = (await button(dialog(m), leaveName).boundingBox())!
+        const at = (await button(dialog(m), firstName).boundingBox())!
         const [x, y] = [at.x + at.width * across, at.y + at.height / 2]
         await m.mouse.click(x, y)
         await m.waitForTimeout(200)
@@ -67,7 +69,7 @@ test('#1386 受入条件1・HZ-110：長い氏名の患者で、1つ目の確か
     const how = `${size.width}×${size.height} Enter 2回`
     await test.step(how, async () => {
       await askFirst(m)
-      await button(dialog(m), leaveName).focus()
+      await button(dialog(m), firstName).focus()
       await m.keyboard.press('Enter')
       await m.waitForTimeout(300)
       await m.keyboard.press('Enter')
@@ -79,7 +81,7 @@ test('#1386 受入条件1・HZ-110：長い氏名の患者で、1つ目の確か
 
   await test.step('間を置いて押し直すと、2つ目にも答えて移れる', async () => {
     await askFirst(m)
-    await button(dialog(m), leaveName).click()
+    await button(dialog(m), firstName).click()
     await expect(dialog(m)).toContainText('既往歴・他院の処方薬')
     await m.waitForTimeout(1_200)
     await button(dialog(m), leaveName).click()
