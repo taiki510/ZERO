@@ -18,6 +18,8 @@ export type FailureHandling = {
   readonly clearOutcome?: boolean
   /** 記録できたか分からない（応答が届かない・サーバーの失敗）。同じ操作として送り直せば、二重には記録されない。 */
   readonly unclear?: boolean
+  /** 次に送るときは、新しい clientRequestId にする（同じ番号で違う内容を送って断られた。12.8）。 */
+  readonly newRequest?: boolean
 }
 
 function lastChangeText(body: Record<string, unknown>): string {
@@ -82,7 +84,13 @@ export function describeFailure(problem: Problem, button: string, patient: CareP
     case 'enrollment-not-active':
       return { action: 'keep', kind: 'warning', reload: true, message: '台帳の登録は、すでに終わっています。作業は閉じていません。読み直しました。' }
     case 'client-request-id-reused':
-      return { action: 'keep', kind: 'error', reload: false, message: '前に送った内容と違うため、記録しませんでした。書式を閉じて、もう一度記録してください。' }
+      return {
+        action: 'keep',
+        kind: 'error',
+        reload: true,
+        newRequest: true,
+        message: `前に送った内容と違うため、記録しませんでした。前に送った分は記録されていることがあります。読み直した連絡の記録と内容を確かめて、もう一度［${button}］を押してください。`,
+      }
     case 'invalid-assignee':
       return { action: 'keep', kind: 'warning', reload: true, message: '選んだ職員は、いまは作業を扱えません。別の職員を選んでください。' }
     case 'attempted-at-in-future':

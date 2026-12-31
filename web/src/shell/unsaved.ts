@@ -37,8 +37,11 @@ export type InputMarks = {
   readonly insurance: boolean
 }
 
-/** 節K1・K2 の段の入力。unclear は、送ったが記録できたか分からない（送っている間を含む）。 */
-export type BackgroundInput = 'none' | 'input' | 'unclear'
+/**
+ * 節K1・K2 の入力。unclear は、送ったが記録できたか分からない（段は、送っている間を含む。確かめの窓は、閉じた後も）。
+ * lost は、件がなくなって残せなかった入力の知らせを、まだ閉じていない（見えないタブに出ていることがある。#1492）。
+ */
+export type BackgroundInput = 'none' | 'input' | 'unclear' | 'lost'
 
 export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'careContact' | 'preinterview' | 'patient' | 'background' | 'insurance'
 
