@@ -2348,7 +2348,7 @@ function DraftCard({
       data-rx-card={closed ? undefined : card.prescriptionId}
       data-rx-closed={closed ? card.prescriptionId : undefined}
     >
-      <h4 className={correction || closed ? cardStyles.title : undefined} tabIndex={-1} data-rx-head={closed ? undefined : card.prescriptionId}>
+      <h4 className={correction || closed ? cardStyles.title : openedNote !== null ? styles.noted : undefined} tabIndex={-1} data-rx-head={closed ? undefined : card.prescriptionId}>
         {!closed && `処方${index}`}
         <label>
           <span className="visually-hidden">院外・院内</span>
