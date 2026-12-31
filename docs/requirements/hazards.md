@@ -41,9 +41,9 @@
 | HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示、問診の項目の設定） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |
 | HZ-701〜799 | 栄養指導の記録の画面（書き始め、確定、訂正・取消、医師の「読んだ」）。HZ-501〜600 が埋まったため、栄養指導の続きをここに置く（依頼と記録の結び付けは HZ-515〜532） | REQ-304、REQ-306、REQ-412、`nutrition-records.md`（#538・#1126）、ADR-0053 |
 | HZ-801〜899 | 職員の管理と権限（利用停止・無効化、資格情報の管理者の操作、使える管理者を残すこと、止めた医師の仕事の残り、安全設定の変更と確かめ） | NFR-006・007・009・010・013、REQ-701、`staff-administration.md`（#84）、ADR-0065 |
-| HZ-901〜999 | 受付・診療録・会計連携の流れの続き（HZ-101〜199 が埋まったため）。項目は HZ-101〜199 と同じ章に置く | HZ-101〜199 と同じ |
+| HZ-901〜999 | 受付・診療録・会計連携の流れの続き（HZ-101〜199 が埋まったため）。項目は HZ-101〜199 と同じ章に置く | HZ-101〜199 と同じ（HZ-902 は REQ-302・303・321） |
 
-M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
+M3 の段（資格確認・予診・検査・栄養指導・処方箋・次回の目安）の行がどこにあるかは、下の「M3 の業務の段ごとの結び付き」にまとめる。
 
 ### 試験の置き場所（略号）
 
@@ -374,6 +374,55 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 前回実装 | `web/src/records/previousVisits.test.tsx`（同じ。実装の試験） |
 | 通し（前回） | `web/e2e/previous-visits.e2e.ts`（同じ。本物のブラウザ） |
 | 通し（本日受付） | `web/e2e/patient-frame.e2e.ts` の PT-V で始まる試験（本物のブラウザ。応答は差し替え） |
+
+## M3 の業務の段ごとの結び付き（#552）
+
+各行に要求IDや設計メモを書いていないものがあるため、段ごとにここで結び付ける。試験の名前と確かめた範囲は、各行の「確かめている試験」「まだ確かめていないこと」が正本。この表も行があることも、危険が抑えられていることを示さない（上の「この一覧の使い方」）。#552 では試験を流し直していない。
+
+段に行を足したら、この表の番号も直す。
+
+段をまたぐ行は表に入れていない。段に関わる行を決めるときは、次も見る：検査・栄養指導の会計への送信（HZ-167〜171）、予診・検査の値の引用（HZ-177〜183）、確定の窓の重なり（HZ-186・191）、日付・時刻の取り違え（HZ-194）。
+
+| 段 | 危険事象 | 要求 | 設計（`docs/specs/`、ADR） | 名前の挙がる自動の試験がない行 |
+| --- | --- | --- | --- | --- |
+| 資格確認（保険の記録） | HZ-013・014 | REQ-207、REQ-208 の5、REQ-501 の5 | `insurance.md`、`billing-link-m3.md` | なし |
+| 資格確認（受付で保険を選び、確かめる） | HZ-143〜146 | REQ-103 の3、REQ-104、REQ-207 | `reception-insurance.md`、`insurance.md` | なし |
+| 予診 | HZ-131〜135、188〜190、192、199 | REQ-106（134 は REQ-105 の2、133・199 は引用の REQ-303 の4・6 も） | `preinterview.md`、`visit-flow.md`、`record-quotations.md`、`record-history.md`、ADR-0043、ADR-0066 | なし |
+| 検査の指示 | HZ-501〜509、537 | REQ-410（501 は REQ-601、502 は REQ-812 も） | `lab-orders-and-nutrition-requests.md`、`lab-orders-ui.md`、`missed-lab-follow-up.md`、ADR-0042 | なし |
+| 検査結果の取り込み・照合 | HZ-520〜528、581、582 | REQ-601、REQ-602（527 は REQ-604 の3 も） | `lab-results-import.md`、ADR-0045 | HZ-526 |
+| 検査結果の表示・医師の確認 | HZ-529、540〜548、555、556 | REQ-603、REQ-604 | `lab-results-review.md`、ADR-0050 | HZ-547・556 |
+| 結果への対応 | HZ-570〜579 | REQ-605 の1〜4（579 は REQ-324 の3 も） | `lab-result-followups.md`、ADR-0057 | なし |
+| 検査漏れの抽出 | HZ-223〜231 | REQ-812 | `missed-lab-follow-up.md`、ADR-0060 | なし |
+| 栄養指導の依頼 | HZ-510〜514、516、533〜536 | REQ-412（512 は REQ-107、514 は REQ-702 の2 も） | `lab-orders-and-nutrition-requests.md`、`lab-orders-ui.md`、ADR-0042、ADR-0053 | なし |
+| 栄養指導の記録 | HZ-515、517〜519、530〜532、701〜708 | REQ-306、REQ-412、REQ-320（ひな形は REQ-304） | `nutrition-records.md`、`record-templates.md`、ADR-0053 | HZ-704 |
+| 処方箋 | HZ-560〜566 | REQ-511（560 は REQ-405、564 は REQ-207 も） | `prescription-slips.md`、ADR-0056 | なし |
+| 次回の目安（入力と本体の一覧） | HZ-549〜554、580 | REQ-512、REQ-605 の5 | `next-visit-guide.md`、ADR-0051 | なし |
+| 次回の目安（継続管理の抽出） | HZ-236〜251 | REQ-813 | `next-visit-follow-up.md`、ADR-0064 | なし |
+
+### 別の患者の画面からの入力（[S-154] の型）を指示の種類ごとに当てる
+
+開いたままの別の患者の画面から指示を入れる誤りを、書き込みの口がサーバーで断ることの代表の試験。画面の守り（切り替えで入力を持ち越さない・遅れた応答を捨てる）と、書けない範囲は各行にある。患者を選び違えたまま、その患者の画面で正しく操作した場合は、どれも断れない（HZ-001・108・205）。
+
+| 指示・書き込みの種類 | 行 | 別の患者を指定すると断る試験（代表） |
+| --- | --- | --- |
+| 処方の入力・確定 | HZ-113 | `H2_create_save_finalize_or_discard_with_a_body_that_names_another_patient_or_encounter_is_409_prescription_context_mismatch_and_nothing_is_written` |
+| 処方の訂正・取消 | HZ-136 | `C7_correcting_with_the_body_of_another_patient_or_encounter_is_409_context_mismatch_and_nothing_is_written_for_start_save_finalize_discard` |
+| 病名の付ける・変える | HZ-125 | `DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written` |
+| 病名の取消 | HZ-125 | `DZ35_REQ406_6_a_body_patient_encounter_or_version_of_another_patient_is_409_disease_context_mismatch_writes_nothing_and_leaves_a_denial` |
+| 検査の指示（入力・確定・破棄） | HZ-503 | `LO3_H2_a_body_that_names_another_patient_or_encounter_is_409_lab_order_context_mismatch_and_nothing_is_written` |
+| 検査の指示の取消 | HZ-503 | 別の患者：`LO10_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_order_or_version_is_409_request_id_reused_and_cancels_nothing`／同じ患者の別の受付：`LO3_H2_cancel_with_another_encounter_of_the_same_patient_is_409_and_nothing_is_cancelled` |
+| 栄養指導の依頼 | HZ-510 | `NR_H2_a_body_that_names_another_patient_or_encounter_is_409_context_mismatch_and_nothing_is_written` |
+| 栄養指導の依頼の受け付け | HZ-510 | `NR4_accepting_with_another_patient_or_a_wrong_version_is_refused_and_nothing_is_written` |
+| 次回の目安 | HZ-549 | `NV4_patient_check_recording_removing_or_reading_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denial` |
+| 目安からの予約 | HZ-550 | `NV13_HZ204_booking_another_patient_from_a_guides_encounter_is_409_source_patient_mismatch_creates_nothing_and_leaves_a_denial` |
+| 結果への対応の指示・連絡の記録 | HZ-570 | `LF10_every_write_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denied_record` |
+| 受診時に説明 | HZ-578 | `LF3_explained_at_visit_is_rejected_for_contact_kinds_without_encounter_for_another_patients_cancelled_or_past_encounter_and_writes_neither_row` |
+| 処方箋の印刷 | HZ-562 | `PS06_another_patient_with_the_same_kana_or_another_encounter_in_the_body_is_refused_with_a_denial_and_nothing_is_written` |
+| 処方箋の交付・始末 | HZ-562 | `PS22_handover_and_settlement_with_another_patient_or_encounter_in_the_body_are_refused_with_a_denial` |
+| 処方箋の「出さない」の記録 | HZ-562 | `PS46_another_patient_an_old_version_and_an_open_correction_are_refused` |
+| 文書の書き込み | HZ-583 | `DOC31_HZ583_a_write_with_another_patient_or_another_encounter_is_a_409_changes_nothing_and_a_denial_is_recorded` |
+
+予診（HZ-131）、保険（HZ-013・143）、検査結果の手の結び付け（HZ-521）、追記（HZ-147）、問診（HZ-601）、アレルギーなど（HZ-402）は指示ではないが同じ型で、試験は各行にある。指示の種類を足すチケットは、この表に行を足す。
 
 ## 出典
 
@@ -2377,6 +2426,14 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 選んでいる薬と同じ名前で、コードだけが違う薬を打っただけのときは、止まらない（名前の文字で比べるため）。確定の窓にはコードが出る。
   - 打った文字は保存しないので、画面がロックされると消え、解いた後は元の薬（病名）が知らせなしに出る（PR #1496 の動作確認で起きた）。確定の窓には元の薬が出る。
 
+### HZ-902 前回の記録の本文をコピーして貼り、直し忘れたまま確定する
+
+- 起こりうること：医師が、参照の面に出ている前回までの記録の本文（S・O・A・P）を選んでコピーし、今日の SOAP に貼り、今日の内容に直し忘れたまま確定する。写す操作がなくても、並べて見ながら書く画面では、これがいちばん手軽な経路になる。コピーした後に別の患者を開いて貼ると、別の患者の文が入る【推測：クリップボードは患者の切り替えをまたいで残る】。
+- 害：今日診ていない所見、聞いていない訴え、前の計画が、今日の事実として確定記録に残る。それを読んだ医師・看護師・管理栄養士が判断を誤る。別の患者の文なら、別人の所見・病状で診療する。
+- 対策（一部だけ）：前回の記録の所見を今日の欄へ写す操作は置かない（`experience-design.md` 5.2。要求もない）。前回の内容は見出しに受診の日を出し、「本日でない」組に分ける（`record-history.md` 6.3・6.4。HZ-195・198）。予診・検査の値は、出所の印がつく引用で入れる（REQ-303 の4・6。HZ-178〜182）。定型の文はひな形で入れる（REQ-304。HZ-172）。誤りに気づいた後は、訂正で直す（REQ-321）。
+- 確かめている試験：なし（対策の限界）。
+- まだ確かめていないこと：コピーと貼り付けはブラウザの機能で、画面では止められない。貼った文かどうかは、記録に残らず、確定の窓でも見分けられない。実際にどのくらい起こるかは分からない。所見を写す操作を足すときは、先に要求とこの行を見直す（根拠：PR #732 の臨床安全のレビューの推奨2）。
+
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
 実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。HZ-220〜222 は #556（画面）の PM の推奨から足した。HZ-223〜231 は検査漏れの抽出（#562）の設計メモ `missed-lab-follow-up.md` 9節から、実装の PR #1076 で足した。HZ-262 は、連絡の書式の載せ替え（#825）の実装前の確かめと画面の設計の指摘から足した。
@@ -2387,7 +2444,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：受診が途切れた患者に誰も連絡せず、治療の中断に気づくのが遅れる。
 - 対策：予約に「予約済み・来院・受診済み・来院せず・取り消し」を分けて持ち、来院せずを取り消しにも受付の `cancelled` にも押し込まない（REQ-101 の7、#306）。境界で FHIR の Appointment の noshow と cancelled に分けて変換する（#306・#308）。設計：`docs/specs/appointments.md` 5.2・6.1（出来事の種類ごとの前と次の状態の組を DB の CHECK で限る）、9.1（Appointment への対応）、ADR-0031。取消は理由の種類を必須にし、来院せずとは別の操作にする（同 7.1）。
 - 作った対策（#345、T-1）：予約の表（`reception.appointment`・`appointment_event`・`appointment_state`）。出来事の `(cause, from_status, to_status)` を 6.1 の8つの組に限る CHECK（1件目を別の項に分けた形）、`previous_sequence` の CHECK（2件目以降は非NULL）、前の出来事の「次」とこの出来事の「前」を結ぶ外部キー、いまの状態の行を最後の出来事（状態・番号・予約の日）に結ぶ外部キー。来院せず（`POST /api/appointments/{id}/no-show`）と取消（`…/cancel`。理由の種類が必須で、`noshow` は種類にない）を別の口にし、取り消し・来院せずからは戻し以外に進めない。予約日を過ぎた予約の変更は 409 `appointment-overdue`。書き出しで出来事を書き出し、取り込みで組・番号・つながりを確かめる。
-- 確かめている試験：予約API `REQ101_7_HZ201_booked_noshow_and_cancelled_are_reached_by_their_operations_and_the_list_tells_noshow_from_cancelled`・`REQ101_4_noshow_and_revert_keep_who_and_when_and_copy_the_previous_content`・`REQ101_7_a_future_appointment_cannot_be_marked_noshow_422_and_nothing_is_written`・`REQ101_4_cancelled_and_noshow_appointments_go_nowhere_except_revert_from_noshow_and_nothing_is_written`・`REQ101_4_HZ201_an_overdue_appointment_cannot_be_changed_in_any_item_409_appointment_overdue`・`stopped_midway_when_the_audit_cannot_be_written_no_appointment_or_event_is_left`、予約DB `REQ101_4_events_outside_the_transition_table_or_breaking_the_chain_are_refused_by_the_database`・`REQ101_7_HZ201_a_first_event_other_than_created_booked_is_refused_by_the_check`・`REQ101_7_HZ201_a_noshow_appointment_cannot_return_to_booked_through_a_later_event_without_previous_sequence`・`REQ101_7_the_state_row_cannot_differ_from_the_last_event_even_for_the_owner`・`REQ101_4_app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row`、予約順番 `REQ101_4_HZ201_appointment_history_patient_and_tenant_hold_in_any_order_of_operations`、予約書出 `REQ101_4_appointments_and_their_events_are_exported_and_the_import_restores_them_with_the_state_rebuilt_from_the_last_event`・`REQ101_4_import_rejects_a_file_with_a_broken_appointment_history_and_imports_nothing`（#345）。来院せずの予約から受付を作るには戻しを明示し（`revertNoShow`）、戻しと来院の両方が出来事に残り、前日に来なかった予約・別の患者の来院せずは戻らない：結付API `REQ101_7_a_no_show_appointment_needs_revertNoShow_and_then_leaves_the_revert_and_the_arrival_in_the_history`・`REQ101_7_revertNoShow_does_not_skip_the_today_and_patient_checks_so_a_past_no_show_stays_and_another_patients_no_show_stays`（#368）。FHIR の Appointment への変換（noshow と cancelled の分け）は #308 で置く
+- 確かめている試験：予約API `REQ101_7_HZ201_booked_noshow_and_cancelled_are_reached_by_their_operations_and_the_list_tells_noshow_from_cancelled`・`REQ101_4_noshow_and_revert_keep_who_and_when_and_copy_the_previous_content`・`REQ101_7_a_future_appointment_cannot_be_marked_noshow_422_and_nothing_is_written`・`REQ101_4_cancelled_and_noshow_appointments_go_nowhere_except_revert_from_noshow_and_nothing_is_written`・`REQ101_4_HZ201_an_overdue_appointment_cannot_be_changed_in_any_item_409_appointment_overdue`・`stopped_midway_when_the_audit_cannot_be_written_no_appointment_or_event_is_left`、予約DB `REQ101_4_events_outside_the_transition_table_or_breaking_the_chain_are_refused_by_the_database`・`REQ101_7_HZ201_a_first_event_other_than_created_booked_is_refused_by_the_check`・`REQ101_7_HZ201_a_noshow_appointment_cannot_return_to_booked_through_a_later_event_without_previous_sequence`・`REQ101_7_the_state_row_cannot_differ_from_the_last_event_even_for_the_owner`・`REQ101_4_app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row`、予約順番 `REQ101_4_HZ201_appointment_history_patient_and_tenant_hold_in_any_order_of_operations`、予約書出 `REQ101_4_appointments_and_their_events_are_exported_and_the_import_restores_them_with_the_state_rebuilt_from_the_last_event`・`REQ101_4_import_rejects_a_file_with_a_broken_appointment_history_and_imports_nothing`（#345）。来院せずの予約から受付を作るには戻しを明示し（`revertNoShow`）、戻しと来院の両方が出来事に残り、前日に来なかった予約・別の患者の来院せずは戻らない：結付API `REQ101_7_a_no_show_appointment_needs_revertNoShow_and_then_leaves_the_revert_and_the_arrival_in_the_history`・`REQ101_7_revertNoShow_does_not_skip_the_today_and_patient_checks_so_a_past_no_show_stays_and_another_patients_no_show_stays`（#368）。FHIR の Appointment への変換（noshow と cancelled の分け）は #308 で置いた（次の行）
+- 確かめている試験（FHIR の読み。#308）：`Issue308FhirReadAcceptanceTests` の `AC4_T_A1_each_appointment_state_maps_one_to_one_and_noshow_and_cancelled_are_different_values`（5つの状態が1対1。来院せずは取り消しの理由を持たない。`status` で絞れる）・`AC4_T_A2_reverted_noshow_and_appointment_restored_by_cancelling_the_encounter_are_booked`
 - 作った対策（#376、T-3。画面）：来院せずと取り消しを、操作の名前（［来院せずにする］／［予約を取り消す］）・別々のダイアログの見出しと本文の1文目・使い分けの文・実行のボタンの文字で分け、取り消しは理由の種類（4つ。既定なし）を選ぶまで押せない。予約の日が今日以前の予約の取り消しでは「来院しなかったのなら来院せず」の注意と［来院せずにするに切り替える］を出す。一覧の状態の列は来院せずを灰にせず、取り消しだけを理由の種類つきの灰系にする。予約日を過ぎて未処理の予約は「要対応」の文字と注意の枠で出し、件数を見出しに出し、［表示する］で日をまたいだ一覧（`GET /api/appointments?view=overdue`。期間で切らない）にする（`appointments.md` 13.3・13.4・13.7・13.8）。隣の行の誤り：行ごとにボタンを並べず、選んだ行の患者と予約を操作の帯に大きく出し、ダイアログにも対象の患者と予約を出す。選んだ行は予約IDで覚え、読み直しで同じ予約がなければ選びを外す。クリックで選んだ行にフォーカスも移し、ダイアログを閉じた後にフォーカスが前の行に戻って選びが替わる誤りを防ぐ（#376 の実装で見つけて直した）。
 - 確かめている試験（T-3）：画面 `web/src/appointments/appointments.test.tsx` の「来院せずと取り消しの区別」の5本（`HZ-201：来院せずにするのダイアログは別の見出し…`・`HZ-201：予約日を過ぎた予約の取り消しでは、注意の枠で…`・`HZ-201：取り消しは理由の種類（4つ。既定なし）を選ぶまで押せず…`・`HZ-201：409 appointment-arrived は…`・`REQ-101-7：二度押しで同じ操作を2回送らない`）、「画面AP1」の `REQ-101-3：…来院せずは灰にせず、取り消しは理由の種類つきで灰系`、「予約日を過ぎて未処理」の3本、「選んだ行に操作が向かう」の5本と、実装で足した `HZ-201：同じ患者に2行あるとき、2行目を選んで…`・`UI-3-10：初めに選んだ行…ダイアログを Esc で閉じても、選びが初めの行に戻らない`。予約API `HZ201_overdue_view_returns_unprocessed_appointments_before_today_oldest_first_and_the_count_matches`（#376）
 - 確かめている試験（器への載せ替え。#823）：`web/src/appointments/appointmentFrame.acceptance.test.tsx` の「HZ-201：予約済み・来院・受診済み・来院せずは同じ形のラベル（plain）、取り消しだけが灰系…」「【回帰】13.4（…）：出す操作と並び・理由の文は変えない」「画面の設計⑤（…）：左端（Enter の既定の操作）だけが主な操作の形で、…」「AP5・HZ-201・409 appointment-arrived：…」「AP5・HZ-201・UI-5-1：「元に戻せません」の文は理由の種類より前に、…」「【回帰】AP5 → AP4・HZ-201：…」「【回帰】AP4／AP5／AP6・二重に送った：…」「AP4／AP5／AP6・UI-5-6・…：断られたら理由を窓の中に残して…」、`web/src/appointments/appointmentFrame.impl.test.tsx` の「#823 予約の窓で送ったときの 403（…）」の「来院せずにする：…」と「#823 送信中に窓を閉じ、応答が後から届いても、選んだ患者・開いている窓・選び直した日付は変わらない（HZ-010・HZ-201）」の「…：別の患者の同じ窓を開いた後に届いても、その窓を閉じず、…その窓の実行は、その患者に送る」ほか、`web/e2e/appointment-frame.e2e.ts` の「#823・UI-5-1・HZ-201：1366×660 で、最も長い氏名の患者の本日の予約を取り消す窓は、…」「#823・AP4／AP5／AP6・UI-5-6：実行を押した同じ座標を、…もう一度押しても、…」
@@ -2396,7 +2454,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#820）：`web/src/patients/patientFrame.acceptance.test.tsx` の「#820 予約一覧の3つの窓：閉じた後の失敗と、結果が分からないとき…」と「#820 C の予約の札の3つの窓：…」の全部、`web/src/patients/patientFrame.impl.test.tsx` の「来院せずにする：500 の後に［来院せずにしたか確かめる］を押して閉じ、403 が届いたら、…」、`web/e2e/patient-frame.e2e.ts` の「#820・UI-7-6：本物のブラウザで、…」の2本と、「#820・HZ-201・UI-6-9（実装者が足した試験）：…、予約が10件ある患者で、…」の2本・「#820・UI-6-9（実装者が足した試験）：1366×768、予約の窓を送信中に閉じ、別の予約の窓を開いている間に 403 が届いたら、…」
 - 作った対策（#1302）：受け付けた後、予約を読み直すまでの間、受け付ける前の予約の行と操作を「本日」の札に残さない。試験は HZ-204 の「受け付けた後、…」。
 - 残る危険（#820）：知らせが届いたときに職員がほかの札か入力の欄へ移っていると、画面を動かさないので、予約の札へ戻るまで失敗の知らせが見えないことがある。
-- まだ確かめていないこと：FHIR への変換（#308）。医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。画面の見せ方は上の T-3 で置いたが、読まずに選べば防げない）。予約の日が過ぎた予約で選べる理由の種類を絞るかは、臨床安全の担当と決める（`appointments.md` 13.8）。予約なしで受け付けた患者の予約が「予約済み」のまま残り、職員が誤って来院せずにしうる（`appointments.md` 10.2。抽出は受付で判定するので漏れない）。予約日を過ぎた予約を変更で先の日付に動かして来なかった事実を上書きする道は、API の 409 `appointment-overdue` で止める（同 7.1。試験は T-1）。
+- まだ確かめていないこと：医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。画面の見せ方は上の T-3 で置いたが、読まずに選べば防げない）。予約の日が過ぎた予約で選べる理由の種類を絞るかは、臨床安全の担当と決める（`appointments.md` 13.8）。予約なしで受け付けた患者の予約が「予約済み」のまま残り、職員が誤って来院せずにしうる（`appointments.md` 10.2。抽出は受付で判定するので漏れない）。予約日を過ぎた予約を変更で先の日付に動かして来なかった事実を上書きする道は、API の 409 `appointment-overdue` で止める（同 7.1。試験は T-1）。
 
 ### HZ-202 予約を取り消して取り直していない・次の予約がない患者が、抽出の条件の上で拾えない
 
@@ -2433,7 +2491,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#1177）：当日の予約 `AC2_after_the_task_was_closed_the_patient_is_not_picked_on_the_day_and_is_picked_again_when_she_does_not_come`（閉じ方4通り × 当日の来院せず・翌日）・`AC2_after_the_task_was_closed_a_patient_who_came_on_the_day_leaves_the_closed_list_and_is_not_picked`
 - 残る危険（#1177）：予約を取って閉じた患者が、予約の当日の朝、来院するまで「閉じた後も残っている患者」の欄に出る。欄の行には予約の日が出ないので、閉じた作業を開いて予定の経過を見ないと、その日に来る患者だと分からず、要らない電話をしうる。担当のある作業は増えず、来院すれば次の抽出で欄から消える。欄からも消して漏らすより、害が小さい側に倒した。
 - 集計（#558）：取り消した作業は理由ごとの件数で出し、「閉じた後も残っている患者」は種類ごとの件数と、更新した抽出の日時を付けて出す（集計API `MT1_MT10_架空の1か月の数が手で数えた値と一致し_患者も作業も出ない`・`MT16_いまの数の日時は_その数を更新した抽出の日時で_確かめていなければnull`）。
-- まだ確かめていないこと：本体へ書き戻す場合（#308 の拡張）の判定。事実の指紋が予定の日時を含まないため、日時だけを変えた取り直しで拾い直さない場合は HZ-217 に分けた。「閉じた後も残っている患者」の欄を画面に出すこと（M5-02）。欄の患者には担当がいないので、欄の件数を一覧の上と集計に出して人の目に入るようにする（REQ-805 の4、REQ-811 の1。PR #565 の臨床安全レビュー推奨2）。これも M5-02・M5-04 で確かめる。
+- まだ確かめていないこと：本体へ書き戻す場合（#308 の拡張）の判定。事実の指紋が予定の日時を含まないため、日時だけを変えた取り直しで拾い直さない場合は HZ-217 に分けた。「閉じた後も残っている患者」の欄の患者には担当がいない。件数は一覧の上（#556）と集計（#558）に出す（REQ-805 の4、REQ-811 の1。画面の試験「REQ-803-8：開くと抽出してから条件と一覧を読み、条件と限界の文を畳まずに出し、別の欄の件数は0件でも出す」、集計画面「V-55・HZ-254：知らせの全文と、閉じた後も（種類ごと）・台帳の要確認の横の抽出の日時が出る」）。職員がその件数を見て動くかは試験では分からない。
 
 ### HZ-204 予約の「来院」が、別の患者の受付に結び付く、または受付を取り消した後も残る
 
@@ -2449,7 +2507,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#820）：`web/src/patients/patientFrame.acceptance.test.tsx` の「#820 C 患者の基本情報：「本日」の札…」の「HZ-204：…」の3本・「画面の設計3節：受け付けるボタンは「本日」の札だけに置き、…」・「UI-6-12・HZ-001・HZ-204（順番を変えても成り立つ。種 820・204・31）：…」、`web/e2e/patient-frame.e2e.ts` の「#820・V-06：…」（本日の予約2件とボタンが、開いた直後に見える）・「【回帰】#820・HZ-204・HZ-205：…」
 - 作った対策（#1302、`patient-today-encounters.md` 9.1）：「本日」の札で、受付と予約の対応を `appointmentId` で出す（受付の行に「再診（予約 10:00 から）」、予約の行に「10:05 の受付」）。取消した受付と、受付と食い違う予約は対応させない。予約が読めない間は「再診（予約から）」とだけ出す。受け付けた後は予約を読み直し、届くまで［この予約で受け付ける］を残さない。
 - 確かめている試験（#1302）：本日受付受入「TE-31：…」の4件（受付2件・予約2件で入れ替わらない、取消と受け付け直しの2件、対応が見つからない・食い違い、予約が読めない間）、本日受付API `TE1_an_encounter_made_from_an_appointment_returns_that_appointment_id`、本日受付実装「受け付けた後、予約の読み直しが届くまで、受け付ける前の予約の行（［この予約で受け付ける］）を札に出さない（HZ-204）」、通し（本日受付）「#1302・PT-V2・HZ-108・HZ-204：…」（対応の文が送らずに見える）。
-- まだ確かめていないこと：FHIR の境界（取り消した受付を `entered-in-error` で出す。#308）。同じ患者の別の予約（同じ日の別の時刻・別の種類）に結び付ける誤りは、患者が同じなので制約では防げない（対策の限界。別の日の予約は 409 `appointment-not-today` で止める。結び付ける予約の時刻・種類の見せ方は `appointments.md` 13節（画面の設計）に渡した）。(a) の外部キーが守るのは予約と受付の患者が同じことで、予約の患者そのものの誤りは守らない（HZ-205）。
+- 確かめている試験（FHIR の読み。#308）：`Issue308FhirReadImplementationTests` の `AC4_only_encounters_made_from_an_appointment_reference_it_even_when_cancelled_and_cancelled_encounters_are_entered_in_error`（取り消した受付は `entered-in-error`。予約から作った受付だけが予約を指す）
+- まだ確かめていないこと：同じ患者の別の予約（同じ日の別の時刻・別の種類）に結び付ける誤りは、患者が同じなので制約では防げない（対策の限界。別の日の予約は 409 `appointment-not-today` で止める。結び付ける予約の時刻・種類の見せ方は `appointments.md` 13節（画面の設計）に渡した）。(a) の外部キーが守るのは予約と受付の患者が同じことで、予約の患者そのものの誤りは守らない（HZ-205）。
 
 ### HZ-205 電話の予約で別の患者を選び、その誤りが予約からの受付で受付・診療録・会計に伝わる
 
@@ -3303,6 +3362,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - まだ確かめていないこと（残る危険）：
   - **件の最後の訂正の版だけを抜いた書き出しは止まらず、訂正前の内容が今の内容として入る。** 医師が、直したはずの古い原因を見て処方しうる。訂正は台帳に行を作らないので照らす相手がない（背景細工実装 `The_guarantee_stops_there_an_export_that_lost_only_the_last_correction_comes_in_with_the_content_before_it` で、止まらないことを固定した）。守れるのは書き出しの署名だけ（`tenant-export.md` 12節の4。M4・本番前）。
   - 件・版・台帳をそろえて別の患者に付け替えた、または正しい形の別の文字に変えた細工も、同じく署名でしか守れない（HZ-301 と同じ限界）。
+  - **「なし（確認済み）」の後に足した薬のアレルギーを、件・版・台帳の行（`entry_created`）ごとそろえて抜いた書き出しは止まらず、帯が「なし（確認済み）」に戻る。** 医師がアレルギーのある薬を処方しうる。「未確認」と違って聞き直すきっかけがない（PR #1112 の臨床安全 R1。動作確認で取り込めることを確かめた。止まらないことを固定する自動の試験はなく、#337 に回した。守れるのは署名、または監査の記録との照らし）。
   - 版30以下の書き出しだけが残った医療機関では、聞き直して記録するまで、アレルギーなどが戻らない。
   - 古い版から取り込んだことの知らせは、運用者の出力にしか出ず、診察する職員の画面には出ない（「未確認」とだけ見える）。画面に出すかは M4 の移行の手順書で決める。
   - 元の DB で件と台帳が既に食い違っている患者がいる医療機関は、書き出しは成功するが取り込みで全体を拒まれ、復元が要るときまで気づけない。書き出しの時点で知らせるかは #337（本番前）。
@@ -4567,6 +4627,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 確かめている試験（#550 の C）：CountsAndReview `DOC22_REQ333_…` の4本（交付まで経過を出さない、暦と日本の日付、渡し直し・訂正の版・取消した文書、設定が読めないとき）／PaperUnit `DOC22_HZ595_the_elapsed_time_follows_the_calendar_at_the_end_of_a_month`（10-31 から2月の末日など）／OutputRule `DOC22_the_setting_is_listed_with_its_range_and_without_a_suggested_number`（設定の一覧に範囲と保存した値が出て、既定の数は出ない）。
 - まだ確かめていないこと：交付を誤って記録すると、見直しの時期がずれたまま直せない（HZ-592。#1153）。ZERO を使う前に紙で渡した計画は数えられない。目立たせるのは時期の事実だけで、見直しが要るかは医師が決める。
 - 文書を書く画面（#550 の E2a。略号 Exam・Write・Finalize・Late は `web/src/documents/documents<略号>.acceptance.test.tsx`、通し（文書）は `web/e2e/document-write.e2e.ts`）：診察画面の直前の交付は、サーバーの日付と月数をそのまま書き、画面で計算しない。読めないときは「なし」と出さない。確かめている試験：Exam「REQ-333・HZ-595 直前の交付の文」の組、サーバー `DOC22_REQ333_the_counts_answer_carries_the_same_care_plan_review_as_the_list_through_handover_setting_correction_unreadable_setting_and_cancellation`。
+- 文書の一覧の先頭（#1550）：直前の交付はサーバーの `carePlanReview` だけから出し、行の交付日から計算しない。読めないとき・項目がないときは「なし」と出さない。行にもっと新しい交付日が見えるときは、数え方を1文で添える。確かめている試験：`web/src/documents/documentsListHandover.test.tsx` の「REQ-333・HZ-595 DOC-V30 一覧の先頭の、療養計画書の直前の交付」の組。
 
 ### HZ-596 写し・古い記録の版の紙を、最新として読む
 

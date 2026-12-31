@@ -239,7 +239,7 @@ public sealed class Issue550RecordPrintRoleAuditTests : Issue550RecordPrintBase
 
         string[] values = ["目印", "架空の評価", "太郎", "7.45", "6.91", "HbA1c"];
         foreach (var raw in refusals)
-            foreach (var value in values.Concat([w.P1, w.P2, a, x, valueA.Id, valueX.Id])) Assert.False(Regex.Unescape(raw).Contains(value, StringComparison.OrdinalIgnoreCase), $"断りに {value} が出た：{raw}");
+            foreach (var value in values.Concat([w.P1, w.P2, a, x, valueA.Id, valueX.Id])) Assert.False(IdentifierNoise.StripTimingFractions(Regex.Unescape(raw)).Contains(value, StringComparison.OrdinalIgnoreCase), $"断りに {value} が出た：{raw}");
         foreach (var value in new[] { "目印", "架空の評価", "太郎", "7.45 %", "6.91 %" }) Assert.False(await AuditRowsContainAsync(w.Q.S.Tenant, value), $"監査に {value} が出た");
         AssertLogsDoNotContain("目印", "架空の評価", "太郎", "7.45 %", "6.91 %");
     }

@@ -334,6 +334,10 @@ test('DOC-V12・V13（HZ-589・HZ-590・HZ-592 のうち、この流れだけ）
   for (const name of [PRINT, HANDOVER]) await expect(button(m, name)).toHaveAttribute('aria-disabled', 'true')
   await expect.poll(() => m.evaluate(() => document.activeElement === document.body), { message: 'フォーカスが body にある' }).toBe(false)
   await expect(list(m)).toContainText('交付後に訂正')
+  // #1550（REQ-332 の6・333 の1）：渡した第1版の行で、誰がどう渡したかが読める。一覧の先頭に直前の交付が出る
+  const firstVersion = list(m).locator(`[data-document="${documentId}"] > span`).filter({ hasText: /^確定　第1版/ })
+  await expect(firstVersion).toContainText(/渡した記録：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2} [^（]+（窓口で手渡し）/)
+  await expect(list(m).locator('p').first()).toContainText('療養計画書の直前の交付')
   await snap(m, 'documents-verify-replaced')
   await clerk.close()
 })

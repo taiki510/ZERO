@@ -37,7 +37,7 @@ public sealed class Issue550RecordPrintNoticeTests : Issue550RecordPrintBase
             ((string)row["recordId"]!, (string)row["versionId"]!, (int)row["versionNumber"]!, (string)row["recordType"]!, (string)row["serviceDate"]!, (bool)row["isCurrent"]!, (bool)row["voided"]!));
         Assert.Equal(w.DoctorId, (string)row["finalizedBy"]!["staffId"]!);
         Assert.Equal([("referral", w.Today, (string?)w.Today)], CopiesOf(row));
-        foreach (var value in new[] { "架空の訴え", "架空の所見", "架空の評価", "架空の計画", "7.40" }) Assert.DoesNotContain(value, notice.ToJsonString(Plain), StringComparison.Ordinal); // 値・4欄は返さない
+        foreach (var value in new[] { "架空の訴え", "架空の所見", "架空の評価", "架空の計画", "7.40" }) Assert.DoesNotContain(value, IdentifierNoise.StripTimingFractions(notice.ToJsonString(Plain)), StringComparison.Ordinal); // 値・4欄は返さない。時刻の小数部（…:47.40…）は除いて探す（#1553）
         Assert.Equal(before + 1, await NoticeCountAsync(c));
 
         await AssertNotConcernedAsync(w, d, a);

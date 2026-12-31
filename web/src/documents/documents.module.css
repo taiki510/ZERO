@@ -546,6 +546,11 @@
   gap: var(--zero-space-half);
 }
 
+/* 渡した記録：長い氏名・渡し方は折り返し、切らない */
+.handed {
+  overflow-wrap: anywhere;
+}
+
 /* 未交付だけ（することの残る文書）：文字が主。色を付けない（ui-guidelines.md 4節の文書の印） */
 .need {
   border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);

@@ -5,11 +5,22 @@ import { ForbiddenError, type Problem } from '../patients/api'
 import { withoutPrescriptionUnknown } from '../records/leaveExam'
 import { LeavingContext, useReveal } from '../shell/leaving'
 import { Button, formatDateTime, Notice, SelectField, StateLabel } from '../ui'
-import { createDocument, fetchActiveTemplates, type DocumentRow, type TemplateChoice } from './api'
+import { createDocument, fetchActiveTemplates, type CarePlanReview, type DocumentRow, type TemplateChoice } from './api'
 import styles from './documents.module.css'
 import type { CountsState, DocumentsUse, ExamDocuments } from './examDocuments'
 import { LIST_UNREAD, mismatchText, REVIEW_REASON, REVIEW_UNREAD, reviewText } from './text'
 import { focusIsLost } from './writeView'
+
+/** 直前の交付の文と形（診察画面と文書の一覧で同じ）。 */
+export function ReviewSentence({ review }: { review: CarePlanReview | null }) {
+  const { line, highlight, settingUnreadable } = reviewText(review)
+  return (
+    <>
+      {line} {highlight !== null && <span className={styles.over}>{highlight}</span>}
+      {settingUnreadable && '見直しの月数の設定を読み込めませんでした。'}
+    </>
+  )
+}
 
 /** 療養計画書の直前の交付（26.3）。事実だけを出し、見直しを勧める文は書かない（12節）。 */
 export function CarePlanReviewLine({ counts, onReread }: { counts: CountsState; onReread?: () => void }) {
@@ -33,13 +44,7 @@ export function CarePlanReviewLine({ counts, onReread }: { counts: CountsState; 
           )}
         </>
       )
-    const { line, highlight, settingUnreadable } = reviewText(counts.counts.review)
-    return (
-      <>
-        {line} {highlight !== null && <span className={styles.over}>{highlight}</span>}
-        {settingUnreadable && '見直しの月数の設定を読み込めませんでした。'}
-      </>
-    )
+    return <ReviewSentence review={counts.counts.review} />
   }
   return (
     <p ref={lineRef} tabIndex={-1} className={styles.reviewLine}>
