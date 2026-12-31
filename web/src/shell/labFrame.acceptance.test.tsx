@@ -129,16 +129,25 @@ const readPaths = {
 type Server = {
   /** 先に見る差し替え（GET）。undefined ならふつうに答える。試験の途中で付け替えてよい。 */
   on?: (path: string, ordinary: () => Response) => Answer | undefined
+  /** 書き込み（POST）への答え。渡さなければ 404。 */
+  write?: (path: string, body: Json) => Answer
+  /** 記録の後に変わった指示の中身（followUpId ごと）。指示の並びと詳細の両方の応答に効く。 */
+  changed?: Record<string, Json>
 }
 
 function serve(server: Server = {}): Server {
+  const now = (who: Who, which: Which): Json => ({ ...followUp(who, which), ...server.changed?.[`f-${who.patientId}-${which}`] })
+  const list = (who: Who): Json => {
+    const reports = [{ reportId: `r-${who.patientId}`, collectedOn: '2026-12-15', sourceName: '架空検査センター', itemNames: 'HbA1c', followUps: [now(who, 'a'), now(who, 'b')] }]
+    return { ...followUpsBody(who), openCount: reports[0]!.followUps.filter((f) => f.state === 'pending' || f.state === 'unreached').length, reports }
+  }
   const ordinary = (path: string): Response => {
     for (const who of people) {
       if (path === `/api/patients/${who.patientId}`) return json(patientBody(who))
       if (path === readPaths.table(who)) return json(tableBody(who))
       if (path === `/api/lab-reports/r-${who.patientId}`) return json(reportBody(who))
-      if (path === readPaths.list(who)) return json(followUpsBody(who))
-      for (const which of ['a', 'b'] as const) if (path === readPaths.detail(who, which)) return json(followUp(who, which))
+      if (path === readPaths.list(who)) return json(list(who))
+      for (const which of ['a', 'b'] as const) if (path === readPaths.detail(who, which)) return json(now(who, which))
     }
     if (path === '/api/lab-followups') {
       // 7.3 の一覧：患者ごとに1つ目の指示の行（種類の名前は kindName）
@@ -155,7 +164,7 @@ function serve(server: Server = {}): Server {
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).split('?')[0]!
-      if ((init?.method ?? 'GET') !== 'GET') return problem(404, 'not-found')
+      if ((init?.method ?? 'GET') !== 'GET') return (await server.write?.(path, JSON.parse(String(init?.body ?? '{}')) as Json)) ?? problem(404, 'not-found')
       return (await server.on?.(path, () => ordinary(path))) ?? ordinary(path)
     }),
   )
@@ -239,6 +248,23 @@ function expectHead(screenName: '検査結果' | '結果への対応', who: Who,
   return heading
 }
 
+const stateTexts = ['対応待ち', '連絡がつかず残す', '対応済み', '取り下げ']
+/** その文字だけの要素のうち、見出しの行（指示の並びより上）にあるもの。「指示」の欄の見出しの「取り下げ」などは数えない。 */
+const inHeadRow = (text: string) => within(main()).queryAllByText(text, { exact: true }).filter((el) => isBefore(el, orders()))
+/** 見出しの行の種類・状態・［指示を取り下げる］が、この指示の、この状態のものだけである。 */
+function expectHeadRowOf(which: Which, state: string, canWithdraw: boolean, when: string) {
+  for (const x of ['a', 'b'] as const) expect(inHeadRow(kinds[x].name), `${when}：見出しの行の種類「${kinds[x].name}」`).toHaveLength(x === which ? 1 : 0)
+  for (const x of stateTexts) expect(inHeadRow(x), `${when}：見出しの行の状態「${x}」`).toHaveLength(x === state ? 1 : 0)
+  expect(buttons('指示を取り下げる'), `${when}：［指示を取り下げる］の数`).toHaveLength(canWithdraw ? 1 : 0)
+}
+/** どの指示の中身も読めていない間：種類・状態・［指示を取り下げる］が、どの指示のものも出ていない。 */
+function expectNoFollowUpShown(when: string) {
+  for (const x of [...Object.values(kinds).map((k) => k.name), ...stateTexts]) expect(within(main()).queryAllByText(x, { exact: true }), `${when}：読めていないのに「${x}」が出ている`).toHaveLength(0)
+  expect(buttons('指示を取り下げる'), `${when}：どの指示を取り下げるのか分からないボタンが出ている`).toHaveLength(0)
+}
+/** 検査結果（LR）の「未確認 N件」。 */
+const expectNoPendingCount = (when: string) => expect(flat(main()), `${when}：読めていないのに、未確認の件数が出ている`).not.toMatch(/未確認\s*\d+\s*件/)
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -275,6 +301,7 @@ describe('#1415 受入条件7・3（A）・UI-2-4・UI-6-10：結果への対応
     expect(reread(), '［読み直す］の数').toHaveLength(rereads)
     expect(flat(main()), '別の患者の指示が出ている').not.toContain(`${p1.patientId} の`)
     expect(flat(main()), '読めていないのに、電話番号が出ている').not.toMatch(/電話番号/)
+    expectNoFollowUpShown('この状態')
   })
 
   it('読めたとき：見出しの行の下に指示の並び、その下に指示の中身が出る。種類・状態・［指示を取り下げる］・［対応待ちの一覧に戻る］は、指示の並びより上（見出しの行）にある', async () => {
@@ -343,11 +370,130 @@ describe('#1415 の画面の設計5節（LF2）・HZ-570：見出しが指示の
   })
 })
 
+describe('#1415・HZ-570：同じ患者の別の指示を選んだ後に、前の指示の詳細が遅れて届いても、見出しの行（種類・状態・［指示を取り下げる］）は前の指示のものにならない', () => {
+  it.each([
+    ['読めた後', 'すぐ読める'],
+    ['読めなかった（500）後', '失敗する'],
+    ['まだ届かない間', '後で届く'],
+  ] as const)('2つ目の指示の詳細が、%sに、1つ目が届く', async (_when, second) => {
+    const server = serve()
+    const first = held(() => json(followUp(p1, 'a')))
+    const later = held(() => json(followUp(p1, 'b')))
+    const asked: Which[] = []
+    server.on = (path) => {
+      if (path === readPaths.detail(p1, 'a')) {
+        asked.push('a')
+        return first.answer
+      }
+      if (path !== readPaths.detail(p1, 'b')) return undefined
+      asked.push('b')
+      return second === '失敗する' ? problem(500, 'internal') : second === '後で届く' ? later.answer : undefined
+    }
+    show()
+    await openLf2(p1)
+    // 1つ目の詳細を頼み終え、まだ届いていない
+    await waitFor(() => expect(asked).toEqual(['a']))
+    press(await within(main()).findByRole('button', { name: /^受診の案内/ }))
+    await waitFor(() => expect(asked).toEqual(['a', 'b']))
+    await settle()
+    const check = (when: string) => {
+      expectHead('結果への対応', p1, when)
+      expect(within(main()).queryByText(memoOf(p1, 'a')), `${when}：1つ目の指示のメモ`).toBeNull()
+      if (second === 'すぐ読める') {
+        expect(within(main()).getByText(memoOf(p1, 'b')), when).toBeTruthy()
+        expectHeadRowOf('b', '連絡がつかず残す', true, when)
+      } else expectNoFollowUpShown(when)
+    }
+    check('1つ目が届く前')
+    await first.release()
+    await settle()
+    check('1つ目が届いた後')
+    if (second === '失敗する') return
+    if (second === '後で届く') {
+      await later.release()
+      await settle()
+      expectHeadRowOf('b', '連絡がつかず残す', true, '2つ目も届いた後')
+    }
+    // 取り下げる窓と、送る先が、2つ目の指示のもの（取り下げは元に戻せない）
+    const written: string[] = []
+    server.write = (path) => {
+      written.push(path)
+      return json({ followUpId: `f-${p1.patientId}-b`, state: 'withdrawn' }, 201)
+    }
+    press(buttons('指示を取り下げる')[0]!)
+    const dialog = await screen.findByRole('dialog', { name: '指示を取り下げる' })
+    expect(flat(dialog)).toContain(memoOf(p1, 'b'))
+    expect(flat(dialog)).not.toContain(memoOf(p1, 'a'))
+    fireEvent.change(within(dialog).getByLabelText(/^取り下げる理由/), { target: { value: '架空の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取り下げる' }))
+    await waitFor(() => expect(written).toEqual([`/api/lab-followups/f-${p1.patientId}-b/withdrawal`]))
+    await settle()
+  })
+})
+
+describe('#1415・HZ-571：結果への対応（LF2）で記録した後、読み直すと、見出しの行の状態と［指示を取り下げる］が、記録の後の状態に変わる', () => {
+  const id = `f-${p1.patientId}-a`
+  const told = { occurredAt: '2026-12-17T04:20:00+00:00', method: 'phone' }
+  const completedBy = (staff: typeof doctor): Json => ({
+    state: 'completed',
+    completion: told,
+    toldPatient: true,
+    toldAt: told.occurredAt,
+    toldMethod: told.method,
+    actions: [{ actionId: 'a-1', entryKind: 'completion', ...told, result: null, note: null, recordedBy: staff, recordedAt: '2026-12-17T04:20:30+00:00', retraction: null }],
+  })
+  const withdrawnNow: Json = { state: 'withdrawn', withdrawal: { withdrawnAt: '2026-12-17T04:30:00+00:00', withdrawnBy: doctor, reason: '架空の理由' } }
+
+  /** ［対応済みにする］［指示を取り下げる］の窓を開き、要る欄を入れて実行する。 */
+  async function run(action: '対応済みにする' | '指示を取り下げる') {
+    press(buttons(action)[0]!)
+    const dialog = await screen.findByRole('dialog', { name: action })
+    if (action === '対応済みにする') fireEvent.change(within(dialog).getByLabelText('伝えた方法'), { target: { value: 'phone' } })
+    else fireEvent.change(within(dialog).getByLabelText(/^取り下げる理由/), { target: { value: '架空の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: action === '対応済みにする' ? action : '取り下げる' }))
+    return dialog
+  }
+
+  it.each([
+    { name: '対応済みにした', action: '対応済みにする', path: 'actions', reply: () => json({ followUpId: id, state: 'completed' }, 201), after: completedBy(doctor), notice: /対応済みにしました（/, close: null, state: '対応済み' },
+    { name: '指示を取り下げた', action: '指示を取り下げる', path: 'withdrawal', reply: () => json({ followUpId: id, state: 'withdrawn' }, 201), after: withdrawnNow, notice: /取り下げました（/, close: null, state: '取り下げ' },
+    { name: '対応済みにしようとしたら、別の職員が先に対応済みにしていた（409）', action: '対応済みにする', path: 'actions', reply: () => problem(409, 'lab-followup-completed'), after: completedBy(clerk), notice: /架空 花子が先に対応済みにしました/, close: '最新の内容を読み直す', state: '対応済み' },
+    { name: '取り下げようとしたら、別の職員が先に対応済みにしていた（409）', action: '指示を取り下げる', path: 'withdrawal', reply: () => problem(409, 'lab-followup-completed'), after: completedBy(clerk), notice: /すでに対応済みになっています。記録していません。/, close: 'やめる', state: '対応済み' },
+  ] as const)('$name', async ({ action, path, reply, after, notice, close, state }) => {
+    const written: string[] = []
+    const server = serve()
+    server.write = (to) => {
+      written.push(to)
+      server.changed = { [id]: after }
+      return reply()
+    }
+    show()
+    await openLf2(p1)
+    await within(main()).findByText(memoOf(p1, 'a'))
+    await settle()
+    expectHeadRowOf('a', '対応待ち', true, '記録の前')
+
+    const dialog = await run(action)
+    if (close !== null) {
+      await within(dialog).findByText(notice)
+      fireEvent.click(within(dialog).getByRole('button', { name: close }))
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await within(main()).findByText(notice)
+    await settle()
+    expect(written).toEqual([`/api/lab-followups/${id}/${path}`])
+    expectHead('結果への対応', p1, '記録の後')
+    expect(within(main()).getByText(memoOf(p1, 'a'))).toBeTruthy()
+    // 「対応待ち」と［指示を取り下げる］が残らず、種類は記録した指示のまま
+    expectHeadRowOf('a', state, false, '記録の後')
+  })
+})
+
 describe('#1415 受入条件8・3（A）・UI-6-10：検査結果（LR）は、どの状態でも同じ見出しの行が出て、［読み直す］が1つだけある', () => {
   it.each([
     { state: '読み込み中', answer: () => new Promise<Response>(() => undefined), text: '検査結果を読み込んでいます…' },
     { state: '空', answer: (who: Who) => json(emptyTable(who)), text: 'この患者の検査結果はありません。' },
-  ])('$state：［読み直す］は見出しの行にあり、文の下に離れていない', async ({ answer, text }) => {
+  ])('$state：［読み直す］は見出しの行にあり、文の下に離れていない', async ({ state, answer, text }) => {
     serve({ on: (path) => (path === readPaths.table(p2) ? answer(p2) : undefined) })
     show()
     await openLr(p2)
@@ -356,6 +502,7 @@ describe('#1415 受入条件8・3（A）・UI-6-10：検査結果（LR）は、�
     const heading = expectHead('検査結果', p2)
     expect(reread(), '［読み直す］の数').toHaveLength(1)
     expect(isBefore(heading, reread()[0]!) && isBefore(reread()[0]!, shown), '［読み直す］が、見出しと文の間（見出しの行）にない').toBe(true)
+    if (state === '読み込み中') expectNoPendingCount(state)
   })
 
   it.each([
@@ -373,6 +520,7 @@ describe('#1415 受入条件8・3（A）・UI-6-10：検査結果（LR）は、�
     expect(reread(), '［読み直す］の数（見出しの行に重ねて出さない。UI-6-2）').toHaveLength(1)
     expect(isBefore(notice, reread()[0]!), '［読み直す］が知らせの下にない').toBe(true)
     expect(flat(main())).not.toContain(p1.hba1c)
+    expectNoPendingCount('失敗')
   })
 
   it('読めたとき：見出しの行に「未確認 1件」と［読み直す］があり、表と報告より上にある', async () => {
@@ -404,6 +552,7 @@ describe('#1415 受入条件8・UI-7-6：検査結果（LR）の［読み直す�
     await settle()
     expectHead('検査結果', p1, '待つ間')
     expect(shown(), '待つ間に、前に読んだ中身が残っている').toBeNull()
+    expectNoPendingCount('読み直しを待つ間')
     expect(document.activeElement, '待つ間').toBe(reread()[0])
     await gate.release()
     await waitFor(() => expect(shown()).not.toBeNull())
@@ -423,6 +572,7 @@ describe('#1415 受入条件8・UI-7-6：検査結果（LR）の［読み直す�
       await settle()
       expect(within(main()).getByText(/検査結果を読み込めませんでした/)).toBeTruthy()
       expectHead('検査結果', p1, when)
+      expectNoPendingCount(when)
       focusIsNotLost(when)
     }
     server.on = undefined
@@ -470,7 +620,7 @@ describe('#1415 受入条件2・UI-7-6：結果への対応（LF2）の［読み
   })
 })
 
-describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者と、本体の中身の患者だけ）：操作の順番を入れ替えても、見出しの患者は帯2の患者と同じで、別の患者の中身と並ばない（design-and-verification.md 3.5。種を固定）', () => {
+describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者・選んでいる指示と、本体の中身だけ）：操作の順番を入れ替えても、見出しの患者は帯2の患者と同じで、別の患者の中身と並ばない。見出しの行の種類・状態は選んでいる指示のもので、読めていなければ出ない（design-and-verification.md 3.5。種を固定）', () => {
   /** 種を固定した乱数（mulberry32）。 */
   function random(seed: number) {
     let a = seed
@@ -483,8 +633,19 @@ describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者と
   }
   const operations = ['P1のLF2を開く', 'P2のLF2を開く', '検査結果へ移る', '検査結果を読み直す', '別の指示を選ぶ'] as const
   const replies = ['すぐ読める', '失敗する', '次の操作の後に届く'] as const
+  type Operation = (typeof operations)[number]
+  const all = { title: 'P1・P2 を開き替えながら、検査結果と結果への対応を行き来し、読み直し、別の指示を選ぶ', from: operations, must: [] }
+  // 上の列では、指示を続けて選び直すことがほとんど起きない。結果への対応の中だけの列を別に流す
+  const inLf2 = { title: '結果への対応で、別の指示を続けて選び直し、時々 P1・P2 を開き替える', from: ['P1のLF2を開く', 'P2のLF2を開く', '別の指示を選ぶ', '別の指示を選ぶ', '別の指示を選ぶ'] as const, must: ['選び直した後に、前の指示の詳細が届く'] }
 
-  it.each([1415, 14151, 14152])('種 %i：同じ氏名・同じ読みの P1・P2 を開き替えながら、検査結果と結果への対応を行き来し、読み直し、別の指示を選ぶ。読みは、すぐ読める・失敗する・次の操作の後に遅れて届くを混ぜる', async (seed) => {
+  it.each([
+    { seed: 1415, ...all },
+    { seed: 14151, ...all },
+    { seed: 14152, ...all },
+    { seed: 1570, ...inLf2 },
+    { seed: 15701, ...inLf2 },
+    { seed: 15702, ...inLf2 },
+  ])('種 $seed：同じ氏名・同じ読みの2人。$title。読みは、すぐ読める・失敗する・次の操作の後に遅れて届くを混ぜる', async ({ seed, from, must }) => {
     const next = random(seed)
     const done: string[] = []
     const counts = new Map<string, number>()
@@ -494,15 +655,20 @@ describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者と
     show()
     let who: Who | null = null
     let view: '検査結果' | '結果への対応' = '結果への対応'
+    let which: Which = 'a'
     const check = (when: string) => {
       expectHead(view, who!, when)
       const body = flat(main())
       const other = otherOf(who!)
       for (const text of [`${other.patientId} の`, other.phone, other.hba1c]) expect(body, `${when}：別の患者の中身`).not.toContain(text)
+      if (view !== '結果への対応') return
+      expect(within(main()).queryByText(memoOf(who!, which === 'a' ? 'b' : 'a')), `${when}：選んでいない指示のメモ`).toBeNull()
+      if (within(main()).queryByText(memoOf(who!, which)) === null) expectNoFollowUpShown(when)
+      else expectHeadRowOf(which, which === 'a' ? '対応待ち' : '連絡がつかず残す', true, when)
     }
     try {
       for (let i = 0; i < 30; i++) {
-        let op: (typeof operations)[number] = operations[i === 0 ? next(2) : next(operations.length)]!
+        let op: Operation = from[i === 0 ? next(2) : next(from.length)]!
         // できない操作は、その時点でできる操作に替える（飛ばさない）
         if (op === '検査結果を読み直す' && (view !== '検査結果' || reread().length === 0)) op = '検査結果へ移る'
         if (op === '別の指示を選ぶ' && (view !== '結果への対応' || within(main()).queryByRole('navigation', { name: '指示の並び' }) === null)) op = who === p1 ? 'P2のLF2を開く' : 'P1のLF2を開く'
@@ -523,11 +689,16 @@ describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者と
           who = op === 'P1のLF2を開く' ? p1 : p2
           await openLf2(who)
           view = '結果への対応'
+          which = 'a'
         } else if (op === '検査結果へ移る') {
           go('検査結果')
           view = '検査結果'
         } else if (op === '検査結果を読み直す') press(reread()[0]!)
-        else press(within(orders()).getAllByRole('button', { name: /^(電話で連絡|受診の案内)/ }).find((b) => b.getAttribute('aria-current') !== 'true')!)
+        else {
+          which = which === 'a' ? 'b' : 'a'
+          press(within(orders()).getByRole('button', { name: new RegExp(`^${kinds[which].name}`) }))
+          if (before.length > 0 && done.at(-2)!.startsWith('別の指示を選ぶ')) count('選び直した後に、前の指示の詳細が届く')
+        }
         count(op)
         await settle()
         check(`${i + 1}回目の直後`)
@@ -537,7 +708,7 @@ describe('#1415 受入条件1・HZ-006・HZ-010・HZ-570（見出しの患者と
         check(`${i + 1}回目の後に、前の読みが届いた後`)
       }
       // 選ばれなかった操作・遅れなかった応答があれば、確かめたことにならない
-      for (const key of [...operations, ...replies]) expect(counts.get(key) ?? 0, `「${key}」が一度も起きていない`).toBeGreaterThan(0)
+      for (const key of [...from, ...replies, ...must]) expect(counts.get(key) ?? 0, `「${key}」が一度も起きていない`).toBeGreaterThan(0)
     } catch (e) {
       throw new Error(`種 ${seed}、操作の列：${done.join(' → ')}`, { cause: e })
     }
