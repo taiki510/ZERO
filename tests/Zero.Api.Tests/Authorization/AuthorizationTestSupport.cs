@@ -115,6 +115,7 @@ public static class Req701Table
         new("preinterview.record.height_weight", "予診の身長・体重", "REQ-106", O, O, O, X),
         new("record.physician.write", "医師の記録（SOAP）を書く・確定する", "REQ-303・320", O, X, X, X),
         new("record.history.read", "患者の過去の記録（時系列）を読む", "REQ-302", O, O, O, X),
+        new("record.version.print", "確定した記録の版の印刷・出力", "REQ-324", O, X, X, X), // #550。どの設定でも広げられない
         new("record.nursing.write", "看護記録を書く・確定する", "REQ-305", V, O, V, X),
         new("record.nutrition.write", "栄養指導の記録を書く・確定する", "REQ-306", V, V, O, X),
         new("delegated_entry.record", "代行入力（記録）", "REQ-307", N, D, X, D, "staff.delegated_entry.record"),
@@ -152,6 +153,7 @@ public static class Req701Table
         "record.physician.write", // 医師の記録の確定
         "verbal_order.confirm", // 口頭指示の追認
         "document.write", // 文書の確定・訂正・取消（#550）
+        "record.version.print", // 確定した記録の版の印刷（#550）
     };
 
     /// <summary>医師以外の職種が医師だけの操作をするための組み合わせ（職種を複数持つ場合を含む。医師を含まない）。</summary>
