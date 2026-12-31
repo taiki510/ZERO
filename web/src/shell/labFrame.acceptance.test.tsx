@@ -6,7 +6,7 @@
 // 設計が決めていないので、どちらでもよい形で確かめる点：
 //  - 読み込み中の［読み直す］が押せるか（あることだけを確かめる）。
 //  - 失敗したときのフォーカスの行き先（ページの外（body）に落ちないことだけを確かめる）。
-// 名前の頭の【回帰】は、載せ替えの前から通る試験。ほかは実装がないと落ちる。
+// どの試験も、載せ替えの前の画面では落ちる。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
@@ -298,7 +298,7 @@ describe('#1415 受入条件7・3（A）・UI-2-4・UI-6-10：結果への対応
 
 describe('#1415 の画面の設計5節（LF2）・HZ-570：見出しが指示の詳細の外に出ても、指示を選び直したときに、見出しは作り直されず、前の指示の種類・状態・操作を残さない', () => {
   it.each([
-    ['読めた', () => undefined],
+    ['読めた', (): Response | undefined => undefined],
     ['読めない（500）', () => problem(500, 'internal')],
   ] as const)('別の指示を選び、その詳細を待つ間と、%s後', async (result, answer) => {
     const server = serve()
@@ -453,6 +453,20 @@ describe('#1415 受入条件2・UI-7-6：結果への対応（LF2）の［読み
     await settle()
     expectHead('結果への対応', p1, '読めた後')
     focusIsNotLost('読めた後')
+  })
+
+  it('指示の並び を読めなかった後に押し、読めたが指示が0件だったとき（指示の中身が出ないので、フォーカスを受け取るものが見出しの行だけになる）', async () => {
+    const at = readPaths.list(p1)
+    const server = serve({ on: (path) => (path === at ? problem(500, 'internal') : undefined) })
+    show()
+    await openLf2(p1)
+    await within(main()).findByText(/結果への対応を読み込めませんでした/)
+    server.on = (path) => (path === at ? json(followUpsBody(p1, [])) : undefined)
+    press(reread()[0]!)
+    await within(main()).findByText('この患者への対応の指示はありません。')
+    await settle()
+    expectHead('結果への対応', p1, '0件と分かった後')
+    focusIsNotLost('0件と分かった後')
   })
 })
 

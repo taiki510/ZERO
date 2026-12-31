@@ -334,7 +334,7 @@ test('#1415 受入条件1・8・10・V-01（検査結果。医師。帯2が最�
   await expect(table.getByRole('columnheader', { name: new RegExp(slash(oldest.collectedOn)) })).toBeVisible()
 })
 
-test('#1415 受入条件1・7・V-01（結果への対応。医師は3つの大きさ、看護師は 1366×660 だけ。帯2が最も高くなる患者）：長いメモと20件の記録がある指示で、左の指示・記録と右の連絡の欄をそれぞれ最後まで送っても、帯1・帯2・列の現在の項目・見出しの行（患者ID・氏名の全部、種類、状態、［指示を取り下げる］（医師だけ）、［対応待ちの一覧に戻る］）と指示の並びが全部見え、本体は送られず、左を送っても右の電話番号と［対応済みにする］は動かない。空と失敗でも見出しの行が同じ所にある', async ({ page }) => {
+test('#1415 受入条件1・7・V-01（結果への対応。医師は3つの大きさ、看護師は 1366×660 だけ。帯2が最も高くなる患者）：長いメモと20件の記録がある指示で、左の指示・記録と右の連絡の欄をそれぞれ最後まで送っても、帯1・帯2・列の現在の項目・見出しの行（患者ID・氏名の全部、種類、状態、［指示を取り下げる］（医師だけ）、［対応待ちの一覧に戻る］）と指示の並びが全部見え、本体は送られず、左を送っても右の電話番号は動かない（［対応済みにする］が見えるかは、1366×660 では見ない。V-11 が見る）。空と失敗でも見出しの行が同じ所にある', async ({ page }) => {
   const { p, labs, source } = await prepare(page, [1])
   await page.setViewportSize(low)
   await loginByScreen(page, 'dev-doctor')
@@ -385,7 +385,9 @@ test('#1415 受入条件1・7・V-01（結果への対応。医師は3つの大�
         await orders(page).getByRole('button', { name: new RegExp(`^${guide.name}`) }).click()
         await expect(m.getByText(/試験の記録20/)).toHaveCount(0)
         await openPhone()
-        await expectSeen(at(`${when} 送る前`, [...always, ['電話番号', phoneNumber], ['［対応済みにする］', complete]]))
+        // ［対応済みにする］：帯2が最も高く、指示の並びも出ている 1366×660 で送らずに見えるかは、設計が決めていないので求めない（V-11 の状態は lab-followups-patient が見る）
+        const contact: Items = [['電話番号', phoneNumber], ...(size.height > low.height ? ([['［対応済みにする］', complete]] as Items) : [])]
+        await expectSeen(at(`${when} 送る前`, [...always, ...contact]))
         await expectBandClear(page, '結果への対応', p, when)
         await expectOnlyPanesScroll(page, when)
         const headTop = (await boxOf(heading(page, '結果への対応', p))).y
@@ -398,7 +400,7 @@ test('#1415 受入条件1・7・V-01（結果への対応。医師は3つの大�
         expect(left.found, `${when}：左に、縦に送れる区画がない`).toBe(true)
         expect(left.moved, `${when}：場面：左が短く、送れていない`).toBeGreaterThan(0)
         expect(await hiddenBecause(instructed), `${when}：場面：指示のメモが全部見えたままで、左を送れていない`).not.toBeNull()
-        await expectSeen(at(`${when} 左を最後まで送った後`, [...always, ['最後の記録', last], ['電話番号', phoneNumber], ['［対応済みにする］', complete]]))
+        await expectSeen(at(`${when} 左を最後まで送った後`, [...always, ['最後の記録', last], ...contact]))
         expect.soft(Math.abs((await boxOf(phoneNumber)).y - phoneBefore), `${when}：左を送ると、右の電話番号も動いた`).toBeLessThanOrEqual(1)
 
         // 右（電話番号・記録の欄・対応済みにする）を最後まで。中身が収まる大きさでは送る量は 0
