@@ -22,6 +22,15 @@ async function expectSeen(at: string, items: [string, Locator][]): Promise<void>
 }
 const squeeze = (t: string) => t.replace(/\s/g, '')
 
+/** inside を縦に送る、いちばん近い区画（本体の中の区画か、本体。#1415 で本体から中の区画へ移る）の、送った量。toEnd なら先に一番下まで送る。 */
+const scrolled = (inside: Locator, toEnd = false) =>
+  inside.evaluate((el, end) => {
+    let n = el.parentElement!
+    while (n.tagName !== 'MAIN' && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement!
+    if (end) n.scrollTop = n.scrollHeight
+    return n.scrollTop
+  }, toEnd)
+
 const countPrints = (page: Page) =>
   page.addInitScript(() => {
     const w = window as unknown as { zeroPrints: number }
@@ -390,7 +399,7 @@ test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠
     await expect(m.getByRole('dialog')).toHaveCount(0)
     const entry = button(main(m), 'この版を印刷する')
     await expect(entry).toBeFocused()
-    expect(await main(m).evaluate((el) => el.scrollTop), `${at}場面：入口のボタンが、面を下へ送った先にない`).toBeGreaterThan(size.height)
+    expect(await scrolled(entry), `${at}場面：入口のボタンが、面を下へ送った先にない`).toBeGreaterThan(size.height)
     release()
     await late
     const notice = m.getByText(/印刷の窓を閉じたため、記録の版の印刷の結果を画面に出しませんでした。/)
@@ -399,7 +408,7 @@ test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠
     await expect(entry).toBeFocused()
     expect(await prints(m)).toBe(before)
     // 面をさらに送っても見えたままで、閉じると消える
-    await main(m).evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+    await scrolled(entry, true)
     await expectSeen(`${at}一番下まで送った後 `, [['知らせ', notice]])
     // 刷り直すボタンが見える所へ戻して閉じる。面が一番上へ戻ると、ボタンは画面の外に出る
     await entry.evaluate((el) => el.scrollIntoView({ block: 'center' }))

@@ -229,13 +229,25 @@ describe('#1415 受入条件14（別の記録の追記の操作・読み直し�
     }, '取消'],
     ['追記の書き始め', [], () => addenda.press(button(upper(), '追記する')), ''],
   ]
-  it.each(operations)('別の記録の「%s」の知らせが出て、一覧が読み直された後', async (name, extra, operate, notice) => {
+  it.each(operations)('別の記録の「%s」：一覧の読み直しを待つ間と、読み直されて知らせが出た後', async (name, extra, operate, notice) => {
     const { server } = await addenda.openHistory(scene(extra))
     const same = write()
+    // すぐ届く応答だと、読み直しの途中の画面が描かれないまま終わるので、読み直しを止めておく
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.intercept = async (c) => {
+      if (isHistory(c.url)) await gate
+      return undefined
+    }
     const reads = server.reads()
     await operate()
     addenda.noDialog()
     expect(server.reads()).toBeGreaterThan(reads)
+    expect(document.body.textContent).toContain('過去の記録を読み直しています…')
+    same(`${name}：読み直しを待つ間`)
+    release()
+    await waitFor(() => expect(document.body.textContent).not.toContain('過去の記録を読み直しています…'))
+    await addenda.settle()
     if (notice !== '') await waitFor(() => expect(upper().querySelector('.addenda-notice')?.textContent ?? '').toContain(notice))
     same(`${name}の後`)
   })
@@ -313,12 +325,16 @@ describe('#1415 受入条件1・HZ-006・HZ-007・HZ-010（見出しの患者・
     const count = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1)
     let late: (() => void)[] = []
     let shown = 0
+    /** いま出ているべき一覧の読み（いちばん後に頼んだもの）。answered：応答が届いた。 */
+    let latest = { answered: false }
     let reply: (typeof replies)[number] = 'すぐ読める'
     const server = app.start([app.record('r-1'), app.record('r-2', { patient: p2 })])
     /** 記録の中身に、どの患者の・どの条件の読みへの答えかを書く。 */
     const mark = (id: string, prof: boolean, voided: boolean) => `〔${id}／${prof ? '医師' : '全職種'}／${voided ? '取消も' : '取消なし'}〕`
     interceptHistory(server, (id, search, ordinary) => {
       count(reply)
+      const read = { answered: reply === 'すぐ読める' }
+      latest = read
       if (reply === '失敗する') return problem(500, 'internal')
       const q = new URLSearchParams(search)
       const answer = ordinary().then(async (r) => {
@@ -326,7 +342,10 @@ describe('#1415 受入条件1・HZ-006・HZ-007・HZ-010（見出しの患者・
         return json({ ...body, records: body.records.map((x) => ({ ...x, subjective: mark(id, q.get('profession') === 'physician', q.get('includeVoided') === 'true') })) })
       })
       if (reply === 'すぐ読める') return answer
-      return new Promise<Response>((resolve) => late.push(() => resolve(answer)))
+      return new Promise<Response>((resolve) => late.push(() => {
+        read.answered = true
+        resolve(answer)
+      }))
     })
     let who = p1
     let [prof, voided] = [false, false]
@@ -335,6 +354,8 @@ describe('#1415 受入条件1・HZ-006・HZ-007・HZ-010（見出しの患者・
       expectHead(who, condition === '' ? NONE : condition, when)
       const marks = flat(main()).match(/〔[^〕]*〕/g) ?? []
       if (marks.length > 0) shown++
+      // 後から届いた前の読みに追い越されて、読めた一覧が消えたままにならない
+      if (latest.answered) expect(marks.length, `${when}：読めたのに一覧が出ていない`).toBeGreaterThan(0)
       for (const m of marks) expect(m, `${when}：一覧の記録の患者と条件`).toBe(mark(who.patientId, prof, voided))
       for (const row of main().querySelectorAll('[data-patient-id]')) expect(row.getAttribute('data-patient-id'), `${when}：行の患者`).toBe(who.patientId)
     }
