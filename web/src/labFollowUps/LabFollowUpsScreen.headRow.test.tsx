@@ -106,10 +106,15 @@ describe('#1415・HZ-571：記録の後、見出しの行の状態が今の状�
     serve(followUp(), followUp({ state: 'unreached', attemptCount: 1, actions: [attempt] }))
     await open()
     expect(inHead('対応待ち')).toBeTruthy()
+    const room = () => [...headRow().querySelectorAll('[data-head-room]')].map((r) => r.outerHTML)
+    const before = room()
     fireEvent.change(screen.getByLabelText('結果'), { target: { value: 'not_reached' } })
     fireEvent.click(screen.getByRole('button', { name: '連絡の試みを記録する' }))
     await waitFor(() => expect(inHead('連絡がつかず残す')).toBeTruthy())
     expect(inHead('対応待ち')).toBeNull()
+    // 長い状態に替わっても、見出しの行に取ってある場所は同じ（記録のボタンも指示の並びも動かない。HZ-570）
+    expect(before.length).toBeGreaterThan(0)
+    expect(room()).toEqual(before)
   })
 })
 

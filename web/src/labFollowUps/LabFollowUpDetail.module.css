@@ -43,6 +43,11 @@
   column-gap: var(--zero-space-2);
 }
 
+/* 氏名と種類の間は、氏名の中の空きより狭くしない（続けて読ませない） */
+.headRow > h1 {
+  margin-right: var(--zero-space-2);
+}
+
 /* 操作は右の端に寄せる */
 .withdraw,
 .back {
@@ -58,7 +63,7 @@
   background: var(--zero-color-surface);
 }
 
-/* 数が多いときは、この中で送る（左右の列の高さを奪わない）。件数（.orderCount）は送る所の外に置く */
+/* 数が多いときは、この中で送る（左右の列の高さを奪わない）。4行がちょうど収まり、5行目からは手がかりなしに隠れるので、件数（.orderCount）を送る所の外に置く */
 .orderPane {
   flex: 1 1 auto;
   position: relative;
