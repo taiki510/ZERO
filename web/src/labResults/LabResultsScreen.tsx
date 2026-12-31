@@ -1,19 +1,22 @@
 // 検査結果の画面（LR。lab-results-review.md 13.2・13.6。見本 design/mocks/lab-results.html）。患者の作業の中の画面で、左に時系列の表、右に開いた報告。
+// 器は画面の設計（#1415）：見出しの行と知らせを固定し、表と報告をそれぞれの区画の中で送る。
 // 表は 7.1 の系列を行、報告（採取日）を列にし、値は届いた文字のまま出す（HZ-529）。列の見出しを押すと、その報告を右に開く。
 // 開く報告は initialReportId（LP・時系列から渡す）。渡されなければ採取日がいちばん新しい報告。渡された報告が表にないとき（知らせを開いた後に結び付けが
 // 取り消された、など）は、別の報告を開かずにそのことを書く（選んだ結果のつもりで、別の報告の値を読ませない。HZ-555）。入口は、左の列の「開いている患者」の組の［検査結果］、
 // 未確認の結果の一覧（LP）の［結果を開く］、過去の記録の行の［検査結果の画面で開く］（枠 Workspace が開く）。グラフ（13.6 の「グラフ」）と期間の切り替え
 // （と、期間で絞ったときの空の文の［すべて］。13.9）はまだ作っていない（#534 の残り）。期間は今は絞らない（7.1 を from なしで読む）。
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
-import { Button, formatDate, formatTime, Notice, PatientNumber, StateLabel } from '../ui'
+import frame from '../patients/PatientFrame.module.css'
+import { Button, formatDate, formatTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import type { LabPoint, LabTable } from './api'
 import { BlockedMarkText, ReportView, ReviewStateLabel, UnlinkedElsewhereMarkText } from './LabReport'
 import { correctionText, newestReport } from './labText'
 import { useLabResults } from './useLabResults'
 import { useReportWindows, type FollowUpUse } from './useReportWindows'
 import styles from './labResults.module.css'
+import lr from './LabResultsScreen.module.css'
 
 type Props = {
   patient: PatientDetail
@@ -78,11 +81,11 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
   const missingRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // 押したボタンは前の画面・読み直しの間に消えている。職員がこの画面の外の欄などへ移っていたら、動かさない（UI-7-6）
-    // 見出しにあるのは、開いた時に下の効果が置いたもの（職員が移った所ではない）なので、知らせへ移す
+    // 見出しにあるのは、開いた時に下の効果が置いたもの、［読み直す］にあるのは、押してから読み終わるまで置いてあったもの（どちらも職員が移った所ではない）なので、知らせへ移す
     const active = document.activeElement
-    if (missing && (active === null || active === document.body || active === headingRef.current)) missingRef.current?.focus()
-  }, [missing])
-  // ほかの画面のボタンから開くと、押したボタンは消えている。開いて読み終えるまで（見出しは読み終えると作り直される）、見出しへ移す（UI-7-6）
+    if (missing && (active === null || active === document.body || active === headingRef.current || active === rereadRef.current)) missingRef.current?.focus()
+  }, [missing, rereadRef])
+  // ほかの画面のボタンから開くと、押したボタンは消えている。開いて読み終えるまで、見出しへ移す（UI-7-6）
   const arriving = useRef(true)
   useEffect(() => {
     if (!arriving.current) return
@@ -98,144 +101,159 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
     </div>
   )
 
-  const heading = (
-    <h2 ref={headingRef} tabIndex={-1} className={styles.focusable}>
-      検査結果　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
-    </h2>
-  )
-  // 窓は、読み直しの間（報告の表示が消える間）も作り直さないよう、どの状態でも同じ場所に描く
-  if (table.kind === 'loading')
-    return (
-      <>
-        <div className={styles.root}>
-          {heading}
-          <p className={styles.muted}>検査結果を読み込んでいます…</p>
-        </div>
-        {windows}
-      </>
-    )
-  const reread = (
-    <div>
-      <Button ref={rereadRef} onClick={() => void reload(null)}>
-        読み直す
-      </Button>
-    </div>
-  )
-  if (table.kind === 'error')
-    return (
-      <>
-        <div className={styles.root}>
-          {heading}
-          {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-          <Notice kind="error">{table.text}</Notice>
-          {reread}
-        </div>
-        {windows}
-      </>
-    )
-  const reports = [...table.table.reports].sort((a, b) => a.collectedOn.localeCompare(b.collectedOn))
-  if (reports.length === 0)
-    return (
-      <>
-        <div className={styles.root}>
-          {heading}
-          {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-          {missingNotice}
-          <p className={styles.muted}>この患者の検査結果はありません。</p>
-          {reread}
-        </div>
-        {windows}
-      </>
-    )
+  // ［読み直す］を押すと、押したボタンが知らせの下から見出しの行へ（失敗すれば逆へ）移る。フォーカスがページの外（body）に落ちていたら、今ある［読み直す］に置く（UI-7-6）
+  const pressedReread = useRef(false)
+  useLayoutEffect(() => {
+    if (!pressedReread.current) return
+    if (table.kind !== 'loading') pressedReread.current = false
+    if (document.activeElement === null || document.activeElement === document.body) rereadRef.current?.focus()
+  }, [table.kind, rereadRef])
+
+  // 報告の区画で、↑・Shift+Tab で戻った行を、留めた報告の見出しの下に隠さない。見出しは印・知らせ・折り返しで高さが変わるので、その場で測る
+  const reportPane = useRef<HTMLDivElement>(null)
+  const shownReport = detail.kind === 'ok' ? detail.detail : null
+  useEffect(() => {
+    const pane = reportPane.current
+    const head = pane?.querySelector('article > header')
+    if (pane === null || !(head instanceof HTMLElement) || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      pane.style.scrollPaddingTop = `${head.offsetHeight}px`
+    })
+    observer.observe(head)
+    return () => {
+      observer.disconnect()
+      pane.style.scrollPaddingTop = ''
+    }
+  }, [shownReport])
+
+  const reports = table.kind === 'ok' ? [...table.table.reports].sort((a, b) => a.collectedOn.localeCompare(b.collectedOn)) : []
+  const loading = table.kind === 'loading'
+  // 見出しの行・知らせ・区画・窓は、どの状態でも同じ場所に描く。見出しと［読み直す］は、読み直しの間も作り直さない（フォーカスを残す）。窓も、報告の表示が消える間も作り直さない
   return (
-    <>
-    <div className={styles.root}>
-      <div className={styles.toolbar}>
-        {heading}
-        <span className={styles.muted}>未確認 {table.table.pendingCount}件</span>
-        <span className={styles.spacer} />
-        <span className={styles.muted}>{formatTime(table.at.toISOString())} 時点</span>
-        <Button
-          ref={rereadRef}
-          variant="quiet"
-          onClick={() => {
-            // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
-            clearNotices()
-            void reload(openReportId)
-          }}
-        >
-          読み直す
-        </Button>
-      </div>
-      <div className={styles.split}>
-        <div className={styles.tableWrap}>
-          <table className={styles.table} aria-label="検査結果の時系列">
-            <thead>
-              <tr>
-                <th scope="col">項目</th>
-                {reports.map((r) => (
-                  <th key={r.reportId} scope="col" aria-current={r.reportId === openReportId}>
-                    <button
-                      type="button"
-                      className={styles.colButton}
-                      onClick={() => {
-                        clearNotices()
-                        void openReport(r.reportId)
-                      }}
-                    >
-                      {formatDate(r.collectedOn)}
-                    </button>
-                    <ReviewStateLabel state={r.reviewState} />
-                    {r.corrected && <StateLabel kind="corrected">訂正あり</StateLabel>}
-                    {r.blockedCorrection !== null && <BlockedMarkText />}
-                    {r.sameSpecimenUnlinked && <UnlinkedElsewhereMarkText />}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {table.table.series.map((s) => (
-                <tr key={s.key}>
-                  <th scope="row">
-                    {s.itemName}
-                    {s.unit !== '' ? `（${s.unit}）` : ''}
-                    {s.otherUnits.length > 0 && <span className={styles.muted}> 単位が違う系列あり（{s.otherUnits.join('、')}）</span>}
-                  </th>
-                  {reports.map((r) => {
-                    const p = s.points.find((x) => x.reportId === r.reportId)
-                    return (
-                      <td key={r.reportId}>
-                        {/* flex は td でなく中の div に置く（td を flex にすると表の列から外れ、値が1列目に縦に積まれる） */}
-                        <div className={styles.cell}>{p === undefined ? <span className={styles.quiet}>―</span> : <Cell p={p} />}</div>
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div>
-          {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-          {missingNotice}
-          {detail.kind === 'none' && !missing && <p className={styles.muted}>表の列の見出し（採取日）を選ぶと、ここに報告を開きます。</p>}
-          {detail.kind === 'loading' && <p className={styles.muted}>検査結果を読み込んでいます…</p>}
-          {detail.kind === 'error' && <Notice kind="error">{detail.text}</Notice>}
-          {detail.kind === 'ok' && (
-            <ReportView
-              detail={detail.detail}
-              place="results"
-              canConfirm={canConfirm && !readOnly}
-              onConfirm={openConfirm}
-              notice={notice}
-              followUp={followUp}
-              onCheckLink={onCheckLink !== undefined ? () => onCheckLink(detail.detail.reportId) : undefined}
-            />
+    <ZeroLook>
+      <div className={frame.screen}>
+        <div className={frame.head}>
+          <h1 ref={headingRef} tabIndex={-1} className={frame.title}>
+            検査結果　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+          </h1>
+          {reports.length > 0 && table.kind === 'ok' && <span>未確認 {table.table.pendingCount}件</span>}
+          <span className={frame.spacer} />
+          {reports.length > 0 && table.kind === 'ok' && <span className={frame.muted}>{formatTime(table.at.toISOString())} 時点</span>}
+          {/* 読めなかったときは、知らせの文が名指しするので、知らせのすぐ下に置く（UI-6-2。同じボタンを2つ並べない） */}
+          {table.kind !== 'error' && (
+            <Button
+              ref={rereadRef}
+              variant="quiet"
+              // 読んでいる間に押しても、頼み直さない。disabled にすると、押したボタンからフォーカスが外れる
+              aria-disabled={loading || undefined}
+              onClick={() => {
+                if (loading) return
+                // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
+                if (reports.length > 0) clearNotices()
+                pressedReread.current = true
+                void reload(openReportId)
+              }}
+            >
+              読み直す
+            </Button>
           )}
         </div>
+        {sideNotice !== null && !loading && (
+          <div className={frame.notices}>
+            <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>
+          </div>
+        )}
+        {table.kind === 'loading' && <p className={lr.message}>検査結果を読み込んでいます…</p>}
+        {table.kind === 'error' && (
+          <div className={lr.failed}>
+            <Notice kind="error">{table.text}</Notice>
+            <Button
+              ref={rereadRef}
+              onClick={() => {
+                pressedReread.current = true
+                void reload(null)
+              }}
+            >
+              読み直す
+            </Button>
+          </div>
+        )}
+        {table.kind === 'ok' && reports.length === 0 && (
+          <div className={`${frame.area} ${lr.empty}`}>
+            {missingNotice}
+            <p className={lr.message}>この患者の検査結果はありません。</p>
+          </div>
+        )}
+        {table.kind === 'ok' && reports.length > 0 && (
+          <div className={lr.split}>
+            <div className={lr.tableWrap}>
+              <table className={lr.table} aria-label="検査結果の時系列">
+                <thead>
+                  <tr>
+                    <th scope="col">項目</th>
+                    {reports.map((r) => (
+                      <th key={r.reportId} scope="col" aria-current={r.reportId === openReportId}>
+                        <button
+                          type="button"
+                          className={styles.colButton}
+                          onClick={() => {
+                            clearNotices()
+                            void openReport(r.reportId)
+                          }}
+                        >
+                          {formatDate(r.collectedOn)}
+                        </button>
+                        <ReviewStateLabel state={r.reviewState} />
+                        {r.corrected && <StateLabel kind="corrected">訂正あり</StateLabel>}
+                        {r.blockedCorrection !== null && <BlockedMarkText />}
+                        {r.sameSpecimenUnlinked && <UnlinkedElsewhereMarkText />}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.table.series.map((s) => (
+                    <tr key={s.key}>
+                      <th scope="row">
+                        {s.itemName}
+                        {s.unit !== '' ? `（${s.unit}）` : ''}
+                        {s.otherUnits.length > 0 && <span className={styles.muted}> 単位が違う系列あり（{s.otherUnits.join('、')}）</span>}
+                      </th>
+                      {reports.map((r) => {
+                        const p = s.points.find((x) => x.reportId === r.reportId)
+                        return (
+                          <td key={r.reportId}>
+                            {/* flex は td でなく中の div に置く（td を flex にすると表の列から外れ、値が1列目に縦に積まれる） */}
+                            <div className={lr.cell}>{p === undefined ? <span className={styles.quiet}>―</span> : <Cell p={p} />}</div>
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div ref={reportPane} className={lr.reportPane}>
+              {missingNotice}
+              {detail.kind === 'none' && !missing && <p className={styles.muted}>表の列の見出し（採取日）を選ぶと、ここに報告を開きます。</p>}
+              {detail.kind === 'loading' && <p className={styles.muted}>検査結果を読み込んでいます…</p>}
+              {detail.kind === 'error' && <Notice kind="error">{detail.text}</Notice>}
+              {detail.kind === 'ok' && (
+                <ReportView
+                  detail={detail.detail}
+                  place="results"
+                  canConfirm={canConfirm && !readOnly}
+                  onConfirm={openConfirm}
+                  notice={notice}
+                  followUp={followUp}
+                  onCheckLink={onCheckLink !== undefined ? () => onCheckLink(detail.detail.reportId) : undefined}
+                />
+              )}
+            </div>
+          </div>
+        )}
+        {windows}
       </div>
-    </div>
-    {windows}
-    </>
+    </ZeroLook>
   )
 }

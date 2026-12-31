@@ -1,13 +1,15 @@
 // 開いている患者の「結果への対応」（LF2。docs/specs/lab-result-followups.md 13.2・13.4 の1）。7.2 で指示の並びを読み、選んだ指示を詳細（LabFollowUpDetail）に出す。
 // 対応待ちの一覧（LF1）から開いたときは、選んだ行の指示（initialFollowUpId）を最初から開く。ほかの指示の詳細を先に読まない（HZ-570）。
+// 器は画面の設計（#1415）：見出しの行と指示の並びを固定し、どの状態でも同じ見出しの行を出す。種類・状態・［指示を取り下げる］は、詳細が見出しの行の中（slot）に描く。
 // 指示の並びの応答も、先頭の patientId を開いている患者と照らし、違う応答・患者を切り替える前に頼んだ遅れた応答は捨てる（FS-1・FS-2）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
+import frame from '../patients/PatientFrame.module.css'
 import { Button, Notice, ZeroLook, formatDateTime } from '../ui'
 import { getPatientFollowUps, type FollowUpSummary } from './api'
 import { draftDirt, type AttemptDraft } from './attemptDraft'
-import { LabFollowUpDetail } from './LabFollowUpDetail'
+import { BackToList, FollowUpTitle, LabFollowUpDetail } from './LabFollowUpDetail'
 import styles from './LabFollowUpDetail.module.css'
 import { followUpStateText } from './state'
 
@@ -42,7 +44,7 @@ export function LabFollowUpsScreen(props: Props) {
     if (initialFollowUpId !== null && (document.activeElement === null || document.activeElement === document.body)) rootRef.current?.focus()
   }, [initialFollowUpId])
   return (
-    <div ref={rootRef} tabIndex={-1} role="group" aria-label="結果への対応">
+    <div ref={rootRef} tabIndex={-1} role="group" aria-label="結果への対応" className={frame.screen}>
       <FollowUpsOfPatient {...props} />
     </div>
   )
@@ -98,69 +100,102 @@ function FollowUpsOfPatient({ patient, session, accessReason = null, initialFoll
     }
   }, [read])
 
-  const back = onBackToList !== undefined && <Button onClick={onBackToList}>対応待ちの一覧に戻る</Button>
-  if (load.kind === 'loading') return <p role="status">結果への対応を読み込んでいます…</p>
-  if (load.kind === 'failed')
-    return (
-      <ZeroLook>
-        <Notice kind="error">結果への対応を読み込めませんでした。通信を確かめて、読み直してください。</Notice>
-        <div className={styles.row}>
-          <Button onClick={() => void read()}>読み直す</Button>
-          {back}
-        </div>
-      </ZeroLook>
-    )
-  if (load.items.length === 0)
-    return (
-      <ZeroLook>
-        <p>この患者への対応の指示はありません。</p>
-        {back}
-      </ZeroLook>
-    )
+  // 見出しの行：どの状態でも同じものを出し、指示を選び直しても作り直さない
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
 
-  const shown = load.items.filter((i) => showClosed || isOpen(i) || i.followUpId === selected)
-  const closedCount = load.items.filter((i) => !isOpen(i)).length
+  // 並びを読めなかった後の［読み直す］：読めると、押したボタンは知らせごと消える。フォーカスがページの外（body）に落ちていたら、見出しへ移す（UI-7-6）
+  const readAgainAsked = useRef(false)
+  useLayoutEffect(() => {
+    if (!readAgainAsked.current) return
+    readAgainAsked.current = false
+    if (document.activeElement === null || document.activeElement === document.body) titleRef.current?.focus()
+  }, [load])
+
+  // 並びが長いとき、選んでいる指示を並びの中の見える位置に置く（一覧の行から、並びの後ろの指示を開いたとき）
+  const selectedRef = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected, load.kind])
+
+  const items = load.kind === 'ok' ? load.items : []
+  const shown = items.filter((i) => showClosed || isOpen(i) || i.followUpId === selected)
+  const closedCount = items.filter((i) => !isOpen(i)).length
   return (
     <ZeroLook>
-      <div className={styles.screen}>
-        {missing && selected === null && (
-          <>
-            <Notice kind="warning">一覧で選んだ対応は、この患者の対応の並びにありません。対応待ちの一覧を読み直してください。</Notice>
-            <div>{back}</div>
-          </>
-        )}
-        {load.items.length > 1 && (
-          <nav aria-label="指示の並び">
-            <ul className={styles.records}>
-              {shown.map((i) => (
-                <li key={i.followUpId}>
-                  <Button variant={i.followUpId === selected ? 'primary' : 'quiet'} aria-current={i.followUpId === selected ? 'true' : undefined} onClick={() => setSelected(i.followUpId)}>
-                    {`${i.name}　${followUpStateText(i.state, i.linkUnlinked)}　指示 ${formatDateTime(i.instructedAt)}${mine.has(i.followUpId) ? '　書きかけあり' : ''}`}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            {!showClosed && closedCount > 0 && <Button onClick={() => setShowClosed(true)}>閉じたものを表示</Button>}
-          </nav>
-        )}
-        {selected !== null && (
-          <LabFollowUpDetail
-            key={`${patient.patientId}:${selected}`}
-            patient={patient}
-            session={session}
-            followUpId={selected}
-            accessReason={accessReason}
-            draft={mine.get(selected) ?? null}
-            onDraft={(d) => keepDraft(patient.patientId, selected, d)}
-            onBackToList={onBackToList}
-            onOpenReport={onOpenReport}
-            onChanged={() => {
-              void read()
-              onRecorded?.()
-            }}
-          />
-        )}
+      <div className={`${frame.head} ${styles.headRow}`}>
+        <FollowUpTitle ref={titleRef} patient={patient} />
+        <div ref={setSlot} className={styles.slot} />
+        {onBackToList !== undefined && <BackToList ref={backRef} onClick={onBackToList} />}
       </div>
+      {items.length > 1 && (
+        <nav aria-label="指示の並び" className={styles.orders}>
+          <ul className={styles.orderList}>
+            {shown.map((i) => (
+              <li key={i.followUpId} ref={i.followUpId === selected ? selectedRef : undefined}>
+                <Button variant={i.followUpId === selected ? 'primary' : 'quiet'} aria-current={i.followUpId === selected ? 'true' : undefined} onClick={() => setSelected(i.followUpId)}>
+                  {`${i.name}　${followUpStateText(i.state, i.linkUnlinked)}　指示 ${formatDateTime(i.instructedAt)}${mine.has(i.followUpId) ? '　書きかけあり' : ''}`}
+                </Button>
+              </li>
+            ))}
+            {!showClosed && closedCount > 0 && (
+              <li>
+                <Button onClick={() => setShowClosed(true)}>閉じたものを表示</Button>
+              </li>
+            )}
+          </ul>
+        </nav>
+      )}
+      {load.kind === 'loading' && (
+        <div className={styles.message}>
+          <p role="status" className={styles.text}>
+            結果への対応を読み込んでいます…
+          </p>
+        </div>
+      )}
+      {load.kind === 'failed' && (
+        <div className={styles.message}>
+          <Notice kind="error">結果への対応を読み込めませんでした。通信を確かめて、読み直してください。</Notice>
+          <div className={styles.row}>
+            <Button
+              onClick={() => {
+                readAgainAsked.current = true
+                void read()
+              }}
+            >
+              読み直す
+            </Button>
+          </div>
+        </div>
+      )}
+      {load.kind === 'ok' && items.length === 0 && (
+        <div className={styles.message}>
+          <p className={styles.text}>この患者への対応の指示はありません。</p>
+        </div>
+      )}
+      {items.length > 0 && missing && selected === null && (
+        <div className={styles.message}>
+          <Notice kind="warning">一覧で選んだ対応は、この患者の対応の並びにありません。対応待ちの一覧を読み直してください。</Notice>
+        </div>
+      )}
+      {items.length > 0 && selected !== null && (
+        <LabFollowUpDetail
+          key={`${patient.patientId}:${selected}`}
+          patient={patient}
+          session={session}
+          followUpId={selected}
+          accessReason={accessReason}
+          draft={mine.get(selected) ?? null}
+          onDraft={(d) => keepDraft(patient.patientId, selected, d)}
+          head={{ slot, titleRef, backRef }}
+          onOpenReport={onOpenReport}
+          onChanged={() => {
+            void read()
+            onRecorded?.()
+          }}
+        />
+      )}
     </ZeroLook>
   )
 }
