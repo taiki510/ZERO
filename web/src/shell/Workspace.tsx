@@ -886,43 +886,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     })
   }, [loadDetail, setView])
 
-  /**
-   * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
-   * 氏名・カナ・生年月日が変わっていたときの帯2の文と、読めずに閉じるときに前に付ける文は、頼む側が決める（既定は置かない。ReloadPatient）。
-   */
-  const reload = useCallback<ReloadPatient>(async (cause, lead = '') => {
-    // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
-    // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
-    if (opened === null || openedToken.current !== opened.token) return
-    const mine = generation.current
-    const seq = ++reloadSeq.current
-    const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
-    // 読み直しの間に別の患者を開いた・開き始めた・閉じたとき、後から別の読み直しを頼んだときは、応答を捨てる（成功も失敗も）。
-    if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
-    if (r.kind === 'ok') {
-      if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
-        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : '基本情報を訂正しました'}：${r.detail.name}`)
-      }
-      setOpened({ ref: opened.ref, detail: r.detail, token: opened.token })
-    } else {
-      // 読めなかったときは画面Cを出さない（前の内容も出さない）。書きかけの入力も一緒に消えるので、何が失われたかを書く（#1492、HZ-110）。
-      const whose = `${opened.detail.name}さん（患者ID ${formatPatientNumber(opened.detail.patientNumber)}）の`
-      const lost = [
-        ...backgroundInputs.current.flatMap(([section, input]) =>
-          input === 'none'
-            ? []
-            : input === 'unclear'
-              ? [`${whose}${section}は、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。`]
-              : [`${whose}${section}に入れていた、記録していない内容は失われました。`],
-        ),
-        ...(unsavedNow.current.has('insurance') ? [`${whose}保険・資格確認に入れていた、記録していない内容は失われました。`] : []),
-      ].join('')
-      closePatient()
-      setView('home')
-      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。') + lost)
-    }
-  }, [opened, loadDetail, closePatient, setView])
-
   const loadCount = useCallback(() => {
     if (!can(PERM.reviews)) return
     fetchReviewCount()
@@ -1164,6 +1127,44 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     unsavedNow.current = unsaved
     backgroundInputs.current = [['アレルギー', allergyInput], ['既往歴・他院の処方薬', medicalInput]]
   }, [unsaved, allergyInput, medicalInput])
+
+  /**
+   * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
+   * 氏名・カナ・生年月日が変わっていたときの帯2の文と、読めずに閉じるときに前に付ける文は、頼む側が決める（既定は置かない。ReloadPatient）。
+   */
+  const reload = useCallback<ReloadPatient>(async (cause, lead = '') => {
+    // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
+    // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
+    if (opened === null || openedToken.current !== opened.token) return
+    const mine = generation.current
+    const seq = ++reloadSeq.current
+    const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
+    // 読み直しの間に別の患者を開いた・開き始めた・閉じたとき、後から別の読み直しを頼んだときは、応答を捨てる（成功も失敗も）。
+    if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
+    if (r.kind === 'ok') {
+      if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
+        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : '基本情報を訂正しました'}：${r.detail.name}`)
+      }
+      setOpened({ ref: opened.ref, detail: r.detail, token: opened.token })
+    } else {
+      // 読めなかったときは画面Cを出さない（前の内容も出さない）。書きかけの入力も一緒に消えるので、何が失われたかを書く（#1492、HZ-110）。
+      const whose = `${opened.detail.name}さん（患者ID ${formatPatientNumber(opened.detail.patientNumber)}）の`
+      const lost = [
+        ...backgroundInputs.current.flatMap(([section, input]) =>
+          input === 'none'
+            ? []
+            : input === 'unclear'
+              ? [`${whose}${section}は、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。`]
+              : [`${whose}${section}に入れていた、記録していない内容は失われました。`],
+        ),
+        ...(unsavedNow.current.has('insurance') ? [`${whose}保険・資格確認に入れていた、記録していない内容は失われました。`] : []),
+      ].join('')
+      closePatient()
+      setView('home')
+      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。') + lost)
+    }
+  }, [opened, loadDetail, closePatient, setView])
+
   /** 閉じる前に確かめる入力がある窓の数（予診の訂正・テンプレート）。 */
   const [unsavedWindows, setUnsavedWindows] = useState(0)
   const holdUnsaved = useCallback<HoldUnsaved>(() => {
