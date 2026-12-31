@@ -162,6 +162,29 @@ describe('#1521 受入条件2：前の保存が分からないまま、次の保
   })
 })
 
+describe('#1521・HZ-110：保存の結果が分からないまま、下書きを破棄しようとして衝突した（前の保存が届いていた。文は画面の設計になく、仮に決めた）', () => {
+  const discard = (c: Call) => c.method === 'POST' && c.path === '/api/records/r-1/discard'
+  it.each([
+    ['前の保存が 500（分からない）', true, 'この下書きは保存されています（結果を確かめられなかった、この画面の保存かもしれません）。何も破棄していません。'],
+    ['前の保存は断られた（400）', false, 'この下書きは別の画面で保存されています。何も破棄していません。'],
+  ])('%s：何も破棄していないことを書き、「別の画面で」と言い切るのは、分からない保存がないときだけ。2つの内容を見比べられる', async (_, unknown, notice) => {
+    const { desk } = await open()
+    type(s(), '破棄の前の訴え')
+    if (unknown) unknownOnce(desk, '500', true)
+    else desk.answer(recordSave, () => problem(400, 'validation'))
+    await pressSave()
+    desk.answer(discard, () => problem(409, 'draft-revision-conflict', { currentRevision: desk.recordRevision, lastDraftedAt: '2026-12-12T01:20:00Z' }))
+    await push('下書きを破棄する')
+    const d = screen.getByRole('dialog')
+    type(within(d).getByRole('textbox'), '架空の破棄の理由')
+    await push('破棄する', d)
+    expect(desk.of(discard)).toHaveLength(1)
+    expect(notices(notice)).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: '保存されている内容' })).toBeTruthy()
+    expect(s()?.value ?? text()).toContain('破棄の前の訴え')
+  })
+})
+
 describe('#1521 受入条件2：前が応答なしで、今度が断られた（画面の設計14節の問い2。答えは届いているので「通信を確かめて、」を付けない）', () => {
   it.each(refusals.filter(([status]) => status === '400' || status === '429'))('%s：［状態を戻す］・文書へ移る', async (_, answer) => {
     const { desk } = await open()
