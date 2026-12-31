@@ -1,14 +1,15 @@
 // #821 の (3)（診察画面の記録の面・確定の帯・予診・参照の面、過去の記録の追記）の、実装前の受入テスト（通し試験）。実装より先に、実装者とは別に qa が書いた。
-// 正本は #821 の【画面の設計】4節と8節、2026-12-31 の申し送り。画面の試験（web/src/records/recordPanes.acceptance.test.tsx）では測れない、
+// 正本は #821 の【画面の設計】4節と8節、その追補（「(3) の実装の前に残っていた点の決定」。下では「追補」）、2026-12-31 の申し送り。画面の試験（web/src/records/recordPanes.acceptance.test.tsx）では測れない、
 // 高さ・余白・折り返し・色・見えているかと、窓を開くボタンの2度押しの後のフォーカスだけを見る。文と操作の中身は画面の試験が見る。
-// 記録の確定の窓の大きさ（V-07）は、今ある通し試験を開発担当が保つ（設計の8節）ので、ここでは見ない。
+// 記録の確定の窓の大きさ（V-07）は、4つの注意が一緒に出る状態（追補5節）だけをここで見る。ほかの状態は、今ある通し試験を開発担当が保つ（設計の8節）。
 // 失敗と「取り消された引用」は、画面に返す応答だけを替えて起こす。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e record-panes-layout
 import type { Locator, Page } from '@playwright/test'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
 import {
-  addEncounter, apiOk, button, field, finishAndRevert, main, nav, openExam, openPatient, orders, own, physicianDraft, physicianRecord, prepareVisit, rowOf, sameDay, staffPage, startExamination, uniqueKana, type Json, type Soap, type Visit,
+  addEncounter, apiOk, button, field, finishAndRevert, main, nav, openExam, openPatient, orders, own, physicianDraft, physicianRecord, prepareLongPatient, prepareVisit, rowOf, sameDay, staffPage, startExamination, uniqueKana, type Json, type Soap, type Visit,
 } from './support/nutrition.ts'
+import { lines, prescribe } from './support/prescriptionSlips.ts'
 import { expect, test } from './support/test.ts'
 import { hiddenBecause, unseen } from './support/visible.ts'
 
@@ -76,7 +77,7 @@ for (const size of [laptop, wide]) {
   test(`#821 4節（見出しの行。${at(size)}。見出しが1段に収まる短い氏名）：［診察を始める］を押して［状態を戻す］が後から出ても、下の参照の面と記録の面の上端が動かない`, async ({ browser, page: timer }) => {
     await sameDay(timer, 120_000)
     const clerk = await staffPage(browser, 'dev-clerk')
-    const visit = await prepareVisit(clerk.page, '架空 花', '1958-03-14', uniqueKana()) // 1366 では、氏名がこれより長いと［状態を戻す］が出た時点で見出しが2段に折れる（設計で決まっていない。PR本文）
+    const visit = await prepareVisit(clerk.page, '架空 花', '1958-03-14', uniqueKana()) // これより長い氏名は、下の試験（追補3節）が見る
     await clerk.close()
     const { page, close } = await staffPage(browser, 'dev-doctor')
     await page.setViewportSize(size)
@@ -94,6 +95,144 @@ for (const size of [laptop, wide]) {
     await close()
   })
 }
+
+/** 見出しの行に見えている文字の、段の数（字の大きさの違いは同じ段と数える）。 */
+const headRows = (head: Locator) =>
+  head.evaluate((el) => {
+    const middles: number[] = []
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+      const parent = n.parentElement!
+      if ((n.textContent ?? '').trim() === '' || getComputedStyle(parent).visibility !== 'visible' || parent.closest('.visually-hidden') !== null) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0 && !middles.some((m) => Math.abs(m - (r.top + r.height / 2)) < 12)) middles.push(r.top + r.height / 2)
+    }
+    return middles.length
+  })
+
+for (const [what, long, rows] of [['氏名が4字（1段のまま）', false, 1], ['最も長い氏名（2段のまま）', true, 2]] as const)
+  for (const from of ['受付済み', '予診済み'] as const) {
+    test(`#821 追補3節（見出しの行。1366×768。糖尿病内科。${what}。${from}から）：［診察を始める］を押して${from === '受付済み' ? '［状態を戻す］が出ても' : '状態の文字が短くなっても（［状態を戻す］は始める前から出ている）'}、見出しの段の数と、参照の面・記録の面の上端が変わらず、［受付一覧に戻る］は右の端にある${from === '受付済み' ? '。押す前の空きは、読み上げにも文字にも出ない' : ''}`, async ({ browser, page: timer }) => {
+      await sameDay(timer, 120_000)
+      const clerk = await staffPage(browser, 'dev-clerk')
+      const visit = long ? await prepareLongPatient(clerk.page) : await prepareVisit(clerk.page, '架空 見出花子', '1958-03-14', uniqueKana())
+      await clerk.close()
+      if (from === '予診済み') {
+        const nurse = await staffPage(browser, 'dev-nurse')
+        await recordPre(nurse.page, visit, { systolic_bp: 126, diastolic_bp: 74 }) // 身長・体重だけの予診では「予診済み」に進まない
+        await nurse.close()
+      }
+      const { page, close } = await staffPage(browser, 'dev-doctor')
+      await page.setViewportSize(laptop)
+      await openExam(page, visit)
+      const back = button(main(page), '受付一覧に戻る')
+      const head = page.locator('header').filter({ has: page.getByRole('button', { name: '受付一覧に戻る', exact: true }) })
+      await expect(head).toContainText(`受付の状態：${from}`)
+      await expect(head).toContainText('糖尿病内科')
+      const measure = async () => {
+        await layoutSettled(page)
+        const right = await head.evaluate((el) => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) - parseFloat(getComputedStyle(el).borderRightWidth))
+        const b = (await back.boundingBox())!
+        return { rows: await headRows(head), reference: (await reference(page).boundingBox())!.y, record: (await pane(page).boundingBox())!.y, fromRight: right - (b.x + b.width) }
+      }
+      if (from === '受付済み') {
+        await expect(button(page, '状態を戻す'), '場面：始める前は［状態を戻す］がない').toHaveCount(0)
+        expect(await head.innerText(), '空きの文字が出ている').not.toContain('状態を戻す')
+      } else await expect(button(head, '状態を戻す'), '場面：「予診済み」は「受付済み」に戻せる').toBeVisible()
+      const before = await measure()
+      await button(pane(page), '診察を始める').click()
+      await expect(button(head, '状態を戻す')).toBeVisible()
+      await expect(head).toContainText('受付の状態：診察中')
+      const after = await measure()
+      for (const [when, m] of [['始める前', before], ['始めた後', after]] as const) {
+        expect.soft(m.rows, `${when}：見出しの段の数`).toBe(rows)
+        expect.soft(Math.abs(m.fromRight), `${when}：［受付一覧に戻る］と、見出しの行の右の端の間`).toBeLessThanOrEqual(1)
+      }
+      expect.soft(Math.abs(after.reference - before.reference), '参照の面の上端のずれ').toBeLessThanOrEqual(0.5)
+      expect.soft(Math.abs(after.record - before.record), '記録の面の上端のずれ').toBeLessThanOrEqual(0.5)
+      await close()
+    })
+  }
+
+// ───────── 確定の窓の注意（追補2節・5節。HZ-115・V-07） ─────────
+
+/** 診察中の受付に、第1版のある記録の訂正の下書きを作る。 */
+async function longCorrection(page: Page, v: Visit, long: Soap): Promise<void> {
+  await finishAndRevert(page, v)
+  const listed = () => apiOk(page, 'GET', `/api/encounters/${v.encounterId}/records`)
+  const version = ((await listed()).finalizedVersions as Json[])[0]!
+  await apiOk(page, 'POST', `/api/records/${String(version.recordId)}/corrections`, { requestId: crypto.randomUUID(), ...own(v), baseVersionId: version.versionId })
+  const d = ((await listed()).myDrafts as Json[])[0]!
+  await apiOk(page, 'PUT', `/api/records/${String(d.recordId)}/draft`, { ...own(v), versionNumber: d.versionNumber, attemptNumber: d.attemptNumber, expectedRevision: d.revision, clinicalAt: d.clinicalAt, ...long, correctionReason: '架空の書き誤り' })
+}
+
+for (const size of [small, laptop])
+  for (const correction of [false, true]) {
+    const [title, send] = correction ? ['訂正を確定する', '訂正を確定する'] : ['記録を確定する', '確定する']
+    test(`#821 追補2節・V-07・HZ-115（${title}窓。${at(size)}。最も長い氏名、4欄に長い文、処方は一覧を読めず作れたかも分からない、検査と依頼は読めない、目安は入力中）：開いた直後に、4つの注意の全文が送らずに見える。開いた直後・区画を最後まで送った後・確定中・結果が分からない間のどれでも、患者（氏名・患者ID・生年月日）・目安の行・2つのボタンが全部見え、内容の区画が96px以上あり、窓の全体は送れない`, async ({ browser, page: timer }) => {
+      await sameDay(timer, 150_000)
+      const clerk = await staffPage(browser, 'dev-clerk')
+      const visit = await prepareLongPatient(clerk.page)
+      await clerk.close()
+      const { page, close } = await staffPage(browser, 'dev-doctor')
+      await page.setViewportSize(size)
+      await startExamination(page, visit)
+      const long = (what: string) => `架空の長い${what}。`.repeat(60)
+      const soap: Soap = { subjective: long('訴え'), objective: long('所見'), assessment: long('評価'), plan: long('計画') }
+      await (correction ? longCorrection(page, visit, soap) : physicianDraft(page, visit, soap))
+      const readsOf = (path: string) => new RegExp(`/api/encounters/${visit.encounterId}/${path}(\\?|$)`)
+      for (const path of ['lab-orders', 'nutrition-requests']) await page.route(readsOf(path), (route) => route.abort('connectionreset'))
+      await openExam(page, visit)
+      const tabs = orders(page)
+      await tabs.getByRole('tab', { name: /^処方/ }).click()
+      await expect(button(tabs, '新しい処方を書く')).toBeEnabled()
+      await page.route(readsOf('prescriptions'), (route) => route.abort('connectionreset'))
+      await button(tabs, '新しい処方を書く').click()
+      await expect(button(tabs, '作れたか確かめる')).toBeVisible()
+      await tabs.getByRole('tab', { name: /^次回の目安/ }).click()
+      await tabs.getByRole('radio', { name: '何週間後' }).click()
+      await tabs.getByLabel('週の数*').fill('4')
+
+      await button(page.locator('footer'), correction ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する').click()
+      const dialog = page.getByRole('dialog', { name: title })
+      await expect(dialog).toBeVisible()
+      const region = dialog.getByRole('region', { name: '確定する記録の内容' })
+      const guide = '次回の目安を入力していますが、保存していません。確定しても目安は残りません。'
+      const moment = async (when: string, action: string, notices: readonly (readonly [string, string])[]) => {
+        await layoutSettled(page)
+        for (const [name, words] of [['氏名', visit.name], ['患者ID', visit.number], ['生年月日', '1958/03/14'], ['次回の目安の注意', guide], ...notices]) expect.soft(await unseen(dialog, words!), `${when}：${name}`).toBeNull()
+        for (const name of ['やめる', action]) expect.soft(await hiddenBecause(button(dialog, name)), `${when}：［${name}］`).toBeNull()
+        const [seen, over] = [await region.evaluate((el) => el.clientHeight), await dialog.evaluate((el) => el.scrollHeight - el.clientHeight)]
+        expect.soft(seen, `${when}：内容の区画の高さ`).toBeGreaterThanOrEqual(96)
+        expect.soft(over, `${when}：窓の全体のはみ出し`).toBeLessThanOrEqual(1)
+      }
+      await moment('開いた直後', send, [
+        ['処方の注意', 'この受付の処方：確かめられていません（処方の一覧を読み込めていません）。前の操作で処方を作れたかも確かめられていません。記録を確定すると、この受付に処方を足せなくなります。［やめる］を押して、処方の面を見てください。'],
+        ['検査の指示の注意', 'この受付の検査の指示：確かめられませんでした。記録を確定すると、この受付に検査の指示を足せなくなります。'],
+        ['栄養指導の依頼の注意', 'この受付の栄養指導の依頼：確かめられませんでした。記録を確定すると、この受付に依頼を足せなくなります。'],
+      ])
+      await expect.soft(dialog.locator('[data-mark="caution"]').filter({ hasText: guide }), '目安の注意は、箱でなく注意の印').toHaveCount(1)
+      expect(await region.evaluate((el) => (el.scrollTop = el.scrollHeight) && el.scrollTop), '場面：内容の区画を送れる').toBeGreaterThan(0)
+      await moment('区画を最後まで送った後', send, [])
+
+      let lose: () => void = () => undefined
+      const held = new Promise<void>((resolve) => (lose = resolve))
+      await page.route('**/api/records/*/finalize', async (route) => {
+        await held
+        await route.abort('connectionreset')
+      })
+      await button(dialog, send).click()
+      await expect(dialog.getByText('確定しています…').first()).toBeVisible()
+      // 確定中のボタンの名前は決めない（「確定しています…」に替わってもよい）。位置は、操作の列の最後のボタンで見る
+      const last = (await dialog.getByRole('button').last().innerText()).trim()
+      await moment('確定中', last, [])
+      lose()
+      await expect(button(dialog, '確定されたか確かめる')).toBeVisible()
+      await moment('結果が分からない間', '確定されたか確かめる', [['結果が分からない知らせ', '確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。']])
+      await close()
+    })
+  }
 
 test('#821 4節（確定の帯。1366×768）：確定へ進む保存を待つ間、確定のボタンはフォーカスを持ったまま、押せる間と違う見た目になり、待ち終わると窓が開く', async ({ browser, page: timer }) => {
   await sameDay(timer, 120_000)
@@ -408,20 +547,42 @@ async function labReady(page: Page, v: Visit, finalize: boolean): Promise<void> 
   const saved = await apiOk(page, 'PUT', `${path}/draft`, { ...own(v), expectedRevision: lab.revision, timing: 'same_day', destination: 'outside', items: [{ itemNo: 1, testReleaseId: t.releaseId, testCode: t.code }] })
   if (finalize) await apiOk(page, 'POST', `${path}/finalize`, { requestId: crypto.randomUUID(), ...own(v), expectedRevision: saved.revision })
 }
-/** behind は、窓の後ろの4欄の中身。lab は、検査の面の窓。 */
-type Opening = { mark: string; what: string; title: string; press: (page: Page) => Locator; ready: (page: Page, v: Visit) => Promise<unknown>; behind: Soap; lab: boolean }
+/** 記録の下書きと、処方1つ（finalize なら確定した処方、でなければ下書き）。 */
+async function rxReady(page: Page, v: Visit, finalize: boolean): Promise<void> {
+  await physicianDraft(page, v, texts('後ろ'))
+  if (finalize) {
+    await prescribe(page, { ...v, birthDate: '1958-03-14' }, 1)
+    return
+  }
+  const made = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/prescriptions`, { requestId: crypto.randomUUID(), patientId: v.patientId })
+  await apiOk(page, 'PUT', `/api/prescriptions/${String(made.prescriptionId)}/draft`, { ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: made.revision, dispensing: 'outside', lines: await lines(page, '1', 1) })
+}
+/** 記録の下書きと、この受付で付けた病名1つ（架空の、マスタにない名前）。 */
+async function diseaseReady(page: Page, v: Visit): Promise<void> {
+  await physicianDraft(page, v, texts('後ろ'))
+  await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/diseases`, {
+    requestId: crypto.randomUUID(), patientId: v.patientId, disease: { name: { coded: false, text: '架空の二度押しの病名' }, modifiers: [], startedOn: '2026-01-01', suspected: false, primary: false, outcome: { kind: 'none' } },
+  })
+}
+/** behind は、窓の後ろの4欄の中身。tab は、指示の面の窓なら、そのタブ。 */
+type Opening = { mark: string; what: string; title: string; press: (page: Page) => Locator; ready: (page: Page, v: Visit) => Promise<unknown>; behind: Soap; tab: RegExp | null }
 const written = texts('後ろ')
 const draftReady = (page: Page, v: Visit) => physicianDraft(page, v, written)
 const openings: Opening[] = [
-  { mark: '【回帰】', what: '記録の［内容を確かめて確定する］', title: '記録を確定する', press: finalizeButton, ready: draftReady, behind: written, lab: false },
-  { mark: '【回帰】', what: '訂正の［内容を確かめて訂正を確定する］', title: '訂正を確定する', press: (page) => button(page.locator('footer'), '内容を確かめて訂正を確定する'), ready: correctionReady, behind: written, lab: false },
-  { mark: '【回帰】', what: '記録の［下書きを破棄する］', title: '下書きを破棄する', press: (page) => button(page.locator('footer'), '下書きを破棄する'), ready: draftReady, behind: written, lab: false },
+  { mark: '【回帰】', what: '記録の［内容を確かめて確定する］', title: '記録を確定する', press: finalizeButton, ready: draftReady, behind: written, tab: null },
+  { mark: '【回帰】', what: '訂正の［内容を確かめて訂正を確定する］', title: '訂正を確定する', press: (page) => button(page.locator('footer'), '内容を確かめて訂正を確定する'), ready: correctionReady, behind: written, tab: null },
+  { mark: '【回帰】', what: '記録の［下書きを破棄する］', title: '下書きを破棄する', press: (page) => button(page.locator('footer'), '下書きを破棄する'), ready: draftReady, behind: written, tab: null },
   // 書きかけの下書きがあると［取消にする］が出ないので、後ろは［この受付に新しい記録を書く］で開いた空の4欄
-  { mark: '【回帰】', what: '確定した記録の［取消にする］', title: '記録を取消にする', press: (page) => button(pane(page), '取消にする'), ready: finishAndRevert, behind: { subjective: '', objective: '', assessment: '', plan: '' }, lab: false },
+  { mark: '【回帰】', what: '確定した記録の［取消にする］', title: '記録を取消にする', press: (page) => button(pane(page), '取消にする'), ready: finishAndRevert, behind: { subjective: '', objective: '', assessment: '', plan: '' }, tab: null },
   // 検査の面の窓は、フォーカスを受ける枠（指示の面のタブの中身）の中に出る。共通の窓の部品の不具合は、ここで起きる（PR #1587 の動作確認）
   // 検査の取消の窓は、2度押しがなくても、区分のラジオボタンから Shift+Tab で後ろへ抜ける道がある。どちらも塞いで通る
-  { mark: '', what: '検査の指示の［下書きを破棄する］', title: '検査の指示の下書きを破棄する', press: (page) => button(labPane(page), '下書きを破棄する'), ready: (page, v) => labReady(page, v, false), behind: written, lab: true },
-  { mark: '', what: '確定した検査の指示の［取消にする］', title: '検査の指示を取消にする', press: (page) => button(labPane(page), '取消にする'), ready: (page, v) => labReady(page, v, true), behind: written, lab: true },
+  { mark: '', what: '検査の指示の［下書きを破棄する］', title: '検査の指示の下書きを破棄する', press: (page) => button(labPane(page), '下書きを破棄する'), ready: (page, v) => labReady(page, v, false), behind: written, tab: /^検査（/ },
+  { mark: '', what: '確定した検査の指示の［取消にする］', title: '検査の指示を取消にする', press: (page) => button(labPane(page), '取消にする'), ready: (page, v) => labReady(page, v, true), behind: written, tab: /^検査（/ },
+  // 病名・処方の窓も、同じ枠の中に出る（実装前の確かめの申し送り。検査の面だけを直しても通らないように、窓ごとに見る）
+  { mark: '', what: '病名の［取消にする］', title: '病名を取消にする', press: (page) => button(labPane(page), '取消にする'), ready: diseaseReady, behind: written, tab: /^病名/ },
+  { mark: '', what: '処方の［内容を確かめて確定する］', title: '処方を確定する', press: (page) => button(labPane(page), '内容を確かめて確定する'), ready: (page, v) => rxReady(page, v, false), behind: written, tab: /^処方/ },
+  { mark: '', what: '処方の［下書きを破棄する］', title: '処方の下書きを破棄する', press: (page) => button(labPane(page), '下書きを破棄する'), ready: (page, v) => rxReady(page, v, false), behind: written, tab: /^処方/ },
+  { mark: '', what: '確定した処方の［取消にする］', title: '処方を取消にする', press: (page) => button(labPane(page), '取消にする'), ready: (page, v) => rxReady(page, v, true), behind: written, tab: /^処方/ },
 ]
 /** フォーカスのある要素が窓の外なら、その名前（窓の中なら null）。 */
 const focusOutside = (dialog: Locator) =>
@@ -443,13 +604,15 @@ for (const o of openings) {
     await page.setViewportSize(laptop)
     await startExamination(page, visit)
     await o.ready(page, visit)
-    /** サーバーの、自分の記録の下書きと検査の指示の下書き。 */
+    /** サーバーの、自分の記録・検査の指示・処方の下書きと、確定した処方・病名。 */
     const saved = async () => {
-      const of = async (path: string) => (await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/${path}`)).myDrafts as Json[]
-      return { records: await of('records'), labs: await of('lab-orders') }
+      const read = (path: string) => apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/${path}`)
+      const of = async (path: string) => (await read(path)).myDrafts as Json[]
+      const rx = await read('prescriptions')
+      return { records: await of('records'), labs: await of('lab-orders'), prescriptions: [rx.myDrafts, rx.finalized, rx.cancelled], diseases: (await read('diseases')).current }
     }
     await openExam(page, visit)
-    if (o.lab) await orders(page).getByRole('tab', { name: /^検査（/ }).click()
+    if (o.tab !== null) await orders(page).getByRole('tab', { name: o.tab }).click()
     if (o.ready === finishAndRevert) await button(pane(page), 'この受付に新しい記録を書く').click()
     const fields = [['S', o.behind.subjective], ['O', o.behind.objective], ['A', o.behind.assessment], ['P', o.behind.plan]] as const
     for (const [letter, value] of fields) await expect(field(page, letter), `場面：後ろの ${letter} の欄`).toHaveValue(value)
@@ -468,7 +631,7 @@ for (const o of openings) {
     await page.mouse.click(x, y)
     await page.waitForTimeout(150)
     await expect(dialog, '場面：2回目は、窓が開いた後に届く').toBeVisible()
-    if (o.lab) expect(await dialog.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x, y }), '場面：2回目は、窓の外（背景）に当たる').toBe(false)
+    if (o.tab !== null) expect(await dialog.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x, y }), '場面：2回目は、窓の外（背景）に当たる').toBe(false)
     await page.mouse.down({ clickCount: 2 })
     await page.mouse.up({ clickCount: 2 })
     await page.waitForTimeout(300) // 窓がフォーカスを戻すまで

@@ -5,6 +5,7 @@
 // 架空の患者・架空の値だけを使う。末尾の試験（偽のサーバー自身の確かめ）は、直接流すときだけ動く。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { PermissionContext } from '../auth/permissions'
 import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { ExamScreen } from './ExamScreen'
@@ -244,13 +245,16 @@ export const settle = () =>
   act(async () => {
     await new Promise((r) => setTimeout(r, 20))
   })
-export async function open(server: Server, enc: Enc = 'e-1', { canPrescribe = false } = {}) {
+/** permissions を渡すと、その権限だけを持つ職員になる（省くと、権限の一覧のない今までの形）。 */
+export async function open(server: Server, enc: Enc = 'e-1', { canPrescribe = false, permissions = null as string[] | null } = {}) {
   const env = { onUnauthorized: vi.fn(), onForbidden: vi.fn() }
   const screenOf = (e: Enc) => (
     // 業務画面（Workspace.tsx）は、受付ごとに診察画面を作り直す
-    <PatientsEnvContext value={env}>
-      <ExamScreen key={e} encounterId={e} patient={people[e]} onBack={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined} canReadPreinterview canPrescribe={canPrescribe} />
-    </PatientsEnvContext>
+    <PermissionContext value={permissions === null ? null : new Set(permissions)}>
+      <PatientsEnvContext value={env}>
+        <ExamScreen key={e} encounterId={e} patient={people[e]} onBack={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined} canReadPreinterview canPrescribe={canPrescribe} />
+      </PatientsEnvContext>
+    </PermissionContext>
   )
   const view = render(screenOf(enc))
   await screen.findByRole('heading', { name: /^診察\s*対象/ })

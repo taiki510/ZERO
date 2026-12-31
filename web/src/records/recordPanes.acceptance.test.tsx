@@ -1,5 +1,5 @@
 // #821 (3)（リスクA）の受入テスト（実装前。テスト担当が、実装より先に、実装者とは独立に書いた）：診察画面の記録の面・確定の帯・確定の窓・衝突の見比べ・予診の並び。
-// 正本は #821 の【画面の設計】の4節・5節・7節・8節と、docs/specs/visual-design.md の VD-5-1・5-3・5-14・5.9節、ui-guidelines.md の4節。
+// 正本は #821 の【画面の設計】の4節・5節・7節・8節、その追補（「(3) の実装の前に残っていた点の決定」。下では「追補」）と、docs/specs/visual-design.md の VD-5-1・5-3・5-14・5.9節、ui-guidelines.md の4節。
 // 照らすのは、文・順番・操作の結果と、共通部品の種類の印（data-variant・data-state・data-part）だけ。クラス名と部品の内側は決めない。
 // 高さ・余白・折り返し・見えているかは jsdom では測れないので、通し試験 web/e2e/record-panes-layout.e2e.ts が受け持つ。
 // 名前の頭が【回帰】の試験は、実装の前から通る（作り直しで落としてはいけないものの守り）。架空の患者・架空の値だけを使う。
@@ -9,7 +9,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { RewritePanel } from './CorrectionParts'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import {
-  acceptedAt, at, band, button, card, confirmDialog, doctor, draftOf, field, footer, headRow, isBefore, labels, names, numberOf, open, openConfirm, people, plainButtons, preinterview, press, problem, randomOf, reasonField, recordPane, recOf, reply, sendButton,
+  acceptedAt, at, band, button, card, confirmDialog, doctor, draftOf, field, footer, headRow, isBefore, labels, names, numberOf, nurse, open, openConfirm, people, plainButtons, preinterview, press, problem, randomOf, reasonField, recordPane, recOf, reply, sendButton,
   serve, settle, soapOf, squeeze, text, toConfirm, type, variant, verOf, weightQuote, type Enc, type Json, type Rec, type Server, type Soap,
 } from './recordPanesKit.test'
 
@@ -256,6 +256,30 @@ describe('#821 (3) 記録の確定の窓（画面の設計4節・7節。visual-d
     await open(serve({ records: [record] }), 'e-1', { canPrescribe: true })
     const d = await openConfirm()
     for (const t of ['書き直し：取消した記録', 'から写した文章です', 'この受付の処方', 'この受付の検査の指示：', '記録を確定すると、この受付に検査の指示を足せなくなります', '次回の目安']) expect(text(d), t).toContain(squeeze(t))
+  })
+
+  it.each(kinds)('%sの窓の並び（追補2節。HZ-115）：送る区画の先頭に、処方・検査の指示・栄養指導の依頼の行がこの順で出て、確かめられなかった引用の注意・4欄はその後。次回の目安の行は区画の外（前）にある。読めなかった検査と依頼は、注意の印になる', async (_, correction, make) => {
+    const server = serve({ records: [make()] })
+    server.record('r-1')!.draft!.quotations = [weightQuote({ sourceState: 'unknown' })]
+    await open(server, 'e-1', { canPrescribe: true, permissions: ['order.nutrition_request.confirm.view'] })
+    const d = await openConfirm()
+    const { region } = partsOf(d)
+    const inside = text(region)
+    const order = [
+      'この受付の処方：', '記録を確定すると、この受付に処方を足せなくなります', 'この受付の検査の指示：確かめられませんでした', '記録を確定すると、この受付に検査の指示を足せなくなります',
+      'この受付の栄養指導の依頼：確かめられませんでした', '記録を確定すると、この受付に依頼を足せなくなります', '出所の状態を確かめられなかった引用が1件あります', ...(correction ? ['訂正の理由：架空の理由：書き間違い', '直したの訴え', '直したの計画'] : ['前の訴え', '前の計画']),
+    ]
+    expect.soft(order.filter((t) => !text(d).includes(squeeze(t))), '窓に出ていない文').toEqual([])
+    const places = order.map((t) => inside.indexOf(squeeze(t)))
+    expect.soft(order.filter((_t, i) => places[i] === -1), '区画の中にない文').toEqual([])
+    expect.soft(places, '区画の中の順').toEqual([...places].sort((a, b) => a - b))
+    expect.soft(places[0], '処方の行が区画の先頭').toBe(0)
+    expect.soft(inside, '次回の目安の行は、送ると隠れる区画の中に置かない').not.toContain('次回の目安')
+    const guide = text(d).indexOf('次回の目安')
+    expect.soft(guide, '次回の目安の行').toBeGreaterThan(-1)
+    expect.soft(guide, '次回の目安の行は、区画より前').toBeLessThan(text(d).indexOf(inside))
+    const marks = [...d.querySelectorAll('[data-mark="caution"]')].filter((m) => text(m).startsWith('確かめられませんでした'))
+    expect(marks, '検査と依頼の「確かめられませんでした」の、注意の印').toHaveLength(2)
   })
 
   it.each(kinds)('%s：窓に出た4欄・理由と、送る revision と、確定された版が同じ。別の患者・受付へは送らない。前の版は変わらない', async (_, correction, make) => {
@@ -541,6 +565,51 @@ describe('#821 (3) 参照の面の予診（画面の設計4節。HZ-006・HZ-131
     await open(serve({ records: [drafting()], preinterviews: { 'e-1': list as Json[] } }))
     await waitFor(() => expect(rowsOf(referencePane())).toHaveLength(order.length))
     expect(rowsOf(referencePane()).map((r) => r.dataset.preinterviewId)).toEqual(order)
+  })
+
+  const voidedAs = (reason: string): Json => ({ voiding: { voidedBy: nurse, voidedAt: at('10:30'), reason } })
+  it('取消した予診（追補1節。HZ-131・HZ-133）：取消した血圧の測った日時が最も新しくても、有効な血圧・有効な聞き取りだけの予診のどちらよりも下に並ぶ。「取消」の札・理由・［取消した内容を開く］が残り、取消した値は、開くまで出ない。並びの読み上げの名前が、その順を言う', async () => {
+    const list = [preinterview('ok', '10:03', { systolic_bp: '138', diastolic_bp: '82' }), preinterview('talk', '10:08', {}, '有効な聞き取り'), preinterview('gone', '10:20', { systolic_bp: '176', diastolic_bp: '98' }, '取消した聞き取り', voidedAs('架空の測り違い'))]
+    await open(serve({ records: [drafting()], preinterviews: { 'e-1': list } }))
+    await waitFor(() => expect(rowsOf(referencePane())).toHaveLength(3))
+    const rows = rowsOf(referencePane())
+    expect(rows.map((r) => [...r.querySelectorAll('[data-state="voided"]')].map(text)), '「取消」の札は、取消した予診にだけ付く').toEqual(rows.map((r) => (r.dataset.preinterviewId === 'gone' ? ['取消'] : [])))
+    const gone = rows.find((r) => r.dataset.preinterviewId === 'gone')!
+    for (const t of ['10:20', '架空の測り違い', '架空 看子']) expect(text(gone), t).toContain(squeeze(t))
+    expect(button('取消した内容を開く', gone)).toBeDefined()
+    for (const t of ['176', '98mm', '取消した聞き取り']) expect(text(referencePane()), t).not.toContain(t)
+    expect.soft(rows.map((r) => r.dataset.preinterviewId)).toEqual(['ok', 'talk', 'gone'])
+    expect(rows[0]!.closest('ol, ul')!.getAttribute('aria-label')).toBe('この受付の予診（測定値のあるものが先、取消は最後）')
+  })
+
+  it('取消した予診が2件（追補1節）：測定値があってもなくても同じ組で、測った日時の新しい順。有効な予診は、測った日時が同じなら、記録した日時の新しいほうが上', async () => {
+    const list = [
+      preinterview('gone-bp', '09:50', { systolic_bp: '176', diastolic_bp: '98' }, null, voidedAs('架空の理由一')),
+      preinterview('first', '10:03', { systolic_bp: '138', diastolic_bp: '82' }, null, { recordedAt: at('10:04') }),
+      preinterview('second', '10:03', { systolic_bp: '126', diastolic_bp: '74' }, null, { recordedAt: at('10:22') }),
+      preinterview('gone-talk', '10:20', {}, '取消した聞き取り', voidedAs('架空の理由二')),
+    ]
+    await open(serve({ records: [drafting()], preinterviews: { 'e-1': list } }))
+    await waitFor(() => expect(rowsOf(referencePane())).toHaveLength(4))
+    expect(rowsOf(referencePane()).map((r) => r.dataset.preinterviewId)).toEqual(['second', 'first', 'gone-talk', 'gone-bp'])
+  })
+
+  it('【回帰】取消した予診だけの受付（追補1節。HZ-133）：有効な予診がないことの注意が、件数つきで出る', async () => {
+    await open(serve({ records: [drafting()], preinterviews: { 'e-1': [preinterview('g1', '10:03', { body_weight: '64.2' }, null, voidedAs('架空')), preinterview('g2', '10:08', {}, '二', voidedAs('架空'))] } }))
+    await waitFor(() => expect(rowsOf(referencePane())).toHaveLength(2))
+    expect(text(referencePane())).toContain('この受付に、有効な予診はありません（取消2件）。')
+  })
+
+  it('【回帰】予診の画面（画面P）は、取消した予診があっても、並びも並びの名前も変えない（追補1節）', async () => {
+    serve({ preinterviews: { 'e-1': [preinterview('gone', '09:58', { body_weight: '64.2' }, null, voidedAs('架空')), preinterview('talk', '10:03', {}, '一'), preinterview('ok', '10:08', { body_weight: '64.0' })] } })
+    const { container } = render(
+      <PatientsEnvContext value={{ onUnauthorized: () => undefined, onForbidden: () => undefined }}>
+        <PreinterviewPanel encounterId="e-1" patientId={people['e-1'].patientId} accessReason={null} canRecord />
+      </PatientsEnvContext>,
+    )
+    await waitFor(() => expect(rowsOf(container)).toHaveLength(3))
+    expect(rowsOf(container).map((r) => r.dataset.preinterviewId)).toEqual(['gone', 'talk', 'ok'])
+    expect(rowsOf(container)[0]!.closest('ol, ul')!.getAttribute('aria-label')).toBe('この受付の予診（測った日時の順）')
   })
 
   it('【回帰】予診の画面（画面P。記録できる職員）の並びは変えない：測った順のまま', async () => {
