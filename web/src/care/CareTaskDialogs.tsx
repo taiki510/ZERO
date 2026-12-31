@@ -1,7 +1,7 @@
 // K3（担当を決める・引き継ぐ）・K5（誤記の印）・K6（作業を閉じる）・K7（作業を取り消す）のダイアログ（docs/specs/care-followup.md 12.6・12.7）。
 // 共通：最初に作業の患者（氏名・カナ・生年月日と年齢・性別・患者ID）を出す（UI-5-1）。最初のフォーカスは選ぶ欄か理由の欄で、実行のボタンにしない（UI-5-4）。
 // Enter だけで実行しない（form を使わず、実行はボタンの押下だけ）。Esc で閉じて、開く前のボタンにフォーカスを戻す（UI-7-6。Dialog が行う）。
-// 送信中は押せなくし、二度押しで二重に送らない（UI-5-6）。送り直しは同じ clientRequestId（誤記の印）・同じ版（閉じる・取り消す）で行う。
+// 送信中は押せなくし、二度押しで二重に送らない（UI-5-6）。選び・メモ・理由も変えられない（待つ間に書いたものが、閉じた後に知らせなしに消えないように。UI-5-10 の(3)、#1492）。送り直しは同じ clientRequestId（誤記の印）・同じ版（閉じる・取り消す）で行う。
 // どの窓も見た目の決まりの形（visual-design.md 5.9節。K6・K7 は #562、K3・K5 は #825）。中身だけがスクロールし、患者・種類・
 // 「閉じた後」・押せない理由・操作の列は見えたままにする（docs/specs/missed-lab-follow-up.md 12.6、V-17）。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -31,8 +31,11 @@ import type { FailureHandling } from './writeFailure'
 
 type Done = (failure: FailureHandling | null) => void
 
-/** 送信の共通の流れ。成功・入力を残さない失敗なら onDone、入力を残す失敗ならダイアログに理由を出す。 */
-function useSubmit(send: Send, onDone: Done) {
+/**
+ * 送信の共通の流れ。成功・入力を残さない失敗なら onDone、入力を残す失敗ならダイアログに理由を出す。
+ * written：入れている文の呼び方（メモ・理由）。入れていなければ null。ほかの職員の操作で同じ結果になっていて閉じるときに、記録していないことを知らせに足す。
+ */
+function useSubmit(send: Send, onDone: Done, written: string | null = null) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<FailureHandling | null>(null)
   const inFlight = useRef(false)
@@ -43,7 +46,8 @@ function useSubmit(send: Send, onDone: Done) {
     setError(null)
     try {
       const failure = await send(...args)
-      if (failure === null || failure.action !== 'keep') onDone(failure)
+      if (failure?.action === 'close' && written !== null) onDone({ ...failure, message: `${failure.message}いま送った${written}は記録していません。` })
+      else if (failure === null || failure.action !== 'keep') onDone(failure)
       else {
         setError(failure.message === '' ? null : failure)
         if (failure.message === '') onDone(failure)
@@ -82,7 +86,7 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
   const [memo, setMemo] = useState('')
   const firstRef = useRef<HTMLInputElement>(null)
   const memoRef = useRef<HTMLTextAreaElement>(null)
-  const { sending, error, run } = useSubmit(send, onDone)
+  const { sending, error, run } = useSubmit(send, onDone, memo.trim() === '' ? null : 'メモ')
   const action = handoff ? '引き継ぐ' : '割り当てる'
   const nameCount = new Map<string, number>()
   for (const c of choices) nameCount.set(c.displayName, (nameCount.get(c.displayName) ?? 0) + 1)
@@ -117,13 +121,13 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
             <legend>次の担当（作業を扱える職員だけ）</legend>
             {choices.map((c, i) => (
               <label key={c.staffId} className={styles.choice} data-candidate>
-                <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
+                <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" disabled={sending} value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
                 {optionText(c)}
               </label>
             ))}
             {choices.length === 0 && <p>担当にできる職員がいません。</p>}
           </fieldset>
-          <TextArea ref={memoRef} label="引継ぎのメモ（任意。2000字まで）" value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
+          <TextArea ref={memoRef} label="引継ぎのメモ（任意。2000字まで）" value={memo} readOnly={sending} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
         </DialogBody>
         {chosen === undefined && !sending && (
           <DialogCannot>
@@ -152,9 +156,20 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
 
 export function RetractDialog({ detail, attempt, visitConditions, send, onCancel, onDone }: { detail: TaskDetail; attempt: ContactEntry; visitConditions: VisitConditions; send: Send; onCancel: () => void; onDone: Done }) {
   const [reason, setReason] = useState('')
-  const [requestId] = useState(() => crypto.randomUUID())
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const reasonRef = useRef<HTMLTextAreaElement>(null)
-  const { sending, error, run } = useSubmit(send, onDone)
+  const { sending, error, run } = useSubmit(send, onDone, '理由')
+  const retract = async () => {
+    const failure = await run(
+      () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
+      '誤記の印を付ける',
+      detail.patient,
+      '誤記の印を付けました。',
+      detail.kind,
+    )
+    // 同じ番号のままだと、案内のとおりにもう一度押しても断られ続ける（連絡の書式と同じ。#1492）
+    if (failure?.newRequest === true) setRequestId(crypto.randomUUID())
+  }
   const missing = reason.trim() === ''
   const after = detail.kind === LAB_KIND ? afterRetractText(detail) : visitRetractText(detail, visitConditions)
   return (
@@ -179,7 +194,7 @@ export function RetractDialog({ detail, attempt, visitConditions, send, onCancel
           <p>
             印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{after}
           </p>
-          <TextArea ref={reasonRef} label="誤記の理由（必須）" value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} />
+          <TextArea ref={reasonRef} label="誤記の理由（必須）" value={reason} readOnly={sending} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} />
         </DialogBody>
         {missing && !sending && <DialogCannot>誤記の印を付けられない理由：理由を入れてください。</DialogCannot>}
         {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
@@ -195,15 +210,7 @@ export function RetractDialog({ detail, attempt, visitConditions, send, onCancel
               disabled={missing}
               busy={sending}
               busyText="送っています…"
-              onClick={() =>
-                void run(
-                  () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
-                  '誤記の印を付ける',
-                  detail.patient,
-                  '誤記の印を付けました。',
-                  detail.kind,
-                )
-              }
+              onClick={() => void retract()}
             >
               誤記の印を付ける
             </Button>
@@ -455,7 +462,7 @@ export function CloseDialog({
                         type="radio"
                         name="care-outcome"
                         checked={outcome === o}
-                        disabled={reason !== undefined}
+                        disabled={reason !== undefined || sending}
                         aria-describedby={reason !== undefined ? `care-outcome-why-${o}` : undefined}
                         onChange={() => choose(o)}
                       />
@@ -473,7 +480,7 @@ export function CloseDialog({
                             <legend>予約を選ぶ（今日以後の予約済み・仮の予約）</legend>
                             {candidates.map((a) => (
                               <label key={a.appointmentRef} className={styles.choice}>
-                                <input type="radio" name="care-appointment" checked={appointment === a.appointmentRef} onChange={() => setAppointment(a.appointmentRef)} />
+                                <input type="radio" name="care-appointment" disabled={sending} checked={appointment === a.appointmentRef} onChange={() => setAppointment(a.appointmentRef)} />
                                 {appointmentWhen(a)} {appointmentStatusLabel(a.status)}
                               </label>
                             ))}
@@ -501,11 +508,11 @@ export function CloseDialog({
                           <fieldset className={styles.choices}>
                             <legend>台帳の登録も終えますか（既定はありません。自動では終えません）</legend>
                             <label className={styles.choice}>
-                              <input type="radio" name="care-end-enrollment" checked={endChoice === 'end'} onChange={() => setEndChoice('end')} />
+                              <input type="radio" name="care-end-enrollment" disabled={sending} checked={endChoice === 'end'} onChange={() => setEndChoice('end')} />
                               終える
                             </label>
                             <label className={styles.choice}>
-                              <input type="radio" name="care-end-enrollment" checked={endChoice === 'keep'} onChange={() => setEndChoice('keep')} />
+                              <input type="radio" name="care-end-enrollment" disabled={sending} checked={endChoice === 'keep'} onChange={() => setEndChoice('keep')} />
                               終えない
                             </label>
                           </fieldset>
@@ -518,7 +525,7 @@ export function CloseDialog({
                 )
               })}
               <div ref={noteBox}>
-                <TextArea label="メモ（「本人が受診を望まない」「その他」では入れてください）" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
+                <TextArea label="メモ（「本人が受診を望まない」「その他」では入れてください）" value={note} readOnly={sending} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
               </div>
             </fieldset>
             {compact && <p data-moved="">閉じる内容：{summary}</p>}
@@ -620,17 +627,17 @@ export function CancelDialog({ detail, visitConditions, send, onCancel, onDone }
               <legend>取り消す理由（既定はありません）</legend>
               {cancelReasons.map((r, i) => (
                 <label key={r.code} className={styles.choice}>
-                  <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-cancel-reason" checked={reason === r.code} onChange={() => setReason(r.code)} />
+                  <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-cancel-reason" disabled={sending} checked={reason === r.code} onChange={() => setReason(r.code)} />
                   {r.label}
                 </label>
               ))}
               {lab && isDropped(detail) && (
                 <p className={styles.why}>
-                  結果がないまま条件から外れた作業は、「その他」を選びます。 <Button onClick={insertExample}>文例を入れる</Button>
+                  結果がないまま条件から外れた作業は、「その他」を選びます。 <Button disabled={sending} onClick={insertExample}>文例を入れる</Button>
                 </p>
               )}
               <div ref={noteBox}>
-                <TextArea label="メモ（理由が「その他」のときは入れてください）" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
+                <TextArea label="メモ（理由が「その他」のときは入れてください）" value={note} readOnly={sending} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
               </div>
             </fieldset>
           </div>

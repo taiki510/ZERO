@@ -467,7 +467,7 @@ describe('#820 結果が届いた後の続けての押しで、別の件に記�
           await open()
           await waitFor(() => expect(k2().textContent).toContain('架空薬E'))
           fireEvent.click(same('架空薬E'), { detail: 1 })
-          const text = result === '成功' ? '「架空薬E」の「変わりない」を記録しました。' : '記録できませんでした。時間をおいてもう一度操作してください。'
+          const text = result === '成功' ? '「架空薬E」の「変わりない」を記録しました。' : '記録できたかどうか分かりません。時間をおいて、もう一度同じ操作をしてください（二重には記録されません）。'
           const notice = await within(k2()).findByText(text)
           await settle()
           expect(writes).toHaveLength(1)

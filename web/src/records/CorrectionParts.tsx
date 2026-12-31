@@ -588,6 +588,7 @@ export function RewritePanel({
 
 /**
  * 理由つきの確かめのダイアログ（画面C1・D1）。理由が空の間は実行を押せず、押せない理由を欄の近くに出す（UI-5-7）。
+ * sending：応答を待つ間は、理由を変えられず、閉じられない（待つ間に書いたものが、記録された後に知らせなしに消えないように。UI-5-10 の(3)、#1492）。
  * unknown：送った結果が分からない。理由を変えずに同じ操作を送り直す形にする（16.10）。
  */
 export function ReasonDialogFrame({
@@ -627,7 +628,7 @@ export function ReasonDialogFrame({
       ))}
       {children}
       {/* 最初のフォーカスは見出し（UI-5-4、16.5）。理由の欄に置くと、開いた直後に下へスクロールし、見出し・対象の患者が見えなくなる。 */}
-      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} readOnly={unknown} />
+      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} readOnly={sending || unknown} />
       {blank && <p className="field-hint">理由を入れると［{actionLabel}］を押せます</p>}
       {error !== null && <Notice kind={unknown ? 'warning' : 'error'}>{error}</Notice>}
       {sending && <p role="status">{sendingLabel}</p>}
