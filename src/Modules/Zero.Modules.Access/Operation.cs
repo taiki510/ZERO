@@ -102,6 +102,13 @@ public sealed partial class Operation
     /// <summary>患者の過去の記録（受付をまたぐ時系列）を読む（REQ-302。#424）。書く操作はない（読むだけの行）。</summary>
     public static readonly Operation RecordHistoryRead = Define("record.history.read", "record.history", OperationAction.Read);
     public static readonly Operation RecordHistoryReadView = View(RecordHistoryRead);
+
+    /// <summary>
+    /// 確定した記録の版の印刷（REQ-324 の3・5。#550、docs/specs/documents.md 7.4・8節）。医師だけ（設定で広げられない）。画面で読める職員でも、版を院外へ出せる形にする操作は別にする。
+    /// 見る操作（.view）を求める口はない（表の行の形にそろえるための組）。版を読む口は <see cref="RecordHistoryReadView"/>。
+    /// </summary>
+    public static readonly Operation RecordVersionPrint = Define("record.version.print", "record.version", OperationAction.Create);
+    public static readonly Operation RecordVersionPrintView = View(RecordVersionPrint);
     public static readonly Operation NursingRecordWrite = Define("record.nursing.write", "record.nursing", OperationAction.Confirm);
     public static readonly Operation NursingRecordWriteView = View(NursingRecordWrite);
     public static readonly Operation NutritionRecordWrite = Define("record.nutrition.write", "record.nutrition", OperationAction.Confirm);

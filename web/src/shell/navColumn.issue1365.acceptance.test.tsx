@@ -35,6 +35,7 @@ const table: readonly (readonly [write: string, view: string | null, cells: stri
   ['preinterview.record.height_weight', 'preinterview.record.height_weight.view', 'OOOXX'],
   ['record.physician.write', 'record.physician.write.view', 'OXXXX'],
   ['record.history.read', 'record.history.read.view', 'OOOXX'],
+  ['record.version.print', 'record.version.print.view', 'OXXXX'],
   ['record.nursing.write', 'record.nursing.write.view', 'VOVXX'],
   ['record.nutrition.write', 'record.nutrition.write.view', 'VVOXX'],
   ['delegated_entry.record', 'delegated_entry.record.view', 'XDXDX'],

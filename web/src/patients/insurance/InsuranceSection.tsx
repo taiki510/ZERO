@@ -1354,13 +1354,13 @@ function HistoryView({ list }: { list: readonly PatientInsurance[] }) {
 // ---------- 画面Cの知らせ（13.4節） ----------
 
 /** 確かめ待ちの版が1つ以上あるとき、画面Cの見出しの行の直下に出す。読めていないとき・読めない職種には出さない（13.11）。 */
-export function InsuranceNotice({ view, onMove }: { view: InsuranceView; onMove: () => void }) {
+export function InsuranceNotice({ view, onMove, blocked = false }: { view: InsuranceView; onMove: () => void; /** 今は確かめを記録できない（登録の照らし合わせの間）。事実だけを出し、できない操作を頼まない。 */ blocked?: boolean }) {
   if (view.phase !== 'ok') return null
   const n = pendingCount(view.data.insurances)
   if (n === 0) return null
   return (
     <Notice kind="warning">
-      {`保険の訂正・取消があります（${n}件）：レセコンの保険との食い違いを確かめてください。`}
+      {`保険の訂正・取消があります（${n}件）${blocked ? '。' : '：レセコンの保険との食い違いを確かめてください。'}`}
       <Button onClick={onMove}>保険・資格確認の節に移る</Button>
     </Notice>
   )

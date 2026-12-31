@@ -1719,7 +1719,7 @@ D の受入テストか実装の PR で足す（この PR では一覧を変え�
 | 番号 | 決めたこと | 理由 | 確かめる試験 |
 | --- | --- | --- | --- |
 | 1 | 紙の部品（段の割り方・ページ・「写し」と状態の文・番号の書き方）を `src/Zero.Kernel/Printing/` に移し、文書と記録の両方が使う。`layoutVersion` は 1 のまま | 4節・7.4.3。応答の JSON の形・段の割り方・要約値は変えていない | 文書の印刷の試験の全部（変えずに通る）／PaperUnit |
-| 2 | **印刷の権限は、`record.version.print` をまだ足さず、`record.physician.write` と `record.history.read.view` の両方で決める**（7.4・8節と違う） | 今の表では、どちらで決めても、刷れるのは医師だけで同じ。#84 が権限の仕組みを同時に作り直しているので、操作の定義はその後に足す。違いは、断ったときの監査 `authorization.denied` に残る操作の名前だけ。足すときは、操作の定義、権限の表の行、`PhysicianOnlyOperations`、口（`RecordPrintEndpoints.cs` の `PrintOperation` の1か所。版の読みに足す2項目もここを見る）を一緒に変える | RecordPrintRoleAudit `DOC32_REQ701_only_a_physician_prints_a_version_of_any_kind_of_record_and_nothing_is_read_for_the_others` |
+| 2 | 印刷の権限は、7.4・8節のとおり `record.version.print` と `record.history.read.view` の両方で決める。D では前者を足さず `record.physician.write` で代えていたが、#84 の後に足した（2026-12-31）。一緒に決めたこと：(1) 口は `record.version.print` を先に求める。(2) 見る操作 `record.version.print.view` も組で定義するが、求める口はない。(3) 画面の［この版を印刷する］、版の読みに足す2項目、書き出しの取り込みで照らす「刷った職員が、刷った時点で医師」も、同じ `record.version.print` で決める | 断ったときの拒否の記録に、しようとした操作の名前を残すため（REQ-701 の5）。(1) 両方とも足りない職種（医事職員・管理者）では、先に求めた方の名前が残る。(2) `authorization.md` 3.1（表の行ごとに書く操作と見る操作を定義する）。(3) 今の表では `record.physician.write` で決めても結果は同じだが、後で片方の行だけを変えたときに、画面・口・取り込みが食い違わないようにする | RecordPrintRoleAudit `DOC32_REQ701_only_a_physician_prints_a_version_of_any_kind_of_record_and_nothing_is_read_for_the_others`／RecordPrintOperation の全部／`Authorization/Issue550RecordVersionPrintPolicyTests.cs` の全部／画面は `web/src/records/recordPrint.test.tsx` の「サーバーが刷れるかを決める操作 record.version.print で出し分ける」 |
 | 3 | 1つの版の読みの `patientDemographicsChanged`（20.18 の6）は、`sameSpecimenUnlinkExists` と同じく、刷れる職員（医師）にだけ返す | 印刷の窓のための項目で、刷れない職員には使い道がない。文書（6.7）で全職種に返すのは、窓口の職員が古い氏名の紙を渡すから | RecordPrint `DOC28_HZ590_…`（医師に返る）／RecordPrintRule `DOC32_REQ701_only_a_physician_reads_that_the_registration_changed`（ほかの職員に返らない） |
 | 4 | `remaining[]` の `documentVersions[]` は、書きかけの下書きも出す。`recordVersions[]` は、7.4.4 のとおり出さない | 文書の理由は 7.4.4。記録の書きかけにも同じことが当たる（X の引用は `current` のまま確定できる）ので、7.4.4 の理由「確定が 409 で止まる」は X の側には当てはまらない。設計の決まりは変えずに残した。**見直しが要る** | RecordPrintRule `HZ589_a_draft_document_with_the_resend_is_listed_at_the_side_of_the_resend` |
 | 5 | 刷った医師の知らせに要る事実は、Records の公開の口 `IRecordVersionLabUses` で渡す（Orders が使う） | Orders は Records を参照できるが、表は直接読まない（ADR-0016） | RecordPrintNotice の全部、RecordPrintOrder |
@@ -1743,7 +1743,7 @@ E1 は、記録の版の印刷の窓（20.11）と、結び付けの取消の知
 | 5 | 「なぜ自分に」の `myInvolvement` が応答にないときは、確認・指示の今までの文を出す。空・知らない値だけなら「この結果に関わる医師として、あなたに出しています。」 | していないことを「した」と書かない |
 | 6 | 刷った医師で、`basis` が `this-report`・`reviewedAt` が null・残っている報告があるときは、「この結果か、受付番号 … を、確認したか、対応を指示しました」と幅を持たせる | 刷ったことで `basis` が `this-report` になり、確認・指示が残っている報告の側だけのことがある。応答では分けられない |
 
-E1 で**作っていない**もの：文書の画面の全部と、文書の写しの窓・渡せない理由の `lab-result-unreviewed`・渡し方の 409（E2）、`record.version.print` の権限（24節の2。#550 を閉じる前に足す）。
+E1 で**作っていない**もの：文書の画面の全部と、文書の写しの窓・渡せない理由の `lab-result-unreviewed`・渡し方の 409（E2）。`record.version.print` の権限は、E1 の後に足した（24節の2）。
 
 ## 26. E2 の受入テストの前に決めたこと（2026-12-27。`qa` が、`architect` と `ux-designer` の #550 のコメントをまとめた）
 

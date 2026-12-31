@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Npgsql;
+using Zero.Api.Tests.Authorization;
 using Zero.Api.Tests.TenantExport;
 using static Zero.Api.Tests.TenantExport.TenantExportTestBase;
 
@@ -243,8 +244,9 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         var other = await WrittenAsync(w.Doctor, w.P1, w.E1, "架空の別の訴え");
         var printed = await RecordPrintOkAsync(w.Doctor, version);
         var linkX = await LinkIdAsync(x, 1);
+        string[] readers = [(await StaffOfAsync(w.Q.S.Tenant, Role.Nurse, 76)).Staff.StaffId.ToString(), (await StaffOfAsync(w.Q.S.Tenant, Role.Dietitian, 77)).Staff.StaffId.ToString()];
         var folder = await ExportOkAsync(w);
-        string[] hidden = [w.P1, w.P2, version.VersionId, other.VersionId, (string)printed["printId"]!, a, x, linkX, w.DoctorId, Unknown, "handout", "太郎"];
+        string[] hidden = [w.P1, w.P2, version.VersionId, other.VersionId, (string)printed["printId"]!, a, x, linkX, w.DoctorId, Unknown, "handout", "太郎", .. readers];
 
         async Task Refused(string rule, string field, string file, Func<List<JsonObject>, List<JsonObject>> edit)
         {
@@ -276,6 +278,7 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         await Refused("value.out_of_range", "pageCount", Prints, Set(("pageCount", 0)));
         await Refused("value.out_of_range", "layoutVersion", Prints, Set(("layoutVersion", 0)));
         await Refused("role.not_held_at_time", "printedBy", Prints, Set(("printedBy", w.Q.V.AdminStaff.StaffId.ToString())));
+        foreach (var reader in readers) await Refused("role.not_held_at_time", "printedBy", Prints, Set(("printedBy", reader))); // 版を画面で読める職員でも、刷れない（操作 record.version.print）
 
         // 結び付けの行
         await Refused("reference.missing", "printId", Links, Set(("printId", Unknown)));
