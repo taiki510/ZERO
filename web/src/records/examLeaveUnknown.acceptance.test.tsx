@@ -463,6 +463,18 @@ describe('#1521 受入条件2：［状態を戻す］の前の保存の結果が
     expect(noticesWith('確かめられませんでした')).toHaveLength(1)
   })
 
+  it('前の保存が分からない（500）まま、今度の保存が 400：窓を開かず、「保存できませんでした」に戻らない', async () => {
+    const { desk } = await open()
+    await unknownSave(desk, typed, { wrote: true, answer: fail500 })
+    type(s(), `${typed}と続き`)
+    desk.plans.save.push({ answer: () => problem(400, 'validation') })
+    await press('状態を戻す')
+    expect(dialogs()).toHaveLength(0)
+    expect(noticesWith(revertUnknown('500'))).toHaveLength(1)
+    expect(noticesWith(notSaved), '確定の帯は、断られた答えでは今の文のまま（画面の設計の2節）').toHaveLength(0)
+    expect(s().value).toBe(`${typed}と続き`)
+  })
+
   it('分からない保存の後の衝突：窓を開かず、残すほうを選ぶよう書き、見比べが出ている', async () => {
     const { desk } = await open()
     await unknownSave(desk, typed, { wrote: true, answer: fail500 })
@@ -509,6 +521,21 @@ describe('#1521 受入条件2：文書を書く画面へ移る前の保存の結
     await makeDocument()
     await waitFor(() => expect(writing()).toBe(true))
     expect(desk.draft!.soap.subjective).toBe(typed)
+  })
+
+  it('前の保存が分からない（500）まま、今度の保存が 400：移らず、文書も作らず、「文書」の面は「保存できませんでした」に戻らない', async () => {
+    const { desk } = await open()
+    await openDocTab()
+    await unknownSave(desk, typed, { wrote: true, answer: fail500 })
+    type(s(), `${typed}と続き`)
+    desk.plans.save.push({ answer: () => problem(400, 'validation') })
+    await makeDocument()
+    await pause()
+    expect(text(docPane())).toContain(squeeze(documentUnknown('500')))
+    expect(text(docPane())).not.toContain(notSaved)
+    expect(writing()).toBe(false)
+    expect(desk.of(createPost)).toEqual([])
+    expect(s().value).toBe(`${typed}と続き`)
   })
 
   it('分からない保存の後の衝突：移らず、文書も作らず、記録の面で残すほうを選ぶよう書く', async () => {
