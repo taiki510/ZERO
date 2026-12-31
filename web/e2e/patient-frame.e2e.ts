@@ -768,7 +768,7 @@ for (const size of sizes) {
     await after('「変わりない」', medical, '「架空薬5番錠（試験用）」の「変わりない」を記録しました。', same)
     await after('他院の薬の取り消し', medical, '取り消しました。', () => retract(last))
 
-    // 窓の中で失敗すると、知らせは窓の後ろに出る。窓を閉じたら見える所まで送り、フォーカスは窓を開いたボタンに戻す
+    // 窓の中で失敗すると、知らせは窓の中に出る（#1492）。窓を閉じたら札に出し、見える所まで送り、フォーカスは窓を開いたボタンに戻す
     await pause(page)
     const fourth = medical.getByRole('listitem').filter({ hasText: '架空薬4番錠' })
     await retract(fourth)
