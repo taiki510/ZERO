@@ -39,7 +39,8 @@ export async function staffPage(browser: Browser, userId: DevUserId, clientNow?:
   if (clientNow !== undefined) await page.clock.install({ time: clientNow })
   await page.goto('/')
   await loginByScreen(page, userId, { exact: true })
-  return { page, close: () => context.close() }
+  // 途中の差し替えを残して閉じない（理由は support/test.ts の settledRoutes。#1567）
+  return { page, close: () => page.unrouteAll({ behavior: 'ignoreErrors' }).then(() => context.close()) }
 }
 /**
  * 流している途中で日付をまたぐと、本日の受付が一覧から消える。日付の変わる前は、変わるまで待つ（caseClock.ts）。

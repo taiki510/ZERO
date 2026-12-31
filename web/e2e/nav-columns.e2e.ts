@@ -43,7 +43,8 @@ async function staff(browser: Browser, userId: DevUserId, ...setups: Setup[]): P
     await page.reload()
     await page.getByRole('banner').waitFor()
   }
-  return { page, close: () => context.close() }
+  // 途中の差し替えを残して閉じない（理由は support/test.ts の settledRoutes。#1567）
+  return { page, close: () => page.unrouteAll({ behavior: 'ignoreErrors' }).then(() => context.close()) }
 }
 /** 本物の応答の JSON を change で変えて返す。 */
 const changed = (change: (body: Json) => Json) => async (route: Route): Promise<void> => {
