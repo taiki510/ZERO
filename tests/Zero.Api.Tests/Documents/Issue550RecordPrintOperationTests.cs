@@ -105,7 +105,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
     /// 見つからない版・別の患者を指した要求でも、二重に送っても、同じ形で1件ずつ残り、要求の値（患者・受付・記録・版の ID）は残らない。医師が刷れたときと、ログインしていないときは増えない。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-1")]
     [Trait("Req", "REQ-701-5")]
     public async Task REQ701_5_every_refused_print_is_recorded_under_the_name_of_the_print_operation_whatever_the_role_the_record_or_the_ids()
@@ -147,7 +146,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
 
     /// <summary>拒否の記録を書けないとき（途中で止まる）も、断ることは変わらず、刷らない。書けるようになれば、また残る。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-5")]
     public async Task REQ701_5_when_the_refusal_cannot_be_recorded_the_print_is_still_refused()
     {
@@ -173,7 +171,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
 
     /// <summary>別の医療機関の記録の版を指して断られたことは、断られた職員の医療機関にだけ残る。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-5")]
     [Trait("Req", "REQ-703")]
     public async Task REQ701_5_REQ703_a_refused_print_of_another_clinics_version_is_recorded_only_in_the_clinic_of_the_staff()
@@ -198,7 +195,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
     [InlineData("最大まで広げた")]
     [InlineData("範囲の外の値を直接書いた")]
     [InlineData("広げた後で読めない")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-2")]
     [Trait("Req", "REQ-701-4")]
     [Trait("Req", "REQ-701-5")]
@@ -269,7 +265,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
 
     /// <summary>医師の職種を外すと、ログインし直さなくても次の操作から断られ、戻すと次の操作から刷れる。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-3")]
     [Trait("Req", "REQ-701-5")]
     public async Task REQ701_3_removing_the_physician_role_stops_the_next_print_and_giving_it_back_allows_the_next_one()
@@ -320,7 +315,6 @@ public sealed class Issue550RecordPrintOperationTests : Issue550RecordPrintBase
     [InlineData(55024)]
     [InlineData(2026)]
     [InlineData(3)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-2")]
     [Trait("Req", "REQ-701-3")]
     [Trait("Req", "REQ-701-5")]

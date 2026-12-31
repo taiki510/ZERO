@@ -283,6 +283,8 @@ const PERM = {
   labUnmatched: 'lab_result.import.view',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
+  /** 確定した記録の版を印刷する（画面H の［この版を印刷する］。documents.md 7.4・8節。医師だけ。表示の補助で、最後はサーバーの 403）。 */
+  recordPrint: 'record.version.print',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
@@ -3140,7 +3142,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onDirtyChange={setHistoryDirty}
                   onAddendaChange={historyAddendaChanged}
                   onOpenLabReport={(reportId) => openLabResults(reportId)}
-                  onLatePrint={can(PERM.recordWrite) ? (result) => setPrintLate({ token: opened.token, result }) : undefined}
+                  onLatePrint={can(PERM.recordPrint) ? (result) => setPrintLate({ token: opened.token, result }) : undefined}
                 />
               ) : (
                 denied

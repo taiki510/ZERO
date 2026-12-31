@@ -61,6 +61,7 @@ internal static class PermissionTable
         new(Operation.PreinterviewHeightWeightRecord, Operation.PreinterviewHeightWeightRecordView, O, O, O, X, X),
         new(Operation.PhysicianRecordWrite, Operation.PhysicianRecordWriteView, O, X, X, X, X),
         new(Operation.RecordHistoryRead, Operation.RecordHistoryReadView, O, O, O, X, X), // 過去の記録の閲覧（REQ-302。#424。医事職員・管理者は読めない【推測】）
+        new(Operation.RecordVersionPrint, Operation.RecordVersionPrintView, O, X, X, X, X), // 確定した記録の版の印刷（#550、documents.md 7.4・8節）
         new(Operation.NursingRecordWrite, Operation.NursingRecordWriteView, V, O, V, X, X),
         new(Operation.NutritionRecordWrite, Operation.NutritionRecordWriteView, V, V, O, X, X),
         new(Operation.DelegatedEntryRecord, Operation.DelegatedEntryRecordView, X, D, X, D, X), // 医師は「―」
@@ -136,6 +137,7 @@ internal static class PhysicianOnlyOperations
         Operation.PhysicianRecordWrite, // 医師の記録の確定
         Operation.VerbalOrderConfirm, // 口頭指示の追認
         Operation.DocumentWrite, // 文書の作成・確定・訂正・取消・破棄（#550、documents.md 8節）
+        Operation.RecordVersionPrint, // 確定した記録の版の印刷（#550、documents.md 7.4・8節）
     };
 
     public static bool Contains(Operation operation) => All.Contains(operation);

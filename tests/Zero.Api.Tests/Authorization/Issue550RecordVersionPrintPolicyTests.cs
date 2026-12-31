@@ -29,7 +29,6 @@ public sealed class Issue550RecordVersionPrintPolicyTests
     /// 設定を読めない場合、ログインしていない場合、医師だけの一覧の一致）が、この操作にもかかる。写しにない操作は、それらの試験の外に残る。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-1")]
     [Trait("Req", "REQ-701-2")]
     public void REQ701_1_REQ701_2_the_copy_of_the_requirement_table_has_the_row_as_physician_only()
@@ -41,7 +40,6 @@ public sealed class Issue550RecordVersionPrintPolicyTests
 
     /// <summary>コードの権限の表の行：医師だけ「○」、ほかは「×」（「△」でも「閲」でもない）。見る操作の組（authorization.md 3.1）も同じ行にある。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-1")]
     public void REQ701_1_the_row_in_the_code_allows_only_the_physician_and_has_no_cell_a_setting_could_widen()
     {
@@ -56,7 +54,6 @@ public sealed class Issue550RecordVersionPrintPolicyTests
 
     /// <summary>「医師だけの操作」の一覧に入っていること（documents.md 8節）。表の行だけだと、後で「△」に変えるか設定の定義を足すかで広げられる。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-2")]
     public void REQ701_2_it_is_in_the_physician_only_list_that_no_setting_can_change()
     {
@@ -69,7 +66,6 @@ public sealed class Issue550RecordVersionPrintPolicyTests
     /// それでも広がらず、読むこと自体もない（tenant-settings.md 6.1 の2・T-F2）。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-2")]
     public async Task REQ701_2_of_all_32_combinations_of_roles_only_those_with_the_physician_are_allowed_and_no_setting_is_read()
     {
@@ -94,7 +90,6 @@ public sealed class Issue550RecordVersionPrintPolicyTests
 
     /// <summary>この操作を広げる設定の定義がなく、足そうとすると、どの職種を候補にしても起動時の検査が、医師だけの操作であることを理由に止める（tenant-settings.md T-F3）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-2")]
     public void REQ701_2_there_is_no_setting_for_it_and_adding_one_for_any_role_stops_the_startup()
     {
