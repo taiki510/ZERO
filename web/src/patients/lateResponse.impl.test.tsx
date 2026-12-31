@@ -3,6 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
+import { resetBoundUser } from '../auth/http'
 import type { Session } from '../auth/session'
 import { json, problem } from '../nextVisit/testkit'
 import { registerLostText } from './compareStep'
@@ -39,9 +40,13 @@ const session: Session = {
   ],
 }
 
+const another: Session = { ...session, userId: 'doctor-02', displayName: '試験 別職員' }
+
 class Server {
   calls: { method: string; url: string; body: Json }[] = []
   private locked = false
+  /** いまログインしている利用者。 */
+  user = session
   /** 登録の答え・患者の詳細の答え・ログアウトの答え。試験ごとに差し替える。 */
   register: (body: Json) => Answer = (body) => created(body.nameKana === 'シケン ハナコ' ? 'hanako' : 'naomi')
   detail: (k: Key) => Answer = (k) => json(detailOf(k))
@@ -52,11 +57,11 @@ class Server {
       const method = init?.method ?? 'GET'
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {}
       this.calls.push({ method, url, body })
-      if (url === '/api/auth/session') return json(this.locked ? { locked: true, userId: session.userId, tenantCode: session.tenantCode } : session)
+      if (url === '/api/auth/session') return json(this.locked ? { locked: true, userId: this.user.userId, tenantCode: this.user.tenantCode } : this.user)
       if (url === '/api/auth/lock') this.locked = true
       if (url === '/api/auth/login') {
         this.locked = false
-        return json(session)
+        return json(this.user)
       }
       if (url === '/api/auth/logout') return this.logout()
       if (url.startsWith('/api/auth/')) return new Response(null, { status: 204 })
@@ -159,13 +164,18 @@ const open = async (k: Key) => {
   await waitFor(() => expect(banner().textContent).toContain(patients[k].name))
   await settle()
 }
-const lockAndUnlock = async () => {
-  press('ロック', screen.getByRole('banner'))
+const reauthenticate = async (server: Server, as: Session = session) => {
   const dialog = await screen.findByRole('dialog', { name: '画面ロック' })
   await settle()
+  server.user = as
   fireEvent.change(within(dialog).getByLabelText('パスワード'), { target: { value: 'dummy-password-for-test' } })
   fireEvent.change(within(dialog).getByLabelText('ワンタイムコード'), { target: { value: '000000' } })
   press('再認証', dialog)
+  await settle()
+}
+const lockAndUnlock = async (server: Server) => {
+  press('ロック', screen.getByRole('banner'))
+  await reauthenticate(server)
   await screen.findByRole('navigation', { name: '業務の行き先' })
   await settle()
 }
@@ -413,7 +423,7 @@ describe('#1539 画面の設計 (3)（HZ-003・HZ-007）：登録した患者を
     server.detail = reading.reply
     await (await send(server)).deliver(created('hanako'))
     await reading.asked()
-    await lockAndUnlock()
+    await lockAndUnlock(server)
     expect(main().textContent).toContain(registerLostText.unclear)
     const before = main().textContent
     await reading.deliver(problem(500, 'internal-error'))
@@ -494,11 +504,32 @@ describe('#1539 画面の設計 (3)（HZ-003・UI-6-12）：前の登録の知�
     const answer = await send(server)
     await go('同一人物の疑いの一覧')
     if (reply !== null) await answer.deliver(reply())
-    await lockAndUnlock()
+    await lockAndUnlock(server)
     if (reply === null) await answer.deliver(created('hanako'))
     expect(texts()).toEqual([])
     expect(main().textContent).toContain(registerLostText.unclear)
     expect(document.body.textContent).not.toMatch(/ハナコ|0012399/)
+  })
+
+  it('権限がない（別の利用者が解いた）：前の利用者の登録の知らせも、登録の途中だったことも、別の利用者には出ない', async () => {
+    const server = new Server()
+    const reloadPage = vi.fn()
+    render(<App reloadPage={reloadPage} />)
+    await screen.findByRole('navigation', { name: '業務の行き先' })
+    const answer = await send(server)
+    await go('同一人物の疑いの一覧')
+    press('ロック', screen.getByRole('banner'))
+    await reauthenticate(server, another)
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1))
+    await answer.deliver(created('hanako'))
+    // ページの読み込み直しの後
+    cleanup()
+    resetBoundUser()
+    render(<App />)
+    await screen.findByRole('navigation', { name: '業務の行き先' })
+    await settle()
+    expect(screen.getByRole('banner').textContent).toContain(another.displayName)
+    expect(document.body.textContent).not.toMatch(/前の登録|登録の途中|ハナコ|0012399/)
   })
 
   it('結果が分かった知らせだけなら、解いた後に「入力した内容がありました」と書かない', async () => {
@@ -506,7 +537,7 @@ describe('#1539 画面の設計 (3)（HZ-003・UI-6-12）：前の登録の知�
     const answer = await send(server)
     await go('同一人物の疑いの一覧')
     await answer.deliver(created('hanako'))
-    await lockAndUnlock()
+    await lockAndUnlock(server)
     expect(main().textContent).not.toContain('新しい患者の登録の途中で')
   })
 })

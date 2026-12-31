@@ -2208,7 +2208,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (late !== null) noteLateRegistration(late)
       },
     })
-    if (!ok && !left && alive.current) {
+    if (!ok && !left) {
       setView('search')
       setSearchNotice(`登録しました（患者ID ${number}）。患者は開いていません。`)
     }
