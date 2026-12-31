@@ -3,7 +3,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
 import { withoutPrescriptionUnknown, withoutRecordUnknown, type RecordNow } from '../records/leaveExam'
-import { LeavingContext } from '../shell/leaving'
+import { LeavingContext, useReveal } from '../shell/leaving'
 import { Button, formatDateTime, Notice, SelectField, StateLabel } from '../ui'
 import { createDocument, fetchActiveTemplates, type CarePlanReview, type DocumentRow, type TemplateChoice } from './api'
 import styles from './documents.module.css'
@@ -120,6 +120,8 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
   useEffect(() => {
     if (note !== null && focusIsLost()) noteRef.current?.focus()
   }, [note])
+  // 1366×660 の低い面では、知らせの下の端が面の外に欠けるので、全文が見える所まで送る（UI-6-9。#821、PR #1529 の画面の確認 R2）
+  useReveal(noteRef, note)
   // 様式を選ぶ所は、押した2つのボタンと入れ替わる。待つ間に職員が別の所へ移っていれば奪わない（UI-7-6・UI-7-9）
   const isChoosing = choosing !== null
   useEffect(() => {

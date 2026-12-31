@@ -9,6 +9,7 @@
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e prescription-copy-source-visit
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
+import { snap } from './support/album.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { apiOk, hhmm, own, prepareLongPatient, sameDay, startExamination, type Json, type Visit } from './support/nutrition.ts'
 
@@ -174,6 +175,7 @@ test('REQ-403-1・REQ-404-5・V-07（患者ID・ボタン・元の受診の日�
         expect(shape.split, `${at}：量・用法・日数が途中で折れた`).toEqual([])
       }
     }).toPass({ timeout: 10_000 })
+    if (size.width === 1920) await snap(page, 'rx-sources')
   }
 
   // ---- 写して、確定の窓（最も長い氏名。元の受診は前の日） ----

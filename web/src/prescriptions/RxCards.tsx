@@ -7,6 +7,7 @@ import { Button, Mark, Notice, StateLabel } from '../ui'
 import type { CancelledRx, FinalizedRx, RxLine, RxVersions } from './api'
 import { causeLabels, copiedFromText, dispensingText, drugsText, finalizedStateText, fullText, viewOfLine, whoWhen } from './correctionText'
 import { AtHead, TroubleAtHead, type VersionsPlace } from './VersionsPlace'
+import { KeepPairs } from './KeepPairs'
 import styles from './RxCards.module.css'
 
 /** 版の一覧を出さない理由。reason：開く理由を選んでいない（［読み直す］を出す）、changed：出している版が替わった・取消された（参照の面。record-history.md 6.5）。 */
@@ -23,7 +24,7 @@ export function RxLines({ lines, className = styles.lines }: { lines: readonly R
     <ol className={className}>
       {lines.map((l) => (
         <li key={l.lineNo} value={l.lineNo}>
-          {fullText(viewOfLine(l))}
+          <KeepPairs>{fullText(viewOfLine(l))}</KeepPairs>
         </li>
       ))}
     </ol>

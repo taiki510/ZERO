@@ -102,6 +102,8 @@ export function withoutRecordUnknown(text: string, now: RecordNow): string | nul
 const alsoUnsaved = '保存できなかった入力もあります。'
 const hasUnsaved = '保存できなかった入力があります。'
 const saveFirst = '保存するか破棄してから、もう一度［状態を戻す］を押してください。'
+/** 保存できなかった入力だけのために、状態を戻さなかった理由。 */
+export const notRevertedForUnsaved = `保存できなかった入力があるため、${notReverted}${saveFirst}`
 /** 処方を作れたかが分からず、保存できなかった入力もあるために、状態を戻さなかった理由。 */
 export const notRevertedForBoth = `${examLeftHeads['prescription-unknown']}${notReverted}${howPrescriptionUnknown}${alsoUnsaved}${saveFirst}`
 
@@ -113,15 +115,26 @@ export function withoutPrescriptionUnknown(text: string): string | null {
   const head = examLeftHeads['prescription-unknown']
   if (!text.includes(head)) return text
   const rest = text.replace(head, '').replace(howPrescriptionUnknown, '').replace(alsoUnsaved, hasUnsaved)
-  return rest === notReverted || rest === notMovedToDocument ? null : rest
+  return rest === '' || rest === notReverted || rest === notMovedToDocument ? null : rest
+}
+
+/** 記録の保存の失敗の知らせ。前の知らせが「処方を作れたかどうか分かっていません」を出していたら、失敗の文の後ろに残す（置き換えると、処方のことが記録の面から消える。#821、PR #1529 の画面の確認 R3）。 */
+export function withSaveFailure(before: string | null, failure: string): string {
+  return `${failure}${withoutSaveFailure(before) ?? ''}`
+}
+
+/** 記録を保存できた後に、保存の失敗の知らせから残す文。処方を作れたかどうかがまだ分からなければ、そのことだけを残す。なければ null。 */
+export function withoutSaveFailure(text: string | null): string | null {
+  const head = examLeftHeads['prescription-unknown']
+  return text?.includes(head) === true ? `${head}${howPrescriptionUnknown}` : null
 }
 
 /**
- * 保存できなかった入力がなくなった後に、notRevertedForBoth から「保存できなかった入力があります」を外す（保存できた入力を、まだだと読ませない。UI-4-7）。
+ * 保存できなかった入力がなくなった後に、notRevertedForUnsaved を消し、notRevertedForBoth から「保存できなかった入力があります」を外す（保存できた入力を、まだだと読ませない。UI-4-7）。
  * 処方を作れたかがまだ分からなければ、その理由は残す。残る理由がなければ null。ほかの知らせは変えない。
  */
 export function withoutUnsavedInput(text: string): string | null {
-  if (text === `${notReverted}${hasUnsaved}${saveFirst}`) return null
+  if (text === notRevertedForUnsaved || text === `${notReverted}${hasUnsaved}${saveFirst}`) return null
   return text === notRevertedForBoth ? text.slice(0, -`${alsoUnsaved}${saveFirst}`.length) : text
 }
 
