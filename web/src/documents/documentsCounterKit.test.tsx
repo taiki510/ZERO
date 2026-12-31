@@ -530,7 +530,8 @@ let titles: string[] = []
 export const know = (c: Counter) => { titles = c.docs.map((d) => squeeze(c.titleOf(d))) }
 const leafOf = (title: string) => {
   const t = squeeze(title)
-  const found = [...listPane().querySelectorAll<HTMLElement>('*')].filter((e) => squeeze(e.textContent).includes(t))
+  // 文書の行の中だけを見る。一覧の先頭の「療養計画書の直前の交付」は、行の題と同じ文字を含む
+  const found = [...listPane().querySelectorAll<HTMLElement>('[data-document] *')].filter((e) => squeeze(e.textContent).includes(t))
   return found.find((e) => ![...e.children].some((c) => squeeze(c.textContent).includes(t))) ?? null
 }
 export function itemOf(title: string): HTMLElement {

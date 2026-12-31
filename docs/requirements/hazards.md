@@ -4567,6 +4567,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 確かめている試験（#550 の C）：CountsAndReview `DOC22_REQ333_…` の4本（交付まで経過を出さない、暦と日本の日付、渡し直し・訂正の版・取消した文書、設定が読めないとき）／PaperUnit `DOC22_HZ595_the_elapsed_time_follows_the_calendar_at_the_end_of_a_month`（10-31 から2月の末日など）／OutputRule `DOC22_the_setting_is_listed_with_its_range_and_without_a_suggested_number`（設定の一覧に範囲と保存した値が出て、既定の数は出ない）。
 - まだ確かめていないこと：交付を誤って記録すると、見直しの時期がずれたまま直せない（HZ-592。#1153）。ZERO を使う前に紙で渡した計画は数えられない。目立たせるのは時期の事実だけで、見直しが要るかは医師が決める。
 - 文書を書く画面（#550 の E2a。略号 Exam・Write・Finalize・Late は `web/src/documents/documents<略号>.acceptance.test.tsx`、通し（文書）は `web/e2e/document-write.e2e.ts`）：診察画面の直前の交付は、サーバーの日付と月数をそのまま書き、画面で計算しない。読めないときは「なし」と出さない。確かめている試験：Exam「REQ-333・HZ-595 直前の交付の文」の組、サーバー `DOC22_REQ333_the_counts_answer_carries_the_same_care_plan_review_as_the_list_through_handover_setting_correction_unreadable_setting_and_cancellation`。
+- 文書の一覧の先頭（#1550）：直前の交付はサーバーの `carePlanReview` だけから出し、行の交付日から計算しない。読めないとき・項目がないときは「なし」と出さない。行にもっと新しい交付日が見えるときは、数え方を1文で添える。確かめている試験：`web/src/documents/documentsListHandover.test.tsx` の「REQ-333・HZ-595 DOC-V30 一覧の先頭の、療養計画書の直前の交付」の組。
 
 ### HZ-596 写し・古い記録の版の紙を、最新として読む
 
