@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, Mark, Notice, PatientNumber, PickOptions, StateLabel, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -338,6 +338,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   }, [focusRequest, list, showClosed])
   const formRef = useRef<HTMLElement>(null)
   const confirmButtonRef = useRef<HTMLButtonElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   const sendingRef = useRef(false)
   const formHeadingId = useId()
   /** 読みの通し番号（DU-3：最後に頼んだ読みだけを当てる）。画面が閉じたら当てない。 */
@@ -627,7 +628,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       case 'correction-reason-required':
         setConfirm(null)
         setForm({ ...f, errors: { reason: '訂正の理由を1〜500文字で書いてください' } })
-        window.setTimeout(() => document.getElementById(`${formHeadingId}-reason`)?.focus(), 0)
+        window.setTimeout(() => reasonRef.current?.focus(), 0)
         return
       default:
         setConfirm(null)
@@ -959,21 +960,21 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const readAtText = lastReadAt === null ? '' : formatTime(lastReadAt)
 
   return (
-    <div className="disease-panel">
+    <div className={styles.panel}>
       {statusLine}
       {message !== null && <Notice kind="error">{message}</Notice>}
       {pending !== null && (
         <Notice kind="warning">
           {unknownSentence}{' '}
-          <button type="button" className="primary" onClick={() => void send(pending)}>
+          <Button variant="heavy" onClick={() => void send(pending)}>
             確定されたか確かめる
-          </button>
+          </Button>
         </Notice>
       )}
       {pendingCancel !== null && (
         <Notice kind="warning">
           <span>{cancelUnknownText}</span>{' '}
-          <Button id={`${uid}-cancel-retry`} variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, pendingCancel.created, null)}>
+          <Button id={`${uid}-cancel-retry`} variant="heavy" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, pendingCancel.created, null)}>
             取消にできたか確かめる
           </Button>
         </Notice>
@@ -1008,32 +1009,34 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
         </div>
       )}
       <section aria-label="病名の一覧" className={list.phase === 'ok' && old ? styles.stale : undefined}>
-        <h3 id={headingId} tabIndex={-1}>
-          {patientHeading}{' '}
-          {showEntries && (
-            <button type="button" disabled={!canOperate} onClick={() => openForm('add', null)} id="disease-add">
-              病名を付ける
-            </button>
+        <div className={styles.listHead}>
+          <h3 id={headingId} tabIndex={-1}>
+            {patientHeading}{' '}
+            {showEntries && (
+              <Button className={styles.small} disabled={!canOperate} onClick={() => openForm('add', null)} id="disease-add">
+                病名を付ける
+              </Button>
+            )}
+          </h3>
+          {list.phase === 'ok' && lastReadAt !== null && (
+            <p className={styles.fresh}>
+              <span>{readAtText} 時点</span>
+              {old && <Mark kind="caution">古い表示</Mark>}
+              <Button className={styles.small} variant={old ? 'primary' : 'normal'} onClick={() => void loadList()}>
+                読み直す
+              </Button>
+            </p>
           )}
-        </h3>
-        {list.phase === 'ok' && lastReadAt !== null && (
-          <p className={styles.fresh}>
-            <span>{readAtText} 時点</span>
-            {old && <Mark kind="caution">古い表示</Mark>}
-            <Button variant={old ? 'primary' : 'normal'} onClick={() => void loadList()}>
-              読み直す
-            </Button>
-          </p>
-        )}
+        </div>
         {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt !== null && <Notice kind="error">{rereadFailedText(formatTime(rereadFailedAt), readAtText)}</Notice>}
         {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt === null && stale && <Notice kind="warning">{staleText(readAtText)}</Notice>}
         {list.phase === 'loading' && <p role="status">病名を読み込んでいます…</p>}
         {list.phase === 'failed' && (
           <Notice kind="error">
             病名を読み込めませんでした。［読み直す］を押してください。{' '}
-            <button type="button" onClick={() => void loadList()}>
+            <Button className={styles.small} onClick={() => void loadList()}>
               読み直す
-            </button>
+            </Button>
           </Notice>
         )}
         {list.phase === 'ok' && rows.length === 0 && (
@@ -1045,6 +1048,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           <>
             <DiseaseTable
               caption={`継続中（${sorted.open.length}件）`}
+              emptyText="継続中の病名はありません"
               rows={sorted.open}
               done={done}
               actions={showEntries}
@@ -1059,14 +1063,16 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
             <p>
               転帰済み（{sorted.closed.length}件）{' '}
               {sorted.closed.length > 0 && (
-                <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed((s) => !s)}>
+                <Button variant="quiet" aria-expanded={showClosed} onClick={() => setShowClosed((s) => !s)}>
                   {showClosed ? '畳む' : '表示する'}
-                </button>
+                </Button>
               )}
             </p>
             {showClosed && sorted.closed.length > 0 && (
               <DiseaseTable
                 caption={`転帰済み（${sorted.closed.length}件）`}
+                captionHidden
+                emptyText="転帰済みの病名はありません"
                 rows={sorted.closed}
                 done={done}
                 actions={showEntries}
@@ -1079,7 +1085,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
                 onHistory={(r) => void openHistory(r.diseaseId, r.displayName + (r.primary ? '（主病）' : ''))}
               />
             )}
-            <p className="disease-source">病名の一覧：{masterLine(rows)}</p>
+            <p>病名の一覧：{masterLine(rows)}</p>
           </>
         )}
         {cancelledRows.length > 0 && (
@@ -1117,6 +1123,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           headingId={formHeadingId}
           sectionRef={formRef}
           confirmButtonRef={confirmButtonRef}
+          reasonRef={reasonRef}
           readOnly={pending !== null || confirm?.phase === 'unknown' || panelBlock !== null || !canOperateForm(encounterStatus, finished, cancelled)}
           masterNotLoaded={masterNotLoaded}
           onChange={(f) => setForm(f)}
@@ -1169,11 +1176,23 @@ function masterLine(rows: readonly DiseaseVersion[]): string {
 }
 
 function NameText({ v }: { v: DiseaseVersion }) {
-  return <span className={v.name.coded ? undefined : 'disease-uncoded'}>{v.displayName}</span>
+  return <span className={v.name.coded ? undefined : styles.uncoded}>{v.displayName}</span>
 }
 
+/** 行の読み上げの名前。同じ名前の病名が並んでも（治ゆした後の再発、二重に付けた病名）、開始日と確定の日時で行を見分けられるようにする。 */
+const rowLabelOf = (r: DiseaseVersion) =>
+  [r.displayName, ...marksOf(r), `開始日 ${formatDay(r.startedOn)}`, ...(r.outcome === 'none' ? [] : [outcomeText(r)]), versionText(r), `確定 ${formatAt(r.finalizedAt)}`].join('　')
+
+const outcomeText = (r: DiseaseVersion) => `${outcomeLabels[r.outcome]} ${formatDay(r.outcomeOn)}`
+
+/**
+ * 病名の表（4.1節）。指示の面は狭い（1920 の3列の器で約500px、1366 で約690px）ので、列は「病名」と「開始日」の2つにし、
+ * 病名の列に、印と病名・転帰と版と確定・操作を上から並べる（#821。列を分けると、長い病名が1字ずつの縦書きに折れる）。
+ */
 function DiseaseTable({
   caption,
+  captionHidden = false,
+  emptyText,
   rows,
   done,
   actions,
@@ -1186,6 +1205,9 @@ function DiseaseTable({
   onHistory,
 }: {
   caption: string
+  /** すぐ上に同じ見出しの文があるとき、表の名前を読み上げだけにする。 */
+  captionHidden?: boolean
+  emptyText: string
   rows: readonly DiseaseVersion[]
   done: { diseaseId: string; text: string } | null
   /** 付ける・変える操作（転帰・主病と疑い・訂正）を出すか。 */
@@ -1199,75 +1221,77 @@ function DiseaseTable({
   onCancel: (row: DiseaseVersion) => void
   onHistory: (row: DiseaseVersion) => void
 }) {
-  // 継続中の行は転帰の欄を出さない（4.1節）。
-  const showOutcome = rows.some((r) => r.outcome !== 'none')
+  const nameCell = (r: DiseaseVersion) => (
+    <div className={styles.row}>
+      <div id={`disease-row-${r.diseaseId}`} tabIndex={-1} className={styles.nameLine}>
+        {marksOf(r).length > 0 && (
+          <>
+            <Mark kind="neutral">{marksOf(r).join('・')}</Mark>{' '}
+          </>
+        )}
+        <span className={styles.name}>
+          <NameText v={r} />
+        </span>
+        {done?.diseaseId === r.diseaseId && (
+          <>
+            {' '}
+            <strong role="status">{done.text}</strong>
+          </>
+        )}
+      </div>
+      <p className={styles.meta}>
+        {/* 継続中の行は転帰を出さない（4.1節） */}
+        {r.outcome !== 'none' && <strong>{outcomeText(r)}</strong>}
+        <span>{versionText(r)}</span>
+        <span>{`確定 ${staffName(r.finalizedBy)} ${formatAt(r.finalizedAt)}`}</span>
+      </p>
+      <div className={styles.rowActions}>
+        {actions && (
+          <>
+            <Button className={styles.rowButton} disabled={!canOperate} onClick={() => onOpen('outcome', r)}>
+              転帰を付ける
+            </Button>
+            {r.outcome === 'none' && (
+              <Button className={styles.rowButton} disabled={!canOperate} onClick={() => onOpen('updated', r)}>
+                主病・疑いを変える
+              </Button>
+            )}
+            <Button variant="heavy" className={styles.rowButton} disabled={!canOperate} onClick={() => onOpen('corrected', r)}>
+              訂正する
+            </Button>
+          </>
+        )}
+        {/* 版の履歴は第1版の行からも開ける（取消の前に、付けた受付と版を確かめられるように。#930 の受入テスト 14.2・DC-V4） */}
+        <Button className={styles.rowButton} onClick={() => onHistory(r)}>
+          履歴を見る
+        </Button>
+        {/* 取消は、ほかの操作と離して行の終わり（右の端）に置く（14.2、UI-2-6） */}
+        {showCancel && (
+          <>
+            <span className={styles.rowGap} />
+            <Button variant="heavy" id={cancelButtonId(r.diseaseId)} className={`${styles.rowButton} ${styles.cancelEntry}`} disabled={!canCancel} onClick={() => onCancel(r)}>
+              取消にする
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
   return (
-    <table className="patient-table disease-table">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">印</th>
-          <th scope="col">病名</th>
-          <th scope="col">開始日</th>
-          {showOutcome && <th scope="col">転帰</th>}
-          <th scope="col">版・変わり方</th>
-          <th scope="col">確定</th>
-          <th scope="col">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.diseaseId}>
-            <td>{marksOf(r).join('・')}</td>
-            <td id={`disease-row-${r.diseaseId}`} tabIndex={-1}>
-              <NameText v={r} />
-              {done?.diseaseId === r.diseaseId && (
-                <>
-                  {' '}
-                  <strong role="status">{done.text}</strong>
-                </>
-              )}
-            </td>
-            <td>{formatDay(r.startedOn)}</td>
-            {showOutcome && <td>{r.outcome === 'none' ? '' : `${outcomeLabels[r.outcome]} ${formatDay(r.outcomeOn)}`}</td>}
-            <td>{versionText(r)}</td>
-            <td>
-              {staffName(r.finalizedBy)} {formatAt(r.finalizedAt)}
-            </td>
-            <td>
-              {actions && (
-                <>
-                  <button type="button" disabled={!canOperate} onClick={() => onOpen('outcome', r)}>
-                    転帰を付ける
-                  </button>{' '}
-                  {r.outcome === 'none' && (
-                    <button type="button" disabled={!canOperate} onClick={() => onOpen('updated', r)}>
-                      主病・疑いを変える
-                    </button>
-                  )}{' '}
-                  <button type="button" disabled={!canOperate} onClick={() => onOpen('corrected', r)}>
-                    訂正する
-                  </button>{' '}
-                </>
-              )}
-              {/* 版の履歴は第1版の行からも開ける（取消の前に、付けた受付と版を確かめられるように。#930 の受入テスト 14.2・DC-V4） */}
-              <button type="button" onClick={() => onHistory(r)}>
-                履歴を見る
-              </button>
-              {showCancel && (
-                <>
-                  {' '}
-                  {/* 取消は重い操作なので、ほかの操作と離して行の終わりに置く（14.2、UI-2-6） */}
-                  <Button id={cancelButtonId(r.diseaseId)} className={styles.cancelEntry} disabled={!canCancel} onClick={() => onCancel(r)}>
-                    取消にする
-                  </Button>
-                </>
-              )}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className={styles.tableArea}>
+      <Table
+        caption={caption}
+        captionHidden={captionHidden}
+        columns={[
+          { key: 'name', header: '病名', cell: nameCell },
+          { key: 'startedOn', header: '開始日', noWrap: true, cell: (r) => formatDay(r.startedOn) },
+        ]}
+        rows={rows}
+        rowKey={(r) => r.diseaseId}
+        rowLabel={rowLabelOf}
+        emptyText={emptyText}
+      />
+    </div>
   )
 }
 
@@ -1345,12 +1369,12 @@ function contentText(v: DiseaseVersion, prev: DiseaseVersion | undefined): React
 function HistorySection({ history, onClose }: { history: HistoryView; onClose: () => void }) {
   const view = history.view
   return (
-    <section aria-label="病名の版の履歴" className="disease-history">
+    <section aria-label="病名の版の履歴">
       <h3>
         {history.title}の版（新しい順）{' '}
-        <button type="button" onClick={onClose}>
+        <Button className={styles.small} onClick={onClose}>
           閉じる
-        </button>
+        </Button>
       </h3>
       {view.phase === 'loading' && <p role="status">版の履歴を読み込んでいます…</p>}
       {view.phase === 'failed' && <Notice kind="error">版の履歴を読み込めませんでした。</Notice>}
@@ -1363,36 +1387,23 @@ function HistorySection({ history, onClose }: { history: HistoryView; onClose: (
         </div>
       )}
       {view.phase === 'ok' && (
-        <table className="versions-table">
-          <thead>
-            <tr>
-              <th scope="col">版</th>
-              <th scope="col">状態</th>
-              <th scope="col">変わり方</th>
-              <th scope="col">内容（変わった項目に「変更」）</th>
-              <th scope="col">確定</th>
-            </tr>
-          </thead>
-          <tbody>
-            {view.data.versions
-              .map((v, i) => ({ v, i }))
-              .reverse()
-              .map(({ v, i }) => (
-                <tr key={v.versionId}>
-                  <td>第{v.versionNumber}版</td>
-                  <td>{versionStateText(view.data.versions, i, view.data.cancellation)}</td>
-                  <td>
-                    {changeKindLabels[v.changeKind]}
-                    {v.changeKind === 'corrected' && ` 理由：「${v.correctionReason ?? ''}」`}
-                  </td>
-                  <td>{contentText(v, view.data.versions[i - 1])}</td>
-                  <td>
-                    {staffName(v.finalizedBy)} {formatAt(v.finalizedAt)}
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
+        <div className={styles.historyTable}>
+          <Table
+            caption="病名の版"
+            captionHidden
+            columns={[
+              { key: 'number', header: '版', noWrap: true, cell: ({ v }) => `第${v.versionNumber}版` },
+              { key: 'state', header: '状態', cell: ({ i }) => versionStateText(view.data.versions, i, view.data.cancellation) },
+              { key: 'change', header: '変わり方', cell: ({ v }) => `${changeKindLabels[v.changeKind]}${v.changeKind === 'corrected' ? ` 理由：「${v.correctionReason ?? ''}」` : ''}` },
+              { key: 'content', header: '内容（変わった項目に「変更」）', cell: ({ v, i }) => contentText(v, view.data.versions[i - 1]) },
+              { key: 'finalized', header: '確定', cell: ({ v }) => `${staffName(v.finalizedBy)} ${formatAt(v.finalizedAt)}` },
+            ]}
+            rows={view.data.versions.map((v, i) => ({ v, i })).reverse()}
+            rowKey={({ v }) => v.versionId}
+            rowLabel={({ v }) => `第${v.versionNumber}版　${changeKindLabels[v.changeKind]}　確定 ${formatAt(v.finalizedAt)}`}
+            emptyText="版がありません"
+          />
+        </div>
       )}
     </section>
   )
@@ -1408,6 +1419,7 @@ function FormSection({
   headingId,
   sectionRef,
   confirmButtonRef,
+  reasonRef,
   readOnly,
   masterNotLoaded,
   onChange,
@@ -1422,6 +1434,7 @@ function FormSection({
   headingId: string
   sectionRef: React.RefObject<HTMLElement | null>
   confirmButtonRef: React.RefObject<HTMLButtonElement | null>
+  reasonRef: React.RefObject<HTMLTextAreaElement | null>
   readOnly: boolean
   masterNotLoaded: boolean
   onChange: (f: Form) => void
@@ -1450,7 +1463,7 @@ function FormSection({
     ) : null
   const reopening = t !== null && t.outcome !== 'none' && f.outcome === 'none'
   return (
-    <section ref={sectionRef} tabIndex={-1} aria-labelledby={headingId} className="disease-form">
+    <section ref={sectionRef} tabIndex={-1} aria-labelledby={headingId} className={styles.form}>
       <h3 id={headingId}>
         {modeTitles[f.mode]}
         {t !== null && `：${t.displayName}（第${t.versionNumber}版）`}
@@ -1461,18 +1474,16 @@ function FormSection({
       {f.conflict !== null && (
         <Notice kind="warning">
           この病名は、別の画面で変えられています（今は第{f.conflict.currentVersionNumber ?? '?'}版）。入力は残っています。{' '}
-          <button type="button" disabled={readOnly} onClick={onRedo}>
+          <Button disabled={readOnly} onClick={onRedo}>
             今の版をもとにやり直す
-          </button>{' '}
-          <button type="button" onClick={onDiscard}>
-            入力を捨てる
-          </button>
+          </Button>{' '}
+          <Button onClick={onDiscard}>入力を捨てる</Button>
         </Notice>
       )}
       {f.errors.form !== undefined && <Notice kind="error">{f.errors.form}</Notice>}
 
       {editName ? (
-        <div className="disease-field">
+        <div>
           <label>
             病名
             <NamePicker
@@ -1489,10 +1500,10 @@ function FormSection({
           {f.name?.kind === 'uncoded' && (
             <>
               {' '}
-              <strong className="disease-mark">{uncodedMark}</strong>{' '}
-              <button type="button" disabled={readOnly} onClick={() => set({ name: null, typed: null })}>
+              <strong className={styles.markText}>{uncodedMark}</strong>{' '}
+              <Button className={styles.small} disabled={readOnly} onClick={() => set({ name: null, typed: null })}>
                 マスタから選び直す
-              </button>
+              </Button>
             </>
           )}
           {f.name?.kind === 'coded' && (
@@ -1510,7 +1521,7 @@ function FormSection({
       ) : (
         <p>
           病名：{t?.displayName}
-          {t !== null && !t.name.coded && <strong className="disease-mark">　{uncodedMark}</strong>}
+          {t !== null && !t.name.coded && <strong className={styles.markText}>　{uncodedMark}</strong>}
         </p>
       )}
 
@@ -1550,16 +1561,13 @@ function FormSection({
 
       {editOutcome && (
         <div className={styles.dateRow}>
-          <div className={styles.dateNote}>
-            <label htmlFor={`${headingId}-outcome`}>転帰</label>{' '}
-            <select id={`${headingId}-outcome`} value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
-              {outcomeOrder.map((o) => (
-                <option key={o} value={o}>
-                  {outcomeLabels[o]}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectField label="転帰" value={f.outcome} disabled={readOnly} onChange={(e) => set({ outcome: e.target.value as Outcome })}>
+            {outcomeOrder.map((o) => (
+              <option key={o} value={o}>
+                {outcomeLabels[o]}
+              </option>
+            ))}
+          </SelectField>
           {f.outcome !== 'none' && (
             <div id={`${headingId}-outcomeOn`}>
               <DateField label="転帰日" required value={f.outcomeOn} readOnly={readOnly} onChange={(outcomeOn) => set({ outcomeOn })} />
@@ -1577,26 +1585,33 @@ function FormSection({
       </p>
 
       {f.mode === 'corrected' && (
-        <p>
-          <label htmlFor={`${headingId}-reason`}>訂正の理由</label>
-          <br />
-          <small>訂正を確定するには理由が要ります（何を、なぜ直したか）。</small>
-          <br />
-          <textarea id={`${headingId}-reason`} value={f.reason} readOnly={readOnly} maxLength={500} rows={2} onChange={(e) => set({ reason: e.target.value })} />
-          {f.errors.reason !== undefined && <Notice kind="error">{f.errors.reason}</Notice>}
-        </p>
+        <TextArea
+          ref={reasonRef}
+          label="訂正の理由"
+          hint="訂正を確定するには理由が要ります（何を、なぜ直したか）。500文字まで。"
+          fill
+          rows={2}
+          maxLength={500}
+          value={f.reason}
+          error={f.errors.reason}
+          readOnly={readOnly}
+          onChange={(e) => set({ reason: e.target.value })}
+        />
       )}
 
       <p>確定できない理由：{blockers.length === 0 ? 'なし' : blockers.join('／')}</p>
-      <div className="dialog-actions">
-        <button type="button" disabled={readOnly && f.conflict === null} onClick={onClose}>
-          閉じる
-        </button>
-        <span className="spacer" />
-        <button ref={confirmButtonRef} type="button" className="primary" disabled={readOnly || blockers.length > 0} onClick={onConfirm}>
-          内容を確かめて確定する
-        </button>
-      </div>
+      <DialogActions
+        cancel={
+          <Button disabled={readOnly && f.conflict === null} onClick={onClose}>
+            閉じる
+          </Button>
+        }
+        action={
+          <Button variant="heavy" ref={confirmButtonRef} disabled={readOnly || blockers.length > 0} onClick={onConfirm}>
+            内容を確かめて確定する
+          </Button>
+        }
+      />
     </section>
   )
 }
@@ -1696,7 +1711,7 @@ function NamePicker({
         aria-describedby={unpicked ? noticeId : undefined}
         value={text}
         readOnly={readOnly}
-        className={value?.kind === 'uncoded' && typed === null ? `${styles.pickField} disease-uncoded` : styles.pickField}
+        className={value?.kind === 'uncoded' && typed === null ? `${styles.pickField} ${styles.uncoded}` : styles.pickField}
         onChange={(e) => {
           onType(e.target.value)
           setActive(-1)
@@ -1789,7 +1804,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
     onChange(next)
   }
   return (
-    <div className="disease-modifiers">
+    <div>
       <span>修飾語：{mods.length === 0 && 'なし'}</span>
       <ol>
         {mods.map((m, i) => {
@@ -1797,15 +1812,15 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
           return (
             <li key={`${m.releaseId}:${m.code}`}>
               {m.name}（{m.position === 'prefix' ? '接頭語' : '接尾語'}）{' '}
-              <button type="button" aria-label={`${m.name}を上へ`} disabled={readOnly || i === 0} onClick={() => move(i, -1)}>
+              <Button className={styles.small} aria-label={`${m.name}を上へ`} disabled={readOnly || i === 0} onClick={() => move(i, -1)}>
                 ↑
-              </button>
-              <button type="button" aria-label={`${m.name}を下へ`} disabled={readOnly || i === mods.length - 1} onClick={() => move(i, 1)}>
+              </Button>{' '}
+              <Button className={styles.small} aria-label={`${m.name}を下へ`} disabled={readOnly || i === mods.length - 1} onClick={() => move(i, 1)}>
                 ↓
-              </button>
-              <button type="button" disabled={readOnly} onClick={() => onChange(mods.filter((_, j) => j !== i))}>
+              </Button>{' '}
+              <Button className={styles.small} disabled={readOnly} onClick={() => onChange(mods.filter((_, j) => j !== i))}>
                 外す
-              </button>
+              </Button>
               {err !== undefined && <Notice kind="error">{err.text}</Notice>}
             </li>
           )
@@ -1857,15 +1872,14 @@ function CloseAskDialog({ onKeep, onClose }: { onKeep: () => void; onClose: () =
   return (
     <Dialog title="入れかけの病名を閉じますか" onCancel={onKeep} initialFocus={keepRef}>
       <p>入れかけの病名を閉じますか。入れた内容は消えます。</p>
-      <div className="dialog-actions">
-        <button ref={keepRef} type="button" className="primary" onClick={onKeep}>
-          閉じない
-        </button>
-        <span className="spacer" />
-        <button type="button" onClick={onClose}>
-          閉じる
-        </button>
-      </div>
+      <DialogActions
+        cancel={
+          <Button variant="primary" ref={keepRef} onClick={onKeep}>
+            閉じない
+          </Button>
+        }
+        action={<Button onClick={onClose}>閉じる</Button>}
+      />
     </Dialog>
   )
 }
@@ -1912,7 +1926,7 @@ function ConfirmDialog({
     ) : (
       <>
         {' '}
-        <strong className="disease-mark">{uncodedMark}</strong>
+        <strong className={styles.markText}>{uncodedMark}</strong>
         <br />
         <small>傷病名コードのない病名として送られます。</small>
       </>
@@ -1943,12 +1957,12 @@ function ConfirmDialog({
               {t !== null && (
                 <td>
                   <NameText v={t} />
-                  {!t.name.coded && <strong className="disease-mark">　{uncodedMark}</strong>}
+                  {!t.name.coded && <strong className={styles.markText}>　{uncodedMark}</strong>}
                   {t.name.coded && <small>（{t.name.source ?? ''} 病名 {t.name.version ?? ''}）</small>}
                 </td>
               )}
               <td>
-                <span className={f.name?.kind === 'uncoded' ? 'disease-uncoded' : undefined}>{preview}</span>
+                <span className={f.name?.kind === 'uncoded' ? styles.uncoded : undefined}>{preview}</span>
                 {mark('name')}
                 {nameDetail}
               </td>
@@ -2008,9 +2022,9 @@ function ConfirmDialog({
             {missingRows && (
               <p>
                 重なる病名を読み込めませんでした。一覧を読み直してから確定してください。{' '}
-                <button type="button" onClick={onReload}>
+                <Button className={styles.small} onClick={onReload}>
                   一覧を読み直す
-                </button>
+                </Button>
               </p>
             )}
             <ul>
@@ -2036,21 +2050,24 @@ function ConfirmDialog({
       <p>確定できない理由：{reasons.length === 0 ? 'なし' : reasons.join('／')}</p>
       {unknown && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には付きません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}
-      <div className="dialog-actions">
-        <button type="button" disabled={sending} onClick={onCancel}>
-          やめる
-        </button>
-        <span className="spacer" />
-        {unknown ? (
-          <button type="button" className="primary" onClick={onSend}>
-            確定されたか確かめる
-          </button>
-        ) : (
-          <button type="button" className="primary" disabled={sending || reasons.length > 0} onClick={onSend}>
-            確定する
-          </button>
-        )}
-      </div>
+      <DialogActions
+        cancel={
+          <Button disabled={sending} onClick={onCancel}>
+            やめる
+          </Button>
+        }
+        action={
+          unknown ? (
+            <Button variant="heavy" onClick={onSend}>
+              確定されたか確かめる
+            </Button>
+          ) : (
+            <Button variant="heavy" disabled={sending || reasons.length > 0} onClick={onSend}>
+              確定する
+            </Button>
+          )
+        }
+      />
     </Dialog>
   )
 }
