@@ -5,7 +5,7 @@
 // 取り消された、など）は、別の報告を開かずにそのことを書く（選んだ結果のつもりで、別の報告の値を読ませない。HZ-555）。入口は、左の列の「開いている患者」の組の［検査結果］、
 // 未確認の結果の一覧（LP）の［結果を開く］、過去の記録の行の［検査結果の画面で開く］（枠 Workspace が開く）。グラフ（13.6 の「グラフ」）と期間の切り替え
 // （と、期間で絞ったときの空の文の［すべて］。13.9）はまだ作っていない（#534 の残り）。期間は今は絞らない（7.1 を from なしで読む）。
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type FocusEvent } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 import frame from '../patients/PatientFrame.module.css'
@@ -53,6 +53,19 @@ function Cell({ p }: { p: LabPoint }) {
       {p.sameSpecimenUnlinked && <UnlinkedElsewhereMarkText />}
     </>
   )
+}
+
+/**
+ * キーボードで列の見出しへ移ったとき、留めた項目の列の下に入る分だけ表を送る（UI-7-3）。横は scroll-padding では直らない：Chrome は、
+ * 一部が留めた列の下でも、区画の中にあれば見えているとみなして送らない。マウスで押したときは送らない（押している間に、押した所がずれる）。
+ */
+function clearOfItemColumn(e: FocusEvent<HTMLButtonElement>) {
+  const table = e.currentTarget.closest('table')
+  const item = table?.querySelector('th')
+  const pane = table?.parentElement
+  if (item == null || pane == null) return
+  const hidden = item.getBoundingClientRect().right - (e.currentTarget.closest('th') ?? e.currentTarget).getBoundingClientRect().left
+  if (hidden > 0 && e.currentTarget.matches(':focus-visible')) pane.scrollLeft -= hidden
 }
 
 export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed, onCheckLink, followUps }: Props) {
@@ -196,6 +209,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
                         <button
                           type="button"
                           className={styles.colButton}
+                          onFocus={clearOfItemColumn}
                           onClick={() => {
                             clearNotices()
                             void openReport(r.reportId)
