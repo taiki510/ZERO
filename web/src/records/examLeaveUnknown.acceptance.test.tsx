@@ -330,6 +330,7 @@ describe('#1521 受入条件2：断られたと決まる失敗だけなら、窓
 
   it('診療の日時が読めず、画面が送らずに止めた', async () => {
     const { desk } = await open()
+    type(s(), typed) // 読めない日時だけでは、今も離れる前の窓は出ない
     await press('直す')
     type(screen.getByLabelText('時刻'), '99:99')
     await move.go()
@@ -373,7 +374,7 @@ describe('#1521 受入条件2・HZ-110：前の保存が分からないまま、
     expect(s().value).toBe(`${typed}と続き`)
   })
 
-  it.each(ways)('$name前の保存が衝突した：窓の文は同じで、残ると見比べが出ている。選ばずにもう一度離れても同じ文。選んだ後は、保存して離れられる', async (w) => {
+  it.each(ways)('$name 前の保存が衝突した：窓の文は同じで、残ると見比べが出ている。選ばずにもう一度離れても同じ文。選んだ後は、保存して離れられる', async (w) => {
     const { desk, onLogout } = await open()
     await unknownSave(desk, typed, { wrote: true, answer: lost })
     type(s(), `${typed}と続き`)
@@ -469,7 +470,7 @@ describe('#1521 受入条件2：［状態を戻す］の前の保存の結果が
     await press('状態を戻す')
     expect(dialogs()).toHaveLength(0)
     expect(noticesWith(revertConflict)).toHaveLength(1)
-    expect(has(notSaved)).toBe(false)
+    expect(noticesWith(notSaved), '確定の帯は、衝突では今の文のまま（画面の設計の2節）').toHaveLength(0)
     expect(has('もう一度［下書きを保存する］を押してください'), '押せないボタンを頼まない').toBe(false)
     for (const name of ['保存されている内容', 'この画面の入力']) expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(desk.sentWrites().every((c) => c === 'PUT /api/records/r-1/draft')).toBe(true)
@@ -518,7 +519,7 @@ describe('#1521 受入条件2：文書を書く画面へ移る前の保存の結
     await makeDocument()
     await pause()
     expect(text(docPane())).toContain(squeeze(documentConflict))
-    expect(has(notSaved)).toBe(false)
+    expect(noticesWith(notSaved), '確定の帯は、衝突では今の文のまま（画面の設計の2節）').toHaveLength(0)
     expect(writing()).toBe(false)
     expect(desk.of(createPost)).toEqual([])
     for (const name of ['保存されている内容', 'この画面の入力']) expect(screen.getByRole('heading', { name })).toBeTruthy()
@@ -577,7 +578,7 @@ describe('#1521 受入条件1・2：確定の結果が分からない間に、�
   )
 
   it.each(ways)('$name：ほかに書きかけがなければ、今と同じく窓を出さずに進む（今も通る）', async (w) => {
-    const { desk, onLogout } = await unknownFinalize(fail500)
+    const { desk, onLogout } = await unknownFinalize(lost)
     const sent = desk.sentWrites()
     await w.go()
     await expectLeft(w, onLogout)

@@ -613,7 +613,7 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
   /** 「確定しました」「受付の状態」を、読み直す前・読み直せないうちに出さない。 */
   function expectNotDone() {
     expect(has('確定しました（')).toBe(false)
-    expect(has('受付の状態')).toBe(false)
+    expect(noticesWith('受付の状態'), '知らせに受付の状態を書かない（見出しの行の状態は別）').toHaveLength(0)
     expect(has(failedText)).toBe(false)
     expect(dialog()).toBeNull()
     expect(checkButtons()).toHaveLength(0)
@@ -660,7 +660,7 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
     await recheck(server)
     expect(onUnauthorized).toHaveBeenCalled()
     expect(has('確定しました（')).toBe(false)
-    expect(has('受付の状態')).toBe(false)
+    expect(noticesWith('受付の状態'), '知らせに受付の状態を書かない（見出しの行の状態は別）').toHaveLength(0)
   })
 
   it.each(
@@ -677,6 +677,7 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
     meanwhile(server)
     const release = server.hold('read', answer === undefined ? {} : { answer })
     await recheck(server)
+    await waitFor(() => expect(document.activeElement, 'フォーカスが body に落ちた').not.toBe(document.body))
     expectNotDone()
     const waiting = noticesWith(readingText(correction))
     expect(waiting).toHaveLength(1)
