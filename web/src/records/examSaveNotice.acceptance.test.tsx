@@ -196,7 +196,7 @@ const pageText = () => document.body.textContent ?? ''
 /** 記録の面の、保存の失敗の知らせ（403 だけは「この操作の権限がありません。…」と出る）。 */
 const failureNotices = () => screen.queryAllByRole('alert').filter((n) => saveFailed.test(n.textContent ?? '') || (n.textContent ?? '').includes('この操作の権限がありません'))
 /** 保存の失敗の文。5xx は、#1508 で「保存できたか確かめられませんでした。…」に変わる（「消えた」ことは、どちらの文でも照らす）。 */
-const saveFailed = /保存できませんでした|保存できたか確かめられませんでした/
+const saveFailed = /保存できませんでした|保存できたか確かめられませんでした|保存できたか不明/
 function expectFailed() {
   expect(failureNotices(), '保存の失敗の知らせ').toHaveLength(1)
   expect(pageText()).not.toContain('保存しました')

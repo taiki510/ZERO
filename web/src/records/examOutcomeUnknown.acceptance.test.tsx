@@ -44,6 +44,8 @@ const kinds: Record<string, [string, string, string, string]> = {
   'm-pulse': ['脈拍', '72', '/min', 'pulse_rate'],
   'm-weight': ['体重', '64.2', 'kg', 'body_weight'],
   'm-height': ['身長', '158.2', 'cm', 'body_height'],
+  'm-high': ['血圧（上）', '138', 'mm[Hg]', 'systolic_bp'],
+  'm-low': ['血圧（下）', '82', 'mm[Hg]', 'diastolic_bp'],
 }
 const measurement = (id: string): Json => {
   const [itemName, value, unit, standardKind] = kinds[id]
@@ -978,6 +980,32 @@ describe('#1521 受入条件4：衝突の見比べの「引用した値」で、
     }
   })
 
+  it('血圧の組：上も下も訂正されていれば1つの行に印が1つ。上だけなら行を分け、印は上の値の所にだけ出る（左右とも同じ）', async () => {
+    const pair = (high: Json, low: Json) => [quotation('m-high', high), quotation('m-low', low), quotation('m-pulse')]
+    const superseded = { sourceState: 'superseded' }
+    const mark = '引用の後に予診が訂正された'
+    const { server } = await open({ quotations: [quotation('m-high'), quotation('m-low')] })
+    server.otherScreen({ soap: theirs, quotations: pair(superseded, superseded) })
+    type('subjective', mineS)
+    await pressSave()
+    for (const name of columns) {
+      expect(column(name), name).toContain('血圧 138/82')
+      expect(count(column(name), mark), name).toBe(1)
+    }
+    await press(button('保存されている内容に切り替える'))
+    await press(button('入力を捨てて切り替える'))
+    server.otherScreen({ soap: { ...theirs, plan: '別の画面の計画' }, quotations: pair(superseded, {}).slice(0, 2) })
+    type('subjective', mineS)
+    await pressSave()
+    for (const name of columns) {
+      const shown = column(name)
+      expect(count(shown, mark), name).toBe(1)
+      const at = ['血圧（上） 138', mark, '血圧（下） 82'].map((part) => shown.indexOf(part))
+      expect(at.every((i) => i >= 0), name).toBe(true)
+      expect(at, name).toEqual([...at].sort((a, b) => a - b))
+    }
+  })
+
   it('この画面でこれから足す引用（まだ保存していない）も、別の画面が同じ出所を引用していて訂正されていれば、左右に同じ印が出る', async () => {
     const { server } = await open()
     server.otherScreen({ soap: theirs, quotations: [quotation('m-weight', { sourceState: 'superseded' }), quotation('m-pulse')] })
@@ -1033,10 +1061,10 @@ describe('#1521 受入条件1・3：操作の順番を変えても成り立つ�
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
   it.each([
-    ['記録', false, 1521],
-    ['記録', false, 15210],
-    ['訂正', true, 15211],
-  ] as const)('%sの確定（種 %s・%i）：確定・確かめ直し・応答の失敗（届いた・届かない）・窓を閉じる・欄に打つを並べても、版は1つで、中身は最初に送ったときの窓の文と同じ。分からない間は欄に入らず、「できませんでした」と言わない', async (_, correction, seed) => {
+    ['記録', 1521, false],
+    ['記録', 15210, false],
+    ['訂正', 15211, true],
+  ] as const)('%sの確定（種 %i）：確定・確かめ直し・応答の失敗（届いた・届かない）・窓を閉じる・欄に打つを並べても、版は1つで、中身は最初に送ったときの窓の文と同じ。分からない間は欄に入らず、「できませんでした」と言わない', async (_, seed, correction) => {
     const next = random(seed)
     const did = { landedUnknown: 0, unknownAgain: 0, closed: 0, typedInVain: 0, doubled: 0 }
     for (let round = 0; round < 12; round++) {

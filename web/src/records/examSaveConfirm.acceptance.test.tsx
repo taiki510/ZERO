@@ -343,18 +343,19 @@ describe('#1138 確定へ進めなかったときと、窓を閉じた後は、�
     throw new TypeError('network')
   }
   it.each([
-    ['500', () => problem(500, 'internal-error')],
-    ['応答がない', lost],
-    ['403（権限がない）', () => problem(403, 'forbidden')],
-    ['400（入力が不正）', () => problem(400, 'validation')],
-  ])('保存の失敗（%s）：窓を開かず、入力を残して知らせる。欄はまた書けて、書き足した文は次の窓と確定された版に入る', async (_, answer) => {
+    // サーバーが保存し終わっていることがあるものは「できませんでした」と言い切らない（#1521）
+    ['500', () => problem(500, 'internal-error'), '保存できたか不明（下を見てください）'],
+    ['応答がない', lost, '保存できたか不明（下を見てください）'],
+    ['403（権限がない）', () => problem(403, 'forbidden'), '保存できませんでした（下を見てください）'],
+    ['400（入力が不正）', () => problem(400, 'validation'), '保存できませんでした（下を見てください）'],
+  ])('保存の失敗（%s）：窓を開かず、入力を残して知らせる。欄はまた書けて、書き足した文は次の窓と確定された版に入る', async (_, answer, band) => {
     const server = serve('下書き')
     await open()
     typeAs(field('objective'), '架空薬 14単位')
     server.answers.push(answer)
     await press(confirmButton('下書き'))
     noDialog()
-    expect(screen.getByText('保存できませんでした（下を見てください）')).toBeTruthy()
+    expect(screen.getByText(band)).toBeTruthy()
     expect(field('objective').value).toBe('架空薬 14単位')
     for (const box of boxes('下書き')) expect(box.readOnly, box.id).toBe(false)
     typeAs(field('objective'), '架空薬 14単位。続き')

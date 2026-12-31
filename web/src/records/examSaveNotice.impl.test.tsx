@@ -39,6 +39,8 @@ const problem = (status: number, type: string, extra: Record<string, unknown> = 
 const fail500 = () => problem(500, 'internal-error')
 // 500 の失敗の知らせ（#1508：サーバーで保存が終わっていることがあるので「保存できませんでした」と言い切らない）
 const cannotTell = '保存できたか確かめられませんでした。入力は残っています。'
+/** 失敗の知らせと帯のどれか（消えたことを照らすため、結果が分からないときの文も入れる。#1521） */
+const anyFailure = /保存できませんでした|保存できたか確かめられませんでした|保存できたか不明/
 
 type Answer = () => Response | Promise<Response>
 type Mine = { recordId: string; revision: number; subjective: string }
@@ -174,9 +176,9 @@ describe('#1361 保存の失敗の知らせを消すのは、画面の文がす�
     write('架空の訴え')
     await settle()
     expect(pageText()).toContain('保存しました（')
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(anyFailure)
     write('架空の訴えの直し')
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(anyFailure)
   })
 
   it('保存を待つ間に診療の日時を空にした：保存が成功しても、日時は保存できていないので「保存しました」と出さず、失敗の知らせを残す', async () => {
@@ -417,7 +419,8 @@ describe('#1361 保存を断られた後に、下の帯を「保存していま�
       throw new TypeError('応答が届かない')
     })
     await pressSave()
-    expect(pageText()).toContain('保存できませんでした。')
+    expect(pageText()).toContain(cannotTell)
+    expect(pageText()).not.toContain('保存できませんでした')
     server.saves.push(() => problem(409, 'draft-revision-conflict', { currentRevision: 4 }))
     await pressSave()
     const mine = screen.getByRole('button', { name: 'この画面の入力で保存する' })

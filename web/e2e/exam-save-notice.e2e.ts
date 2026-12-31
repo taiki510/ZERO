@@ -62,8 +62,9 @@ test('UI-4-7・UI-7-6（診察の記録の保存。#1361）：通信が切れて
   }
 
   const save = page.getByRole('button', { name: '下書きを保存する' })
-  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できませんでした' })
-  const failedAnywhere = page.getByText('保存できませんでした')
+  // 通信が切れたときは、サーバーで保存し終わっていることがあるので「できませんでした」と言い切らない（#1521）
+  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できたか確かめられませんでした' })
+  const failedAnywhere = page.getByText(/保存できませんでした|保存できたか確かめられませんでした|保存できたか不明/)
   const saved = page.locator('footer').getByText(/^保存しました（\d\d:\d\d）$/)
   const activeTag = () => page.evaluate(() => document.activeElement?.tagName ?? 'BODY')
   /** 押せなくなったボタンからブラウザがフォーカスを外すのは、次に描いた後なので、描き直しを2回待ってから見る。 */

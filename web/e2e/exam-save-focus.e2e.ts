@@ -52,7 +52,9 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
   const save = page.getByRole('button', { name: '下書きを保存する' })
   const state = page.locator('footer .save-state')
   const saved = /^保存しました（\d\d:\d\d）$/
-  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できませんでした' })
+  // 通信が切れたときは、サーバーで保存し終わっていることがあるので「できませんでした」と言い切らない（#1521）
+  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できたか確かめられませんでした' })
+  const failedAnywhere = page.getByText(/保存できませんでした|保存できたか確かめられませんでした|保存できたか不明/)
   const draftUrl = '**/api/records/*/draft'
   /** 押せなくなった・消えた要素からブラウザがフォーカスを外すのは、次に描いた後なので、描き直しを2回待ってから見る。 */
   const frames = () => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -97,7 +99,7 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await page.unroute(draftUrl)
     await minuteEarlier()
     await expect(edit).toBeVisible()
-    await expect(failure).toHaveCount(0)
+    await expect(failedAnywhere).toHaveCount(0)
     await frames()
     await expect(edit).toBeFocused()
   })
@@ -117,7 +119,9 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await expect(mine).toBeVisible()
     await expect(state).toHaveText('保存できませんでした（下を見てください）')
     await frames()
-    await expect(page.locator(':focus')).toContainText('この画面の入力は、まだ保存されていません')
+    // 前の保存の結果が分かっていないので、「別の画面で」とは言わない（#1521）
+    await expect(page.locator(':focus')).toContainText('結果を確かめられなかった、この画面の保存かもしれません')
+    await expect(failure).toHaveCount(0)
     await page.unroute(draftUrl)
     await mine.focus()
     await page.keyboard.press('Enter')
