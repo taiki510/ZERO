@@ -244,15 +244,25 @@ export function parseHead(value: unknown): DocumentHead {
 /** versions は、新しい版から順。 */
 export type DocumentRow = DocumentHead & { readonly versions: readonly VersionRow[] }
 
-export type DocumentList = { readonly patientId: string; readonly counts: DocumentCounts; readonly todayEncounters: readonly Visit[]; readonly documents: readonly DocumentRow[] }
+export type DocumentList = {
+  readonly patientId: string
+  readonly counts: DocumentCounts
+  /** 療養計画書の直前の交付（全職種に返る。件数の口では医師にだけ）。null は「交付の記録なし」。 */
+  readonly review: CarePlanReview | null
+  readonly todayEncounters: readonly Visit[]
+  readonly documents: readonly DocumentRow[]
+}
 
 export function fetchDocuments(patientId: string, accessReason: string | null, physician = true): Promise<ApiResult<DocumentList>> {
   const q = reasonQuery(accessReason)
   return call('GET', `/api/patients/${enc(patientId)}/documents${q === '' ? '' : `?${q}`}`, (v) => {
     const r = rec(v)
+    // 項目がなければ「交付の記録なし」とは読まない（HZ-595）
+    if (r.carePlanReview === undefined) throw new UnexpectedResponseError('見直しの時期がありません')
     return {
       patientId: str(r.patientId, '患者ID'),
       counts: parseCounts(r, physician),
+      review: parseReview(r.carePlanReview),
       todayEncounters: list(r.todayEncounters).map(parseVisit),
       documents: list(r.documents).map((item) => ({
         ...parseHead(item),
