@@ -1312,12 +1312,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめるかどうかは unsaved で決める（印を直接読まない）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
    * ここでは入力の印を消さない（unsaved.ts の頭の注）。移れば画面が消えて画面の側が消し、移れずに残ったら次も確かめる。
-   * 患者の読み込み中に行き先を押したら、押した時点で読み込みをやめる（target があれば、別の患者を開くので、開き始める openPatient が替える。#1539）。
+   * 患者の読み込み中に行き先を押したら、押した時点で読み込みをやめる。別の患者を開く操作（target あり）でも同じ：確かめの窓の後ろで前に頼んだ患者に替わらず、
+   * ［この画面に残る］を選んだら、どちらの患者も開かない（#1539）。
    * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
   const guard = useCallback(
     (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
-      if (target === undefined) cancelOpening()
+      cancelOpening()
       // 離れる前の保存を待った後に出す確かめ。待つ間にほかの窓（破棄・開く理由など）が開いていたら、重ねずに今の画面に残る（UI-5-11。#1322）。
       // 前の離れる操作の確かめが出ているときは、後に押した操作の確かめに替える。
       const askAfterWait = (next: LeavePrompt) => {
@@ -1539,10 +1540,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       onLogout().catch(() => {
         logoutInFlight.current = false
         setLoggingOut(false)
+        // 登録した患者の読み込みは押した時点でやめたので、戻る登録の画面がない。患者IDの知らせを使える、患者を探す画面にする（#1539）
+        if (viewNow.current === 'register' && regNow.current === null) setView('search')
         setLogoutError('ログアウトできませんでした。この端末はまだあなたの名前で使える状態です。通信を確かめて、もう一度［ログアウト］を押してください。離席するときは［ロック］を押してください。')
       })
     }, undefined, 'logout')
-  }, [guard, onLogout])
+  }, [guard, onLogout, setView])
 
   const go = useCallback(
     (next: View) => {

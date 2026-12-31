@@ -22,7 +22,7 @@ type Answer = Response | Promise<Response>
 
 const at = '2026-12-01T00:00:00Z'
 const staff = { staffId: 's-1', displayName: '試験 事務' }
-/** hanako・naomi は登録に来た人、taro・jiro は前からいる患者（同一人物の疑いで結ばれている）。 */
+/** hanako・naomi は登録に来た人、taro・jiro は前からいる患者（同一人物の疑いで結ばれている。taro は naomi とも）。 */
 const patients = {
   hanako: { patientId: 'p-9', patientNumber: '12399', name: '試験　花子', nameKana: 'シケン　ハナコ', birthDate: '1990-02-02', age: 36, sex: 'female' },
   naomi: { patientId: 'p-7', patientNumber: '12407', name: '架空　直美', nameKana: 'カクウ　ナオミ', birthDate: '1966-06-06', age: 60, sex: 'female' },
@@ -79,11 +79,11 @@ class Server {
 }
 const created = (k: Key) => json({ patientId: patients[k].patientId, patientNumber: patients[k].patientNumber, demographicsVersionId: 'v-1', version: 1 }, 201)
 const detailOf = (k: Key): Json => {
-  const other = k === 'taro' ? 'jiro' : k === 'jiro' ? 'taro' : null
+  const others: Key[] = k === 'taro' ? ['jiro', 'naomi'] : k === 'jiro' ? ['taro'] : []
   return {
-    ...patients[k], hasSameKana: false, hasActiveIdentityLink: other !== null, demographicsVersion: { versionId: 'v-1', version: 1, changeKind: 'registration', recordedAt: at, recordedBy: staff }, postalCode: null, address: null, phone: null,
+    ...patients[k], hasSameKana: false, hasActiveIdentityLink: others.length > 0, demographicsVersion: { versionId: 'v-1', version: 1, changeKind: 'registration', recordedAt: at, recordedBy: staff }, postalCode: null, address: null, phone: null,
     registeredAt: at, registeredBy: staff, pendingCorrectionReview: false, versions: [], identityLinkHistory: [],
-    identityLinks: other === null ? [] : [{ linkId: 'l-1', otherPatient: patients[other], reason: '架空の理由', createdAt: at, createdBy: staff, removal: null }],
+    identityLinks: others.map((o) => ({ linkId: `l-${o}`, otherPatient: patients[o], reason: '架空の理由', createdAt: at, createdBy: staff, removal: null })),
   }
 }
 const unconfirmedAllergies = (patientId: string): Json => ({
@@ -417,6 +417,25 @@ describe('#1539 画面の設計 (3)（HZ-003・HZ-007）：登録した患者を
     expect(texts()).toEqual([])
   })
 
+  it('読み込み中にログアウトを押し、ログアウトできなかったら、本体を空にせず、患者を探す画面と「登録できました」を出す', async () => {
+    const server = await start()
+    const reading = held()
+    server.detail = reading.reply
+    await (await send(server)).deliver(created('hanako'))
+    await reading.asked()
+    const out = held()
+    server.logout = out.reply
+    press('ログアウト', screen.getByRole('banner'))
+    await out.asked()
+    await out.deliver(problem(500, 'internal-error'))
+    expect(document.body.textContent).toContain('ログアウトできませんでした')
+    expect(shownHeading()).toContain('患者を探す')
+    expect(texts()).toEqual([REGISTERED])
+    expect(document.activeElement).not.toBe(document.body)
+    await reading.deliver(json(detailOf('hanako')))
+    expect(shownHeading()).toContain('患者を探す')
+  })
+
   it('読み込み中にロックしたら、解いた後に、もう登録されていることがあると分かる。消えた画面の続きで画面は替わらない', async () => {
     const server = await start()
     const reading = held()
@@ -608,5 +627,66 @@ describe('#1539 画面の設計 (5)（HZ-007・患者の識別）：患者の読
     press('この画面に残る', leaveDialog()!)
     expect(banner().textContent).toContain(patients.taro.name)
     expect((screen.getByLabelText('住所') as HTMLInputElement).value).toBe('架空県架空市書きかけ1-2-3')
+  })
+})
+
+// ───────── 読み込み中に、別の患者を押す（確かめの窓が出る） ─────────
+
+describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：読み込み中に別の患者を押し、離れる前の確かめで［この画面に残る］を選んだら、どちらの患者も開かず、元の患者と書きかけが残る', () => {
+  const TYPED = '架空県架空市書きかけ1-2-3'
+  const address = () => (screen.getByLabelText('住所') as HTMLInputElement).value
+  const expectTaro = () => {
+    expect(banner().textContent).toContain(patients.taro.name)
+    expect(banner().textContent).not.toContain('切り替えました')
+    expect(shownHeading()).toContain(num7('taro'))
+    expect(address()).toBe(TYPED)
+  }
+  /** 太郎の住所を書きかけて太朗を読み込み、続けて直美を押した。確かめの窓が出ている。 */
+  const pressedNext = async (server: Server) => {
+    await open('taro')
+    press('住所・電話番号を変更する')
+    type('住所', TYPED)
+    const reading = held()
+    server.detail = reading.reply
+    press(`患者ID ${num7('jiro')}`, banner())
+    await settleLeave()
+    await reading.asked()
+    press(`患者ID ${num7('naomi')}`, banner())
+    expect(leaveDialog()!.textContent).toContain('太郎さんの画面を閉じて架空　直美さんを開きますか')
+    return reading
+  }
+
+  const answers: Record<string, () => Answer> = {
+    '200': () => json(detailOf('jiro')),
+    '403（開く理由）': () => problem(403, 'access-reason-required'),
+    '500': () => problem(500, 'internal-error'),
+  }
+  it.each(Object.keys(answers).flatMap((a) => [[a, '確かめの窓が出ている間'], [a, '［この画面に残る］の後']] as const))('先に押した患者の %s が、%sに届く', async (a, when) => {
+    const server = await start()
+    const reading = await pressedNext(server)
+    const deliver = async () => {
+      const before = document.body.textContent
+      await reading.deliver(answers[a]!())
+      expect(document.body.textContent).toBe(before)
+      expectTaro()
+    }
+    if (when === '確かめの窓が出ている間') await deliver()
+    press('この画面に残る', leaveDialog()!)
+    await settle()
+    if (when !== '確かめの窓が出ている間') await deliver()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expectTaro()
+    expect(server.readsOf('naomi')).toBe(0)
+  })
+
+  it('対照：［入力を捨てて移る］を選んだら、後から押したほうだけが開く（先に押した患者の応答が後から届いても替わらない）', async () => {
+    const server = await start()
+    const reading = await pressedNext(server)
+    server.detail = (k) => json(detailOf(k))
+    press('入力を捨てて移る', leaveDialog()!)
+    await waitFor(() => expect(banner().textContent).toContain(patients.naomi.name))
+    await reading.deliver(json(detailOf('jiro')))
+    expect(banner().textContent).toContain(patients.naomi.name)
+    expect(shownHeading()).toContain(num7('naomi'))
   })
 })
