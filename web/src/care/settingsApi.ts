@@ -8,6 +8,13 @@ export const labOverdueKey = 'care.extraction.lab_overdue_days'
 export const repickKey = 'care.extraction.repick_after_close_days'
 export type CareDayKey = typeof nextVisitOverdueKey | typeof labOverdueKey | typeof repickKey
 
+/** 設定の名前。継続管理の設定の画面のカードと、安全設定の確かめ（staff/reviewSettings.ts）で同じものを使う。 */
+export const careDayTitles: Readonly<Record<CareDayKey, string>> = {
+  [nextVisitOverdueKey]: '次回の目安を過ぎた患者を拾う日数',
+  [labOverdueKey]: '検査の結果がない指示を拾う日数',
+  [repickKey]: '対応済みにした後の拾い直しの日数',
+}
+
 /** days が null なら「使わない」。source が failSafe なら、保存した値が読めず、いまは使っていない。 */
 export type CareDaySetting = {
   readonly days: number | null

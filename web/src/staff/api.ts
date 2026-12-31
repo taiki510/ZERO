@@ -139,6 +139,34 @@ export type NoticeItem = {
 /** 自分の知らせの件数と、承認できる人にだけ、承認待ちの申請の件数。 */
 export type NoticeCounts = { readonly unacknowledged: number; readonly pendingApprovals: number | null }
 
+/** 安全設定の差の中の、変えた1回（SecurityReviews.cs の SecurityDifference.Change）。requestedBy が null なら、ZERO を動かしている運用者。 */
+export type ReviewChange = { readonly requestedBy: Person | null; readonly approvedBy: Person | null; readonly at: string; readonly reason: string | null }
+
+/** 安全設定の差の1件。種類・理由の符号は、知らない値も文字のまま持つ。 */
+export type Difference = {
+  readonly category: string
+  readonly settingKey: string | null
+  readonly staff: Person | null
+  readonly before: Values | null
+  readonly after: Values | null
+  readonly unrecordedReason: string | null
+  readonly auditDetail: string | null
+  readonly changes: readonly ReviewChange[]
+}
+
+export type Unchanged = { readonly settingKey: string | null; readonly staff: Person | null; readonly after: Values }
+
+export type PreviousReview = { readonly reviewedAt: string; readonly reviewedBy: Person }
+
+export type SecurityDiff = {
+  readonly asOf: string
+  readonly snapshotHash: string
+  /** 一度も確かめていなければ null。 */
+  readonly previous: PreviousReview | null
+  readonly differences: readonly Difference[]
+  readonly unchanged: readonly Unchanged[]
+}
+
 /** 申請になったときの応答（202）。 */
 export type Submitted = { readonly change: Change; readonly approversAvailable: number }
 
@@ -321,6 +349,36 @@ const policy = (value: unknown): Policy => {
   }
 }
 
+const reviewChange = (value: unknown): ReviewChange => {
+  const r = rec(value)
+  return { requestedBy: orNull(r.requestedBy, person), approvedBy: orNull(r.approvedBy, person), at: str(r.at), reason: orNull(r.reason, str) }
+}
+
+const difference = (value: unknown): Difference => {
+  const r = rec(value)
+  return {
+    category: str(r.category),
+    settingKey: orNull(r.settingKey, str),
+    staff: orNull(r.staff, person),
+    before: orNull(r.before, values),
+    after: orNull(r.after, values),
+    unrecordedReason: orNull(r.unrecordedReason, str),
+    auditDetail: orNull(r.auditDetail, str),
+    changes: list(r.changes).map(reviewChange),
+  }
+}
+
+const securityDiff = (value: unknown): SecurityDiff => {
+  const r = rec(value)
+  return {
+    asOf: str(r.asOf),
+    snapshotHash: str(r.snapshotHash),
+    previous: orNull(r.previous, (p) => ({ reviewedAt: str(rec(p).reviewedAt), reviewedBy: person(rec(p).reviewedBy) })),
+    differences: list(r.differences).map(difference),
+    unchanged: list(r.unchanged).map((u) => ({ settingKey: orNull(rec(u).settingKey, str), staff: orNull(rec(u).staff, person), after: values(rec(u).after) })),
+  }
+}
+
 /** 409 already-decided の本文にある決定。形が違えば null。 */
 export function decisionIn(body: Record<string, unknown>): Decision | null {
   try {
@@ -355,6 +413,9 @@ export const getPrivileges = () =>
 export const getNoticeCounts = () => call('GET', '/api/auth/notices/count', (v): NoticeCounts => ({ unacknowledged: num(rec(v).unacknowledged), pendingApprovals: orNull(rec(v).pendingApprovals, num) }))
 /** 直近90日の知らせ。無操作の時刻を進めるので、自動では読まない（20.2）。 */
 export const getNotices = () => call('GET', '/api/auth/notices', (v) => list(rec(v).items).map(noticeItem))
+
+/** 前回確かめた時点からの、安全設定と職員の差（11.2）。監査に残り、無操作の時刻を進めるので、自動では読まない。 */
+export const getSecurityDiff = () => call('GET', '/api/settings/security-review/diff', securityDiff)
 
 // ---- 書き込み ----
 
@@ -392,6 +453,9 @@ export const noticesPerRequest = 1000
 export const postNoticesSeen = (items: readonly { readonly kind: string; readonly id: string }[]) => call('POST', '/api/auth/notices/ack', () => null, { items: items.map(({ kind, id }) => ({ kind, id })) })
 /** 自分のパスワードを変える。今のパスワードが違うときも、失敗が続いてロックしたときも、同じ 403 が返る。 */
 export const postOwnPassword = (currentPassword: string, newPassword: string) => call('POST', '/api/auth/password', () => null, { currentPassword, newPassword })
+
+/** 安全設定を確かめたと記録する。画面が読んだ写しのハッシュを送り、今の写しと違えば 409 snapshot-changed。 */
+export const postSecurityReview = (snapshotHash: string) => call('POST', '/api/settings/security-review', (v) => ({ reviewedAt: str(rec(v).reviewedAt) }), { snapshotHash })
 
 // ---- CSV ----
 

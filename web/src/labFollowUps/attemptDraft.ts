@@ -2,8 +2,11 @@
 import type { AttemptInput } from './api'
 import type { Fixed } from './sending'
 
+/** 「連絡した日」「時刻」の欄に打った文字。 */
+export type AttemptAt = { readonly date: string; readonly time: string }
+
 /** 書きかけ。at は、職員が日時を変えたときだけ（変えていなければ null で、書式を開いた時刻から始める）。held は、記録できたか分からない送信。 */
-export type AttemptDraft = { readonly at: string | null; readonly method: string; readonly result: string; readonly note: string; readonly held: Fixed<AttemptInput> | null }
+export type AttemptDraft = { readonly at: AttemptAt | null; readonly method: string; readonly result: string; readonly note: string; readonly held: Fixed<AttemptInput> | null }
 
 export const emptyDraft: AttemptDraft = { at: null, method: 'phone', result: '', note: '', held: null }
 

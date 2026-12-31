@@ -9,6 +9,8 @@ export type FocusAfterFailure = {
   target: RefObject<HTMLElement | null>
   /** 送るときに消した欄。どれかに書き始めていたら移さない。 */
   cleared: readonly RefObject<HTMLInputElement | null>[]
+  /** フォーカスを移した後にすること（移した先のまわりまで見えるように送る、など）。移さなかったときは呼ばない。 */
+  moved?: (target: HTMLElement) => void
 }
 
 /**
@@ -23,7 +25,9 @@ export function useFocusAfterFailure(): (request: FocusAfterFailure) => void {
     // 対話は、押せなくなったボタンのフォーカスを自分（枠）へ戻す。body と同じく、移す先を含む要素にあるだけなら、別の所へ移ったとみなさない。
     if (active !== null && active !== request.origin && !active.contains(request.target.current)) return
     if (request.cleared.some((field) => (field.current?.value ?? '') !== '')) return
-    request.target.current?.focus()
+    const target = request.target.current
+    target?.focus()
+    if (target !== null) request.moved?.(target)
   }, [request])
   return setRequest
 }

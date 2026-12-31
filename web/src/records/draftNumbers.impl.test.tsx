@@ -434,7 +434,7 @@ describe('REQ-320：確定へ進む間は書けず、進めなければまた書
     ['検査の指示の下書きが残っている', () => problem('open-order-drafts', { kinds: ['lab_order'] }), /検査の指示の下書きがあります/],
     ['処方の下書きが残っている', () => problem('open-prescription-drafts', { count: 1, kinds: ['prescription'] }), /処方の下書きが 1 件あります/],
     ['500', () => problem('internal-error', {}, 500), /確定できませんでした/],
-    ['403（権限がない）', () => problem('forbidden', {}, 403), /この操作の権限がありません/],
+    ['403（権限がない）', () => problem('forbidden', {}, 403), /記録は確定していません。この操作をする権限がありません。/],
   ] as const)('確定そのものが断られた（%s）：送信中は書けず、断られたら理由が出て、4欄と訂正の理由をまた書ける。フォーカスは確定のボタンに戻り、直した文が次に保存される', async (_, answer, text) => {
     const server = new Fake([correctionRow()], [finalizedRow(1)])
     await open()
@@ -488,7 +488,7 @@ describe('REQ-320：確定へ進む間は書けず、進めなければまた書
     await settle()
     expect(server.bodies(/\/draft$/)).toHaveLength(1)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(alerts()).toMatch(/保存できませんでした/)
+    expect(alerts()).toMatch(/保存できたか確かめられませんでした。入力は残っています。/)
     expect([S().readOnly, S().value]).toEqual([false, '書き足した文'])
   })
 

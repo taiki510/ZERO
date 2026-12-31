@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, DateField, Dialog, formatDateOf, Notice, parseDateInput, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -119,6 +119,45 @@ type CancelTarget = {
   error: string | null
 }
 
+/**
+ * 終わったか分からないまま離れた取消・作成（5xx・応答なし。#1508）。一覧を読み直せたら、そこで見えた今の状態を書く。
+ * unread：まだ読み直せていない。found：一覧で終わっていることが分かった。absent：一覧では終わっていない（遅れて終わることはある）。
+ */
+type Unsettled = { readonly key: string; readonly state: 'unread' | 'found' | 'absent'; readonly lines: readonly string[] } & (
+  | { readonly kind: 'cancel'; readonly target: CancelTarget }
+  | { readonly kind: 'create'; /** 作る前からあった下書き。 */ readonly known: readonly string[] }
+)
+
+const createKey = 'create'
+const cannotTellCreate = '検査の指示を作れたか確かめられませんでした。'
+/** 知らせで、どの指示のことかを言う名前（続けて取消したとき、前の知らせを今の答えと読ませない）。番号は取消すと繰り上がるので使わない。長い指示は先頭の2項目まで。 */
+const orderName = (t: CancelTarget): string => {
+  const items = [...t.order.items].sort((a, b) => a.itemNo - b.itemNo)
+  const rest = items.length - 2
+  return `${t.kind === 'due' ? `${formatServiceDate(t.orderedOn)}の受付で出した` : ''}検査の指示（${groupBySpecimen(items.slice(0, 2))}${rest > 0 ? ` ほか${rest}件` : ''}）`
+}
+const cannotTellCancel = (t: CancelTarget) => `${orderName(t)}を取消できたか確かめられませんでした。`
+
+/** 読み直した一覧で、終わったか分からない取消・作成の今の状態を見る。一度終わっていると分かったものは変えない。 */
+function settleBy(u: Unsettled, data: EncounterLabOrders): Unsettled {
+  if (u.state === 'found') return u
+  if (u.kind === 'create') {
+    return data.myDrafts.some((d) => !u.known.includes(d.labOrderId))
+      ? { ...u, state: 'found', lines: [`${cannotTellCreate}読み直したところ、新しい下書きができています。続きは、その下書きに書いてください。`] }
+      : { ...u, state: 'absent', lines: [`${cannotTellCreate}読み直した一覧に、新しい下書きはありません。作るときは［もう一度作る］を押してください（二重には作りません）。`] }
+  }
+  const t = u.target
+  const id = t.order.labOrderId
+  if ((t.kind === 'due' ? data.due : data.finalized).some((x) => x.labOrderId === id)) {
+    return { ...u, state: 'absent', lines: [`${cannotTellCancel(t)}読み直したところ、まだ取消されていません。取消すときは、もう一度［取消にする］を押してください。`] }
+  }
+  const after = [...(t.kind === 'due' || t.order.timing === 'same_day' ? [staleDisplayText] : []), ...(t.cause === 'mixup' ? reissueTexts : [])]
+  const cancelled = data.cancelled.find((x) => x.labOrderId === id)
+  if (cancelled !== undefined) return { ...u, state: 'found', lines: [`${orderName(t)}は取消されていました（${formatTime(cancelled.cancelledAt)}）。`, ...after] }
+  // 前の受付の指示は、取消した記録がこの受付の一覧に出ない。一覧から消えたことだけを書き、取消されたと言い切らない
+  return { ...u, state: 'found', lines: [`${cannotTellCancel(t)}読み直したところ、この指示は一覧に出なくなりました。`, ...after] }
+}
+
 type ListView = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ok'; data: EncounterLabOrders }
 type SetsView = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ok'; sets: readonly LabSet[] }
 /** 使っている検査の一覧の出典と版（4.1 の最後の行。ADR-0036 の決定2）。今の版の検査を1件読んで決める。読めた検査がなければ「読み込まれていない」。 */
@@ -133,20 +172,28 @@ function newRequestId(): string {
 
 function bodyOf(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>): Omit<LabSaveBody, 'patientId' | 'encounterId' | 'expectedRevision'> {
   // 選んでいない項目は送らない（4.4。既定を置かない）。「日付を決める」で日付が空のうちは、検査の日を送らない（サーバーは日付のない date を受けない）。
-  const dateMissing = card.timing === 'date' && card.scheduledOn === ''
+  const day = parseDateInput(card.scheduledOn)
+  const dateMissing = card.timing === 'date' && day === null
   return {
     ...(card.timing !== null && !dateMissing ? { timing: card.timing } : {}),
-    ...(card.timing === 'date' && card.scheduledOn !== '' ? { scheduledOn: card.scheduledOn } : {}),
+    ...(card.timing === 'date' && day !== null ? { scheduledOn: day } : {}),
     ...(card.destination !== null ? { destination: card.destination } : {}),
     items: card.rows.map((r, i) => ({ itemNo: i + 1, testReleaseId: r.releaseId, testCode: r.code })),
   }
 }
 
-const keyOf = (card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>) => JSON.stringify(bodyOf(card))
+/**
+ * 日付の欄に、日付として読めない字がある（#777）。この間は保存を送らない：日付のない中身を送ると、前に保存した日付が消えたうえに「保存しました」と出る。
+ * 空の欄は、今までどおり「日付を入れていない」として扱う。
+ */
+const unreadableDay = (card: Pick<Card, 'timing' | 'scheduledOn'>): boolean => card.timing === 'date' && card.scheduledOn.trim() !== '' && parseDateInput(card.scheduledOn) === null
+
+/** 保存していない変更を見分ける鍵。読めない日付は送る中身に出ないので、打った字も数える。 */
+const keyOf = (card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>) => JSON.stringify(unreadableDay(card) ? [bodyOf(card), card.scheduledOn] : bodyOf(card))
 
 function cardFromDraft(d: MyLabDraft): Card {
   const rows = [...d.items].sort((a, b) => a.itemNo - b.itemNo).map((i) => ({ key: newKey(), releaseId: i.releaseId, code: i.code, name: i.name, specimen: i.specimen, availability: i.availability }))
-  const base = { rows, timing: d.timing, scheduledOn: d.scheduledOn ?? '', destination: d.destination }
+  const base = { rows, timing: d.timing, scheduledOn: (d.scheduledOn ?? '').replaceAll('-', '/'), destination: d.destination }
   return {
     labOrderId: d.labOrderId,
     revision: d.revision,
@@ -165,7 +212,8 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
   const reasons: string[] = []
   if (card.rows.length === 0) reasons.push('検査が1つもありません')
   if (card.timing === null) reasons.push('検査の日を選んでいません')
-  else if (card.timing === 'date' && card.scheduledOn === '') reasons.push('日付を入れていません')
+  else if (unreadableDay(card)) reasons.push('検査の日付は 2026/12/15 の形で入れてください')
+  else if (card.timing === 'date' && card.scheduledOn.trim() === '') reasons.push('日付を入れていません')
   if (card.destination === null) reasons.push('外注か院内かを選んでいません')
   card.rows.forEach((r, i) => {
     if (r.availability === 'unavailable') reasons.push(`行 ${i + 1}：選び直しが要る（この検査は今の検査マスタで使えません）`)
@@ -176,6 +224,9 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
 
 /** 確定の確かめ直しでも、最初の確定がなかったと決まる答え（サーバーが、同じ requestId の確定がないことを見た後に返すもの。検査メモ 6.3）。 */
 const firstNotDone: ReadonlySet<string> = new Set(['draft-discarded', 'draft-already-finalized', 'draft-revision-conflict', 'lab-order-incomplete', 'master-entry-unavailable'])
+
+/** 取消の確かめ直しでも、最初の取消がなかったと決まる答え（サーバーが、同じ requestId の取消がないことを見た後に返すもの。検査メモ 6.4。#1508）。 */
+const firstCancelNotDone: ReadonlySet<string> = new Set(['not-order-author', 'already-cancelled', 'lab-order-not-finalized', 'lab-order-version-conflict', 'lab-order-has-results'])
 
 /** 別の画面で保存されていたときの知らせ。unsaved は、この画面に保存していない入力があるか（ないのに「まだ保存されていません」と書かない。#1464）。 */
 const conflictText = (at: string | null, unsaved: boolean): string =>
@@ -215,6 +266,22 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const [unsure, setUnsure] = useState<readonly Confirm[]>([])
   /** 確定を断られた（確定の準備で別の画面の保存に気づいたときを含む）回数。増えるたびに、答えの知らせまで面を送る（UI-6-9。#1460）。 */
   const [refused, setRefused] = useState<number | null>(null)
+  /** 終わったか分からないまま離れた取消・作成（#1508）。読みの応答から同期で見るので ref を正とし、state は表示に使う。 */
+  const unsettledRef = useRef<readonly Unsettled[]>([])
+  const [unsettled, setUnsettled] = useState<readonly Unsettled[]>([])
+  const changeUnsettled = useCallback((f: (now: readonly Unsettled[]) => readonly Unsettled[]) => {
+    unsettledRef.current = f(unsettledRef.current)
+    setUnsettled(unsettledRef.current)
+  }, [])
+  /** 終わったか分からない操作が増えた回数。増えるたびに、その知らせまで面を送る（UI-6-9）。 */
+  const [unsettledCount, setUnsettledCount] = useState<number | null>(null)
+  const unsettledAt = useRef<HTMLDivElement>(null)
+  /** 取消の完了の知らせ（この受付の指示・前の受付の指示）。 */
+  const doneRef = useRef<HTMLDivElement>(null)
+  const dueDoneRef = useRef<HTMLDivElement>(null)
+  /** ［読み直す］を押した後、消えたボタンの代わりにフォーカスを置く（UI-7-6）。 */
+  const refocus = useRef(false)
+  const reloadButtonRef = useRef<HTMLButtonElement>(null)
   /** 面の上の、答えの知らせの置き場。 */
   const answerRef = useRef<HTMLDivElement>(null)
   const [panelBlock, setPanelBlock] = useState<string | null>(null)
@@ -237,6 +304,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     }
   }, [])
   const savingChains = useRef(new Map<string, Promise<unknown>>())
+  /** 作る操作の requestId。終わったか分からない間は残し、押し直しに同じものを使う（二重に作らない）。 */
   const createRequest = useRef<string | null>(null)
   /** LU-4：合わない受付と分かったら、自動の保存を止める（入力は残す）。 */
   const stopped = useRef(false)
@@ -269,6 +337,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         setList({ phase: 'failed' })
         return null
       }
+      changeUnsettled((now) => now.map((u) => settleBy(u, r.value)))
+      // 作れていたと分かったら、次に作るものは別の下書き
+      if (unsettledRef.current.some((u) => u.kind === 'create' && u.state === 'found')) createRequest.current = null
       setList({ phase: 'ok', data: r.value })
       return r.value
     } catch (error) {
@@ -278,7 +349,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       if (text !== '') setMessage(text)
       return null
     }
-  }, [encounterId, accessReason, matches, failure])
+  }, [encounterId, accessReason, matches, failure, changeUnsettled])
 
   /** 一覧の自分の下書きをカードに当てる（入力中のカードは残し、なくなったカードは消す）。 */
   const takeDrafts = useCallback((data: EncounterLabOrders, replace: string[] = []) => {
@@ -473,6 +544,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       const run = previous.then(async (): Promise<Card | null> => {
         const card = cardsRef.current.find((c) => c.labOrderId === id)
         if (card === undefined || card.block !== null || stopped.current) return null
+        if (unreadableDay(card)) return null // 送らず、保存していない入力のまま残す（離れるときの確かめにも数わる）
         const key = keyOf(card)
         if (key === card.savedKey) return card
         updateCard(id, (c) => ({ ...c, save: { kind: 'saving' } }))
@@ -538,17 +610,46 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const finished = encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing' || encounterStatus === 'settled'
   const canCreate = started && panelBlock === null && master.phase !== 'none'
 
+  /** 終わったか分からない操作を知らせに残し、フォーカスを知らせへ移して（UI-6-9・UI-7-6）、一覧を読み直す（#1508）。 */
+  const leaveUnsettled = async (u: { kind: 'cancel'; target: CancelTarget } | { kind: 'create'; known: readonly string[] }) => {
+    const key = u.kind === 'create' ? createKey : u.target.order.labOrderId
+    flushSync(() => {
+      if (u.kind === 'cancel') setCancel(null)
+      // 今の操作の知らせを先頭に置く（前の操作の知らせの下に隠れると、前の答えを今の答えと読む）
+      changeUnsettled((now) => [{ ...u, key, state: 'unread', lines: [u.kind === 'create' ? cannotTellCreate : cannotTellCancel(u.target)] }, ...now.filter((x) => x.key !== key)])
+      setUnsettledCount((n) => (n ?? 0) + 1)
+    })
+    // 作る操作を待つ間に欄を書き始めていたら、フォーカスを奪わない（UI-7-9）
+    if (!dialogIsOpen() && (u.kind === 'cancel' || focusIsLost() || document.activeElement instanceof HTMLButtonElement)) unsettledAt.current?.focus({ preventScroll: true })
+    await reloadAndTake()
+  }
+  /** 終わったと分かった知らせと、これからやり直す操作の知らせを片付ける。 */
+  const clearUnsettled = (key: string | null) => changeUnsettled((now) => now.filter((u) => u.state !== 'found' && u.key !== key))
+
   const create = async () => {
     setMessage(null)
     setNotice(null)
+    /** 前に送った作成が、終わったか分からないままか（同じ requestId で送り直す）。 */
+    const again = createRequest.current !== null && unsettledRef.current.some((u) => u.key === createKey)
+    clearUnsettled(null)
     if (createRequest.current === null) createRequest.current = newRequestId()
+    const known = cardsRef.current.map((c) => c.labOrderId)
     try {
       const r = await createLabOrder(encounterId, { requestId: createRequest.current, patientId: patient.patientId })
-      createRequest.current = null
+      if (!alive.current) return
       if (!r.ok) {
-        await onProblem(null, r.problem, '検査の指示を作れませんでした')
+        // 5xx は、サーバーで終わっていないと言い切れない
+        if (r.problem.status >= 500) {
+          await leaveUnsettled({ kind: 'create', known })
+          return
+        }
+        // 送り直しが断られても、前の作成がなかったとは決まらないので、requestId と知らせを残す
+        if (!again || r.problem.type === 'request-id-reused') createRequest.current = null
+        await onProblem(null, r.problem, again ? '検査の指示を作れたか確かめられませんでした' : '検査の指示を作れませんでした')
         return
       }
+      createRequest.current = null
+      clearUnsettled(createKey)
       const data = await loadList()
       if (data === null) return
       const created = data.myDrafts.find((d) => d.labOrderId === r.value.labOrderId)
@@ -559,10 +660,27 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       // 空の下書き。検査の検索の欄にフォーカス（2.2 の移り方）。
       window.setTimeout(() => document.getElementById(`lab-search-${r.value.labOrderId}`)?.focus(), 0)
     } catch (error) {
-      const text = failure(error, '検査の指示を作れませんでした')
-      if (text !== '') setMessage(text)
+      if (!alive.current) return
+      if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        if (!again) createRequest.current = null
+        const text = failure(error, '検査の指示を作れませんでした')
+        if (text !== '') setMessage(text)
+        return
+      }
+      // 応答がない・応答の形が違うときも、作れていることがある
+      await leaveUnsettled({ kind: 'create', known })
     }
   }
+
+  // ［読み直す］は、押すと読み込み中の表示に替わって消える。読み終えたら、知らせか面の先頭（また読めなければ［読み直す］）へ移す（UI-7-6）
+  useLayoutEffect(() => {
+    if (!refocus.current || list.phase === 'loading') return
+    refocus.current = false
+    if (!focusIsLost() || dialogIsOpen()) return
+    const to = unsettledAt.current ?? answerRef.current
+    if (to !== null) to.focus({ preventScroll: true })
+    else (document.getElementById('lab-due-title') ?? reloadButtonRef.current)?.focus()
+  }, [list.phase])
 
   const windowGate = useWindowGate(rootRef)
   useReveal(heldRef, held)
@@ -584,6 +702,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const prepareConfirm = async (id: string, index: number, mayOpen: () => boolean) => {
     setMessage(null)
     setNotice(null)
+    clearUnsettled(null)
     setHeld(null)
     const before = cardsRef.current.find((c) => c.labOrderId === id)
     if (before === undefined) return
@@ -622,6 +741,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   }
 
   useReveal(answerRef, refused)
+  // 一覧を読めなかった表示に替わったとき・読み直して戻ったときも、知らせまで送り直す
+  useReveal(unsettledAt, unsettledCount === null ? null : `${unsettledCount}:${list.phase}`)
   /**
    * 確定を断られたとき・確定の準備で別の画面の保存に気づいたとき（窓はまだない）：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
    * 移すのは、フォーカスが失われたか、窓を閉じて押したボタンに戻ったときだけ（UI-7-9）。答えを行や欄の近くに出したときは、そのボタンに残すか、カードの見出しへ。
@@ -749,6 +870,14 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 
   const sendCancel = async (t: CancelTarget) => {
     if (t.cause === null) return
+    /** 結果が分からない後の確かめ直し。最初の取消がなかったと決まる答えのほかは、分からないままにする（理由を書き直した別の取消を送らせない。#1508）。 */
+    const again = t.phase === 'unknown'
+    const unknown = (error: string | null = null) => setCancel({ ...t, phase: 'unknown', error })
+    // 前の操作の答えを、この取消の答えと並べない（UI-4-7）
+    setMessage(null)
+    setNotice(null)
+    setDueNotice(null)
+    clearUnsettled(null)
     setCancel({ ...t, phase: 'sending', error: null })
     try {
       const r = await cancelLabOrder(t.order.labOrderId, {
@@ -762,6 +891,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       if (!alive.current) return
       if (r.ok) {
         setCancel(null)
+        clearUnsettled(t.order.labOrderId)
         const lines = [
           t.kind === 'due'
             ? `${formatServiceDate(t.orderedOn)}の受付で出した検査の指示を取消しました（${formatTime(r.value.cancelledAt)}）。この受付の「本日の検査あり」には出なくなりました。`
@@ -772,10 +902,21 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         if (t.kind === 'due') setDueNotice(lines)
         else setNotice(lines)
         await reloadAndTake()
+        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）
+        window.setTimeout(() => {
+          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus()
+        }, 0)
         return
       }
-      if (r.problem.status === 503 || r.problem.type === 'commit-outcome-unknown') {
-        setCancel({ ...t, phase: 'unknown' })
+      // 合わない受付（LU-4）は、確かめ直しでも送り直す操作を残さない
+      if (again && r.problem.type === 'lab-order-context-mismatch') {
+        await onProblem(null, r.problem, '取消できたか確かめられませんでした')
+        await leaveUnsettled({ kind: 'cancel', target: t })
+        return
+      }
+      // 5xx は、サーバーで終わっていないと言い切れない
+      if (r.problem.status >= 500 || (again && !firstCancelNotDone.has(r.problem.type) && r.problem.type !== 'encounter-cancelled')) {
+        unknown()
         return
       }
       if (r.problem.status === 400) {
@@ -783,6 +924,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         return
       }
       setCancel(null)
+      clearUnsettled(t.order.labOrderId)
       switch (r.problem.type) {
         case 'not-order-author':
           setMessage('取消できるのは指示した医師だけです。')
@@ -812,38 +954,97 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           await onProblem(null, r.problem, '取消できませんでした')
       }
     } catch (error) {
-      if (error instanceof NetworkError) {
-        setCancel({ ...t, phase: 'unknown' })
+      if (!alive.current) return
+      // 応答がない・応答の形が違うときも、取消できていることがある
+      if (!(error instanceof UnauthorizedError || error instanceof ForbiddenError)) {
+        unknown()
+        return
+      }
+      const text = failure(error, '取消できませんでした')
+      if (again) {
+        unknown(text === '' ? null : text)
         return
       }
       setCancel(null)
-      const text = failure(error, '取消できませんでした')
       if (text !== '') setMessage(text)
     }
   }
+
+  const closeCancel = (t: CancelTarget) => {
+    if (t.phase === 'unknown') void leaveUnsettled({ kind: 'cancel', target: t })
+    else setCancel(null)
+  }
+
+  const openCancelHere = (order: FinalizedLab) => setCancel({ kind: 'here', order, orderEncounterId: encounterId, orderedOn: serviceDate, requestId: newRequestId(), cause: null, reason: '', phase: 'input', error: null })
+  const openCancelDue = (order: DueLab) => setCancel({ kind: 'due', order, orderEncounterId: order.orderEncounterId, orderedOn: order.orderedOn, requestId: newRequestId(), cause: null, reason: '', phase: 'input', error: null })
+
+  const reloadButton = (
+    <Button
+      ref={reloadButtonRef}
+      onClick={() => {
+        refocus.current = true
+        setList({ phase: 'loading' })
+        void reloadAndTake()
+      }}
+    >
+      読み直す
+    </Button>
+  )
+  /** ［読み直す］は1つだけ出す：今の状態を見る知らせがあれば、その中に置く。 */
+  const firstUnread = list.phase === 'failed' ? unsettled.find((u) => u.state === 'unread') : undefined
+
+  /** 知らせが頼む操作のボタン。下へ離れた元のボタンを探させない（UI-6-2）。 */
+  const nextStep = (u: Unsettled) => {
+    if (u === firstUnread) return reloadButton
+    if (u.state !== 'absent' || list.phase !== 'ok') return null
+    if (u.kind === 'create')
+      return (
+        <Button disabled={!canCreate} onClick={() => void create()}>
+          もう一度作る
+        </Button>
+      )
+    const id = u.target.order.labOrderId
+    const here = list.data.finalized.find((x) => x.labOrderId === id)
+    const before = list.data.due.find((x) => x.labOrderId === id)
+    const open = u.target.kind === 'due' ? before && (() => openCancelDue(before)) : here && (() => openCancelHere(here))
+    return (
+      open !== undefined && (
+        <Button variant="heavy" disabled={panelBlock !== null} onClick={open}>
+          取消にする
+        </Button>
+      )
+    )
+  }
+
+  /** 終わったか分からない取消・作成の知らせ（#1508）。読み直しに失敗した表示に替わっても同じ置き場（同じ key）に残し、フォーカスを失わない。 */
+  const unsettledNotes = unsettled.length > 0 && (
+    <div key="unsettled" ref={unsettledAt} tabIndex={-1}>
+      {unsettled.map((u) => (
+        <Notice key={u.key} kind={u.state === 'found' ? 'info' : 'warning'}>
+          {/* 低い面でもボタンまで見えるよう、見出しの文字と同じ行から書き始める */}
+          {u.lines[0]}
+          {u.state === 'unread' && (list.phase === 'failed' ? '［読み直す］を押してください。' : '今の状態を読み直しています…')} {nextStep(u)}
+          {u.lines.slice(1).map((l) => (
+            <p key={l}>{l}</p>
+          ))}
+        </Notice>
+      ))}
+    </div>
+  )
 
   if (list.phase === 'loading') return <p role="status">検査の指示を読み込んでいます…</p>
   if (list.phase === 'failed') {
     return (
       <div>
         <Notice kind="error">検査の指示を読み込めませんでした。［読み直す］を押してください。</Notice>
+        {unsettledNotes}
         {message !== null && (
           // 読み直しに失敗してこの表示に替わっても、答えの知らせに移したフォーカスを失わないように、下の面と同じ置き場（同じ key）にする
           <div key="answer" ref={answerRef} tabIndex={-1}>
             <Notice kind="error">{message}</Notice>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() =>
-            void (async () => {
-              setList({ phase: 'loading' })
-              await reloadAndTake()
-            })()
-          }
-        >
-          読み直す
-        </button>
+        {firstUnread === undefined && reloadButton}
       </div>
     )
   }
@@ -855,7 +1056,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   return (
     <div className="lab-panel" ref={rootRef}>
       {notice !== null && (
-        <div className="notice notice-done" role="status">
+        <div className="notice notice-done" role="status" ref={doneRef} tabIndex={-1}>
           <strong className="notice-label">完了：</strong>
           {notice.map((l) => (
             <p key={l}>{l}</p>
@@ -865,6 +1066,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           </button>
         </div>
       )}
+      {unsettledNotes}
       {(panelBlock !== null || message !== null) && (
         <div key="answer" ref={answerRef} tabIndex={-1}>
           {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
@@ -873,9 +1075,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       )}
 
       <section aria-labelledby="lab-due-title" className="lab-due">
-        <h3 id="lab-due-title">この受付に当たる、前の受付で出した検査の指示（{due.length}件）</h3>
+        <h3 id="lab-due-title" tabIndex={-1}>この受付に当たる、前の受付で出した検査の指示（{due.length}件）</h3>
         {dueNotice !== null && (
-          <div className="notice notice-done" role="status">
+          <div className="notice notice-done" role="status" ref={dueDoneRef} tabIndex={-1}>
             <strong className="notice-label">完了：</strong>
             {dueNotice.map((l) => (
               <p key={l}>{l}</p>
@@ -899,7 +1101,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
                       type="button"
                       className="danger"
                       disabled={panelBlock !== null}
-                      onClick={() => setCancel({ kind: 'due', order: d, orderEncounterId: d.orderEncounterId, orderedOn: d.orderedOn, requestId: newRequestId(), cause: null, reason: '', phase: 'input', error: null })}
+                      onClick={() => openCancelDue(d)}
                     >
                       取消にする
                     </button>
@@ -974,7 +1176,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
                   type="button"
                   className="danger"
                   disabled={panelBlock !== null}
-                  onClick={() => setCancel({ kind: 'here', order: f, orderEncounterId: encounterId, orderedOn: serviceDate, requestId: newRequestId(), cause: null, reason: '', phase: 'input', error: null })}
+                  onClick={() => openCancelHere(f)}
                 >
                   取消にする
                 </button>
@@ -1048,7 +1250,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           encounterLine={encounterLine}
           stale={isStale(cancel)}
           onChange={(f) => setCancel((c) => (c === null ? c : f(c)))}
-          onCancel={() => setCancel(null)}
+          onCancel={() => closeCancel(cancel)}
           onSend={() => void sendCancel(cancel)}
         />
       )}
@@ -1122,9 +1324,11 @@ function DraftCard({
   const reasons = blockingReasons(card)
   const [pickNote, setPickNote] = useState<string | null>(null)
   const [setId, setSetId] = useState('')
+  /** 読めない日付のまま保存を頼んだ回数（欄の下に誤りを出して、欄へ移る）。 */
+  const [dayTries, setDayTries] = useState(0)
   const radioName = useId()
   const searchId = `lab-search-${card.labOrderId}`
-  const where = whereShownText(card.timing, serviceDate, card.scheduledOn === '' ? null : card.scheduledOn)
+  const where = whereShownText(card.timing, serviceDate, parseDateInput(card.scheduledOn))
 
   const addTest = (t: LabTest) => {
     const existing = card.rows.findIndex((r) => r.code === t.code)
@@ -1285,31 +1489,37 @@ function DraftCard({
               disabled={readOnly}
               onChange={() => {
                 onChange((c) => ({ ...c, timing: t, errors: { ...c.errors, scheduledOn: undefined } }))
-                if (t === 'date') window.setTimeout(() => document.getElementById(`${radioName}-date`)?.focus(), 0)
+                if (t === 'date') window.setTimeout(() => document.getElementById(`${radioName}-date`)?.querySelector('input')?.focus(), 0)
               }}
             />
             {timingLabels[t]}
           </label>
         ))}
         {card.timing === 'date' && (
-          <label>
-            <span className="visually-hidden">検査の日付</span>
-            <input
-              id={`${radioName}-date`}
-              type="date"
+          // 欄を離れたときと Enter で保存する（読めない日付は送らず、欄の下に直し方を出す）
+          <div
+            id={`${radioName}-date`}
+            className={styles.date}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) onSave()
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              if (unreadableDay(card)) setDayTries((n) => n + 1)
+              else onSave()
+            }}
+          >
+            <DateField
+              label="検査の日付"
+              required
+              submitted={dayTries}
               value={card.scheduledOn}
-              disabled={readOnly}
-              onChange={(e) => onChange((c) => ({ ...c, scheduledOn: e.target.value, errors: { ...c.errors, scheduledOn: undefined } }))}
-              onBlur={onSave}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  onSave()
-                }
-              }}
+              readOnly={readOnly}
+              onChange={(scheduledOn) => onChange((c) => ({ ...c, scheduledOn, errors: { ...c.errors, scheduledOn: undefined } }))}
             />
-            {card.scheduledOn !== '' && `　${formatServiceDate(card.scheduledOn)}`}
-          </label>
+            {parseDateInput(card.scheduledOn) !== null && <span className={styles.weekday}>{formatServiceDate(parseDateInput(card.scheduledOn) ?? '').slice(10)}</span>}
+          </div>
         )}
         {card.timing === 'date' && <p className="field-hint">指示の日（{serviceDate.replaceAll('-', '/')}）より後の日を入れてください（今日は「当日」を選びます）</p>}
         {card.errors.scheduledOn !== undefined && (
@@ -1345,7 +1555,7 @@ function DraftCard({
         </div>
       )}
       <div className="form-actions">
-        <button type="button" disabled={readOnly || !dirty} onClick={onSave}>
+        <button type="button" disabled={readOnly || !dirty} onClick={() => (unreadableDay(card) ? setDayTries((n) => n + 1) : onSave())}>
           下書きを保存する
         </button>
         <span role="status" className="save-state">
@@ -1648,7 +1858,7 @@ function CancelDialog({
       )}
       {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}
       {target.error !== null && <Notice kind="error">{target.error}</Notice>}
-      {target.phase === 'unknown' && <Notice kind="warning">取消できたかどうか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
+      {target.phase === 'unknown' && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
       {sending && <p role="status">取消しています…</p>}
       <div className="dialog-actions">
         <button type="button" disabled={sending} onClick={onCancel}>

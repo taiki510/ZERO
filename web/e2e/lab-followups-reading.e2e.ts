@@ -321,7 +321,7 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2・U5）：看護師・キーボー�
 
   // 今より後の日時で断られる（400）
   await m.getByLabel('結果', { exact: true }).selectOption('not_reached')
-  const at = m.getByLabel('連絡した日時')
+  const at = m.getByLabel('連絡した日', { exact: true })
   const now = await at.inputValue()
   await at.fill(`${new Date().getFullYear() + 1}${now.slice(4)}`)
   await attempt.press('Enter')
@@ -370,6 +370,52 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2・U5）：看護師・キーボー�
 
   const detail = await apiOk(page, 'GET', `/api/patients/${p.patientId}/lab-followups/${id}`)
   expect(detail.attemptCount, '連絡の試みは1件だけ残る').toBe(1)
+})
+
+test('#777・VD-5-16（PR #1525 の画面 U1）：看護師・1366×660・768・1920×1080。連絡の試みの日付と時刻に誤りの文が出ても出なくても、「方法」「結果」「メモ」と［連絡の試みを記録する］［対応済みにする］が動かず、「方法」の右端は「メモ」にそろう', async ({ page }) => {
+  const { source, p, reviewer, kana } = await prepare(page)
+  const reportId = await importAndLink(page, source, `${source}-1`, kana, dayBefore(1), p, reviewer)
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  await reviewAndInstruct(page, reportId, p, ['phone'], '架空の相談')
+  await logout(page)
+  await loginByScreen(page, 'dev-nurse')
+  await nav(page).getByRole('button', { name: /^対応待ち/ }).click()
+  await page.getByRole('row').filter({ hasText: p.number }).click()
+  await rowBand(page).getByRole('button', { name: '患者を開いて対応する' }).click()
+  const m = main(page)
+  const date = m.getByLabel('連絡した日', { exact: true })
+  const time = m.getByLabel('時刻', { exact: true })
+  const targets = [
+    ['方法', m.getByLabel('方法', { exact: true })],
+    ['結果', m.getByLabel('結果', { exact: true })],
+    ['メモ', m.getByLabel('メモ', { exact: true })],
+    ['［連絡の試みを記録する］', m.getByRole('button', { name: '連絡の試みを記録する' })],
+    ['［対応済みにする］', m.getByRole('button', { name: '対応済みにする', exact: true })],
+  ] as const
+  await expect(targets[3][1]).toBeVisible()
+  const day = await date.inputValue()
+  const now = await time.inputValue()
+  const boxes = async () => Promise.all(targets.map(async ([name, l]) => ({ name, box: (await l.boundingBox())! })))
+  for (const size of [...SIZES, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(size)
+    await date.fill(day)
+    await time.fill(now)
+    await time.blur()
+    const before = await boxes()
+    const [method, , memo] = before
+    expect(Math.abs(method.box.x + method.box.width - (memo.box.x + memo.box.width)), `${size.width}×${size.height}：「方法」の右端は「メモ」にそろう`).toBeLessThan(1)
+    for (const [typedDate, typedTime, message] of [
+      ['12/15', '955', '連絡した日は 2026/12/15、時刻は 09:55 の形で入れてください。'],
+      [day, '955', '時刻は 24時間制の 09:55 の形で入れてください。'],
+    ] as const) {
+      await date.fill(typedDate)
+      await time.fill(typedTime)
+      await time.blur()
+      await expect(m.getByText(message, { exact: true })).toBeVisible()
+      expect(await boxes(), `${size.width}×${size.height}：「${message}」で押すものが動かない`).toEqual(before)
+    }
+  }
 })
 
 // 診察中の受付（V-12。PR #1090 の画面 U4・動作確認 M3）。下書きを保存する前は引用の案内が出て、氏名が長いと見出しの行が2行になり、受付済みの受付より対応の欄が下がる。

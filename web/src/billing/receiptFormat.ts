@@ -3,7 +3,9 @@
 import type { AppointmentRow } from '../appointments/api'
 import type { Problem } from '../patients/api'
 import { formatDate, todayInJapan } from '../patients/format'
+import type { PhysicianCandidate } from '../reception/api'
 import { formatTime } from '../reception/format'
+import { physicianLabel } from '../reception/physicianLabel'
 import type { ReceiptVisitOwner, ReceiptVisitRow, ZeroEncounter } from './receiptVisitsApi'
 
 export type Cell = { readonly text: string; readonly attention: boolean }
@@ -80,12 +82,15 @@ export function receiptDepartmentText(row: Pick<ReceiptVisitRow, 'receiptDepartm
   return row.receiptDepartment.name ?? `対応なし（${row.receiptDepartment.code}）`
 }
 
-/** 担当医の列：対応がなければ「対応なし（D0009）」、医師コードがなければ「（なし）」。 */
-export function receiptPhysicianText(row: Pick<ReceiptVisitRow, 'receiptPhysician'>): string {
+/**
+ * 担当医の列：対応がなければ「対応なし（D0009）」、医師コードがなければ「（なし）」。
+ * candidates（担当医の候補）を渡すと、候補に同じ氏名の別の人がいるときに利用者ID を添える（#1451）。
+ */
+export function receiptPhysicianText(row: Pick<ReceiptVisitRow, 'receiptPhysician'>, candidates: readonly PhysicianCandidate[] = []): string {
   const p = row.receiptPhysician
   if (p === null) return '（なし）'
   if (p.staffId === null) return `対応なし（${p.code}）`
-  return p.displayName ?? '（名前のない職員）'
+  return physicianLabel(candidates, { staffId: p.staffId, displayName: p.displayName })
 }
 
 /** 端末の時計の今日（Asia/Tokyo。YYYY-MM-DD）。画面L1 の初めの日付と「過去の日」の表示だけに使い、作れる日かはサーバーが決める。 */
