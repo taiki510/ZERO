@@ -152,7 +152,8 @@
 
 .values th,
 .values td {
-  padding: var(--zero-space-half) var(--zero-space-1);
+  /* 上下の余白は置かない（行の区切りは下の線）。置くと、年が明けた直後（日付が年つきで長い）に「前回の栄養指導」が隠れる（V-40。#1583） */
+  padding: 0 var(--zero-space-1);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   vertical-align: top;
 }
@@ -167,6 +168,13 @@
 }
 
 .valueDay {
+  white-space: nowrap;
+}
+
+/* 値が1回分だけで印が「未確認」だけの行は、値・日付・印を1行に保つ。前の年の日付「2026/12/29」は長く、折れると行が2段になる（V-40。#1583）。
+   3回分が並ぶ行に使うと表が面の幅を超えるので、1回分の行に限る */
+.oneLine,
+.oneLine .valueMark {
   white-space: nowrap;
 }
 

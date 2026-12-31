@@ -7,7 +7,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import {
-  acceptedRequest, addAllergy, addEncounter, addTemplate, apiOk, applyTemplate, band, button, card, correctedRecord, correctionDraft, daysAgo, draftRecord, expectSeen, field, finalizedRecord, finishAndRevert, formRadio,
+  acceptedRequest, addAllergy, addEncounter, addTemplate, apiOk, applyTemplate, band, button, card, correctedRecord, correctionDraft, draftRecord, expectSeen, field, finalizedRecord, finishAndRevert, formRadio,
   hhmm, hiddenBecause, importLab, main, minutesField, mmdd, nHeading, nvHeading, openByNav, openFromUnread, openRequest, openUnread, orders, physicianDraft, prepareLongPatient, readRecord, recordBody, recordsOf, referencePanel, referenceTab,
   rowOf, sameDay, soap, staffPage, startExamination, suffix, timeField, visibleLines, voidRecord, wordsSeen, type Json, type Soap, type Texts, type Visit, type Written,
 } from './support/nutrition.ts'
@@ -91,7 +91,9 @@ test('V-40（スクロールバーが幅を取る場合は除く）：書き始�
   const v: Visit = { ...earlier, encounterId: await addEncounter(clerk.page, earlier.patientId, true) }
   await startExamination(doctor.page, v)
   await recordBody(nurse.page, v, { body_height: '155.5', body_weight: '58.4' })
-  const collected = daysAgo(3)
+  // 検査の採取日は、いつ流しても前の年の日付にする。日付が年つき（2025/12/29）で長くなる、幅にいちばん厳しい場面で確かめる（#1583）
+  const collected = new Date('2025-12-29T09:00:00+09:00')
+  const collectedText = '2025/12/29'
   await importLab(admin.page, clerk.page, v, BIRTH, collected)
   const r = await acceptedRequest(doctor.page, d, v, sixty)
   // 書き始めた直後の形：記録を作っただけで、何も入れていない
@@ -109,7 +111,7 @@ test('V-40（スクロールバーが幅を取る場合は除く）：書き始�
       ['「下書き」', main(d).getByText('下書き', { exact: true })],
       ['依頼した医師', reference(d).getByText(/架空 医師/)],
       ['体重の最新の値と日付', valueCell(d, '58.4', mmdd(new Date()))],
-      ['検査の先頭の項目の値と日付', valueCell(d, '7.40', mmdd(collected))],
+      ['検査の先頭の項目の値と日付', valueCell(d, '7.40', collectedText)],
       ['検査の先頭の項目の「未確認」', valueCell(d, '7.40', '未確認')],
       ['時刻の欄', timeField(d)],
       ['時間の欄', minutesField(d)],
@@ -126,15 +128,14 @@ test('V-40（スクロールバーが幅を取る場合は除く）：書き始�
       await expectSeen(at2, [['「前回の栄養指導」の見出し', heading]])
       await expect.soft(heading, `${at2}前回の日付`).toContainText(mmdd(new Date()))
     }
-    await expectFourFields(d, at2, tabs ? size.lines - 1 : size.lines)
-  }
+    await expectFourFields(d, at2, tabs ? size.lines - 1 : size.lines)  }
   for (const size of sizes) {
     await d.setViewportSize(size)
     await openRequest(d, v)
     await button(d, '書きかけの記録を開く').click()
     await expect(field(d, 'S')).toBeVisible()
     await expect(valueCell(d, '58.4', mmdd(new Date()))).toBeVisible()
-    await expect(valueCell(d, '7.40', mmdd(collected))).toBeVisible()
+    await expect(valueCell(d, '7.40', collectedText)).toBeVisible()
     if (size === sizes[0]) {
       await expectSeen(`${size.width}×${size.height}・`, [['「書き始めた時刻が入っています」', main(d).getByText('書き始めた時刻が入っています')]])
     }
@@ -155,7 +156,7 @@ test('V-40（スクロールバーが幅を取る場合は除く）：書き始�
     await openRequest(d, v)
     await button(d, '書きかけの記録を開く').click()
     await expect(main(d).getByRole('tab', { name: /^書きかけ（1件/ })).toBeVisible()
-    await expect(valueCell(d, '7.40', mmdd(collected))).toBeVisible()
+    await expect(valueCell(d, '7.40', collectedText)).toBeVisible()
     await look('タブがあるとき', size, true)
   }
   await dietitian.close()

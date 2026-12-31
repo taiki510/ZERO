@@ -323,7 +323,10 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2・U5）：看護師・キーボー�
   await m.getByLabel('結果', { exact: true }).selectOption('not_reached')
   const at = m.getByLabel('連絡した日', { exact: true })
   const now = await at.inputValue()
-  await at.fill(`${new Date().getFullYear() + 1}${now.slice(4)}`)
+  // 欄に入っている日本時間の今日から、次の年の 1月1日を作る。試験を動かす機械の時間帯の年を使うと、日本時間の 1月1日 0〜9時に今年と同じになる（#1583）。
+  // 1月1日なので、2月29日に流しても実在する日になる
+  const separator = now.slice(4, 5)
+  await at.fill([String(Number(now.slice(0, 4)) + 1), '01', '01'].join(separator))
   await attempt.press('Enter')
   await expect(m.getByText(/今より後になっています/)).toBeVisible()
   await expect(attempt).toBeFocused()
