@@ -5,8 +5,10 @@ import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterDetail, StatusLabels } from '../reception/api'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogCompare, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook } from '../ui'
 import type { DraftBase, FinalizeBody, MyRxDraft, ReviewLine, RxLine } from './api'
-import { changedParts, changesTitle, copiedFromText, diffLines, dispensingText, encounterLineText, fullText, viewOfLine } from './correctionText'
+import { changedParts, changesTitle, copiedFromText, copySourceGoneText, diffLines, dispensingText, encounterLineText, fullText, viewOfLine } from './correctionText'
 import { durationText, perLabels, quantityText, timedText, totalText } from './format'
+import type { CreateDoubt } from './PrescriptionPanel'
+import { KeepPairs } from './KeepPairs'
 import panelStyles from './PrescriptionPanel.module.css'
 import styles from './RxDialogs.module.css'
 
@@ -29,14 +31,19 @@ type Props = {
   statusLabels: StatusLabels
   today: string
   allergyText: string
-  otherFinalized: number
+  /** 写した元の処方が、写す元の一覧に今はない（訂正・取消された。窓を開いた後に分かることもある。HZ-140）。 */
+  sourceGone: boolean
+  /** 処方を作る・写す操作の今（見比べる件数に足りないものがあるかもしれない。#821）。 */
+  createDoubt: CreateDoubt
+  /** この受付のほかの確定した処方の件数。一覧を読めていなければ null（「0件」と読ませない）。 */
+  otherFinalized: number | null
   otherDrafts: number
   onAck: (lineNo: number, checked: boolean) => void
   onCancel: () => void
   onSend: () => void
 }
 
-export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, today, allergyText, otherFinalized, otherDrafts, onAck, onCancel, onSend }: Props) {
+export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, today, allergyText, sourceGone, createDoubt, otherFinalized, otherDrafts, onAck, onCancel, onSend }: Props) {
   const d = confirm.draft
   const correction = d.versionNumber > 1
   const flagged = d.review.filter((r) => r.noteHasQuantity).map((r) => r.lineNo)
@@ -70,6 +77,8 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
               {dispensingText(d.dispensing)}
               {d.copiedFrom !== null && `　${copiedFromText(d.copiedFrom)}`}
             </p>
+            {/* 中身の区画の外に留める：後から届いたとき、区画を下へ送っていても見え、確かめのチェックの位置もずれない（#821） */}
+            {sourceGone && <Notice kind="warning">{copySourceGoneText}</Notice>}
             <p className={styles.line}>確定すると、この処方は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は変わりません。</p>
           </>
         )}
@@ -110,7 +119,11 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
             </table>
             <DialogCompare title="見比べるための内容（確定するものではありません）">
               <p className={styles.line}>
-                この受付の他の処方（見比べるため）：確定 {otherFinalized} 件・あなたの下書き {Math.max(otherDrafts, 0)} 件
+                この受付の他の処方（見比べるため）：
+                {otherFinalized === null || createDoubt === 'unread'
+                  ? '確かめられていません（処方の一覧を読み込めていません）。'
+                  : `確定 ${otherFinalized} 件・あなたの下書き ${Math.max(otherDrafts, 0)} 件${createDoubt === 'unsure' ? '。' : ''}`}
+                {createDoubt === 'unsure' && '前の操作で処方を作れたか確かめられていません。'}
               </p>
             </DialogCompare>
           </div>
@@ -171,14 +184,18 @@ function Changes({ base, draft }: { base: DraftBase; draft: MyRxDraft }) {
                 <tr key={i}>
                   <td>{x.next.drug}　足した行</td>
                   <td>（なし）</td>
-                  <td className={styles.next}>{fullText({ ...x.next, drug: '' })}</td>
+                  <td className={styles.next}>
+                    <KeepPairs>{fullText({ ...x.next, drug: '' })}</KeepPairs>
+                  </td>
                 </tr>
               )
             if (x.kind === 'removed')
               return (
                 <tr key={i}>
                   <td>{x.base.drug}　消した行</td>
-                  <td>{fullText({ ...x.base, drug: '' })}</td>
+                  <td>
+                    <KeepPairs>{fullText({ ...x.base, drug: '' })}</KeepPairs>
+                  </td>
                   <td className={styles.next}>（なし）</td>
                 </tr>
               )
@@ -186,8 +203,12 @@ function Changes({ base, draft }: { base: DraftBase; draft: MyRxDraft }) {
             return (
               <tr key={i}>
                 <td>{x.next.drug}　変更あり</td>
-                <td>{parts.base}</td>
-                <td className={styles.next}>{parts.next}</td>
+                <td>
+                  <KeepPairs>{parts.base}</KeepPairs>
+                </td>
+                <td className={styles.next}>
+                  <KeepPairs>{parts.next}</KeepPairs>
+                </td>
               </tr>
             )
           })}
@@ -203,7 +224,13 @@ function ConfirmRow({ line, review, acked, disabled, onAck }: { line: RxLine; re
       '—'
     ) : (
       <>
-        {q.kind !== 'none' && q.entered ? <strong>{quantityText(q)}</strong> : quantityText(q)}
+        {q.kind !== 'none' && q.entered ? (
+          <strong>
+            <KeepPairs>{quantityText(q)}</KeepPairs>
+          </strong>
+        ) : (
+          <KeepPairs>{quantityText(q)}</KeepPairs>
+        )}
         {q.kind !== 'none' && q.entered && <small>　入れた量</small>}
       </>
     )
@@ -237,7 +264,7 @@ function ConfirmRow({ line, review, acked, disabled, onAck }: { line: RxLine; re
             {ingredient !== undefined && ingredient.kind !== 'none' && (
               <span>
                 {ingredient.substance === 'ingredient' ? '成分量にすると' : '製剤量にすると'}{' '}
-                {ingredient.kind === 'timed' ? timedText(ingredient.doses, ingredient.unitLabel) : `${perLabels[ingredient.per] === '1回量' ? '1回' : '1日'} ${ingredient.amount}${ingredient.unitLabel}`}
+                {ingredient.kind === 'timed' ? <KeepPairs>{timedText(ingredient.doses, ingredient.unitLabel)}</KeepPairs> : `${perLabels[ingredient.per] === '1回量' ? '1回' : '1日'} ${ingredient.amount}${ingredient.unitLabel}`}
                 （入れた{ingredient.kind === 'timed' ? '時点ごとの量' : perLabels[ingredient.per]}から）　一覧：{line.drugSource ?? ''} {line.drugVersion ?? ''}
               </span>
             )}

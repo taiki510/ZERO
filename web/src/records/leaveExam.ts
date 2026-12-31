@@ -33,6 +33,8 @@ export const notMovedToDocument = '文書を書く画面へは移っていませ
 const alsoUnsaved = '保存できなかった入力もあります。'
 const hasUnsaved = '保存できなかった入力があります。'
 const saveFirst = '保存するか破棄してから、もう一度［状態を戻す］を押してください。'
+/** 保存できなかった入力だけのために、状態を戻さなかった理由。 */
+export const notRevertedForUnsaved = `保存できなかった入力があるため、${notReverted}${saveFirst}`
 /** 処方を作れたかが分からず、保存できなかった入力もあるために、状態を戻さなかった理由。 */
 export const notRevertedForBoth = `${examLeftHeads['prescription-unknown']}${notReverted}${howPrescriptionUnknown}${alsoUnsaved}${saveFirst}`
 
@@ -48,11 +50,11 @@ export function withoutPrescriptionUnknown(text: string): string | null {
 }
 
 /**
- * 保存できなかった入力がなくなった後に、notRevertedForBoth から「保存できなかった入力があります」を外す（保存できた入力を、まだだと読ませない。UI-4-7）。
+ * 保存できなかった入力がなくなった後に、notRevertedForUnsaved を消し、notRevertedForBoth から「保存できなかった入力があります」を外す（保存できた入力を、まだだと読ませない。UI-4-7）。
  * 処方を作れたかがまだ分からなければ、その理由は残す。残る理由がなければ null。ほかの知らせは変えない。
  */
 export function withoutUnsavedInput(text: string): string | null {
-  if (text === `${notReverted}${hasUnsaved}${saveFirst}`) return null
+  if (text === notRevertedForUnsaved || text === `${notReverted}${hasUnsaved}${saveFirst}`) return null
   return text === notRevertedForBoth ? text.slice(0, -`${alsoUnsaved}${saveFirst}`.length) : text
 }
 

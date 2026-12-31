@@ -1,0 +1,317 @@
+/*
+ * 処方の下書きのカードの、薬の行と操作の列（#821 の (1)。画面の設計2節、prescriptions-ui.md 4.1）。見た目の値は変数だけを使う。
+ * 1つの薬は、指示の面が広い1366の幅では「1段目（薬・量・用法・日数）＋下の段」、面が細い3列の器（1600px 以上）では「薬／量・用法・日数／下の段」。
+ * 表の要素を display: grid で並べると表の役割が落ちるので、role は TSX で明示する。
+ */
+/* 見出しの行の、最後に保存した時刻・写した元（処方の名前・状態の札より控えめ） */
+.meta {
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.table,
+.table > thead,
+.table > tbody {
+  display: block;
+}
+
+/* 列：行の番号｜薬（残り全部）｜量（基準・数・単位）｜用法｜日数 */
+.table tr {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 236px 130px 68px;
+  column-gap: var(--zero-space-1);
+  align-items: center;
+}
+
+.table th,
+.table td {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.table th {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 1つの薬の始まり。前の薬の下の段より、次の薬との間を広くして、欄がどの薬のものかを分ける（HZ-104） */
+.table .main {
+  margin-top: var(--zero-space-1);
+}
+
+.table .main + .sub {
+  margin-top: var(--zero-space-1);
+}
+
+.table tbody .main:not(:first-child) {
+  padding-top: var(--zero-space-1);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.table .sub > td:last-child {
+  grid-column: 2 / -1;
+}
+
+/* 薬の列：欄は薬の列に、候補の一覧と「候補から選んでいません」の印は、薬の列の左端から行の右端までの段に、この順で出す（#1475・#1496） */
+.drug,
+.picker {
+  display: contents;
+}
+
+.picker > input {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.picker > [role='listbox'],
+.picker > [data-unpicked] {
+  grid-column: 2 / -1;
+}
+
+.picker > [role='listbox'] {
+  grid-row: 2;
+  margin-top: var(--zero-space-1);
+}
+
+.picker > [data-unpicked] {
+  grid-row: 3;
+}
+
+.main > .number,
+.main > .dose,
+.main > .usage,
+.main > .days {
+  grid-row: 1;
+}
+
+.main > .dose {
+  grid-column: 3;
+}
+
+.main > .usage {
+  grid-column: 4;
+}
+
+.main > .days {
+  grid-column: 5;
+  white-space: nowrap;
+}
+
+/* 欄：面の細い所で表からはみ出さないよう、置いた列の幅に合わせる */
+.table :is(input:not([type='checkbox']), select) {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--zero-control-height-small);
+  padding: 0 var(--zero-space-half);
+  font-family: inherit;
+  font-size: var(--zero-font-size-sub);
+}
+
+.table input[type='checkbox'] {
+  margin: 0;
+}
+
+.picker > input,
+.usage > select {
+  width: 100%;
+}
+
+.dose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1);
+}
+
+/* 量の基準・数は離さない（prescriptions-ui.md 4.1） */
+.amount {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1);
+  max-width: 100%;
+}
+
+.amount input {
+  width: 3.5em;
+}
+
+.timing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-half);
+  white-space: nowrap;
+}
+
+/* 単位は残りの幅。「mg（成分量）」まで読める幅を割るときは、次の段へ送る */
+.unit {
+  flex: 1 1 7.5em;
+}
+
+.days input {
+  width: 2.5em;
+}
+
+/* 下の段 */
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.rest :global(.field-hint) {
+  margin: 0;
+}
+
+.rest label {
+  white-space: nowrap;
+}
+
+/* 投与総量の行（要る薬だけ）：補足とは別の1行。左の端を薬の列にそろえる（同じ高さに置くと、1日量と並んで1つの量に読める） */
+.total {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-1);
+}
+
+.total input {
+  width: 4em;
+  margin-inline-start: var(--zero-space-1);
+}
+
+.note {
+  display: flex;
+  flex: 1 1 9em;
+  align-items: center;
+  gap: var(--zero-space-1);
+}
+
+.note input {
+  flex: 1 1 0;
+}
+
+/* 訂正の下書き：元の版との違い（薬の下の段のすぐ下） */
+.diff {
+  font-size: var(--zero-font-size-sub);
+}
+
+/*
+ * 操作の列：［保存する］保存の状態［破棄する］←24px 以上の空き→［内容を確かめて確定する］。ボタンの文字は折らず、入らないときはボタンごと次の段へ送る。
+ * 保存の状態の文は、幅と高さ（2行分）を取っておく：欄を離れて保存が始まった瞬間に文が変わっても、右と下のボタンが動かない（動くと、押したつもりの操作が外れる）。
+ */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.actions .state.state {
+  box-sizing: border-box;
+  display: grid;
+  flex: none;
+  align-content: center;
+  width: 10.75em;
+  min-width: 0;
+  min-height: 2.7em;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  white-space: normal;
+}
+
+/* 「行1の薬の欄の文字は保存していません」が続く間（#1475） */
+.actions .state.withUnpicked {
+  flex: 1 1 18em;
+}
+
+/* 確定は、左の組から 24px 以上（列の間の 8px ＋ 16px）離して右の端に置く（VD-4-2） */
+.finalize {
+  margin-inline-start: auto;
+  padding-inline-start: var(--zero-space-4);
+}
+
+/* 指示の面が細い3列の器：薬を行いっぱいに出し、列の見出しの代わりに欄ごとの名前を見せる */
+@media (min-width: 1600px) {
+  .table tr {
+    grid-template-columns: 16px minmax(0, 1fr) 148px 84px;
+    align-items: end;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .main > .number {
+    align-self: center;
+  }
+
+  .main > .drug::before,
+  .main > .dose::before,
+  .main > .usage::before,
+  .main > .days::before {
+    content: attr(data-label);
+    content: attr(data-label) / '';
+    display: block;
+    color: var(--zero-color-text-muted);
+    font-size: var(--zero-font-size-sub);
+    line-height: var(--zero-line-height-dense);
+  }
+
+  .main > .drug::before {
+    grid-row: 1;
+    grid-column: 2 / -1;
+  }
+
+  .main > .number,
+  .picker > input {
+    grid-row: 2;
+  }
+
+  .picker > input {
+    grid-column: 2 / -1;
+  }
+
+  .picker > [role='listbox'] {
+    grid-row: 3;
+  }
+
+  .picker > [data-unpicked] {
+    grid-row: 4;
+  }
+
+  .main > .dose,
+  .main > .usage,
+  .main > .days {
+    grid-row: 5;
+    margin-top: var(--zero-space-1);
+  }
+
+  .main > .dose {
+    grid-column: 2;
+  }
+
+  .main > .dose::before {
+    flex: 1 0 100%;
+  }
+
+  .main > .usage {
+    grid-column: 3;
+  }
+
+  .main > .days {
+    grid-column: 4;
+  }
+}

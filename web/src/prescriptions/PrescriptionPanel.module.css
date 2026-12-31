@@ -1,13 +1,4 @@
-/* 処方の面のうち #911 で足した部分（投与総量の欄と、確定前の確認の投与総量の列）。見た目の値は変数だけを使う。 */
-
-/* 投与総量の欄（注射・外用の行だけ。prescription-slips.md 17.11）。量の欄の下に1段で置く */
-.total {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--zero-space-1);
-  margin-top: var(--zero-space-1);
-}
+/* 処方の面のうち #911 で足した部分（確定前の確認の投与総量の列）。見た目の値は変数だけを使う。 */
 
 /* 確定前の確認で、投与総量が要るのにない行の「未入力」 */
 .totalMissing {
@@ -63,28 +54,7 @@
   cursor: not-allowed;
 }
 
-/* 保存の状態の文に続ける「行1の薬の欄の文字は保存していません」（#1475） */
-.notSaved {
-  margin-inline-start: var(--zero-space-2);
-}
-
-/* その文が出ている間、幅の狭い面（1920 の3列の器）で操作のボタンが1字ずつの縦書きにつぶれないよう、折り返す */
-.wrapped {
-  flex-wrap: wrap;
-}
-
 /* 薬・病名を打つ欄。面を欄まで送ったときに、フォーカスの枠が面の端で切れない分をあける（#1475） */
 .pickField {
   scroll-margin-block: var(--zero-space-2);
-}
-
-/* 処方を作る・写すボタン：応答を待つ間は disabled にせず aria-disabled にして、フォーカスを残す（ui-guidelines.md UI-7-9 の(1)。#1507） */
-.create[aria-disabled='true'] {
-  color: var(--zero-color-disabled-text);
-  cursor: not-allowed;
-}
-
-/* 開いた知らせ・写した元がない注意がすぐ下に付く見出し：間を詰め、低い画面（1366×660 の面は高さ 121px）でも一緒に見えやすくする（#1507） */
-.noted {
-  margin-bottom: var(--zero-space-1);
 }

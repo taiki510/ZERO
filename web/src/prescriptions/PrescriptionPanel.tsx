@@ -68,6 +68,7 @@ import {
   cancelUnknown,
   changedParts,
   copiedFromText,
+  copySourceGoneText,
   copySourceText,
   createdText,
   createUnknownText,
@@ -98,11 +99,18 @@ import {
 import styles from './PrescriptionPanel.module.css'
 import { CancelledCard, FinalizedCard, RxLines } from './RxCards'
 import cardStyles from './RxCards.module.css'
+import { KeepPairs } from './KeepPairs'
+import draftStyles from './DraftCard.module.css'
 import { availabilityLabels, blockingText, durationText, lineErrorText, lineSummary, quantityText, substanceLabels, totalText } from './format'
 
 /** 件数。drafts は記録の確定を止める新しい処方の下書き（ほかの医師の分 others を含む）。訂正の下書きは correcting に数える（14.3）。 */
 export type RxCounts = { drafts: number; others: number; finalized: number; correcting: number; cancelled: number }
 export type PrescriptionSummary = RxCounts | null
+/**
+ * 記録の確定の窓に出す、処方を作る・写す操作の今（#821）。unsure：作れたか分からない（この画面で確かめられなくなった untellable も含む）。
+ * unread：作れたと分かったが、一覧でまだ開き終えていない（一覧は古く、「なし」と読める）。none：どちらでもない。
+ */
+export type CreateDoubt = 'none' | 'unsure' | 'unread'
 
 /** 処方の面を開いた後のフォーカスの行き先。correctionOf は訂正の下書きの一覧から選んだ処方、null は最初の処方のカード。 */
 export type RxFocusRequest = { readonly n: number; readonly correctionOf: string | null }
@@ -125,6 +133,8 @@ type Props = {
   onInputLeftChange?: (left: boolean) => void
   /** 処方を作る・写す操作の結果が、まだ分かっていないか（応答を待つ間を含む）。離れると確かめられなくなるので、離れる前に知らせる（#1507）。 */
   onCreateUnknownChange?: (unknown: boolean) => void
+  /** 記録の確定の窓に出す、作る・写す操作の今（離れる前の窓の条件 onCreateUnknownChange とは別。#821）。 */
+  onCreateDoubtChange?: (doubt: CreateDoubt) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /**
    * 見出しの［状態を戻す］が押せる形で出ているか（今日の「診察終了」で、会計連携の止めがなく、要る操作を持つとき。14.6・14.8）。
@@ -429,6 +439,7 @@ export function PrescriptionPanel({
   onUnpickedChange,
   onInputLeftChange,
   onCreateUnknownChange,
+  onCreateDoubtChange,
   registerFlush,
   revertable = false,
   onOpenSlips,
@@ -853,6 +864,10 @@ export function PrescriptionPanel({
   useEffect(() => {
     onCreateUnknownChange?.(createPending)
   }, [createPending, onCreateUnknownChange])
+  const createDoubt: CreateDoubt = createOp === null ? 'none' : createOp.phase === 'made' ? 'unread' : 'unsure'
+  useEffect(() => {
+    onCreateDoubtChange?.(createDoubt)
+  }, [createDoubt, onCreateDoubtChange])
 
   // f は後から（やり直しで2回以上）呼ばれることがある。中で e.target を読むと、欄が前の値に戻った後に読んで入力が消えるので、値は呼ぶ前に取り出す（#1071）
   const updateCard = useCallback((id: string, f: (c: Card) => Card) => {
@@ -1771,7 +1786,9 @@ export function PrescriptionPanel({
           statusLabels={statusLabels}
           today={today}
           allergyText={allergyText}
-          otherFinalized={list.phase !== 'ok' ? 0 : list.data.finalized.filter((f) => f.prescriptionId !== confirmOpen.prescriptionId).length}
+          sourceGone={confirmOpen.draft.versionNumber === 1 && sourceGone.has(confirmOpen.prescriptionId)}
+          createDoubt={createDoubt}
+          otherFinalized={list.phase !== 'ok' ? null : list.data.finalized.filter((f) => f.prescriptionId !== confirmOpen.prescriptionId).length}
           otherDrafts={live.length - 1}
           onAck={(lineNo, checked) =>
             patchConfirm(confirmOpen.prescriptionId, { acks: checked ? [...confirmOpen.acks, lineNo].sort((a, b) => a - b) : confirmOpen.acks.filter((n) => n !== lineNo) })
@@ -1827,9 +1844,9 @@ export function PrescriptionPanel({
         {madeUnread && (
           // ボタンは、名指しする文と同じ段に続ける（分けて面の下に置くと、低い画面で見えない。UI-6-2）
           <div tabIndex={-1} data-rx-create-made="">
-            <Notice kind="info">
+            <Notice kind="warning">
               <p className={cardStyles.text}>
-                処方は作れています。［読み直す］を押すと、一覧に出ます。{' '}
+                この受付の処方を読み込めませんでした。確定した処方も下書きも、今は見えていません。処方は作れています。［読み直す］を押すと、一覧に出ます。{' '}
                 {/* 待つ間も disabled にせず、フォーカスを残す（UI-7-9 の(1)） */}
                 <Button className={cardStyles.small} aria-disabled={list.phase === 'loading' || undefined} aria-busy={list.phase === 'loading' || undefined} onClick={() => void rereadList()}>
                   {list.phase === 'loading' ? '読み直しています…' : '読み直す'}
@@ -1991,7 +2008,7 @@ export function PrescriptionPanel({
         <div className={cardStyles.notices}>
           {gone && (
             <div data-rx-source-gone="">
-              <Notice kind="warning">写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。</Notice>
+              <Notice kind="warning">{copySourceGoneText}</Notice>
             </div>
           )}
           {opened !== null && (
@@ -2046,7 +2063,7 @@ export function PrescriptionPanel({
       disabled: !canCreate || (creating !== null && !same),
       'aria-disabled': (same && waiting) || undefined,
       'aria-describedby': createHeld && !same ? reasonId : undefined,
-      className: styles.create,
+      className: cardStyles.small,
     }
   }
 
@@ -2054,7 +2071,7 @@ export function PrescriptionPanel({
     <div ref={rootRef} className="prescription-panel" onClickCapture={skipRepeat}>
       {notices}
       {head}
-      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
+      {!started && !finished && encounterStatus !== 'cancelled' && <p>まだ診察を始めていません（{statusLabels[encounterStatus]}）。記録の［診察を始める］を押すと、処方を書けます。</p>}
       {others.map((o) => (
         <div key={o.prescriptionId} tabIndex={-1} data-rx-other="">
           <Notice kind="info">
@@ -2074,7 +2091,8 @@ export function PrescriptionPanel({
           live.length === 0 &&
           others.length === 0 &&
           (data.cancelled.length === 0 ? (
-            <p>この受付の処方はまだありません（［前回の処方を写す］か［新しい処方を書く］で始めます）</p>
+            // 記録の確定の後は、2つのボタンが出ていないので案内しない
+            <p>{finished ? 'この受付の処方はありません。' : 'この受付の処方はまだありません（［前回の処方を写す］か［新しい処方を書く］で始めます）'}</p>
           ) : (
             <p>今の処方はありません（取消した処方が {data.cancelled.length}件あります）。</p>
           ))}
@@ -2127,12 +2145,12 @@ export function PrescriptionPanel({
       )}
       {!finished && (
         <p className="form-actions">
-          <button type="button" onClick={() => void openSources()} disabled={panelBlock !== null}>
+          <Button className={cardStyles.small} onClick={() => void openSources()} disabled={panelBlock !== null}>
             前回の処方を写す
-          </button>
-          <button type="button" {...createState(null, newReasonId)} onClick={(e) => void create(null, e.currentTarget)}>
+          </Button>
+          <Button {...createState(null, newReasonId)} onClick={(e) => void create(null, e.currentTarget)}>
             新しい処方を書く
-          </button>
+          </Button>
           {createHeld && !isSameCreate(null) && (
             <span id={newReasonId} className="field-hint">
               {createHeldText}
@@ -2190,7 +2208,9 @@ export function PrescriptionPanel({
                         <td className={styles.sourceDrugs}>
                           <ul>
                             {s.lines.map((l) => (
-                              <li key={l.lineNo}>{lineSummary(l)}</li>
+                              <li key={l.lineNo}>
+                                <KeepPairs>{lineSummary(l)}</KeepPairs>
+                              </li>
                             ))}
                           </ul>
                         </td>
@@ -2204,9 +2224,9 @@ export function PrescriptionPanel({
                           {s.lines.some((l) => l.availability !== null && l.availability !== 'ok') ? '選び直しが要る行があります' : s.correctionInProgress === null ? 'なし' : ''}
                         </td>
                         <td className={styles.sourceAction}>
-                          <button type="button" {...createState(s.versionId, copyReasonId)} onClick={(e) => void create(s, e.currentTarget)}>
+                          <Button {...createState(s.versionId, copyReasonId)} onClick={(e) => void create(s, e.currentTarget)}>
                             この処方を写す
-                          </button>
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -2214,9 +2234,9 @@ export function PrescriptionPanel({
                 </table>
               </>
             ))}
-          <button type="button" onClick={() => setSources(null)}>
+          <Button className={cardStyles.small} onClick={() => setSources(null)}>
             やめる
-          </button>
+          </Button>
         </section>
       )}
 
@@ -2369,12 +2389,12 @@ function DraftCard({
   return (
     <article
       ref={cardRef}
-      className={`${closed ? `${cardStyles.card} ${cardStyles.voided}` : correction ? `${cardStyles.card} ${cardStyles.correction}` : 'rx-card'}${failedNow ? ` ${cardStyles.hasUnsaved}` : ''}`}
+      className={`${cardStyles.card} ${closed ? cardStyles.voided : cardStyles.correction}${failedNow ? ` ${cardStyles.hasUnsaved}` : ''}`}
       aria-label={closed ? `もう保存できない${correction ? '訂正の' : ''}下書き` : `処方${index}`}
       data-rx-card={closed ? undefined : card.prescriptionId}
       data-rx-closed={closed ? card.prescriptionId : undefined}
     >
-      <h4 className={correction || closed ? cardStyles.title : openedNote !== null ? styles.noted : undefined} tabIndex={-1} data-rx-head={closed ? undefined : card.prescriptionId}>
+      <h4 className={cardStyles.title} tabIndex={-1} data-rx-head={closed ? undefined : card.prescriptionId}>
         {!closed && `処方${index}`}
         <label>
           <span className="visually-hidden">院外・院内</span>
@@ -2388,15 +2408,15 @@ function DraftCard({
         ) : correction ? (
           <StateLabel kind="draft">{`訂正の下書き（第${card.versionNumber}版。元：第${baseVersion}版）`}</StateLabel>
         ) : (
-          '　下書き'
+          <StateLabel kind="draft">下書き</StateLabel>
         )}
-        {card.lastDraftedAt !== null && `（最後に保存 ${formatTime(card.lastDraftedAt)}）`}
+        {card.lastDraftedAt !== null && <span className={draftStyles.meta}>{`（最後に保存 ${formatTime(card.lastDraftedAt)}）`}</span>}
         {!correction && !closed && card.copiedFrom !== null && (
           <>
-            　{copiedFromText(card.copiedFrom)}
-            <button type="button" onClick={() => onChange((c) => ({ ...c, showSource: !c.showSource }))}>
+            <span className={draftStyles.meta}>{copiedFromText(card.copiedFrom)}</span>
+            <Button className={cardStyles.small} onClick={() => onChange((c) => ({ ...c, showSource: !c.showSource }))}>
               元を見る
-            </button>
+            </Button>
           </>
         )}
       </h4>
@@ -2421,14 +2441,14 @@ function DraftCard({
         </div>
       )}
       {!correction && !closed && card.showSource && card.copiedFrom !== null && (
-        <div className="rx-source-view">
+        <div className={cardStyles.stage}>
           {card.copiedFrom.correctionInProgress !== null && (
             <p>
               <Mark kind="caution">訂正中</Mark>　訂正する前の内容です。
             </p>
           )}
           <p>{copySourceText(card.copiedFrom)}</p>
-          <ul>{(card.copiedFrom.lines ?? []).map((l) => <li key={l.lineNo}>{lineSummary(l)}</li>)}</ul>
+          <ul>{(card.copiedFrom.lines ?? []).map((l) => <li key={l.lineNo}><KeepPairs>{lineSummary(l)}</KeepPairs></li>)}</ul>
         </div>
       )}
       {card.block === 'mismatch' && <p>この処方は読むだけにしました（保存していません）。</p>}
@@ -2462,17 +2482,17 @@ function DraftCard({
           />
         </div>
       )}
-      <table className={correction ? `rx-lines ${cardStyles.input}` : 'rx-lines'}>
-        <thead>
-          <tr>
-            <th scope="col">行</th>
-            <th scope="col">薬</th>
-            <th scope="col">量</th>
-            <th scope="col">用法</th>
-            <th scope="col">日数</th>
+      <table className={draftStyles.table} role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            {['行', '薬', '量', '用法', '日数'].map((name) => (
+              <th key={name} scope="col" role="columnheader">
+                {name}
+              </th>
+            ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {card.lines.map((l, i) => (
             <Fragment key={l.key}>
               <LineEditor
@@ -2487,10 +2507,11 @@ function DraftCard({
                 onBlur={onSave}
               />
               {diffAt(i) !== null && (
-                <tr className="rx-line-sub">
-                  <td />
-                  <td colSpan={4} className={cardStyles.diff}>
-                    <strong>{diffAt(i)}</strong>
+                <tr role="row" className={draftStyles.sub}>
+                  <td role="cell" colSpan={5} className={draftStyles.diff}>
+                    <strong>
+                      <KeepPairs>{diffAt(i) ?? ''}</KeepPairs>
+                    </strong>
                   </td>
                 </tr>
               )}
@@ -2498,19 +2519,19 @@ function DraftCard({
           ))}
         </tbody>
       </table>
-      {diffs.map((d, i) => d.kind === 'removed' && <p key={i} className={cardStyles.text}>{`消した行：${fullText(d.base)}`}</p>)}
+      {diffs.map((d, i) => d.kind === 'removed' && <p key={i} className={cardStyles.text}><KeepPairs>{`消した行：${fullText(d.base)}`}</KeepPairs></p>)}
       {card.normalizedNote !== null && <p className="field-hint">{card.normalizedNote}</p>}
       {!correction && !closed && (
         <p>
-          <button type="button" disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
+          <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
             薬を足す
-          </button>
+          </Button>
         </p>
       )}
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
       {!correction && heldNote}
       {!closed && (
-        <div className={correction ? cardStyles.ops : unpicked.length > 0 ? `form-actions ${styles.wrapped}` : 'form-actions'}>
+        <div className={draftStyles.actions}>
           {correction && (
             <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
               薬を足す
@@ -2519,24 +2540,23 @@ function DraftCard({
           <Button className={cardStyles.small} disabled={readOnly || !dirty} onClick={onSaveClick}>
             下書きを保存する
           </Button>
-          <span role="status" className="save-state">
+          <span role="status" className={`save-state ${draftStyles.state}${unpicked.length > 0 ? ` ${draftStyles.withUnpicked}` : ''}`}>
             {card.save.kind === 'saving' && '保存しています…'}
             {card.save.kind !== 'saving' && card.save.kind !== 'failed' && dirty && '保存していない変更があります'}
             {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
             {/* 見える文はカードの下の端に留めた1か所だけ。読み上げはここで行う */}
             {unsaved !== null && <span className="visually-hidden">{unsaved}</span>}
-            {unpicked.length > 0 && <span className={styles.notSaved}>{`${unpicked.map((n) => `行${n}`).join('・')}の薬の欄の文字は保存していません`}</span>}
+            {unpicked.length > 0 && <span>{`${unpicked.map((n) => `行${n}`).join('・')}の薬の欄の文字は保存していません`}</span>}
           </span>
           <Button className={correction ? `${cardStyles.small} ${cardStyles.end}` : cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
             {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
           </Button>
           {!correction && (
-            <>
-              <span className="spacer" />
-              <button type="button" className="primary" disabled={readOnly || unpicked.length > 0 || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
+            <span className={draftStyles.finalize}>
+              <Button variant="heavy" className={cardStyles.small} disabled={readOnly || unpicked.length > 0 || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
                 内容を確かめて確定する
-              </button>
-            </>
+              </Button>
+            </span>
           )}
         </div>
       )}
@@ -2582,6 +2602,9 @@ function LineEditor({
   /** 候補から選んでいない間は、量と単位を読むだけにする（打った薬のつもりの量が、元の薬に付かないように。#1475）。用法・日数・補足は書ける。 */
   const doseReadOnly = readOnly || unpickedLine(line)
   const unit = line.drug?.units.find((u) => u.code === line.unit)
+  /** 量の単位で入れられる小数の桁（分からなければ null）。 */
+  const decimals = unit === undefined || unit.decimals < 0 ? null : unit.decimals === 0 ? '整数で' : `小数は${unit.decimals}桁まで`
+  const hintId = useId()
   const totalUnit = line.totalUnits.find((u) => u.code === line.totalUnit)
   const errorFor = (prefix: string) => errors.filter((e) => e.field === prefix || e.field.startsWith(`${prefix}.`) || (prefix === 'dose' && e.field.startsWith('doses[')))
   const doseErrors = errorFor('dose')
@@ -2589,9 +2612,11 @@ function LineEditor({
   const dropped = line.timedMode ? timingOrder.filter((t) => (line.timed[t] ?? '') !== '' && !usageTimings.includes(t)) : []
   return (
     <>
-      <tr>
-        <td>{lineNo}</td>
-        <td>
+      <tr role="row" className={draftStyles.main}>
+        <td role="cell" className={draftStyles.number}>
+          {lineNo}
+        </td>
+        <td role="cell" className={draftStyles.drug} data-label="薬">
           <DrugPicker
             value={line.drug}
             typed={line.typed}
@@ -2617,13 +2642,13 @@ function LineEditor({
             }
           />
         </td>
-        <td>
+        <td role="cell" className={draftStyles.dose} data-label="量">
           {line.timedMode ? (
-            <span>
-              時点ごと（1回量・{unit !== undefined ? substanceLabels[unit.substance] : '—'}）
-              {usageTimings.length === 0 && '　先に用法を選んでください（時点は用法で決まります）'}
+            <span className={draftStyles.amount}>
+              <span>時点ごと（1回量・{unit !== undefined ? substanceLabels[unit.substance] : '—'}）</span>
+              {usageTimings.length === 0 && <span>先に用法を選んでください（時点は用法で決まります）</span>}
               {usageTimings.map((t) => (
-                <label key={t}>
+                <label key={t} className={draftStyles.timing}>
                   {timingLabels[t]}
                   <input
                     aria-label={`${timingLabels[t]}の量`}
@@ -2638,31 +2663,60 @@ function LineEditor({
               ))}
             </span>
           ) : (
-            <span>
-              <label>
-                <span className="visually-hidden">量の基準</span>
-                <select aria-label="量の基準" value={line.per} disabled={doseReadOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, per: value === 'daily' ? 'daily' : 'once' })) }}>
-                  <option value="once">1回量</option>
-                  <option value="daily">1日量</option>
-                </select>
-              </label>
-              <input aria-label="量" inputMode="decimal" size={8} value={line.amount} readOnly={doseReadOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }} onBlur={onBlur} />
+            <span className={draftStyles.amount}>
+              <select aria-label="量の基準" value={line.per} disabled={doseReadOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, per: value === 'daily' ? 'daily' : 'once' })) }}>
+                <option value="once">1回量</option>
+                <option value="daily">1日量</option>
+              </select>
+              <input
+                aria-label="量"
+                aria-describedby={decimals === null ? undefined : hintId}
+                inputMode="decimal"
+                size={8}
+                value={line.amount}
+                readOnly={doseReadOnly}
+                onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }}
+                onBlur={onBlur}
+              />
             </span>
           )}
-          <select aria-label="単位" value={line.unit} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, unit: value })) }}>
+          <select className={draftStyles.unit} aria-label="単位" value={line.unit} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, unit: value })) }}>
             {(line.drug?.units ?? []).map((u) => (
               <option key={u.code} value={u.code}>
                 {u.label}（{substanceLabels[u.substance]}）
               </option>
             ))}
           </select>
-          {unit !== undefined && unit.decimals >= 0 && <span className="field-hint">{unit.decimals === 0 ? '整数で' : `小数は${unit.decimals}桁まで`}</span>}
-          <label>
-            <input type="checkbox" checked={line.timedMode} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
-            時点ごとに量を変える
-          </label>
+        </td>
+        <td role="cell" className={draftStyles.usage} data-label="用法">
+          <select
+            aria-label="用法"
+            value={line.usage?.code ?? ''}
+            disabled={readOnly}
+            onChange={(e) => {
+              const u = usages.find((x) => x.code === e.target.value)
+              onChange((l) => ({ ...l, usage: u === undefined ? null : { releaseId: u.releaseId, code: u.code, name: u.name, timings: u.timings, durationKind: u.durationKind } }))
+            }}
+            onBlur={onBlur}
+          >
+            <option value="">（選ぶ）</option>
+            {line.usage !== null && !usages.some((u) => u.code === line.usage?.code && u.releaseId === line.usage.releaseId) && <option value={line.usage.code}>{line.usage.name}</option>}
+            {usages.map((u) => (
+              <option key={u.code} value={u.code}>
+                {u.name}
+              </option>
+            ))}
+          </select>
+        </td>
+        <td role="cell" className={draftStyles.days} data-label="日数">
+          <input aria-label="日数" inputMode="numeric" size={4} value={line.days} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, days: value })) }} onBlur={onBlur} />
+          {line.usage?.durationKind === 'times' ? '回分' : '日分'}
+        </td>
+      </tr>
+      <tr role="row" className={draftStyles.sub}>
+        <td role="cell" colSpan={5} className={draftStyles.rest}>
           {(line.totalRequired || line.totalAmount !== '') && (
-            <span className={styles.total}>
+            <span className={draftStyles.total}>
               <label>
                 投与総量（製剤量）
                 <input
@@ -2691,60 +2745,45 @@ function LineEditor({
               )}
             </span>
           )}
-        </td>
-        <td>
-          <select
-            aria-label="用法"
-            value={line.usage?.code ?? ''}
-            disabled={readOnly}
-            onChange={(e) => {
-              const u = usages.find((x) => x.code === e.target.value)
-              onChange((l) => ({ ...l, usage: u === undefined ? null : { releaseId: u.releaseId, code: u.code, name: u.name, timings: u.timings, durationKind: u.durationKind } }))
-            }}
-            onBlur={onBlur}
-          >
-            <option value="">（選ぶ）</option>
-            {line.usage !== null && !usages.some((u) => u.code === line.usage?.code && u.releaseId === line.usage.releaseId) && <option value={line.usage.code}>{line.usage.name}</option>}
-            {usages.map((u) => (
-              <option key={u.code} value={u.code}>
-                {u.name}
-              </option>
-            ))}
-          </select>
-        </td>
-        <td>
-          <input aria-label="日数" inputMode="numeric" size={4} value={line.days} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, days: value })) }} onBlur={onBlur} />
-          {line.usage?.durationKind === 'times' ? '回分' : '日分'}
-        </td>
-      </tr>
-      <tr className="rx-line-sub">
-        <td />
-        <td colSpan={4}>
-          <label>
+          <label className={draftStyles.note}>
             補足
             <input value={line.note} maxLength={200} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, note: value })) }} onBlur={onBlur} />
           </label>
-
-          {review === null
-            ? line.drug !== null && '1日量：保存すると出ます'
-            : review.daily.kind !== 'none' && review.daily.kind === 'value' && review.daily.entered
-              ? `1回量 ${quantityText(review.once)}（保存した内容から）`
-              : `1日量 ${quantityText(review.daily)}（保存した内容から）`}
-          {review?.noteHasQuantity === true && <span className="field-hint">　補足に量が書かれています（確定の前に確かめます）</span>}
-          {line.availability !== null && line.availability !== 'ok' && <strong className="rx-mark">　{availabilityLabels[line.availability]}</strong>}
+          {review === null ? (
+            line.drug !== null && <span>1日量：保存すると出ます</span>
+          ) : (
+            <span>
+              <KeepPairs>
+                {review.daily.kind !== 'none' && review.daily.kind === 'value' && review.daily.entered
+                  ? `1回量 ${quantityText(review.once)}（保存した内容から）`
+                  : `1日量 ${quantityText(review.daily)}（保存した内容から）`}
+              </KeepPairs>
+            </span>
+          )}
+          {review?.noteHasQuantity === true && <span className="field-hint">補足に量が書かれています（確定の前に確かめます）</span>}
+          {line.availability !== null && line.availability !== 'ok' && <strong className="rx-mark">{availabilityLabels[line.availability]}</strong>}
           {dropped.map((t) => (
             <span key={t} className="field-hint">
-              　{timingLabels[t]}の {line.timed[t]} は、選んだ用法にない時点のため送りません
+              {timingLabels[t]}の {line.timed[t]} は、選んだ用法にない時点のため送りません
             </span>
           ))}
           {[...doseErrors, ...errors.filter((e) => !doseErrors.includes(e))].map((e, i) => (
             <span key={i} className="field-error" role="alert" tabIndex={-1}>
-              　{lineErrorText(e.code, e.allowedDecimals)}
+              {lineErrorText(e.code, e.allowedDecimals)}
             </span>
           ))}
-          <button type="button" disabled={readOnly} onClick={onRemove}>
+          {decimals !== null && (
+            <span id={hintId} className="field-hint">
+              量：{decimals}
+            </span>
+          )}
+          <label>
+            <input type="checkbox" checked={line.timedMode} disabled={doseReadOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
+            時点ごとに量を変える
+          </label>
+          <Button variant="quiet" disabled={readOnly} onClick={onRemove}>
             行を消す
-          </button>
+          </Button>
         </td>
       </tr>
     </>
@@ -2802,7 +2841,7 @@ function DrugPicker({ value, typed, readOnly, onType, onPick }: { value: LineFor
     inputRef.current?.focus()
   }
   return (
-    <span className="drug-picker">
+    <span className={draftStyles.picker}>
       <input
         ref={inputRef}
         className={styles.pickField}

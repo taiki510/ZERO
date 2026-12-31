@@ -17,7 +17,7 @@ import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { leftRxAsk, leftRxUnread } from '../prescriptions/correctionText'
-import { PrescriptionPanel, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
+import { PrescriptionPanel, type CreateDoubt, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
 import { ReasonDeclinedError, useWithReason } from '../prescriptions/slipFlow'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { NutritionReferenceTab, type NutritionPick } from '../nutritionRecords/NutritionReferenceTab'
@@ -73,7 +73,8 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, withoutPrescriptionUnknown, withoutUnsavedInput, type ExamLeft } from './leaveExam'
+import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, notRevertedForUnsaved, withoutPrescriptionUnknown, withoutUnsavedInput, type ExamLeft } from './leaveExam'
+import { RxNow } from './RxNow'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -446,7 +447,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       return text === null ? null : { text, ofSave: false }
     })
   }, [])
-  const setSaveFailure = useCallback((text: string) => setPaneMessage({ text, ofSave: true }), [])
+  const setSaveFailure = useCallback((text: string) => {
+    // 「処方を作れたかどうか分かっていません」を出したままなら、保存の失敗の後ろに残す（置き換えると、処方のことが記録の面から消える。#821、PR #1529 の画面の確認 R3）
+    setPaneMessage((now) => ({
+      text: now?.text.includes(examLeftHeads['prescription-unknown']) === true ? `${text}${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : text,
+      ofSave: true,
+    }))
+  }, [])
   const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
   /** 診療の日時が読めないまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
@@ -584,6 +591,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     rxUnknownRef.current = unknown
     setRxUnknown(unknown)
   }, [])
+  /** 記録の確定の窓の「この受付の処方」の行に使う、処方を作る・写す操作の今（離れる条件の rxUnknown とは別。#821）。 */
+  const [rxDoubt, setRxDoubt] = useState<CreateDoubt>('none')
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
@@ -2229,7 +2238,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
-      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
+      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? notRevertedForUnsaved))
     } finally {
       setRevertSaving(false)
     }
@@ -2463,6 +2472,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               onInputLeftChange={setRxInputLeft}
               onUnpickedChange={reportRxUnpicked}
               onCreateUnknownChange={reportRxUnknown}
+              onCreateDoubtChange={setRxDoubt}
               registerFlush={registerRxFlush}
               revertable={revertable}
               onOpenSlips={onOpenSlips}
@@ -3063,11 +3073,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           ) : (
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
           )}
-          {canPrescribe && rxSummary !== null && (
-            <p>
-              この受付の処方：{rxSummary.finalized === 0 ? 'なし' : `確定 ${rxSummary.finalized} 件`}。記録を確定すると、この受付に処方を足せなくなります。
-            </p>
-          )}
+          {canPrescribe && <RxNow summary={rxSummary} doubt={rxDoubt} sent={confirm.phase !== 'confirm'} />}
           {canPrescribe && (
             <p>
               この受付の検査の指示：
