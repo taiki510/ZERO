@@ -1025,7 +1025,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 
   /** 終わったか分からない取消・作成の知らせ（#1508）。読み直しに失敗した表示に替わっても同じ置き場（同じ key）に残し、フォーカスを失わない。 */
   const unsettledNotes = unsettled.length > 0 && (
-    <div key="unsettled" ref={unsettledAt} tabIndex={-1}>
+    <div key="unsettled" ref={unsettledAt} tabIndex={-1} className={styles.unsettled}>
       {unsettled.map((u) => (
         <Notice key={u.key} kind={u.state === 'found' ? 'info' : 'warning'}>
           {/* 低い面でもボタンまで見えるよう、見出しの文字と同じ行から書き始める */}

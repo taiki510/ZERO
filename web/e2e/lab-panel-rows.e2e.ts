@@ -1,0 +1,126 @@
+// #821 の (2)（リスクA）：検査の面を、本物のブラウザで確かめる（画面の設計 2026-12-30 の3節・8節）。開発担当が書いた。
+//   ［行を消す］の2度押し・続けての Enter で次の行まで消えない（HZ-104）／留まった見出しに、キーボードで戻った行が隠れない（UI-7-6）／
+//   前の受付の指示が並ぶ低い画面でも、知らせが頼むボタンが下の端まで見える（PR #1528 の画面の確認 R2）。
+// 札・窓・ボタンの部品は web/src/labOrders/labPanelLayout.acceptance.test.tsx、面の幅と操作の列は prescription-panel-layout が見る。架空の患者だけを使う。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-panel-rows
+import type { Page } from '@playwright/test'
+import { snap } from './support/album.ts'
+import { loginByScreen } from './support/devApp.ts'
+import { layoutSettled } from './support/layout.ts'
+import { apiOk, button, openExam, orders, own, prepareVisit, sameDay, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { logout } from './support/prescriptionSlips.ts'
+import { expect, test } from './support/test.ts'
+import { expectSeen, hiddenBecause, unseen } from './support/visible.ts'
+
+type Size = { width: number; height: number }
+const sizes: Size[] = [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]
+const pane = (page: Page) => orders(page).getByRole('tabpanel')
+const removes = (page: Page) => pane(page).getByRole('button', { name: '行を消す', exact: true })
+
+/** 医師が診察を始めた受付に、検査が count 件の指示（当日・外注）を作る。finalize なら確定まで進める。 */
+async function visitWithLab(page: Page, size: Size, count: number, finalize = false): Promise<Visit> {
+  await page.setViewportSize(size)
+  await page.goto('/')
+  await sameDay(page, 240000)
+  await loginByScreen(page, 'dev-clerk')
+  const v = await prepareVisit(page, '試験 藤子', '1957-07-07', uniqueKana(6))
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  await startExamination(page, v)
+  const tests = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string }[]
+  expect(tests.length, '架空の検査マスタの件数').toBeGreaterThanOrEqual(count)
+  const made = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: v.patientId })
+  const path = `/api/lab-orders/${String(made.labOrderId)}`
+  const drafted = await apiOk(page, 'PUT', `${path}/draft`, { ...own(v), expectedRevision: made.revision, timing: 'same_day', destination: 'outside', items: tests.slice(0, count).map((t, i) => ({ itemNo: i + 1, testReleaseId: t.releaseId, testCode: t.code })) })
+  if (finalize) await apiOk(page, 'POST', `${path}/finalize`, { requestId: crypto.randomUUID(), ...own(v), expectedRevision: drafted.revision })
+  return v
+}
+async function openLab(page: Page, v: Visit): Promise<void> {
+  await openExam(page, v)
+  await orders(page).getByRole('tab', { name: /^検査（/ }).click()
+  await expect(button(pane(page), '新しい検査の指示を書く')).toBeVisible()
+  await layoutSettled(page)
+}
+
+test('#821(2)・HZ-104（1366×768）：検査の［行を消す］の2度押し（間は150ms）と、続けての Enter・空白キーで消えるのは1行だけ。フォーカスは次の行の［行を消す］にあり、間をあければ次の行も消せる', async ({ page }) => {
+  await openLab(page, await visitWithLab(page, sizes[1]!, 5))
+  await expect(removes(page)).toHaveCount(5)
+  await removes(page).first().scrollIntoViewIfNeeded()
+  await layoutSettled(page)
+  const box = (await removes(page).first().boundingBox())!
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.click(x, y)
+  await expect(removes(page)).toHaveCount(4)
+  await page.waitForTimeout(150)
+  // 次の行の［行を消す］が同じ所に上がってきている（2回目が空振りで通ったのではない）
+  expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('button')?.textContent?.trim(), [x, y])).toBe('行を消す')
+  await page.mouse.click(x, y, { clickCount: 2 })
+  await layoutSettled(page)
+  await expect(removes(page)).toHaveCount(4)
+  await expect(removes(page).first()).toBeFocused()
+  await page.waitForTimeout(1200)
+  await page.mouse.click(x, y)
+  await expect(removes(page)).toHaveCount(3)
+
+  await page.waitForTimeout(1200)
+  await removes(page).first().focus()
+  await page.keyboard.press('Enter')
+  await expect(removes(page)).toHaveCount(2)
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await layoutSettled(page)
+  await expect(removes(page)).toHaveCount(2)
+  await expect(removes(page).first()).toBeFocused()
+})
+
+for (const size of sizes)
+  test(`#821(2)・UI-7-6（${size.width}×${size.height}）：検査が12件ある下書きで、見出しは表の上に留まり、Shift+Tab で上の行へ戻った［行を消す］が見出しに隠れない。面は横にはみ出さない`, async ({ page }) => {
+    await openLab(page, await visitWithLab(page, size, 12))
+    if (size.height !== 660) await snap(page, 'lab-draft')
+    await removes(page).last().focus()
+    await layoutSettled(page)
+    await expectSeen([['検査の表の見出し「検査」', pane(page).getByRole('columnheader', { name: '検査', exact: true })]])
+    const hidden: string[] = []
+    for (let i = 11; i >= 0; i--) {
+      await expect(removes(page).nth(i)).toBeFocused()
+      const why = await hiddenBecause(page.locator(':focus'))
+      if (why !== null) hidden.push(`行${i + 1}：${why}`)
+      if (i > 0) await page.keyboard.press('Shift+Tab')
+    }
+    expect(hidden).toEqual([])
+    expect(await pane(page).evaluate((el) => el.scrollWidth - el.clientWidth), '横のはみ出し').toBeLessThanOrEqual(1)
+  })
+
+test('#821(2)・UI-6-2（1366×660）：前の受付の指示が2件並ぶ受付で取消が 500 のとき、知らせの文の全部と、頼むボタンの下の端までが、面の中に見える', async ({ page }) => {
+  const v = await visitWithLab(page, sizes[0]!, 4, true)
+  // 前の受付の指示は別の日の受付から来るので、一覧の応答に足して作る（形は本物の確定した指示の写し）
+  await page.route(`**/api/encounters/${v.encounterId}/lab-orders`, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const body = (await response.json()) as Json & { finalized: Json[] }
+    const due = [1, 2].map((n) => ({ ...body.finalized[0], labOrderId: crypto.randomUUID(), versionId: crypto.randomUUID(), orderEncounterId: crypto.randomUUID(), orderedOn: `2026-11-0${n}`, timing: 'next_visit' }))
+    await route.fulfill({ response, json: { ...body, due } })
+  })
+  await openLab(page, v)
+  await expect(pane(page).getByText(/^指示の日 /)).toHaveCount(2)
+  await page.route('**/api/lab-orders/*/cancel*', (route) => route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ type: 'urn:zero:problem:internal-error', title: 'x', status: 500 }) }))
+  await button(pane(page).getByRole('article', { name: /^確定した検査の指示/ }), '取消にする').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio').nth(1).check()
+  await dialog.getByLabel(/取消の理由/).fill('架空の理由')
+  await button(dialog, '取消にする').click()
+  await expect(dialog.getByText(/取消できたか確かめられませんでした。/)).toBeVisible()
+  await button(dialog, 'やめる').click()
+  const text = /取消できたか確かめられませんでした。読み直したところ、まだ取消されていません。取消すときは、もう一度［取消にする］を押してください。/
+  await expect(pane(page).getByText(text)).toBeVisible()
+  await layoutSettled(page)
+  expect(await unseen(pane(page), text), '知らせの文').toBeNull()
+  const cancel = pane(page).getByText(text).getByRole('button', { name: '取消にする', exact: true })
+  expect(await hiddenBecause(cancel), '［取消にする］').toBeNull()
+  const over = await cancel.evaluate((el) => {
+    const panel = el.closest('[role="tabpanel"]')!.getBoundingClientRect()
+    return Math.round(el.getBoundingClientRect().bottom - panel.bottom)
+  })
+  expect(over, 'ボタンの下の端が面の下の端より下に出た長さ').toBeLessThanOrEqual(0)
+})
