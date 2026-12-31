@@ -101,6 +101,7 @@ import { CancelledCard, FinalizedCard, RxLines } from './RxCards'
 import cardStyles from './RxCards.module.css'
 import { KeepPairs } from './KeepPairs'
 import draftStyles from './DraftCard.module.css'
+import actionStyles from '../records/draftActions.module.css'
 import { availabilityLabels, blockingText, durationText, lineErrorText, lineSummary, quantityText, substanceLabels, totalText } from './format'
 
 /** 件数。drafts は記録の確定を止める新しい処方の下書き（ほかの医師の分 others を含む）。訂正の下書きは correcting に数える（14.3）。 */
@@ -2531,7 +2532,7 @@ function DraftCard({
       {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
       {!correction && heldNote}
       {!closed && (
-        <div className={draftStyles.actions}>
+        <div className={actionStyles.actions}>
           {correction && (
             <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
               薬を足す
@@ -2540,7 +2541,7 @@ function DraftCard({
           <Button className={cardStyles.small} disabled={readOnly || !dirty} onClick={onSaveClick}>
             下書きを保存する
           </Button>
-          <span role="status" className={`save-state ${draftStyles.state}${unpicked.length > 0 ? ` ${draftStyles.withUnpicked}` : ''}`}>
+          <span role="status" className={`save-state ${actionStyles.state}${unpicked.length > 0 ? ` ${actionStyles.long}` : ''}`}>
             {card.save.kind === 'saving' && '保存しています…'}
             {card.save.kind !== 'saving' && card.save.kind !== 'failed' && dirty && '保存していない変更があります'}
             {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
@@ -2552,7 +2553,7 @@ function DraftCard({
             {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
           </Button>
           {!correction && (
-            <span className={draftStyles.finalize}>
+            <span className={actionStyles.finalize}>
               <Button variant="heavy" className={cardStyles.small} disabled={readOnly || unpicked.length > 0 || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
                 内容を確かめて確定する
               </Button>

@@ -1305,7 +1305,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
   // 断られて書けなくなった入力（block・kept）は、保存できていないので残す
   const inputLeft = unsaved || block !== null || kept.length > 0 || rxInputLeft || labInputLeft || nrInputLeft
-  if (message !== null && !inputLeft && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
+  // 入力はないのに面が止まっていて保存を断った（一覧が別の患者のものだった、など）ときの理由も同じ文なので、残っていた入力がなくなったときにだけ捨てる
+  const [inputWasLeft, setInputWasLeft] = useState(inputLeft)
+  if (inputWasLeft !== inputLeft) setInputWasLeft(inputLeft)
+  const inputSettled = inputWasLeft && !inputLeft
+  if (message !== null && !inputLeft && (inputSettled || message !== notRevertedForUnsaved) && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput

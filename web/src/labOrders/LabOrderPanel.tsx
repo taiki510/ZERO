@@ -55,6 +55,7 @@ import {
   whereShownText,
 } from './format'
 import styles from './LabOrderPanel.module.css'
+import actionStyles from '../records/draftActions.module.css'
 
 /** タブの名前と記録の確定の止め方に使う件数（2.1・4.8節）。 */
 export type LabSummary =
@@ -1129,7 +1130,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
             : finishedNotRevertableText('検査の指示')}
         </Notice>
       )}
-      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。検査の指示を書くには、記録の面で［診察を始める］を押してください。</p>}
+      {!started && !finished && encounterStatus !== 'cancelled' && <p>まだ診察を始めていません（{statusLabels[encounterStatus]}）。記録の［診察を始める］を押すと、検査の指示を書けます。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.labOrderId} kind="info">
           この受付には、{staffName(o.author)} 医師の検査の指示の下書き（未確定）があります。中身は書いた医師だけが見られます。この下書きが確定か破棄されるまで、記録を確定できません。
@@ -1560,30 +1561,31 @@ function DraftCard({
           </Notice>
         </div>
       )}
-      <div className="form-actions">
-        <button type="button" disabled={readOnly || !dirty} onClick={() => (unreadableDay(card) ? setDayTries((n) => n + 1) : onSave())}>
+      <div className={actionStyles.actions}>
+        <Button className={actionStyles.button} disabled={readOnly || !dirty} onClick={() => (unreadableDay(card) ? setDayTries((n) => n + 1) : onSave())}>
           下書きを保存する
-        </button>
-        <span role="status" className="save-state">
+        </Button>
+        <span role="status" className={`save-state ${actionStyles.state}${card.save.kind === 'failed' ? ` ${actionStyles.long}` : ''}`}>
           {card.save.kind === 'saving' && '保存しています…'}
           {card.save.kind !== 'saving' && card.save.kind !== 'failed' && dirty && '保存していない変更があります'}
           {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
           {card.save.kind === 'failed' && card.save.message}
         </span>
-        <button type="button" disabled={readOnly} onClick={onDiscard}>
+        <Button className={actionStyles.button} disabled={readOnly} onClick={onDiscard}>
           下書きを破棄する
-        </button>
-        <span className="spacer" />
-        <button
-          type="button"
-          id={`lab-finalize-${card.labOrderId}`}
-          className={`primary ${styles.finalize}`}
-          disabled={locked || reasons.length > 0}
-          aria-disabled={waiting || undefined}
-          onClick={waiting ? undefined : onFinalize}
-        >
-          内容を確かめて確定する
-        </button>
+        </Button>
+        <span className={actionStyles.finalize}>
+          <Button
+            variant="heavy"
+            id={`lab-finalize-${card.labOrderId}`}
+            className={actionStyles.button}
+            disabled={locked || reasons.length > 0}
+            aria-disabled={waiting || undefined}
+            onClick={waiting ? undefined : onFinalize}
+          >
+            内容を確かめて確定する
+          </Button>
+        </span>
       </div>
     </article>
   )

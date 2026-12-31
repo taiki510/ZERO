@@ -1,7 +1,5 @@
-/* 検査の面のうち #1460 で足した部分（応答を待つ間の、押せない・選べない形）。見た目の値は変数だけを使う。 */
+/* 検査の面のうち #1460 で足した部分（応答を待つ間の、選べない形）。見た目の値は変数だけを使う。 */
 
-/* ［内容を確かめて確定する］：待つ間は disabled にせず aria-disabled にして、フォーカスを残す（ui-guidelines.md UI-7-9 の(1)） */
-.finalize[aria-disabled='true'],
 /* 候補を出したまま読むだけになった間 */
 .options [role='option'][aria-disabled='true'] {
   color: var(--zero-color-disabled-text);
