@@ -1,10 +1,11 @@
 // #1539（登録の送信中に画面を移った後の、遅れた応答。HZ-003・HZ-007）の、実装者の通し試験。画面の試験（web/src/patients/lateResponse.*.test.tsx）は偽のサーバーで配置を計算しないので、
-// 本物のサーバーの登録の応答が、次の人の登録を入れている間に届いても当たらないことと、過去の記録の上に留めた知らせが、Tab で戻った先を隠さないことだけを見る。
+// 本物のサーバーの登録の応答が、次の人の登録を入れている間に届いても当たらないこと、読み込み中に別の患者を押して残ったときに、本物のサーバーの患者の応答で替わらないことと、
+// 過去の記録の上に留めた知らせが、Tab で戻った先を隠さないことだけを見る。
 // 重複の候補の応答（409）は、同じ形の応答に差し替えて作る。架空の患者だけを使う。
 import type { Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
-import { nav, openPatient, physicianRecord, prepareVisit, sameDay, soap, startExamination, uniqueKana } from './support/nutrition.ts'
+import { apiOk, nav, openPatient, physicianRecord, prepareVisit, sameDay, soap, startExamination, uniqueKana } from './support/nutrition.ts'
 
 const register = async (page: Page, name: string, birth: string) => {
   await nav(page).getByRole('button', { name: '新しい患者を登録する' }).click()
@@ -51,6 +52,54 @@ test('#1539 受入条件1(a)・2（HZ-003・HZ-007）：登録を送って［入
   await expect(page.getByLabel('生年月日*')).toHaveValue('19660606')
   await expect(submit(page)).toBeEnabled()
   await expect(page.getByRole('main')).not.toContainText('花子')
+})
+
+test('#1539 受入条件1(b)・2（HZ-007）：患者Aの読み込み中に別の患者Bを押し、［この画面に残る］を選ぶ。Aの応答が、窓が出ている間に届いても、残った後に届いても、元の患者と書きかけのまま（1366×768）', async ({ page }) => {
+  await sameDay(page, 120_000)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const [taro, a, b] = [await prepareVisit(page, '試験 太郎', '1980-01-01', uniqueKana(9)), await prepareVisit(page, '試験 太朗', '1975-05-05', uniqueKana(9)), await prepareVisit(page, '試験 直美', '1966-06-06', uniqueKana(9))]
+  for (const other of [a, b]) await apiOk(page, 'POST', `/api/patients/${taro.patientId}/identity-links`, { otherPatientId: other.patientId, reason: '架空の理由' })
+  const band = page.getByRole('region', { name: '開いている患者' })
+  const dialog = page.getByRole('dialog', { name: '画面を移る前に確かめてください' })
+  const held: Route[] = []
+  await page.route((url) => url.pathname === `/api/patients/${a.patientId}`, (route) => void held.push(route))
+
+  await openPatient(page, taro)
+  await page.getByRole('button', { name: '住所・電話番号を変更する' }).click()
+  await page.getByLabel('住所', { exact: true }).fill('架空県架空市書きかけ1-2-3')
+  const expectTaro = async () => {
+    await expect(band).toContainText(taro.number)
+    await expect(band).toContainText('試験 太郎')
+    await expect(page.getByRole('heading', { level: 1, name: /^基本情報：/ })).toContainText(taro.number)
+    await expect(page.getByLabel('住所', { exact: true })).toHaveValue('架空県架空市書きかけ1-2-3')
+  }
+  const deliver = async () => {
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/patients/${a.patientId}`)
+    await held.shift()!.continue()
+    const response = await answered
+    expect(response.status()).toBe(200)
+    await response.finished()
+    // 届いた応答が当たるなら、もう画面に出ている頃まで待つ（替わらないことを見るため）
+    await page.waitForTimeout(500)
+    await expectTaro()
+  }
+  for (const when of ['窓が出ている間', '残った後']) {
+    await band.getByRole('button', { name: new RegExp(a.number) }).click()
+    await dialog.getByRole('button', { name: '入力を捨てて移る' }).click()
+    await expect.poll(() => held.length).toBe(1)
+    await band.getByRole('button', { name: new RegExp(b.number) }).click()
+    await expect(dialog).toContainText('試験 太郎さんの画面を閉じて試験 直美さんを開きますか。')
+    if (when === '窓が出ている間') await deliver()
+    await dialog.getByRole('button', { name: 'この画面に残る' }).click()
+    await expect(dialog).toHaveCount(0)
+    if (when === '残った後') await deliver()
+    await expectTaro()
+  }
+  // 残った後に、もう一度押せば開く
+  await band.getByRole('button', { name: new RegExp(b.number) }).click()
+  await dialog.getByRole('button', { name: '入力を捨てて移る' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: /^基本情報：/ })).toContainText(b.number)
 })
 
 test('#1539 画面の設計 (3)：過去の記録で前の登録の知らせが1件・2件・3件並んでも、面の下から Shift+Tab で戻った先が、上に留めた知らせに隠れない（1366×660）', async ({ page }) => {
