@@ -3515,6 +3515,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             lines={leaveLines.length === 0 ? [addendumSavedText] : leaveLines}
             empty={leaveLines.length === 0}
             follows={leavePrompt.follows}
+            mayRemain={typeof leavePrompt.message === 'object' && 'left' in leavePrompt.message && leavePrompt.message.left.includes('record-unknown')}
             onStay={() => setLeavePrompt(null)}
             onLeave={() => {
               const next = leavePrompt.proceed

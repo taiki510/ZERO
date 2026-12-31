@@ -435,9 +435,9 @@ test("#535 QT-14・QS-5・HZ-006（通信の失敗だけ）：送れずに「保
   await quoteButton(page, '体重').click()
   await expect(page.getByText(/保存していない引用/).first()).toBeVisible()
 
-  // 切り替えの確かめ（診察画面を離れる［受付一覧］を押した時点で出る）で、入力（引用）を捨てて移ってから、P1' を開く
+  // 切り替えの確かめ（診察画面を離れる［受付一覧］を押した時点で出る。通信が切れたので、保存できたか分からない。#1521）で、そのまま移ってから、P1' を開く
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
-  await page.getByRole('button', { name: '入力を捨てて移る' }).click()
+  await page.getByRole('button', { name: 'このまま移る' }).click()
   await openFromList(page, p1dash)
   await expectExamOf(page, p1dash)
   await page.unroute('**/api/records/*/draft')

@@ -433,7 +433,6 @@ describe('REQ-320：確定へ進む間は書けず、進めなければまた書
     ['診療の日時が受付の日と違う', () => problem('clinical-at-outside-service-date', {}, 400), /診療の日時が受付の日と違うため、確定できませんでした/],
     ['検査の指示の下書きが残っている', () => problem('open-order-drafts', { kinds: ['lab_order'] }), /検査の指示の下書きがあります/],
     ['処方の下書きが残っている', () => problem('open-prescription-drafts', { count: 1, kinds: ['prescription'] }), /処方の下書きが 1 件あります/],
-    ['500', () => problem('internal-error', {}, 500), /確定できませんでした/],
     ['403（権限がない）', () => problem('forbidden', {}, 403), /記録は確定していません。この操作をする権限がありません。/],
   ] as const)('確定そのものが断られた（%s）：送信中は書けず、断られたら理由が出て、4欄と訂正の理由をまた書ける。フォーカスは確定のボタンに戻り、直した文が次に保存される', async (_, answer, text) => {
     const server = new Fake([correctionRow()], [finalizedRow(1)])
@@ -457,6 +456,26 @@ describe('REQ-320：確定へ進む間は書けず、進めなければまた書
     change(reason(), '断られた後に直した理由')
     await press('下書きを保存する')
     expect(server.bodies(/\/draft$/).at(-1)).toMatchObject({ subjective: '断られた後に直した訴え', correctionReason: '断られた後に直した理由' })
+  })
+
+  // 500 は「断られた」ではない（サーバーで確定し終わっていることがある）。欄は書けるようにせず、確かめ直してもらう（#1521）
+  it('確定が 500 で終わった：断られたとは扱わない。窓は残り、［やめる］で閉じても5欄は書けないまま、知らせと［確定されたか確かめる］が残って、フォーカスはそのボタンにある', async () => {
+    const server = new Fake([correctionRow()], [finalizedRow(1)])
+    await open()
+    server.finalize = () => problem('internal-error', {}, 500)
+    await press('内容を確かめて訂正を確定する')
+    await press('訂正を確定する')
+    await settle()
+    expect(screen.getByRole('dialog', { name: '訂正を確定する' })).toBeTruthy()
+    expect(document.body.textContent).not.toContain('確定できませんでした')
+    await press('やめる')
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).toContain('確定できたかどうか分かっていません。［確定されたか確かめる］を押してください。')
+    expect(document.body.textContent).not.toContain('確定できませんでした')
+    expect(boxes()).toHaveLength(5)
+    expect(boxes().filter((b) => !b.readOnly)).toEqual([])
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '確定されたか確かめる' }))
   })
 
   it('確定へ進む保存を待つ間、確定のボタンは押せない形（aria-disabled）でもフォーカスを失わず、［下書きを破棄する］［下書きを保存する］は押せない', async () => {

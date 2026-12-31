@@ -20,7 +20,7 @@ it.each([
   fireEvent.click(await within(rx()).findByRole('button', { name: '新しい処方を書く' }))
   await waitFor(() => expect(rx().textContent).toContain('処方を作れたか確かめられませんでした。'))
   if (unsaved) {
-    desk.answer(recordSave, () => json({ status: 500 }, 500), true)
+    desk.answer(recordSave, () => json({ status: 400 }, 400), true) // 5xx は「保存できませんでした」と言い切らない（#1521。その組は records/examOutcomeUnknown.impl.test.tsx）
     type(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^S/ }), '文書の前に書いた訴え')
   }
   await openDocTab()

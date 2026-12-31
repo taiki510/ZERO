@@ -199,14 +199,14 @@ describe('REQ-331・REQ-332・HZ-006 文書を作る（DOC-V12・V13・V16）', 
     await focusKept()
   })
 
-  it('先に SOAP の書きかけを保存する。保存できなければ、作らず、移らず、入力を残す', async () => {
+  it('先に SOAP の書きかけを保存する。保存できたか分からなければ（500。#1521）、作らず、移らず、入力を残す', async () => {
     const desk = start([], (d) => d.answer(recordSave, server500))
     await openExam()
     await openDocTab()
     const s = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^S/ })
     type(s, '文書の前に書いた訴え')
     press('療養計画書を作る', docPane())
-    await waitPage('診察の下書きを保存できませんでした。入力は残っています。')
+    await waitPage('診察の記録を下書きとして保存できたか確かめられませんでした。入力は残っています。文書を書く画面へは移っていません。［下書きを保存する］を押し、保存できてから、もう一度押してください。')
     await pause()
     expect(writing()).toBe(false)
     expect(desk.of(createPost)).toEqual([])

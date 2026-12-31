@@ -74,7 +74,29 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, notRevertedForUnsaved, withoutPrescriptionUnknown, withoutSaveFailure, withoutUnsavedInput, withSaveFailure, type ExamLeft } from './leaveExam'
+import {
+  examLeftHeads,
+  howPrescriptionUnknown,
+  howUnknown,
+  isUnknownLeft,
+  notMovedForFinalize,
+  notMovedForRecord,
+  notMovedToDocument,
+  notReverted,
+  notRevertedForBoth,
+  notRevertedForFinalize,
+  notRevertedForRecord,
+  notRevertedForUnsaved,
+  withoutPrescriptionUnknown,
+  withoutRecordUnknown,
+  withoutSaveFailure,
+  withoutUnsavedInput,
+  withSaveFailure,
+  type AfterSaveUnknown,
+  type ExamLeft,
+  type RecordNow,
+  type SaveUnknown,
+} from './leaveExam'
 import { RxNow } from './RxNow'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
@@ -86,6 +108,7 @@ import { ObjectiveBox } from './ObjectiveBox'
 import { QuoteContext, useQuotationCandidates, type QuoteContextValue } from './quotationContext'
 import {
   CandidatesNotice,
+  ConflictQuotes,
   DraftQuotationItem,
   EarlierTodayPreinterviews,
   FinalizedQuotations,
@@ -104,8 +127,8 @@ import {
   maxQuotations,
   noPending,
   quotationRefusal,
+  quoteLines,
   quotesOnScreen,
-  quotesText,
   rebasePending,
   refusedText,
   sameSources,
@@ -115,6 +138,7 @@ import {
   type QuotationGroup,
   type QuotedValue,
   type Quotation,
+  type QuoteLine,
   type QuoteAdd,
   type RefusedQuote,
 } from './quotations'
@@ -183,7 +207,8 @@ type Block =
   | { kind: 'mismatch' }
   | { kind: 'not-author' }
   | { kind: 'cancelled' }
-  | { kind: 'conflict'; server: MyDraft; at: string }
+  /** maybeMine：前に結果の分からない保存がある（server は、この画面の保存かもしれない。#1521）。 */
+  | { kind: 'conflict'; server: MyDraft; at: string; maybeMine: boolean }
   | { kind: 'unknown-finalize' }
 
 /**
@@ -254,11 +279,40 @@ function fateOf(all: EncounterRecords, seen: Draft): '確定' | '破棄' {
 
 /** 記録の下書きの保存に失敗したときの文の始まり（onProblem が、保存の失敗かどうかをこれで見分ける）。 */
 const saveFailedText = '保存できませんでした'
-/** 保存の応答が 5xx：サーバーでは終わっていることがあるので、できなかったと言い切らない（#1508）。 */
-const cannotTellSaved = '保存できたか確かめられませんでした。入力は残っています。もう一度［下書きを保存する］を押してください。'
+/** 記録の確定を断られたときの文の始まり（onProblem が、確定の失敗かどうかをこれで見分ける）。 */
+const finalizeFailedText = '確定できませんでした'
+/** 確定の帯の、保存の状態の文。断られたと決まるものと、サーバーで終わったか分からないものを分ける（visit-flow.md 14.6。#1521）。 */
+const bandFailed = `${saveFailedText}（下を見てください）`
+const bandUnknown = '保存できたか不明（下を見てください）'
+/** 保存の結果が分からない（応答なし・5xx・読めない 200）：サーバーでは終わっていることがあるので、できなかったと言い切らない（#1508・#1521）。 */
+const cannotTell = '保存できたか確かめられませんでした。入力は残っています。'
+const cannotTellSaved = ({ noResponse }: SaveUnknown): string => `${cannotTell}${noResponse ? '通信を確かめて、' : ''}もう一度［下書きを保存する］を押してください。`
+/** 前の保存が分からないまま、次の保存が断られた：前の保存は届いていたことがあるので「できませんでした」に戻さず、次にすることだけを今度の答えに合わせる（visit-flow.md 14.6。#1521）。 */
+const stillCannotTell = {
+  tooMany: `${cannotTell}少し待ってから、もう一度［下書きを保存する］を押してください。`,
+  refused: `${cannotTell}入力を確かめて、もう一度［下書きを保存する］を押してください。`,
+  forbidden: `${cannotTell}この操作の権限がありません。必要なら管理者に頼んでください。`,
+} as const
 const saveTooMany = '保存できませんでした。入力は残っています。少し待ってから、もう一度［下書きを保存する］を押してください。'
 /** 確定を権限で断られた（最初の送信だけ。結果が分からない後の確かめ直しでは、前の確定が終わっていることがあるので使わない。#1508）。 */
 const finalizeForbidden = '記録は確定していません。この操作をする権限がありません。'
+/**
+ * 確かめ直しの答えのうち、前に送った確定も終わっていないと決まるもの。サーバーは同じ requestId で確定した版を、これらの判定より先に見て 200 で返す
+ * （RecordsEndpoints.cs の FinalizeCoreAsync）。ほかの断りは、前の確定が終わっていることがあるので、分からないままにする（#1521）。
+ */
+const notFinalizedTypes: ReadonlySet<string> = new Set([
+  'draft-revision-conflict',
+  'draft-discarded',
+  'draft-not-found',
+  'draft-already-finalized',
+  'record-voided',
+  'record-context-mismatch',
+  'all-fields-empty',
+  'correction-reason-required',
+  'clinical-at-outside-service-date',
+  'open-prescription-drafts',
+  'open-order-drafts',
+])
 
 /** 記録の面の知らせ。ofSave：下書きの保存の失敗の知らせ（画面の文がすべて保存できたら消す。ほかの操作の知らせは残す。UI-4-7、#1361）。 */
 /** held：確定の窓を開かずに終わった知らせ（HZ-191。誤りではなく注意の形で出す）。reveal：窓を閉じて出すので、知らせまで面を送る（UI-6-9）。 */
@@ -299,6 +353,8 @@ const backgroundLeft: Record<Exclude<BackgroundInput, 'none'>, { readonly what: 
 }
 const notRevertedFor = (input: Exclude<BackgroundInput, 'none'>) => `${backgroundLeft[input].what}${notReverted}${backgroundLeft[input].how}から、もう一度［状態を戻す］を押してください。`
 const notRevertedTexts = (['input', 'unclear', 'lost'] as const).map(notRevertedFor)
+/** 破棄が衝突で断られ、2つの内容を並べたとき（#1521 の画面の設計16節）。 */
+const notDiscarded = '何も破棄していません。下に並べた2つの内容から残すほうを選んでから、もう一度［下書きを破棄する］を押してください。'
 
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
 export type ExamFlushResult = readonly ExamLeft[]
@@ -383,8 +439,15 @@ function voidedLines(after: VoidedAfter, rx: RxCounts | null, canPrescribe: bool
   return lines
 }
 
+/** 確かめ直して、確定は終わっていたと分かった知らせ。今の状態を読み直すまで（info）と、その後に取消・訂正されていた・読み直せなかったとき（warning）は、完了の形にしない（#1521）。 */
+type Landed = { readonly told: string; readonly kind: 'info' | 'warning' }
+type AfterWork = string | VoidedAfter | Landed
+const isLanded = (notice: AfterWork | null): notice is Landed => notice !== null && typeof notice !== 'string' && 'told' in notice
+
 /** 完了の知らせの文。 */
-const finalizedText = (notice: string | VoidedAfter, rx: RxCounts | null, canPrescribe: boolean): string => (typeof notice === 'string' ? notice : voidedLines(notice, canPrescribe ? rx : null, canPrescribe).join(' '))
+const finalizedText = (notice: AfterWork, rx: RxCounts | null, canPrescribe: boolean): string =>
+  typeof notice === 'string' ? notice : isLanded(notice) ? notice.told : voidedLines(notice, canPrescribe ? rx : null, canPrescribe).join(' ')
+const finalizedKind = (notice: AfterWork) => (isLanded(notice) ? notice.kind : 'done')
 
 /**
  * 戻した受付の知らせ（reception-list-remaining.md 14.8。HZ-158・HZ-159）。戻した職員と後で診る医師は別の人になりうるので、診察画面で残るものと確定し直しを示す。
@@ -454,6 +517,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       return text === null ? null : { text, ofSave: false }
     })
   }, [])
+  /** 頼んだ操作（破棄・［状態を戻す］）をしていない知らせ。衝突の知らせが同時に出ても、上にあるこちらから見せる（UI-6-9。#1521） */
+  const tellNotDone = (text: string) => setPaneMessage({ text, ofSave: false, reveal: true })
   const setSaveFailure = useCallback((text: string) => setPaneMessage((now) => ({ text: withSaveFailure(now?.text ?? null, text), ofSave: true })), [])
   const clearSaveFailure = useCallback(() => {
     setPaneMessage((now) => {
@@ -462,12 +527,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       return text === null ? null : { text, ofSave: false }
     })
   }, [])
-  /** 出したままの知らせから、済んだ理由だけを外す。残る文が保存の失敗なら、保存できたときに消す印（ofSave）も残す（#821 の PR #1571 のコードレビュー M1）。 */
+  /** 出したままの知らせから、済んだ理由だけを外す。残る文が保存の失敗なら、保存できたときに消す印（ofSave）も残す（#821 の PR #1571 のコードレビュー M1）。面は送らない（書いている欄を動かさない）。 */
   const dropFromMessage = useCallback((without: (text: string) => string | null) => {
     setPaneMessage((now) => {
       if (now === null) return now
       const text = without(now.text)
-      return text === null ? null : text === now.text ? now : { ...now, text }
+      return text === null ? null : text === now.text ? now : { text, ofSave: now.ofSave }
     })
   }, [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
@@ -475,7 +540,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const [clinicalTries, setClinicalTries] = useState(0)
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [finalizedNotice, setFinalizedNotice] = useState<string | VoidedAfter | null>(null)
+  const [finalizedNotice, setFinalizedNotice] = useState<AfterWork | null>(null)
   /** 記録を確定した知らせの文。この知らせが出ている間だけ、書いている途中の文書を知らせる（取消・破棄の知らせには足さない）。 */
   const [recordFinalized, setRecordFinalized] = useState<string | null>(null)
   // ---- テンプレート（#547。record-templates.md 14節）。答えは窓の中にだけ持ち、ここには持たない ----
@@ -525,6 +590,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' | null } | null>(null)
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
+  /**
+   * 記録の下書きを保存できたか分からないまま（#1521）。保存できた・衝突で選び終えた・下書きが替わったときに終える。
+   * この間は、欄が前に保存した内容と同じでも「保存していない変更がある」と扱い、必ず送る（消したはずの文がサーバーに残りうる）。
+   * ref は、保存の処理と離れる前の確かめが、描き直しを待たずに読むため。
+   */
+  const [saveUnknown, setSaveUnknown] = useState<SaveUnknown | null>(null)
+  const saveUnknownRef = useRef<SaveUnknown | null>(null)
+  const markSaveUnknown = useCallback((next: SaveUnknown | null) => {
+    saveUnknownRef.current = next
+    setSaveUnknown(next)
+  }, [])
+  const unknownNoticeRef = useRef<HTMLDivElement>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
   /**
    * 確定へ進む操作を押してから、窓が開く（か、進めないと分かる）まで。この間に書き足した文は、窓にも確定された版にも入らず、
@@ -765,7 +842,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   useEffect(() => {
     const closed = confirmWasOpen.current && !confirmOpen
     confirmWasOpen.current = confirmOpen
-    if (closed && (document.activeElement === null || document.activeElement === document.body)) (recheckButtonRef.current ?? finalizeButtonRef.current)?.focus()
+    if (!closed) return
+    if (recheckButtonRef.current !== null) {
+      // 確定できたか分からないまま閉じた：知らせの文と［確定されたか確かめる］を一緒に見せ、ボタンへ移す（UI-6-2・UI-7-6。#1521）
+      revealBelowHeader(unknownNoticeRef.current)
+      recheckButtonRef.current.focus({ preventScroll: true })
+      return
+    }
+    if (focusIsLost()) finalizeButtonRef.current?.focus()
   }, [confirmOpen])
   const windowGate = useWindowGate()
   // 確定の窓を開かずに終わった知らせは記録の面の上のほうに出る。下へ送ったままだと見えないので、そこまで送る（UI-6-9。#1322）
@@ -779,6 +863,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }, [loadError])
   /** 記録を取消した後の知らせのまとまりと、残る処方の注意・その［処方の面を開く］（prescriptions-ui.md 14.13）。 */
   const voidedRef = useRef<HTMLDivElement>(null)
+  /** 確定は終わっていたと分かり、今の状態を読み直している。窓は閉じたので、どこにもフォーカスがなければ、この知らせへ移す（#1521）。 */
+  const readingLanded = isLanded(finalizedNotice) && finalizedNotice.kind === 'info'
+  useEffect(() => {
+    if (!readingLanded) return
+    revealBelowHeader(voidedRef.current)
+    if (focusIsLost() || focusedIsOff()) voidedRef.current?.focus({ preventScroll: true })
+  }, [readingLanded])
   const leftRxRef = useRef<HTMLDivElement>(null)
   const leftRxButtonRef = useRef<HTMLButtonElement>(null)
   const startRef = useRef<HTMLButtonElement>(null)
@@ -858,6 +949,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     setReasonInput(next.savedReason)
     setClinicalInput(null)
     setSave({ kind: 'clean' })
+    markSaveUnknown(null)
     clearSaveFailure() // 前の下書きの保存の失敗を、替わった後の下書きのものに見せない（#1361）
     changePending(() => noPending)
     setQuoteNotice(null)
@@ -867,7 +959,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     setDraftStale(false)
     setTemplateUndo(null)
     setTemplateStatus('')
-  }, [changePending, clearSaveFailure])
+  }, [changePending, clearSaveFailure, markSaveUnknown])
 
   // ---- 前回の記録・処方（#1364。record-history.md 6節）。2つのタブが同じ読みの結果を使う ----
   const previousReader = usePreviousVisits({ encounterId, patientId: patient.patientId, ready: encounter !== null, withReason, alive })
@@ -898,7 +990,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }
 
   const dirty =
-    draft !== null && (hasPending(pending) || !sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || draft.clinicalUnsaved || (clinicalInput !== null && readClinical(clinicalInput) !== null && readClinical(clinicalInput) !== toClinicInputValue(draft.clinicalAt)))
+    draft !== null && (saveUnknown !== null || hasPending(pending) || !sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || draft.clinicalUnsaved || (clinicalInput !== null && readClinical(clinicalInput) !== null && readClinical(clinicalInput) !== toClinicInputValue(draft.clinicalAt)))
 
   /** 保存していない内容があるか。日時として読めない診療の日時（空にしたなど）は送れないので dirty に入れていないが、保存できてはいない。 */
   const unsaved = dirty || (clinicalInput !== null && readClinical(clinicalInput) === null)
@@ -925,8 +1017,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   useLayoutEffect(() => {
     const choice = conflictChoice.current
     conflictChoice.current = null
+    // 衝突は、そのたびに知らせが見えるまで面を送る（続けて2回起きると、2回目の知らせが面の上に隠れる）。フォーカスは、下の帯（保存の状態の文・ボタン）にあるときも移す（#1521）
+    const conflict = block?.kind === 'conflict'
+    if (conflict) revealBelowHeader(blockNoticeRef.current)
     // 窓が開いている間は動かさない（窓の中のフォーカスが失われたときは、窓が自分で戻す）
-    if (!(focusIsLost() || focusedIsOff()) || dialogIsOpen()) return
+    if (!(focusIsLost() || focusedIsOff() || (conflict && barRef.current?.contains(document.activeElement) === true)) || dialogIsOpen()) return
     if (block === null) {
       // 衝突の後に、残す内容を選んだ：押したボタンが並べた表示ごと消える。この画面の入力なら、これから保存する状態の文へ。
       // 保存されている内容に切り替えたなら、書き始める S の欄へ（UI-7-6、#1361）
@@ -1011,7 +1106,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         const next = r?.myDrafts[0]
         const now = next === undefined ? '' : nowOpenText(next, seenVersion)
         // 確定の窓で見た文と、別の画面で確定された文は違うことがある
-        setMessage(`${text}${now}${how === '確定' && what === '確定できませんでした' ? '確定した内容を下で確かめてください。' : ''}`)
+        setMessage(`${text}${now}${how === '確定' && what === finalizeFailedText ? '確定した内容を下で確かめてください。' : ''}`)
       }
       if (problem.type === 'record-context-mismatch') {
         setBlock({ kind: 'mismatch' })
@@ -1050,9 +1145,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         const server = r.myDrafts.find((d) => (exists ? d.recordId === existingRecordId(problem.body) : seen !== null && sameDraft(d, seen)))
         // 上書きを選ばせるのは、同じ下書き（同じ版・試み）か、初版の下書きだけ。訂正の下書きを、別の下書きの入力で上書きさせない（#1183、HZ-104）
         if (server !== undefined && (!exists || server.versionNumber === 1)) {
-          const conflict: Block = { kind: 'conflict', server, at: server.lastDraftedAt }
+          const conflict: Block = { kind: 'conflict', server, at: server.lastDraftedAt, maybeMine: saveUnknownRef.current !== null }
           blockRef.current = conflict // 保存を待っていた破棄が、描き直しの前に読む
           setBlock(conflict)
+          clearSaveFailure() // 前の保存の失敗の知らせは、今は押せない［下書きを保存する］を頼んでいる（#1521）
           return
         }
         if (server !== undefined) {
@@ -1070,23 +1166,26 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         await replaceDraft('確定', 'この記録は、既に確定されています（別の画面で確定した可能性があります）。')
         return
       }
-      if (problem.errors.clinicalAt !== undefined) {
-        setClinicalMessage(problem.errors.clinicalAt)
-        setSave({ kind: 'failed', message: '保存できませんでした（下を見てください）' })
+      if (problem.errors.clinicalAt !== undefined) setClinicalMessage(problem.errors.clinicalAt)
+      if (what === saveFailedText && saveUnknownRef.current !== null) {
+        setSave({ kind: 'failed', message: bandUnknown })
+        setSaveFailure(problem.status === 429 ? stillCannotTell.tooMany : stillCannotTell.refused)
         return
       }
-      if (what === saveFailedText && (problem.status >= 500 || problem.status === 429)) {
-        // 帯の文は、失敗の種類によらず「保存できませんでした（下を見てください）」のまま（visit-flow.md 14.6）。できたか分からないことは、下の知らせに書く
-        setSave({ kind: 'failed', message: `${what}（下を見てください）` })
-        setSaveFailure(problem.status >= 500 ? cannotTellSaved : saveTooMany)
+      if (problem.errors.clinicalAt !== undefined) {
+        setSave({ kind: 'failed', message: bandFailed })
         return
       }
       setSave({ kind: 'failed', message: `${what}（下を見てください）` })
+      if (what === saveFailedText && problem.status === 429) {
+        setSaveFailure(saveTooMany)
+        return
+      }
       const text = `${what}。入力を確かめて、もう一度保存してください。`
       if (what === saveFailedText) setSaveFailure(text)
       else setMessage(text)
     },
-    [loadAll, encounter, takeDraft, keepInput, setMessage, setSaveFailure],
+    [loadAll, encounter, takeDraft, keepInput, setMessage, setSaveFailure, clearSaveFailure],
   )
 
   /** 今の入力を下書きとして保存し、保存できた下書きを返す（保存するものがなければ今の下書き）。保存できなければ null。重ならないよう1件ずつ送る。 */
@@ -1126,12 +1225,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         setClinicalMessage('今より後の日時は入れられません')
         return null
       }
-      if (!hasPending(quotes) && sameSoap(content, d.saved) && !d.clinicalUnsaved && clinicalAt === d.clinicalAt && (d.versionNumber === 1 || reason === d.savedReason)) return d
+      if (saveUnknownRef.current === null && !hasPending(quotes) && sameSoap(content, d.saved) && !d.clinicalUnsaved && clinicalAt === d.clinicalAt && (d.versionNumber === 1 || reason === d.savedReason)) return d
       setSave({ kind: 'saving' })
       /** 保存を断られた：衝突などで書けなくなったときも、帯を「保存しています…」のままにしない（#1361）。下書きが替わったなど、もう別の状態なら触らない。 */
       const refusedToSave = async (problem: Problem) => {
+        if (problem.status >= 500) return outcomeUnknown({ noResponse: false })
+        answered()
         await onProblem(problem, saveFailedText)
-        setSave((now) => (now.kind === 'saving' ? { kind: 'failed', message: '保存できませんでした（下を見てください）' } : now))
+        setSave((now) => (now.kind === 'saving' ? { kind: 'failed', message: bandFailed } : now))
+      }
+      /** 保存できたか分からない：できなかったと言い切らず、もう一度送るよう頼む（#1521）。 */
+      const outcomeUnknown = (how: SaveUnknown) => {
+        markSaveUnknown(how)
+        setSave({ kind: 'failed', message: bandUnknown })
+        setSaveFailure(cannotTellSaved(how))
+      }
+      /** 答えは届いた（断られた）：前の保存が分からないままなら、それは残し、通信を確かめる案内だけをやめる。 */
+      const answered = () => {
+        if (saveUnknownRef.current !== null) markSaveUnknown({ noResponse: false })
       }
       try {
         let recordId = d.recordId
@@ -1193,9 +1304,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         const unsure = unknownDiscard.current
         if (!result.ok && result.problem.type === 'draft-discarded' && unsure !== null && sameDraft(unsure, d)) {
           // 応答の分からなかった自分の破棄が、サーバーでは終わっていた。その後に書いた文を消さない（HZ-110、#1173）。
+          markSaveUnknown(null) // 前の保存が届いていても、破棄した下書きと一緒に終わっている
           if (d.versionNumber > 1 || d.rewriteOf !== null || d.quotations.length > 0) {
             // 訂正・書き直し・引用のある下書きは、元の記録とのつながりを失うので新しい記録にはしない。文を欄に残して知らせる。
-            setSave({ kind: 'failed', message: '保存できませんでした（下を見てください）' })
+            setSave({ kind: 'failed', message: bandFailed })
             setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。画面の文は、この下書きには保存できません。要る文を写してから、［下書きを破棄する］を押して片付けてください。')
             return null
           }
@@ -1244,6 +1356,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
           const requotedAt = result.value.lastDraftedAt
           setRequotes((now) => [...now, ...requoted.map((a) => ({ sourceIds: a.values.map((v) => v.sourceId), at: requotedAt, text: valueText(a.values) }))])
         }
+        markSaveUnknown(null)
         draftRef.current = next // 続けて確定の確かめを開くときに、描き直しを待たずに使う
         setDraft(next)
         if (clinicalRef.current !== null && fromClinicInputValue(readClinical(clinicalRef.current) ?? '') === clinicalAt) setClinicalInput(null)
@@ -1258,9 +1371,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
           deniedAt.current = { form: content, reason, clinical } // 応答を待つ間に書き足した分は、今までどおり自動で保存する
           changePending((now) => ({ ...now, adds: [...attempted.adds.filter((a) => !now.adds.includes(a)), ...now.adds] }))
         } else tellRefused(null)
+        if (!(error instanceof ForbiddenError || error instanceof UnauthorizedError)) {
+          outcomeUnknown({ noResponse: error instanceof NetworkError })
+          return null
+        }
+        answered()
         const text = failure(error, saveFailedText)
-        setSave({ kind: 'failed', message: '保存できませんでした（下を見てください）' })
-        if (text !== '') setSaveFailure(text)
+        const still = error instanceof ForbiddenError && saveUnknownRef.current !== null
+        setSave({ kind: 'failed', message: still ? bandUnknown : bandFailed })
+        if (text !== '') setSaveFailure(still ? stillCannotTell.forbidden : text)
         return null
       }
     }
@@ -1280,7 +1399,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     } finally {
       if (saving.current === run) saving.current = null
     }
-  }, [encounterId, patient.patientId, onProblem, failure, changePending, setMessage, setSaveFailure])
+  }, [encounterId, patient.patientId, onProblem, failure, changePending, setMessage, setSaveFailure, markSaveUnknown])
 
   const saveNow = useCallback(async (): Promise<boolean> => (await saveDraftNow()) !== null, [saveDraftNow])
 
@@ -1296,10 +1415,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     // 1つだけでなく全部を返す：知らせに書かれていない入力が、［入力を捨てて移る］で一緒に消えないようにする（PR #656 の臨床安全の推奨2。#658）。
     // 結果が分からないものを先頭にする（先に確かめる操作の案内を読ませる）。
     const left: ExamLeft[] = []
+    // 記録の結果が分からない間は、記録を「保存できなかった」に数えない（確定が分からない間は保存を送らないので、saveNow はいつも false。#1521）
+    const finalizeUnknown = blockRef.current?.kind === 'unknown-finalize'
+    const recordUnknown = !finalizeUnknown && !record && saveUnknownRef.current !== null
+    const ordersFailed = !rx || !lab || !nr
+    if (finalizeUnknown) left.push('finalize-unknown')
     if (dx === 'unknown') left.push('disease-unknown')
     if (guide === 'unknown') left.push('guide-unknown')
     if (rxUnknownRef.current) left.push('prescription-unknown')
-    if (!record || !rx || !lab || !nr) left.push('unsaved')
+    if (recordUnknown) left.push('record-unknown')
+    if (finalizeUnknown || recordUnknown) {
+      if (ordersFailed) left.push('orders-unsaved')
+    } else if (!record || ordersFailed) left.push('unsaved')
     if (rxUnpickedRef.current) left.push('prescription-unpicked')
     if (keptRef.current.length > 0) left.push('kept-input')
     if (dx === 'input') left.push('disease-input')
@@ -1325,6 +1452,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   if (inputWasLeft !== inputLeft) setInputWasLeft(inputLeft)
   const inputSettled = inputWasLeft && !inputLeft
   if (message !== null && !inputLeft && (inputSettled || message !== notRevertedForUnsaved) && withoutUnsavedInput(message) !== message) dropFromMessage(withoutUnsavedInput)
+  // 記録を保存できたか・確定できたかが分かったら、出したままの「分かりません」の理由も捨てる（#1521）
+  const recordNow: RecordNow = { save: saveUnknown === null ? 'settled' : block?.kind === 'conflict' ? 'conflict' : 'open', finalizeUnknown: block?.kind === 'unknown-finalize' }
+  if (message !== null && withoutRecordUnknown(message, recordNow) !== message) dropFromMessage((text) => withoutRecordUnknown(text, recordNow))
+  /** 保存できたか分からないまま離れようとしたときの、記録の今（保存を待った後に読むので、写しから作る）。 */
+  const afterSaveUnknown = (): AfterSaveUnknown => {
+    const now = blockRef.current
+    return { noResponse: saveUnknownRef.current?.noResponse === true, now: now === null ? 'open' : now.kind === 'conflict' ? 'conflict' : 'stopped' }
+  }
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput
@@ -1513,90 +1648,112 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }
 
   const sendFinalize = async (c: Confirm) => {
+    /** 前に送った確定の結果が分からず、同じ要求で確かめ直している（前の確定は終わっていることがある）。 */
+    const rechecking = c.phase === 'unknown'
     setConfirm({ ...c, phase: 'sending', stop: null })
+    /** 確定できたか分からない（まま）。同じ requestId・同じ revision で送り直すだけにする（ADR-0012）。処理の途中を「下書き」と読ませないよう、自動では読み直さない（#1521）。 */
+    const stillUnknown = () => {
+      setUnknownFinalize({ ...c, phase: 'unknown' })
+      setConfirm({ ...c, phase: 'unknown' })
+      setBlock({ kind: 'unknown-finalize' })
+    }
+    let r: Awaited<ReturnType<typeof finalizeRecord>>
     try {
-      const r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, versionNumber: c.versionNumber, attemptNumber: c.attemptNumber, expectedRevision: c.revision })
-      if (r.ok) {
-        // 確定の成功を受けた時点で［入れる前に戻す］の控えを捨てる（読み直しを待つ間に、確定した文と画面を食い違わせない。HZ-104）。
-        setTemplateUndo(null)
-        setDraftStale(true)
-        setUnknownFinalize(null)
-        setConfirm(null)
-        setBlock(null)
-        setComposingNew(false)
-        const finalizedLine =
-          r.value.versionNumber > 1
-            ? `訂正を確定しました（${formatTime(r.value.finalizedAt)}）。第${r.value.versionNumber - 1}版は［古い版を見る］で読めます`
-            : `確定しました（${formatTime(r.value.finalizedAt)}）。受付の状態：${statusLabels[r.value.encounterStatus]}`
-        setFinalizedNotice(finalizedLine)
-        setRecordFinalized(finalizedLine)
-        examDocuments.reloadCounts()
-        const all = await loadAll()
-        if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
-        window.setTimeout(() => backRef.current?.focus(), 0)
-        return
-      }
-      const p = r.problem
-      if (p.type === 'quotation-source-changed' || p.type === 'quotation-source-not-of-patient' || p.type === 'quotation-source-unreadable') {
-        // 引用が原因で何も確定していない（14.6）。窓を開いたまま知らせ、入力は残す。
-        setUnknownFinalize(null)
-        if (block?.kind === 'unknown-finalize') setBlock(null)
-        const quotations = p.type === 'quotation-source-changed' ? applyChangedStates(c.quotations, p.body) : c.quotations
-        const { changed } = countStates(groupQuotations(quotations))
-        const text =
-          p.type === 'quotation-source-changed'
-            ? `確定できませんでした。引用した値のうち ${changed}件の出所が、引用の後に変わりました。印の付いた引用を外すか、今の値で引用し直してから、もう一度確定してください。入力は残っています。`
-            : p.type === 'quotation-source-unreadable'
-              ? '確定できませんでした。検査結果を読めないため、引用した値が今の値かを確かめられませんでした。入力は残っています。しばらくしてから、もう一度確定してください。検査結果の引用を外せば確定できます。'
-              : '確定できませんでした：引用した値に、開いている患者の値でないものがあります。入力は残っています。画面を開き直してから、引用を確かめてください。'
-        setDraft((now) => (now === null || now.recordId !== c.recordId ? now : { ...now, quotations }))
-        setConfirm({ ...c, phase: 'confirm', quotations, stop: { text, retry: p.type === 'quotation-source-unreadable' } })
-        setQuoteReload((n) => n + 1)
-        return
-      }
-      if (p.status === 503 || p.type === 'commit-outcome-unknown') {
-        setUnknownFinalize({ ...c, phase: 'unknown' })
-        setConfirm({ ...c, phase: 'unknown' })
-        setBlock({ kind: 'unknown-finalize' })
-        return
-      }
+      r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, versionNumber: c.versionNumber, attemptNumber: c.attemptNumber, expectedRevision: c.revision })
+    } catch (error) {
+      if (!alive.current) return
+      const refused = error instanceof ForbiddenError || error instanceof UnauthorizedError
+      if (refused) failure(error, finalizeFailedText) // 確かめ直しでも、ログイン・ロックを先に確かめる（UI-6-6）
+      if (!refused || rechecking) return stillUnknown()
+      setConfirm(null)
+      if (error instanceof ForbiddenError) setPaneMessage({ text: finalizeForbidden, ofSave: false, reveal: true })
+      return
+    }
+    // 答えを待つ間に画面が消えた（ロック・別の患者など）：続きの要求を送らない
+    if (!alive.current) return
+    if (r.ok) {
+      // 確定の成功を受けた時点で［入れる前に戻す］の控えを捨てる（読み直しを待つ間に、確定した文と画面を食い違わせない。HZ-104）。
+      setTemplateUndo(null)
+      setDraftStale(true)
       setUnknownFinalize(null)
       setConfirm(null)
-      if (block?.kind === 'unknown-finalize') setBlock(null)
-      if (p.type === 'draft-revision-conflict') {
-        setMessage(`確かめている間に、別の画面でこの下書きが保存されました。最新の内容で確かめ直してください。`)
-        await onProblem(p, '確定できませんでした')
-      } else if (p.type === 'clinical-at-outside-service-date') {
-        setClinicalMessage('診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください。')
-      } else if (p.type === 'all-fields-empty') {
-        setMessage('4つの欄がすべて空のため、確定できませんでした。')
-      } else if (p.type === 'correction-reason-required') {
-        setMessage('訂正の理由が空のため、確定できませんでした。何を、なぜ直したかを入れてください。')
-      } else if (p.type === 'open-prescription-drafts' || p.type === 'open-order-drafts') {
-        // どの種類の下書きで止まったかは、応答の kinds で決める（原因でない種類を案内しない。lab-orders-and-nutrition-requests.md 14.6）。
-        // 件数と、誰の下書きかは、面の一覧を読み直して出す（lab-orders-ui.md 4.8節）。
-        setMessage(
-          p.type === 'open-prescription-drafts' && !(Array.isArray(p.body.kinds) && p.body.kinds.some((k) => k !== 'prescription'))
-            ? `処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`
-            : openDraftsText(p.body),
-        )
-        setLabReload((n) => n + 1)
-        setNrReload((n) => n + 1)
-      } else {
-        await onProblem(p, '確定できませんでした')
+      setBlock(null)
+      setComposingNew(false)
+      const { versionId, versionNumber } = r.value
+      const at = formatTime(r.value.finalizedAt)
+      const doneLine =
+        versionNumber > 1 ? `訂正を確定しました（${at}）。第${versionNumber - 1}版は［古い版を見る］で読めます` : `確定しました（${at}）。受付の状態：${statusLabels[r.value.encounterStatus]}`
+      const tellDone = () => {
+        setFinalizedNotice(doneLine)
+        setRecordFinalized(doneLine)
       }
-    } catch (error) {
-      if (error instanceof NetworkError) {
-        // 応答が届かない：確定できたか分からない。同じ requestId・同じ revision で送り直すだけにする（ADR-0012）。
-        setUnknownFinalize({ ...c, phase: 'unknown' })
-        setConfirm({ ...c, phase: 'unknown' })
-        setBlock({ kind: 'unknown-finalize' })
+      // 確かめ直しの 200 は、前の確定が終わっていたことの答え。その後に別の画面で取消・訂正されていることがあるので、読み直すまで完了と書かない（#1521）
+      const landed = `${versionNumber > 1 ? '訂正の' : ''}確定は終わっていました（${at}）。`
+      if (rechecking) setFinalizedNotice({ told: `${landed}今の状態を読み込んでいます…`, kind: 'info' })
+      else tellDone()
+      examDocuments.reloadCounts()
+      const all = await loadAll()
+      if (rechecking) {
+        const now = all?.finalizedVersions.filter((v) => v.recordId === c.recordId).at(-1)
+        const changed = now === undefined ? null : now.voiding !== null ? '取消されて' : now.versionId !== versionId ? '訂正されて' : ''
+        if (changed === '') tellDone()
+        else
+          setFinalizedNotice({
+            told: changed === null ? `${landed}その後に取消・訂正されていないかは、確かめられていません。［受付一覧に戻る］を押し、この受付を開き直して確かめてください。` : `${landed}その後、この記録は${changed}います。下で確かめてください。`,
+            kind: 'warning',
+          })
+        if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
+        // 待つ間にほかの所へ移っていれば動かさない。完了でない知らせは、読ませるためにフォーカスを残す
+        if (changed === '' && (focusIsLost() || voidedRef.current?.contains(document.activeElement) === true)) window.setTimeout(() => backRef.current?.focus(), 0)
         return
       }
-      setConfirm(null)
-      const text = failure(error, '確定できませんでした') // 403 では、先にロックかを確かめる（UI-6-6）
-      if (error instanceof ForbiddenError && c.phase !== 'unknown') setPaneMessage({ text: finalizeForbidden, ofSave: false, reveal: true })
-      else setMessage(text)
+      if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
+      window.setTimeout(() => backRef.current?.focus(), 0)
+      return
+    }
+    const p = r.problem
+    if (p.type === 'quotation-source-changed' || p.type === 'quotation-source-not-of-patient' || p.type === 'quotation-source-unreadable') {
+      // 引用が原因で何も確定していない（14.6）。窓を開いたまま知らせ、入力は残す。
+      setUnknownFinalize(null)
+      if (block?.kind === 'unknown-finalize') setBlock(null)
+      const quotations = p.type === 'quotation-source-changed' ? applyChangedStates(c.quotations, p.body) : c.quotations
+      const { changed } = countStates(groupQuotations(quotations))
+      const text =
+        p.type === 'quotation-source-changed'
+          ? `確定できませんでした。引用した値のうち ${changed}件の出所が、引用の後に変わりました。印の付いた引用を外すか、今の値で引用し直してから、もう一度確定してください。入力は残っています。`
+          : p.type === 'quotation-source-unreadable'
+            ? '確定できませんでした。検査結果を読めないため、引用した値が今の値かを確かめられませんでした。入力は残っています。しばらくしてから、もう一度確定してください。検査結果の引用を外せば確定できます。'
+            : '確定できませんでした：引用した値に、開いている患者の値でないものがあります。入力は残っています。画面を開き直してから、引用を確かめてください。'
+      setDraft((now) => (now === null || now.recordId !== c.recordId ? now : { ...now, quotations }))
+      setConfirm({ ...c, phase: 'confirm', quotations, stop: { text, retry: p.type === 'quotation-source-unreadable' } })
+      setQuoteReload((n) => n + 1)
+      return
+    }
+    if (p.status >= 500 || (rechecking && !notFinalizedTypes.has(p.type))) return stillUnknown()
+    setUnknownFinalize(null)
+    setConfirm(null)
+    if (block?.kind === 'unknown-finalize') setBlock(null)
+    if (p.type === 'draft-revision-conflict') {
+      setMessage(`確かめている間に、別の画面でこの下書きが保存されました。最新の内容で確かめ直してください。`)
+      await onProblem(p, finalizeFailedText)
+    } else if (p.type === 'clinical-at-outside-service-date') {
+      setClinicalMessage('診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください。')
+    } else if (p.type === 'all-fields-empty') {
+      setMessage('4つの欄がすべて空のため、確定できませんでした。')
+    } else if (p.type === 'correction-reason-required') {
+      setMessage('訂正の理由が空のため、確定できませんでした。何を、なぜ直したかを入れてください。')
+    } else if (p.type === 'open-prescription-drafts' || p.type === 'open-order-drafts') {
+      // どの種類の下書きで止まったかは、応答の kinds で決める（原因でない種類を案内しない。lab-orders-and-nutrition-requests.md 14.6）。
+      // 件数と、誰の下書きかは、面の一覧を読み直して出す（lab-orders-ui.md 4.8節）。
+      setMessage(
+        p.type === 'open-prescription-drafts' && !(Array.isArray(p.body.kinds) && p.body.kinds.some((k) => k !== 'prescription'))
+          ? `処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`
+          : openDraftsText(p.body),
+      )
+      setLabReload((n) => n + 1)
+      setNrReload((n) => n + 1)
+    } else {
+      await onProblem(p, finalizeFailedText)
     }
   }
 
@@ -1851,8 +2008,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         }
         setDiscardOpen(null)
         if (r.problem.type === 'draft-revision-conflict') {
-          setMessage('この下書きは別の画面で保存されています。何も破棄していません。内容を確かめてから、もう一度［下書きを破棄する］を押してください。')
           await onProblem(r.problem, '破棄できませんでした')
+          // 2つの内容を並べられたときだけ出す（読み直せなかった・別の下書きに替わったときは、その知らせが出ている）。誰がいつ保存したかは、並べた知らせが書く
+          if (blockRef.current?.kind === 'conflict') tellNotDone(notDiscarded)
           return
         }
         if (r.problem.type === 'record-context-mismatch') {
@@ -1967,7 +2125,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         </header>
         <div className={styles.errorBody}>
           {/* 確定・取消・破棄は終わったのに、後の読み直しだけが失敗した：できていないと思わせない（#1201） */}
-          {finalizedNotice !== null && <Notice kind="done">{finalizedText(finalizedNotice, null, canPrescribe)}</Notice>}
+          {finalizedNotice !== null && <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, null, canPrescribe)}</Notice>}
           <Notice kind="error">{loadError}</Notice>
           {message !== null && kept.length > 0 && <Notice kind="error">{message}</Notice>}
           {keptInputs}
@@ -2207,11 +2365,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
    */
   const pressRevert = async (): Promise<void> => {
     if (backgroundInput !== 'none') {
-      setMessage(notRevertedFor(backgroundInput))
+      tellNotDone(notRevertedFor(backgroundInput))
       return
     }
     if (!anyDirty) {
-      setRevertOpen(true)
+      // 確定できたか分からない間に開き直すと、［確定されたか確かめる］が消える（#1521）
+      if (block?.kind === 'unknown-finalize') tellNotDone(notRevertedForFinalize)
+      else setRevertOpen(true)
       return
     }
     const mayOpen = windowGate()
@@ -2223,7 +2383,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         if (!mayOpen()) return
         // 待つ間に既往歴などを書き始めた：戻すと画面を開き直すので、窓を開かない
         if (backgroundInputNow.current !== 'none') {
-          setMessage(notRevertedFor(backgroundInputNow.current))
+          tellNotDone(notRevertedFor(backgroundInputNow.current))
           return
         }
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
@@ -2238,26 +2398,35 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       flushSync(() => setRevertSaving(false))
       if (alive.current && focusIsLost() && !dialogIsOpen()) revertButtonRef.current?.focus({ preventScroll: true })
       const again = '、もう一度［状態を戻す］を押してください。'
-      const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
-        'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
-        'guide-unknown': '先に次回の目安のタブで［保存されたか確かめる］を押してください。',
-        'prescription-unknown': howPrescriptionUnknown,
+      if (saved.includes('finalize-unknown')) {
+        // 先に確定を確かめるのが順番なので、ほかの理由は並べない（各面の知らせに出ている。#1521 の画面の設計14節）
+        tellNotDone(notRevertedForFinalize)
+        return
+      }
+      if (saved.includes('record-unknown')) {
+        // 保存の失敗の知らせを、戻していないことまで書いた1つに置き換える（#1521）
+        tellNotDone(notRevertedForRecord(afterSaveUnknown(), saved.filter((x) => x !== 'record-unknown')))
+        return
+      }
+      const how: Record<Exclude<ExamLeft, 'unsaved' | 'record-unknown' | 'orders-unsaved'>, string> = {
+        ...howUnknown,
         'prescription-unpicked': `候補から選ぶか元の薬に戻してから${again}`,
         'kept-input': `要る文を写して［保存できなかった入力を消す］を押してから${again}`,
         'disease-input': `病名を確定するか入力を消してから${again}`,
         'guide-input': `目安を保存するか［入力をやめる］を押してから${again}`,
         'addendum-input': `追記を保存するか入力を消してから${again}`,
       }
-      const rest = saved.filter((x) => x !== 'unsaved')
+      const rest = saved.filter((x) => x !== 'unsaved' && x !== 'record-unknown' && x !== 'orders-unsaved')
       if (rest.length === saved.length)
-        setMessage(
+        tellNotDone(
           rest.length === 1
             ? `${examLeftHeads[rest[0]]}${notReverted}${how[rest[0]]}`
             : `${rest.map((x) => examLeftHeads[x]).join('')}${notReverted}${rest.filter(isUnknownLeft).map((x) => how[x]).join('')}残っている入力を保存・確定するか消してから${again}`,
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
-      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? notRevertedForUnsaved))
+      else if (rest.includes('prescription-unknown')) tellNotDone(notRevertedForBoth)
+      else setPaneMessage((now) => ({ ...(now ?? { text: notRevertedForUnsaved, ofSave: false }), reveal: true }))
     } finally {
       setRevertSaving(false)
     }
@@ -2469,8 +2638,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
     if (left.length === 0) return backgroundInputNow.current === 'none' ? null : `${backgroundLeft[backgroundInputNow.current].what}${notMovedToDocument}`
     const unknown = left.includes('prescription-unknown') ? `${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : ''
+    const heads = left.filter((x) => x !== 'prescription-unknown' && x !== 'record-unknown').map((x) => examLeftHeads[x]).join('')
+    // 先に確定を確かめるのが順番なので、ほかの理由は並べない（#1521 の画面の設計14節）
+    if (left.includes('finalize-unknown')) return notMovedForFinalize
+    if (left.includes('record-unknown')) return `${unknown}${heads}${notMovedForRecord(afterSaveUnknown())}`
     if (left.includes('unsaved')) return `${unknown}${EXAM_UNSAVED}`
-    return `${unknown}${left.filter((x) => x !== 'prescription-unknown').map((x) => examLeftHeads[x]).join('')}${notMovedToDocument}`
+    return `${unknown}${heads}${notMovedToDocument}`
   }
   const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)
   const documentsLeft = documents === undefined || finalizedNotice === null || finalizedNotice !== recordFinalized ? null : documentsAfterFinalize(examDocuments.counts, encounterId)
@@ -2607,7 +2780,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               {
                 id: 'documents',
                 label: documentsTabText(examDocuments.counts, encounterId),
-                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} rxUnknown={rxUnknown} />,
+                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} rxUnknown={rxUnknown} recordNow={recordNow} />,
               },
             ]
           : []),
@@ -2726,7 +2899,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             {/* 知らせがないときは包む div も出さない。空の div でも記録の面の行間（gap）を1つ取り、A・P の欄が下がって V-02 を満たさなくなる */}
             {finalizedNotice !== null && (
               <div ref={voidedRef} tabIndex={-1}>
-                <Notice kind="done">{finalizedText(finalizedNotice, rxSummary, canPrescribe)}</Notice>
+                <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, rxSummary, canPrescribe)}</Notice>
               </div>
             )}
             {/* 書いている途中の文書は、記録の確定に入らない（documents.md 26.3、HZ-599）。フォーカスは動かさない */}
@@ -2744,7 +2917,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               </Notice>
             )}
             {/* 記録を取消した後に残る処方（prescriptions-ui.md 14.13、HZ-140）：することと、処方の面へ進むボタン。件数は今の一覧から出すので、処方を取消・破棄すると消える */}
-            {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
+            {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && !isLanded(finalizedNotice) && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
               <div ref={leftRxRef}>
                 <Notice kind="warning">
                   <p>{rxSummary === null ? leftRxUnread : leftRxAsk}</p>
@@ -2761,6 +2934,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             {message !== null && (
               <div ref={messageRef} tabIndex={-1}>
                 <Notice kind={paneMessage?.held === true ? 'warning' : 'error'}>{message}</Notice>
+              </div>
+            )}
+            {/* 確定できたか分からないまま窓を閉じた後：文とボタンを1つの知らせにまとめ、4欄の上に出す（検査の指示と同じ形。#1521） */}
+            {block?.kind === 'unknown-finalize' && confirm === null && unknownFinalize !== null && (
+              <div ref={unknownNoticeRef}>
+                <Notice kind="warning">
+                  <p>確定できたかどうか分かっていません。［確定されたか確かめる］を押してください。</p>
+                  <Button ref={recheckButtonRef} onClick={() => setConfirm(unknownFinalize)}>
+                    確定されたか確かめる
+                  </Button>
+                </Notice>
               </div>
             )}
             {keptInputs}
@@ -2812,6 +2996,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             {block?.kind === 'conflict' ? (
               <ConflictView
                 server={block.server}
+                maybeMine={block.maybeMine}
                 mine={{ soap: form, clinicalAt: clinicalInput === null ? draft.clinicalAt : fromClinicInputValue(readClinical(clinicalInput) ?? ''), reason: reasonInput, quotations: quotesOnScreen(draft.quotations, pending) }}
                 noticeRef={blockNoticeRef}
                 onUseMine={() => {
@@ -2825,6 +3010,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
                   // 前の保存が届いていて応答だけ失われたなど、サーバーの内容が画面と同じなら、送るものはもうない。帯に、サーバーに保存した時刻を出す。
                   // 違うところが残っていれば、帯は「保存していない変更があります」になり、自動の保存が続く（#1361）
                   setSave({ kind: 'saved', at: server.lastDraftedAt })
+                  markSaveUnknown(null)
                   setTemplateUndo(null)
                   setBlock(null)
                   setMessage(null)
@@ -2897,17 +3083,6 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </>
             )}
 
-
-            {block?.kind === 'unknown-finalize' && confirm === null && (
-              <Notice kind="warning">確定できたかどうか分かっていません。［確定されたか確かめる］を押してください。</Notice>
-            )}
-            {block?.kind === 'unknown-finalize' && confirm === null && unknownFinalize !== null && (
-              <p>
-                <button type="button" ref={recheckButtonRef} className="primary" onClick={() => setConfirm(unknownFinalize)}>
-                  確定されたか確かめる
-                </button>
-              </p>
-            )}
 
             <section aria-labelledby="finalized-title">
               <h3 id="finalized-title" ref={finalizedTitleRef} tabIndex={-1}>この受付の確定した記録</h3>
@@ -3332,7 +3507,7 @@ function SoapBox({
 /** 衝突の見比べに出す、この画面の中身（まだ保存していない理由・日時・引用を含む）。clinicalAt の null は、日時として読めない入力。 */
 type OnScreen = { readonly soap: Soap; readonly clinicalAt: string | null; readonly reason: string; readonly quotations: readonly (QuotedValue | Quotation)[] }
 
-function ConflictSide({ title, soap, quoted, rows }: { title: string; soap: Soap; quoted: boolean; rows: readonly (readonly [string, string])[] }) {
+function ConflictSide({ title, soap, quoted, rows, quotes }: { title: string; soap: Soap; quoted: boolean; rows: readonly (readonly [string, string])[]; quotes: readonly QuoteLine[] | null }) {
   return (
     <div>
       <h3>{title}</h3>
@@ -3341,6 +3516,7 @@ function ConflictSide({ title, soap, quoted, rows }: { title: string; soap: Soap
           <strong>{name}</strong>：{value}
         </p>
       ))}
+      {quotes !== null && <ConflictQuotes lines={quotes} />}
       {soapFields.map((f) => (
         <p key={f} className="soap-text">
           <strong>{soapLabels[f]}</strong>：{soapText(soap[f], f === 'objective' && quoted)}
@@ -3350,23 +3526,43 @@ function ConflictSide({ title, soap, quoted, rows }: { title: string; soap: Soap
   )
 }
 
-function ConflictView({ server, mine, noticeRef, onUseMine, onUseServer }: { server: MyDraft; mine: OnScreen; noticeRef: RefObject<HTMLDivElement | null>; onUseMine: () => void; onUseServer: () => void }) {
+function ConflictView({
+  server,
+  maybeMine,
+  mine,
+  noticeRef,
+  onUseMine,
+  onUseServer,
+}: {
+  server: MyDraft
+  maybeMine: boolean
+  mine: OnScreen
+  noticeRef: RefObject<HTMLDivElement | null>
+  onUseMine: () => void
+  onUseServer: () => void
+}) {
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   // 診療の日時・訂正の理由・引用は、違うものだけ行を足す（#821 の画面の設計6節。#1508）
   const pairs: readonly (readonly [string, string, string])[] = [
     ['診療の日時', formatDateTime(server.clinicalAt), mine.clinicalAt === null ? '（日時として読めない入力）' : formatDateTime(mine.clinicalAt)],
     ...(server.versionNumber > 1 ? [['訂正の理由', soapText(server.correctionReason ?? ''), soapText(mine.reason)] as const] : []),
-    ...(sameSources(server.quotations, mine.quotations) ? [] : [['引用した値', quotesText(server.quotations), quotesText(mine.quotations)] as const]),
   ]
-  const differ = pairs.filter(([name, a, b]) => name === '引用した値' || a !== b)
+  const differ = pairs.filter(([, a, b]) => a !== b)
+  const quotesDiffer = !sameSources(server.quotations, mine.quotations)
+  const savedAt = formatTime(server.lastDraftedAt)
   return (
     <div className="conflict-view">
       <div ref={noticeRef} tabIndex={-1}>
-        <Notice kind="warning">この下書きは、別の画面であなたが {formatTime(server.lastDraftedAt)} に保存しています。この画面の入力は、まだ保存されていません。</Notice>
+        <Notice kind="warning">
+          {maybeMine
+            ? `この下書きは、あなたが ${savedAt} に保存しています（結果を確かめられなかった、この画面の保存かもしれません）。2つを見比べて、残すほうを選んでください。`
+            : `この下書きは、別の画面であなたが ${savedAt} に保存しています。この画面の入力は、まだ保存されていません。`}
+        </Notice>
       </div>
       <div className="conflict-columns">
-        <ConflictSide title="保存されている内容" soap={server} quoted={server.quotations.length > 0} rows={differ.map(([name, a]) => [name, a])} />
-        <ConflictSide title="この画面の入力" soap={mine.soap} quoted={mine.quotations.length > 0} rows={differ.map(([name, , b]) => [name, b])} />
+        {/* 引用の印は、左右とも今読み直した状態（server）で出す：同じ値に違う印が付くと、選ぶための違いと読まれる（#1521、HZ-182） */}
+        <ConflictSide title="保存されている内容" soap={server} quoted={server.quotations.length > 0} rows={differ.map(([name, a]) => [name, a])} quotes={quotesDiffer ? quoteLines(server.quotations, server.quotations) : null} />
+        <ConflictSide title="この画面の入力" soap={mine.soap} quoted={mine.quotations.length > 0} rows={differ.map(([name, , b]) => [name, b])} quotes={quotesDiffer ? quoteLines(mine.quotations, server.quotations) : null} />
       </div>
       <div className="form-actions">
         <button type="button" className="primary" onClick={onUseMine}>
