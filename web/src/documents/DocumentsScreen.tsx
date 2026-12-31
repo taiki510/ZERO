@@ -13,6 +13,7 @@ import { blockReason, DO_NOT_HAND, DOCUMENT_UNREAD, handoutNoticeText, isCancell
 import { CounterWindows } from './CounterWindows'
 import { countsText, useCounts, type CountsBoard } from './documentCounts'
 import { ContentTable, SourceMarks } from './DocumentContentView'
+import { ReviewSentence } from './DocumentsPane'
 import styles from './documents.module.css'
 import { useWindowGate } from '../shell/leaving'
 import { noticeKey } from './draftSession'
@@ -120,16 +121,40 @@ function ListPane({ session, s, env }: { session: CounterSession; s: CounterStat
   if (list.list.documents.every((d) => d.status === 'discarded'))
     return (
       <>
+        <LastHandover list={list.list} />
         <p>この患者の文書はありません。</p>
         {list.list.counts.needsAttention === null && <Unreadable session={session} />}
       </>
     )
-  return groups.map((g) => (
-    <div key={g.key} className={styles.group}>
-      <h2 className={styles.groupTitle}>{g.title}</h2>
-      {g.body}
+  return (
+    <>
+      <LastHandover list={list.list} />
+      {groups.map((g) => (
+        <div key={g.key} className={styles.group}>
+          <h2 className={styles.groupTitle}>{g.title}</h2>
+          {g.body}
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * 一覧の先頭の、療養計画書の直前の交付（20.6）。日付と経過はサーバーの値だけで、行の交付日から作らない（HZ-595）。
+ * 行にもっと新しい交付日が見える（訂正した版を後で渡した・渡した文書を取消した）ときだけ、数え方を1文で足す。
+ */
+function LastHandover({ list }: { list: DocumentList }) {
+  const { review } = list
+  const since = review === null ? null : formatDate(review.handedOverOn)
+  const differs = list.documents.some((d) => d.kind === 'care_plan' && d.versions.some((v) => v.handovers.some((h) => since === null || formatDateOf(h.handedAt) > since)))
+  return (
+    <div>
+      <p>
+        <ReviewSentence review={review} />
+      </p>
+      {differs && <p className={styles.sub}>文書ごとに最初に渡した日で数え、取消した文書は数えません。</p>}
     </div>
-  ))
+  )
 }
 
 const Unreadable = ({ session }: { session: CounterSession }) => (
@@ -221,6 +246,10 @@ function Item({ session, d, selected, busy, env }: { session: CounterSession; d:
   )
 }
 
+/** 渡した記録の書き方（左の版の行と、右の面で同じ）。順は応答の順。 */
+const handoversText = (handovers: VersionRow['handovers']): string =>
+  handovers.map((h) => `${formatDateTime(h.handedAt)} ${h.handedByName ?? '（氏名を読めません）'}${h.methodLabel === null ? '' : `（${h.methodLabel}）`}`).join('、')
+
 /** 版の1行。「未交付」は、取消していない文書の今の版だけに付ける（件数と札の数が合うように。20.6）。 */
 function VersionLine({ d, v, newer }: { d: DocumentRow; v: VersionRow; newer: VersionRow | null }) {
   const cancelled = isCancelled(d)
@@ -235,11 +264,9 @@ function VersionLine({ d, v, newer }: { d: DocumentRow; v: VersionRow; newer: Ve
         <StateLabel kind="confirmed">{`確定　第${v.versionNumber}版`}</StateLabel>
         {newer !== null && <StateLabel kind="superseded">{`訂正済み（第${newer.versionNumber}版に置き換え）`}</StateLabel>}
         {live && v.handoverState === 'not-handed' && <span className={styles.need}>未交付</span>}
+        {v.handoverState === 'handed' && <StateLabel kind="plain">交付済み</StateLabel>}
         {v.handoverState === 'corrected-after-handover' && <StateLabel kind="plain">交付後に訂正</StateLabel>}
         {v.handoverState === 'cancelled-after-handover' && <StateLabel kind="plain">交付後に取消</StateLabel>}
-        {handed !== null && (
-          <StateLabel kind="plain">{`交付済み（${formatDateTime(handed.handedAt)}${handed.methodLabel === null ? '' : `　${handed.methodLabel}`}）`}</StateLabel>
-        )}
         {block !== null && (
           <span className={styles.mark}>{block === 'correction-in-progress' ? (v.handoverState === 'not-handed' ? '渡せない：訂正中' : '訂正中') : block === 'document-source-unreadable' ? '確かめられない' : '渡せない'}</span>
         )}
@@ -256,6 +283,8 @@ function VersionLine({ d, v, newer }: { d: DocumentRow; v: VersionRow; newer: Ve
         {v.finalizedByName ?? '（氏名を読めません）'}　{formatDateTime(v.finalizedAt)} 確定
         {handed === null && (printed === undefined ? '　渡すための印刷なし' : `　最後の印刷 ${formatDateTime(printed.printedAt)}`)}
       </span>
+      {/* 前の版を含め、いつ・誰が・どう渡したかは、その版の行に全部出す（REQ-332 の6） */}
+      {v.handovers.length > 0 && <span className={`${styles.sub} ${styles.handed}`}>渡した記録：{handoversText(v.handovers)}</span>}
     </span>
   )
 }
@@ -360,7 +389,7 @@ function Detail({ session, s, doc }: { session: CopySession; s: CounterState; do
           {session.physician && <CopiesLine v={current} />}
           <p>
             渡した記録：
-            {current.handovers.length === 0 ? 'この版を渡した記録はありません' : current.handovers.map((h) => `${formatDateTime(h.handedAt)} ${h.handedByName ?? '（氏名を読めません）'}${h.methodLabel === null ? '' : `（${h.methodLabel}）`}`).join('、')}
+            {current.handovers.length === 0 ? 'この版を渡した記録はありません' : handoversText(current.handovers)}
           </p>
           <SourceMarks marks={marks.filter((m, i) => marks.findIndex((x) => x.mark === m.mark && x.text === m.text) === i)} />
           {session.physician && <AckBox session={session} s={s} doc={doc} />}
