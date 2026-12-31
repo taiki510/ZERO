@@ -1,6 +1,42 @@
-/* 過去の記録の絞り込みの行（#777）。診療の日の欄は下に1行（例・誤りの文）を持つので、下でなく上でそろえる。 */
-.filter.filter {
+/*
+ * 過去の記録（画面H）。読み物の型：見出しの行・今の条件の行・知らせは動かさず、絞り込みの欄と一覧を1つの区画で送る（#1415 の画面の設計5節）。
+ * 器（.screen・.head・.title・.fixed・.notices・.area）は patients/PatientFrame.module.css を使う。
+ */
+
+/* 読み直しの途中の文：見出しの行の右の端に置き、出ても消えても下の区画を動かさない */
+.rereading {
+  margin: 0 0 0 auto;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 一覧に当てている条件（UI-6-10）。欄の値と取り違えないよう太字で出す */
+.applied {
+  overflow-wrap: anywhere;
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 送る区画。フォーカスの印は内側に出す（端で切れないように） */
+.pane {
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.pane:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.message {
+  margin: var(--zero-space-2) 0;
+}
+
+/* 絞り込みの行（#777）。診療の日の欄は下に1行（例・誤りの文）を持つので、下でなく上でそろえる。 */
+.filter {
+  display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
+  gap: var(--zero-space-3);
 }
 
 /* ラベルのない操作（取消を表示・絞り込む・やめる）は、ラベル1行の分だけ下げて欄の段にそろえる */
@@ -13,9 +49,80 @@
   margin-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
 }
 
-/* index.css の .history-filter label（縦並び）は、チェックの欄には当てない */
-.rest .check {
-  flex-direction: row;
+.check {
+  display: flex;
   align-items: center;
   gap: var(--zero-space-1);
+}
+
+/* ---- 一覧 ---- */
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 記録の枠。確定は実線、下書きは破線と黄系の淡い地、取消は灰系の地（ui-guidelines 4節）。状態は見出しの札の文字で読ませる */
+.record {
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.draft {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-draft-subtle);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.record h3 {
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-body);
+}
+
+/* 診察画面と共用の部品（SoapView・追記など。#821）の見出し。部品が自分で決めた余白には勝たせない */
+:where(.record) h4,
+:where(.record) h5 {
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+}
+
+/* 状態の札の後ろの説明（職員・日時・理由・版）。札は折り返さないので、長くなるものは札の外に置いて折り返す */
+.detail {
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.line {
+  margin: var(--zero-space-1) 0;
+}
+
+.lines {
+  margin: var(--zero-space-1) 0;
+  padding-left: var(--zero-space-5);
+}
+
+.items {
+  margin: var(--zero-space-half) 0 var(--zero-space-half) var(--zero-space-5);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  margin: var(--zero-space-2) 0;
+}
+
+/* 取消した処方・検査の指示・栄養指導の依頼の帯（打ち消し線は使わない） */
+.band {
+  margin: var(--zero-space-1) 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-weight: var(--zero-font-weight-bold);
 }

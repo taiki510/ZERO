@@ -389,7 +389,7 @@ describe('画面H：過去の記録の［追記する］（REQ-322 の1、AD-1�
     const draftHeading = await screen.findByRole('heading', { name: /^追記（下書き）：診療の日時 2026\/11\/20 10:00 の記録 第1版への追記$/ })
     expect(screen.getAllByRole('heading', { name: /追記（下書き）/ })).toHaveLength(1)
     expect(draftHeading.closest('section.addenda')!.getAttribute('data-original-record-id')).toBe('r-1')
-    expect(draftHeading.closest('article.finalized-record')!.getAttribute('data-record-id')).toBe('r-1')
+    expect(draftHeading.closest('article[data-record-id]')!.getAttribute('data-record-id')).toBe('r-1')
     const creates = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/addenda'))
     expect(creates).toHaveLength(1)
     expect(creates[0].url).toBe('/api/records/r-1/addenda')

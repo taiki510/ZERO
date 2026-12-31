@@ -2738,7 +2738,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'history' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2746,8 +2746,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {slipLate} <Button onClick={() => closeLate(() => setSlipLate(null))}>この知らせを閉じる</Button>
               </Notice>
             )}
-            {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。過去の記録では面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない。
-                ほかの画面では留めない：継続管理の「この作業の患者」や報告の見出しなど、同じ所に留まる見出しを隠す（HZ-006） */}
+            {/* 過去の記録では、押したボタンが記録と版の一覧の下（区画を送った先）にある。知らせは送る区画の外（見出しの行の上）に出るので、送った所からも見える（UI-4-7）。
+                出入りで区画が動いた分は、画面の側（records/steadyPane.ts）が送りで補う。書いている欄からフォーカスは奪わない */}
             {(printLateText !== null || lateRegistrations.length > 0) && (
               <div className={view === 'history' ? styles.lateNotice : undefined}>
                 {printLateText !== null && (
