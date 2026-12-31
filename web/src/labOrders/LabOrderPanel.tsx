@@ -897,6 +897,20 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     await rest
   }
 
+  /**
+   * 取消の完了の知らせへフォーカスを移す（UI-7-6）。押した［取消にする］は行と一緒に消え、一覧を読み直せないときは残る（窓を閉じるとそこへ戻る）ので、どちらも移す（HZ-508。#821）。
+   * 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
+   */
+  const focusDone = (t: CancelTarget) => {
+    if (dialogIsOpen() || !(focusIsLost() || document.activeElement?.getAttribute('data-cancel-order') === t.order.labOrderId)) return
+    ;(t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
+  }
+  const cancelledRef = useRef<CancelTarget | null>(null)
+  useEffect(() => {
+    if (cancelledRef.current !== null) focusDone(cancelledRef.current)
+    cancelledRef.current = null
+  }, [cancelledCount])
+
   const sendCancel = async (t: CancelTarget) => {
     if (t.cause === null) return
     /** 結果が分からない後の確かめ直し。最初の取消がなかったと決まる答えのほかは、分からないままにする（理由を書き直した別の取消を送らせない。#1508）。 */
@@ -930,13 +944,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         ]
         if (t.kind === 'due') setDueNotice(lines)
         else setNotice(lines)
+        cancelledRef.current = t
         setCancelledCount((n) => (n ?? 0) + 1)
         await reloadAndTake()
-        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）。
-        // 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
+        // 読み直しに失敗した表示に替わって、知らせの置き場が作り直されたときも移す
         window.setTimeout(() => {
-          // 一覧を読み直せないと行が残り、フォーカスは押した［取消にする］に戻っている。そのときも知らせへ移す（#821、HZ-508）
-          if (alive.current && !dialogIsOpen() && (focusIsLost() || document.activeElement?.getAttribute('data-cancel-order') === t.order.labOrderId)) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
+          if (alive.current) focusDone(t)
         }, 0)
         return
       }
@@ -1007,7 +1020,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   /** 完了の知らせを閉じる。押した［閉じる］も消えるので、面の先頭の見出しへフォーカスを移す（UI-7-6）。 */
   const closeDone = (clear: () => void) => {
     flushSync(clear)
-    if (focusIsLost()) document.getElementById('lab-due-title')?.focus()
+    if (focusIsLost()) (document.getElementById('lab-due-title') ?? reloadButtonRef.current)?.focus()
   }
 
   const closeCancel = (t: CancelTarget) => {
@@ -1072,10 +1085,31 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     </div>
   )
 
+  /** 取消・確定の完了の知らせ。一覧を読み直せなかった表示にも残す（看護師に口で伝える文が、読めない間に消えないように。HZ-508。#821）。 */
+  const doneNoteOf = (key: string, ref: RefObject<HTMLDivElement | null>, lines: readonly string[] | null, clear: () => void) =>
+    lines !== null && (
+      <div key={key} ref={ref} tabIndex={-1}>
+        <Notice kind="done">
+          {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+          {lines[0]}
+          {lines.slice(1).map((l) => (
+            <p key={l}>{l}</p>
+          ))}
+          <Button className={styles.small} onClick={() => closeDone(clear)}>
+            閉じる
+          </Button>
+        </Notice>
+      </div>
+    )
+  const doneNote = doneNoteOf('done', doneRef, notice, () => setNotice(null))
+  const dueDoneNote = doneNoteOf('due-done', dueDoneRef, dueNotice, () => setDueNotice(null))
+
   if (list.phase === 'loading') return <p role="status">検査の指示を読み込んでいます…</p>
   if (list.phase === 'failed') {
     return (
       <div>
+        {doneNote}
+        {dueDoneNote}
         <Notice kind="error">検査の指示を読み込めませんでした。［読み直す］を押してください。</Notice>
         {unsettledNotes}
         {message !== null && (
@@ -1095,20 +1129,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 
   return (
     <div ref={rootRef}>
-      {notice !== null && (
-        <div ref={doneRef} tabIndex={-1}>
-          <Notice kind="done">
-            {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
-            {notice[0]}
-            {notice.slice(1).map((l) => (
-              <p key={l}>{l}</p>
-            ))}
-            <Button className={styles.small} onClick={() => closeDone(() => setNotice(null))}>
-              閉じる
-            </Button>
-          </Notice>
-        </div>
-      )}
+      {doneNote}
       {unsettledNotes}
       {(panelBlock !== null || message !== null) && (
         <div key="answer" ref={answerRef} tabIndex={-1}>
@@ -1128,20 +1149,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
             この受付に当たる、前の受付で出した検査の指示（{due.length}件）
           </h3>
         )}
-        {dueNotice !== null && (
-          <div ref={dueDoneRef} tabIndex={-1}>
-            <Notice kind="done">
-              {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
-              {dueNotice[0]}
-              {dueNotice.slice(1).map((l) => (
-                <p key={l}>{l}</p>
-              ))}
-              <Button className={styles.small} onClick={() => closeDone(() => setDueNotice(null))}>
-                閉じる
-              </Button>
-            </Notice>
-          </div>
-        )}
+        {dueDoneNote}
         {due.length > 0 && (
           <ul className={styles.list}>
             {due.map((d) => (

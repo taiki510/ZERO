@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import type { AccessReason, PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
+import { focusIsLost } from '../shell/leaving'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
 import { Button, DateTimeField, formatDate, formatDateTime, fromClinicInputValue, Notice, parseDateInput, parseTimeInput, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
@@ -124,6 +125,19 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       el.scrollIntoView?.({ block: 'nearest' })
     }, 0)
   }
+  /**
+   * 診察画面の並びの中で、フォーカスのある札（#821、UI-7-9）。読み直して別の画面での取消が当たると、札の中のボタン（［O欄に引用］・［古い版を見る］）が作り直されて消える。
+   * body に落とさず、同じ札の中（［取消した内容を開く］など）に残す。
+   */
+  const heldCard = useRef<string | null>(null)
+  const listRef = useRef<HTMLOListElement>(null)
+  useLayoutEffect(() => {
+    const id = heldCard.current
+    heldCard.current = null
+    if (id === null || !focusIsLost()) return
+    const card = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-preinterview-id]') ?? [])].find((c) => c.dataset.preinterviewId === id)
+    card?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  }, [loaded])
   /** 読みの回。応答は、頼んだときの受付・患者の回にだけ当てる。患者・受付が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる（lessons「画面」）。 */
   const reads = useRef(0)
   const newest = useRef<Promise<readonly PreinterviewRow[] | null> | null>(null)
@@ -136,6 +150,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           const r = await withReason((reason) => fetchPreinterviews(encounterId, patientId, reason))
           if (mine !== reads.current) return newest.current
           if (r.ok && r.value.patientId === patientId && r.value.encounterId === encounterId) {
+            const active = document.activeElement
+            heldCard.current = listRef.current?.contains(active) === true ? (active?.closest<HTMLElement>('[data-preinterview-id]')?.dataset.preinterviewId ?? null) : null
             setLoaded({ kind: 'ok', rows: r.value.preinterviews })
             return r.value.preinterviews
           }
@@ -314,7 +330,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         (loaded.rows.length === 0 ? (
           <p>{limited ? 'この受付に、身長・体重の記録はまだありません。' : 'この受付の予診はまだありません。'}</p>
         ) : (
-          <ol className={styles.list} aria-label={quotable ? 'この受付の予診（測定値のあるものが先、取消は最後）' : 'この受付の予診（測った日時の順）'}>
+          <ol ref={quotable ? listRef : undefined} className={styles.list} aria-label={quotable ? 'この受付の予診（測定値のあるものが先、取消は最後）' : 'この受付の予診（測った日時の順）'}>
             {(quotable ? forReference(loaded.rows) : loaded.rows).map((row) => (
               // 版が替わっても同じ札のままにする（押したボタンのフォーカスを失わない）
               <li key={row.preinterviewId}>
