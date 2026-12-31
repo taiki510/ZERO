@@ -128,7 +128,8 @@ test('V-40（スクロールバーが幅を取る場合は除く）：書き始�
       await expectSeen(at2, [['「前回の栄養指導」の見出し', heading]])
       await expect.soft(heading, `${at2}前回の日付`).toContainText(mmdd(new Date()))
     }
-    await expectFourFields(d, at2, tabs ? size.lines - 1 : size.lines)  }
+    await expectFourFields(d, at2, tabs ? size.lines - 1 : size.lines)
+  }
   for (const size of sizes) {
     await d.setViewportSize(size)
     await openRequest(d, v)
