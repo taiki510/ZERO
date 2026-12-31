@@ -624,6 +624,9 @@ describe('#822 確かめの窓3つ：共通の患者の部品で、どの患者�
   it.each(windows)('【回帰】［$name］の窓を開いただけ・Esc で閉じただけでは何も送らず、閉じた後のフォーカスは body に落ちない', async ({ name, o, open }) => {
     const s = scene(o)
     await openBilling()
+    // 開いたときのフォーカスは描画の後のタイマーで置く。置かれる前に窓を開くと（fireEvent.click はフォーカスを移さない）、
+    // 窓が覚える「開く前の場所」が body になり、閉じた後も戻らない。混んだランナーで起きるので、置かれてから開く（#1494）
+    await waitFor(expectFocusUsable)
     await open()
     const dialog = await screen.findByRole('dialog', { name })
     fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' })
