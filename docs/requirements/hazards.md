@@ -381,6 +381,8 @@ M3 の段（資格確認・予診・検査・栄養指導・処方箋・次回�
 
 段に行を足したら、この表の番号も直す。
 
+段をまたぐ行は表に入れていない。段に関わる行を決めるときは、次も見る：検査・栄養指導の会計への送信（HZ-167〜171）、予診・検査の値の引用（HZ-177〜183）、確定の窓の重なり（HZ-186・191）、日付・時刻の取り違え（HZ-194）。
+
 | 段 | 危険事象 | 要求 | 設計（`docs/specs/`、ADR） | 名前の挙がる自動の試験がない行 |
 | --- | --- | --- | --- | --- |
 | 資格確認（保険の記録） | HZ-013・014 | REQ-207、REQ-208 の5、REQ-501 の5 | `insurance.md`、`billing-link-m3.md` | なし |
@@ -405,14 +407,19 @@ M3 の段（資格確認・予診・検査・栄養指導・処方箋・次回�
 | --- | --- | --- |
 | 処方の入力・確定 | HZ-113 | `H2_create_save_finalize_or_discard_with_a_body_that_names_another_patient_or_encounter_is_409_prescription_context_mismatch_and_nothing_is_written` |
 | 処方の訂正・取消 | HZ-136 | `C7_correcting_with_the_body_of_another_patient_or_encounter_is_409_context_mismatch_and_nothing_is_written_for_start_save_finalize_discard` |
-| 病名 | HZ-125 | `DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written` |
-| 検査の指示（入力・確定・取消） | HZ-503 | `LO3_H2_a_body_that_names_another_patient_or_encounter_is_409_lab_order_context_mismatch_and_nothing_is_written` |
+| 病名の付ける・変える | HZ-125 | `DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written` |
+| 病名の取消 | HZ-125 | `DZ35_REQ406_6_a_body_patient_encounter_or_version_of_another_patient_is_409_disease_context_mismatch_writes_nothing_and_leaves_a_denial` |
+| 検査の指示（入力・確定・破棄） | HZ-503 | `LO3_H2_a_body_that_names_another_patient_or_encounter_is_409_lab_order_context_mismatch_and_nothing_is_written` |
+| 検査の指示の取消 | HZ-503 | 別の患者：`LO10_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_order_or_version_is_409_request_id_reused_and_cancels_nothing`／同じ患者の別の受付：`LO3_H2_cancel_with_another_encounter_of_the_same_patient_is_409_and_nothing_is_cancelled` |
 | 栄養指導の依頼 | HZ-510 | `NR_H2_a_body_that_names_another_patient_or_encounter_is_409_context_mismatch_and_nothing_is_written` |
+| 栄養指導の依頼の受け付け | HZ-510 | `NR4_accepting_with_another_patient_or_a_wrong_version_is_refused_and_nothing_is_written` |
 | 次回の目安 | HZ-549 | `NV4_patient_check_recording_removing_or_reading_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denial` |
 | 目安からの予約 | HZ-550 | `NV13_HZ204_booking_another_patient_from_a_guides_encounter_is_409_source_patient_mismatch_creates_nothing_and_leaves_a_denial` |
 | 結果への対応の指示・連絡の記録 | HZ-570 | `LF10_every_write_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denied_record` |
 | 受診時に説明 | HZ-578 | `LF3_explained_at_visit_is_rejected_for_contact_kinds_without_encounter_for_another_patients_cancelled_or_past_encounter_and_writes_neither_row` |
 | 処方箋の印刷 | HZ-562 | `PS06_another_patient_with_the_same_kana_or_another_encounter_in_the_body_is_refused_with_a_denial_and_nothing_is_written` |
+| 処方箋の交付・始末 | HZ-562 | `PS22_handover_and_settlement_with_another_patient_or_encounter_in_the_body_are_refused_with_a_denial` |
+| 処方箋の「出さない」の記録 | HZ-562 | `PS46_another_patient_an_old_version_and_an_open_correction_are_refused` |
 | 文書の書き込み | HZ-583 | `DOC31_HZ583_a_write_with_another_patient_or_another_encounter_is_a_409_changes_nothing_and_a_denial_is_recorded` |
 
 予診（HZ-131）、保険（HZ-013・143）、検査結果の手の結び付け（HZ-521）、追記（HZ-147）、問診（HZ-601）、アレルギーなど（HZ-402）は指示ではないが同じ型で、試験は各行にある。指示の種類を足すチケットは、この表に行を足す。
