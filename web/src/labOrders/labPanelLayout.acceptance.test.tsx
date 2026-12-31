@@ -3,7 +3,7 @@
 // 操作の列（保存・確定の重さと並び、段の数、横のはみ出し）は #821(1) の受入テスト（panelLayout・prescription-panel-layout）が確かめるので、ここでは重ねない。
 // 札は、状態の文字と、共通の札が持つ種類（data-state）で照らす。ボタンが共通部品かは data-variant で照らす。見た目（枠・地の色）はここでは確かめない。
 // 画面の試験には Pending を外から外す仕組みがないので、実装前に落ちる試験は PR の本文に一覧にした。架空の患者・架空の検査だけを使う。
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PermissionContext } from '../auth/permissions'
 import type { PatientDetail } from '../patients/api'
