@@ -8,7 +8,7 @@ import { snap } from './support/album.ts'
 import { layoutSettled } from './support/layout.ts'
 import { apiOk, button, field, main, openExam, orders, own, prepareVisit, recordBody, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
-import { unseen } from './support/visible.ts'
+import { hiddenBecause, unseen } from './support/visible.ts'
 
 type DraftRow = { recordId: string; versionNumber: number; attemptNumber: number; revision: number; clinicalAt: string; subjective: string; objective: string; assessment: string; plan: string; quotations: { itemName: string; value: string }[] }
 const recordsOf = async (page: Page, v: Visit) => (await apiOk(page, 'GET', `/api/encounters/${v.encounterId}/records`)) as unknown as { myDrafts: DraftRow[]; finalizedVersions: Json[] }
@@ -20,8 +20,9 @@ const draftUrl = '**/api/records/*/draft'
 /** 別の画面（同じ医師）の保存。 */
 const otherScreen = async (page: Page, v: Visit, over: Partial<DraftRow>) => {
   const d = { ...(await draftOf(page, v)), ...over }
+  const quotations = over.quotations === undefined ? {} : { quotations: over.quotations }
   await apiOk(page, 'PUT', `/api/records/${d.recordId}/draft`, {
-    ...own(v), versionNumber: d.versionNumber, attemptNumber: d.attemptNumber, expectedRevision: d.revision, clinicalAt: d.clinicalAt, subjective: d.subjective, objective: d.objective, assessment: d.assessment, plan: d.plan,
+    ...own(v), versionNumber: d.versionNumber, attemptNumber: d.attemptNumber, expectedRevision: d.revision, clinicalAt: d.clinicalAt, subjective: d.subjective, objective: d.objective, assessment: d.assessment, plan: d.plan, ...quotations,
   })
 }
 const problem = (status: number, type: string) => ({ status, contentType: 'application/problem+json', body: JSON.stringify({ type: `urn:zero:problem:${type}`, title: 'x', status }) })
@@ -119,6 +120,35 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       expect(Date.parse(after.clinicalAt)).toBe(Date.parse(earlier))
     })
 
+    await test.step('この画面で診療の時刻を書き換え、別の画面が引用を外していた。衝突が続けて2回起きても、「この画面の入力」に見せた時刻と引用がサーバーに残る', async () => {
+      const typed = new Date(Date.parse(earlier) - 60_000)
+      const time = new Date(typed.getTime() + 9 * 3_600_000).toISOString().slice(11, 16)
+      await otherScreen(page, visit, { assessment: '別の画面の評価2', quotations: [] })
+      await pane(page).getByRole('button', { name: '直す', exact: true }).click()
+      await pane(page).getByLabel('時刻', { exact: true }).fill(time)
+      await field(page, 'P').click() // 日時の欄を離れると保存する
+      const mine = button(page, 'この画面の入力で保存する')
+      await expect(mine).toBeVisible()
+      const shown = async () => {
+        await expect(pane(page).getByText('体重 64.2 kg').first()).toBeAttached()
+        await expect(pane(page).getByText(time).first()).toBeAttached()
+      }
+      await shown()
+      await otherScreen(page, visit, { assessment: '別の画面の評価3' })
+      await mine.click()
+      // 選んだ後の保存（自動か、ボタン）が、もう一度衝突する
+      await expect(mine).toBeVisible({ timeout: 15_000 })
+      await shown()
+      await mine.click()
+      await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
+      await expect(async () => {
+        const after = await draftOf(page, visit)
+        expect(after.quotations.map((q) => q.itemName)).toEqual(['体重'])
+        expect(Math.floor(Date.parse(after.clinicalAt) / 60_000)).toBe(Math.floor(typed.getTime() / 60_000))
+      }).toPass({ timeout: 15_000 })
+      await expect(pane(page).getByText(/引用できませんでした/)).toHaveCount(0)
+    })
+
     await test.step('確定が 403：確定していないことと権限がないことが、面の中に全部見え、入力はまた書ける', async () => {
       await page.route('**/api/records/*/finalize', (route) => route.fulfill(problem(403, 'forbidden')))
       await button(page, '内容を確かめて確定する').click()
@@ -136,6 +166,110 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
   })
 }
 
+/** 名前の短い検査1つの指示と、名前の長い検査4つの指示（long のとき）を確定し、それぞれの先頭の検査の名前を返す。 */
+async function finalizedLabs(page: Page, visit: Visit, long: boolean): Promise<string[]> {
+  const all = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string; name: string }[]
+  const tests = [...all].sort((x, y) => x.name.length - y.name.length)
+  const sets = long ? [tests.slice(0, 1), tests.slice(-4)] : [tests.slice(0, 1)]
+  for (const set of sets) {
+    const lab = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
+    const id = String(lab.labOrderId)
+    const items = set.map((t, i) => ({ itemNo: i + 1, testReleaseId: t.releaseId, testCode: t.code }))
+    const drafted = await apiOk(page, 'PUT', `/api/lab-orders/${id}/draft`, { ...own(visit), expectedRevision: lab.revision, timing: 'same_day', destination: 'outside', items })
+    await apiOk(page, 'POST', `/api/lab-orders/${id}/finalize`, { requestId: crypto.randomUUID(), ...own(visit), expectedRevision: drafted.revision })
+  }
+  return sets.map((set) => set[0]!.name)
+}
+
+for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+  test(`#1508 受入条件1（${size.width}×${size.height}）：2件続けての取消・読み直し・作成が 500 のとき、今の操作の答えと、知らせが頼むボタンが、面の中に一緒に見える（UI-6-2・UI-6-9）`, async ({ browser, page: timer }) => {
+    await sameDay(timer, 180_000)
+    const clerk = await staffPage(browser, 'dev-clerk')
+    const visit = await prepareVisit(clerk.page, '架空 長名前秋左衛門尉子', '1961-10-04', uniqueKana(9))
+    await clerk.close()
+    const { page, close } = await staffPage(browser, 'dev-doctor')
+    await startExamination(page, visit)
+    const [first, second] = await finalizedLabs(page, visit, true)
+    await page.setViewportSize(size)
+    await openExam(page, visit)
+    await orders(page).getByRole('tab', { name: /^検査（/ }).click()
+    const panel = orders(page).getByRole('tabpanel')
+    const cancelUrl = '**/api/lab-orders/*/cancel*'
+    const listUrl = '**/api/encounters/*/lab-orders*'
+    const fail = (route: Route) => route.fulfill(problem(500, 'internal-error'))
+    const row = (name: string) => panel.getByRole('article', { name: /^確定した検査の指示/ }).filter({ hasText: name })
+    /** 開いている取消の窓で送り、500 の後に［やめる］で閉じる。 */
+    const sendAndLeave = async () => {
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('radio').nth(1).check()
+      await dialog.getByLabel(/取消の理由/).fill('架空の理由')
+      await button(dialog, '取消にする').click()
+      await expect(dialog.getByText(/取消できたか確かめられませんでした。/)).toBeVisible()
+      await button(dialog, 'やめる').click()
+    }
+    /** 知らせの文の全部と、頼むボタンが、同時に面の中に見える。フォーカスは知らせの置き場。 */
+    const seen = async (text: RegExp, name: string) => {
+      const note = panel.locator('.notice').filter({ hasText: text })
+      await expect(note).toHaveCount(1)
+      await layoutSettled(page)
+      expect.soft(await unseen(panel, text), '知らせの文').toBeNull()
+      expect.soft(await hiddenBecause(button(note, name)), `［${name}］`).toBeNull()
+      await expect(page.locator(':focus').locator('.notice').first()).toHaveText(text)
+      return button(note, name)
+    }
+
+    await test.step('1件目は取消が終わっていて、2件目は終わっていない：見えるのは2件目の答えと［取消にする］。1件目の「取消されていました」は残らない', async () => {
+      await page.route(cancelUrl, doneThen500)
+      await button(row(first!), '取消にする').click()
+      await sendAndLeave()
+      await expect(panel.getByText(/は取消されていました/)).toBeVisible()
+      await page.unroute(cancelUrl)
+      await page.route(cancelUrl, fail)
+      await button(row(second!), '取消にする').click()
+      await sendAndLeave()
+      await seen(/取消できたか確かめられませんでした。読み直したところ、まだ取消されていません。取消すときは、もう一度［取消にする］を押してください。/, '取消にする')
+      await expect(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' })).toContainText(second!)
+      await expect(panel.getByText(/は取消されていました/)).toHaveCount(0)
+      if (size.height === 768) await snap(page, 'lab-cancel-second')
+    })
+
+    await test.step('読み直しも失敗：［読み直す］が見える。押すと、フォーカスは body に落ちず、読み直した答えの知らせへ', async () => {
+      await button(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
+      await page.route(listUrl, fail)
+      await sendAndLeave()
+      const again = await seen(/取消できたか確かめられませんでした。［読み直す］を押してください。/, '読み直す')
+      if (size.height === 768) await snap(page, 'lab-reload')
+      await page.unroute(listUrl)
+      await again.click()
+      await seen(/まだ取消されていません。取消すときは、もう一度［取消にする］を押してください。/, '取消にする')
+    })
+
+    await test.step('取消の知らせが残っている間に、作成も分からない：作成の答えと［もう一度作る］が見える。押すと下書きが1件できる', async () => {
+      await page.route(listUrl, (route) => (route.request().method() === 'POST' ? fail(route) : route.continue()))
+      await button(panel, '新しい検査の指示を書く').click()
+      const again = await seen(/作れたか確かめられませんでした。読み直した一覧に、新しい下書きはありません。作るときは［もう一度作る］を押してください（二重には作りません）。/, 'もう一度作る')
+      if (size.height === 768) await snap(page, 'lab-create')
+      await page.unroute(listUrl)
+      await again.click()
+      await expect(panel.getByRole('article', { name: /^検査の指示1\s下書き/ })).toHaveCount(1)
+      await expect(panel.getByText(/作れたか確かめられませんでした/)).toHaveCount(0)
+    })
+
+    await test.step('知らせの［取消にする］から取消せる。フォーカスは完了の知らせへ', async () => {
+      await page.unroute(cancelUrl)
+      await button(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toContainText(second!)
+      await dialog.getByRole('radio').nth(1).check()
+      await dialog.getByLabel(/取消の理由/).fill('架空の理由')
+      await button(dialog, '取消にする').click()
+      await expect(page.locator(':focus')).toContainText(/検査の指示を取消しました（\d\d:\d\d）/)
+      await expect(row(second!)).toHaveCount(0)
+    })
+    await close()
+  })
+}
+
 test('#1508 受入条件1（1366×768）：検査の指示の取消が、サーバーでは終わったのに 500 で返った。［やめる］で閉じると、取消されていたことを読み直して知らせ、知らせが面の中に見える', async ({ browser, page: timer }) => {
   await sameDay(timer, 180_000)
   const clerk = await staffPage(browser, 'dev-clerk')
@@ -143,11 +277,7 @@ test('#1508 受入条件1（1366×768）：検査の指示の取消が、サー�
   await clerk.close()
   const { page, close } = await staffPage(browser, 'dev-doctor')
   await startExamination(page, visit)
-  const tests = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string }[]
-  const lab = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
-  const id = String(lab.labOrderId)
-  const drafted = await apiOk(page, 'PUT', `/api/lab-orders/${id}/draft`, { ...own(visit), expectedRevision: lab.revision, timing: 'same_day', destination: 'outside', items: [{ itemNo: 1, testReleaseId: tests[0]!.releaseId, testCode: tests[0]!.code }] })
-  await apiOk(page, 'POST', `/api/lab-orders/${id}/finalize`, { requestId: crypto.randomUUID(), ...own(visit), expectedRevision: drafted.revision })
+  await finalizedLabs(page, visit, false)
 
   await openExam(page, visit)
   await orders(page).getByRole('tab', { name: /^検査（/ }).click()
@@ -161,10 +291,10 @@ test('#1508 受入条件1（1366×768）：検査の指示の取消が、サー�
   await expect(dialog.getByText(/取消できたか確かめられませんでした。/)).toBeVisible()
   await snap(page, 'lab-cancel-unknown')
   await button(dialog, 'やめる').click()
-  await expect(panel.getByText(/検査の指示は取消されていました（\d\d:\d\d）。/)).toBeVisible()
+  await expect(panel.getByText(/検査の指示（.+）は取消されていました（\d\d:\d\d）。/)).toBeVisible()
   await layoutSettled(page)
-  expect(await unseen(panel, /検査の指示は取消されていました（\d+:\d+）。/)).toBeNull()
-  await expect(page.locator(':focus').getByText(/検査の指示は取消されていました/)).toHaveCount(1)
+  expect(await unseen(panel, /検査の指示（.+）は取消されていました（\d+:\d+）。/)).toBeNull()
+  await expect(page.locator(':focus').getByText(/検査の指示（.+）は取消されていました/)).toHaveCount(1)
   await expect(button(panel, '取消にする')).toHaveCount(0)
   await snap(page, 'lab-cancel-found')
   await close()

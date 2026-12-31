@@ -1023,7 +1023,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         <Notice key={u.key} kind={u.state === 'found' ? 'info' : 'warning'}>
           {/* 低い面でもボタンまで見えるよう、見出しの文字と同じ行から書き始める */}
           {u.lines[0]}
-          {u.state === 'unread' && (list.phase === 'failed' ? '［読み直す］を押して、今の状態を見てください。' : '今の状態を読み直しています…')} {nextStep(u)}
+          {u.state === 'unread' && (list.phase === 'failed' ? '［読み直す］を押してください。' : '今の状態を読み直しています…')} {nextStep(u)}
           {u.lines.slice(1).map((l) => (
             <p key={l}>{l}</p>
           ))}
