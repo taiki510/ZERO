@@ -19,6 +19,7 @@ import { countText, isLive, physicianName, readFailedText } from '../reception/t
 import { Button, Notice, Panel, PatientNumber, StateLabel, Table, type Column } from '../ui'
 import type { PatientDetail } from './api'
 import type { PatientId } from './patientId'
+import { takesPress } from './pressGuard'
 import type { PatientToday } from './usePatientToday'
 import styles from './PatientScreen.module.css'
 
@@ -86,6 +87,20 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
     returnTo.current = null
     target?.focus()
   }, [panel])
+
+  /**
+   * 段が消えると、［同じ人だった］を押した場所へ、この札のボタンが上がってくる。続けての2回目の押しで、受付の段や別の画面を開かない（UI-5-6。#1510）。
+   */
+  const stageEndedAt = useRef<number | null>(null)
+  const wasComparing = useRef(comparing)
+  useLayoutEffect(() => {
+    if (wasComparing.current && !comparing) stageEndedAt.current = performance.now()
+    wasComparing.current = comparing
+  }, [comparing])
+  const press = (run: () => void) => (e: MouseEvent<HTMLButtonElement>) => {
+    if (takesPress(stageEndedAt, e.detail)) run()
+    else headingRef.current?.focus()
+  }
 
   if (!canAccept && !canViewAppointments) return null
 
@@ -155,12 +170,12 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
         return (
           <span className={styles.rowActions}>
             {screen !== undefined && (
-              <Button aria-describedby={described} onClick={() => onOpenEncounter?.(screen, e)}>
+              <Button aria-describedby={described} onClick={press(() => onOpenEncounter?.(screen, e))}>
                 {encounterScreenLabels[screen]}
               </Button>
             )}
             {onShowEncounter !== undefined && (
-              <Button variant="quiet" aria-describedby={described} onClick={() => onShowEncounter(e.encounterId)}>
+              <Button variant="quiet" aria-describedby={described} onClick={press(() => onShowEncounter(e.encounterId))}>
                 受付一覧で見る
               </Button>
             )}
@@ -183,7 +198,7 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
       cell: (r) => {
         if (acceptable.includes(r) && today !== null)
           return (
-            <Button ref={opener(r.appointmentId)} variant={primaryRow ? 'primary' : 'normal'} onClick={() => open({ row: r, today })}>
+            <Button ref={opener(r.appointmentId)} variant={primaryRow ? 'primary' : 'normal'} onClick={press(() => open({ row: r, today }))}>
               {r.status === 'noshow' ? '来院せずを戻して受け付ける' : 'この予約で受け付ける'}
             </Button>
           )
@@ -191,7 +206,7 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
         if (made !== undefined) return `${formatTime(made.acceptedAt)} の受付`
         if (r.status === 'arrived' && !r.encounterMismatch && canViewAll && !comparing && onShowEncounter !== undefined)
           return (
-            <Button variant="quiet" onClick={() => onShowEncounter(r.encounterId)}>
+            <Button variant="quiet" onClick={press(() => onShowEncounter(r.encounterId))}>
               受付一覧で見る
             </Button>
           )
@@ -212,7 +227,7 @@ export function TodayCard({ detail, today: reads, canViewAppointments, acceptFro
       headingRef={headingRef}
       actions={
         canAccept && !comparing && panel === null ? (
-          <Button ref={opener(WITHOUT_APPOINTMENT)} variant={known && noneYet && acceptable.length === 0 && !otherFormOpen ? 'primary' : 'normal'} onClick={() => open(null)}>
+          <Button ref={opener(WITHOUT_APPOINTMENT)} variant={known && noneYet && acceptable.length === 0 && !otherFormOpen ? 'primary' : 'normal'} onClick={press(() => open(null))}>
             {live.length > 0 ? '受付をもう1つ作る' : '受付する'}
           </Button>
         ) : undefined

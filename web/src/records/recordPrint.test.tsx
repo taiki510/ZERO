@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { lostOnLockText } from '../questionnaires/text'
 import type { PatientRef } from '../shell/PatientBanner'
 import { Workspace } from '../shell/Workspace'
-import { afterPrint, checks, choosePurpose, entry, held, json, labQuote, nav, openHistory, openPatient, openPrint, openVersion, p1, p2, paperOf, papersOnPage, physician, pressable, printDialog, printed, problem, record, run, runButton, screenText, squeeze, start, version, waitText, type Json, type Rec } from './recordPrintKit.test'
+import { afterPrint, checks, choosePurpose, entry, held, json, labQuote, nav, openHistory, openPatient, openPrint, openVersion, p1, p2, paperOf, papersOnPage, physician, pressable, printDialog, printed, problem, record, run, runButton, screenText, settle, squeeze, start, version, waitText, type Json, type Rec } from './recordPrintKit.test'
 
 const open = async (records: Rec[], recordId = 'r-1', n = 1, includeVoided = false) => {
   const server = start(records)
@@ -13,6 +13,21 @@ const open = async (records: Rec[], recordId = 'r-1', n = 1, includeVoided = fal
 }
 const plain = (d: HTMLElement) => squeeze(d.textContent)
 const corrected = (over: Partial<Rec> = {}, n = 2) => record('r-1', { versions: Array.from({ length: n }, (_, i) => version(`${i + 1}つ目`, i === 0 ? {} : { reason: '架空の理由' })), ...over })
+
+describe('REQ-701-1・documents.md 8節：［この版を印刷する］は、サーバーが刷れるかを決める操作 record.version.print で出し分ける', () => {
+  // 今の表では、記録を書く操作と刷る操作はどちらも医師だけなので、実際の職種では2つが分かれない。どちらを見ているかは、片方だけを持つセッションで確かめる
+  it.each([
+    ['刷る操作だけを持つ', 'record.physician.write', true],
+    ['記録を書く操作だけを持つ', 'record.version.print', false],
+  ])('%s：%s がなければ、出るか＝%s', async (_, missing, shown) => {
+    start([corrected()], { ...physician, permissions: physician.permissions.filter((p) => p !== missing) })
+    await openHistory(p1)
+    await openVersion('r-1', 1)
+    await waitText('1つ目の訴え')
+    await settle()
+    expect(entry() !== null).toBe(shown)
+  })
+})
 
 describe('documents.md 7.4・20.11：窓の版の状態は、紙の写しの枠と同じ言葉で出す（取消を先に見る）', () => {
   it('取り消した記録の古い版（第1版）：「取消（日付。この版は第2版に置き換え）」と出て、「最新」「訂正済み」だけには見えない', async () => {
@@ -127,7 +142,7 @@ describe('documents.md 20.11：窓が読む版', () => {
     await openHistory(p1)
     await openVersion('r-1', 1)
     const good = server.session
-    if (reply === null) server.session = { ...good, permissions: good.permissions.filter((p) => p !== 'record.physician.write') }
+    if (reply === null) server.session = { ...good, permissions: good.permissions.filter((p) => p !== 'record.version.print') }
     else server.versionRead = reply
     fireEvent.click(entry()!)
     await waitText('この版を読み込めませんでした。')

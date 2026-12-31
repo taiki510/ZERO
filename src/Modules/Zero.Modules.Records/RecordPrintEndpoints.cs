@@ -22,10 +22,11 @@ namespace Zero.Modules.Records;
 internal static partial class RecordsEndpoints
 {
     /// <summary>
-    /// 記録の版を院外へ出せる形にする操作（医師だけ）。REQ-701 の表の「記録の版の印刷」の行に当たる。今は、医師だけに許した「医師の記録を書く」で決める（documents.md 24節の2）。
+    /// 記録の版を院外へ出せる形にする操作（医師だけ）。REQ-701 の表の「確定した記録の版の印刷・出力」の行（documents.md 7.4・8節）。
     /// </summary>
-    private static readonly Operation PrintOperation = Operation.PhysicianRecordWrite;
+    private static readonly Operation PrintOperation = Operation.RecordVersionPrint;
 
+    // 印刷の操作を先に求める。両方とも足りない職種（医事職員・管理者）を断ったとき、拒否の記録には先に求めた方の名前が残る（REQ-701 の5）。
     private static void MapPrints(IEndpointRouteBuilder api) =>
         api.MapPost("/records/{recordId}/versions/{versionId}/prints", PrintVersionAsync)
             .RequireOperation(PrintOperation).RequireOperation(Operation.RecordHistoryReadView);

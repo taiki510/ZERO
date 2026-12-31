@@ -118,13 +118,19 @@ const goForward = async (page: Page): Promise<void> => {
   await page.evaluate(() => void setTimeout(() => history.forward(), 0))
   await expect.poll(() => new URL(page.url()).search).toBe('')
 }
-/** セッションの問い合わせの応答を、release まで止める。 */
-async function holdSession(page: Page): Promise<{ asked: () => number; release: () => void }> {
+/**
+ * セッションの問い合わせの応答を、release まで止める。asked は問い合わせの回数。
+ * everyApi は、ほかの API の応答も一緒に止める（サーバー全体が遅い場面）。別の利用者がログインした後は、これが要る：復元された業務画面は、
+ * 見えなくしたままでも読み直すことがあり（離れる前の読みが終わっていない・前の読みから15秒以上）、その要求をサーバーが別の利用者のものとして
+ * 断ると、画面はセッションの答えを待たずにログイン画面になる（session-user-match.md 4.2）。確かめ中の表示を待つ間に、そうならないようにする（#1531）。
+ */
+async function holdSession(page: Page, options: { everyApi?: boolean } = {}): Promise<{ asked: () => number; release: () => void }> {
   let release: () => void = () => undefined
   let gate: Promise<void> | null = new Promise((resolve) => (release = resolve))
   let asked = 0
-  await page.route((url) => url.pathname === '/api/auth/session', async (route) => {
-    asked += 1
+  const held = (path: string) => (options.everyApi === true ? path.startsWith('/api/') : path === '/api/auth/session')
+  await page.route((url) => held(url.pathname), async (route) => {
+    if (new URL(route.request().url()).pathname === '/api/auth/session') asked += 1
     if (gate !== null) await gate
     await route.fallback().catch(() => undefined)
   })
@@ -161,7 +167,7 @@ test('#1402 受入条件1（ページの文字と欄の値だけ。復元の瞬�
     await loginByScreen(other, 'dev-doctor')
 
     await page.bringToFront()
-    const session = await holdSession(page)
+    const session = await holdSession(page, { everyApi: true })
     await goForward(page)
     if (!(await wasRestored(page))) return false
     await expect(checking(page)).toBeVisible()

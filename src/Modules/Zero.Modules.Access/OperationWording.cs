@@ -38,6 +38,8 @@ internal static class OperationWording
         [Operation.PhysicianRecordWriteView] = "医師の記録を見る",
         [Operation.RecordHistoryRead] = "患者の過去の記録を読む",
         [Operation.RecordHistoryReadView] = "患者の過去の記録を見る",
+        [Operation.RecordVersionPrint] = "確定した記録の版の印刷",
+        [Operation.RecordVersionPrintView] = "確定した記録の版の印刷を見る",
         [Operation.NursingRecordWrite] = "看護記録を書く・確定する",
         [Operation.NursingRecordWriteView] = "看護記録を見る",
         [Operation.NutritionRecordWrite] = "栄養指導の記録を書く・確定する",
