@@ -3,9 +3,11 @@
 /*
  * 表の見出しは、面（指示の面のタブの中身）の上の端に留まる。キーボードで戻ったボタン・確定した後にフォーカスの移る行が、
  * 留まった見出しに隠れないよう、面を送る位置を見出しの高さとフォーカスの枠のぶん空ける（UI-7-6。#821）。
+ * 面の scroll-padding にすると、低い面で、入力の段や知らせへ送ったときも下へ押されて読めなくなる（HZ-191）ので、表の行の中だけに付ける。
  */
-:global([role='tabpanel']):has(> .panel, > * > .panel) {
-  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + 2 * var(--zero-table-cell-padding-y) + var(--zero-border-width-strong) + var(--zero-space-2));
+.tableArea tbody button,
+.nameLine {
+  scroll-margin-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + 2 * var(--zero-table-cell-padding-y) + var(--zero-border-width-strong) + var(--zero-space-2));
 }
 
 /* 面の余白のぶん、見出しを上の端まで上げる（上げないと、見出しの上のすき間に、送った行が見える） */

@@ -1,10 +1,5 @@
 /* 検査の面L1（docs/specs/lab-orders-ui.md 4〜7節）。見た目の値は変数だけを使う。操作の列は records/draftActions.module.css。 */
 
-/* 下書きの検査の表は、見出しが面の上の端に留まる。行を消した後にフォーカスの移る行を、留まった見出しで隠さない（UI-7-6。#821） */
-:global([role='tabpanel']):has(> .panel, > * > .panel) {
-  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + 2 * var(--zero-table-cell-padding-y) + var(--zero-border-width-strong) + var(--zero-space-2));
-}
-
 /* カード：確定は実線の枠、下書きは破線の枠と淡い地、取消は灰系の地（打ち消し線は使わない。UI 4節）。処方のカードと同じ形（#821） */
 .card {
   margin: 0 0 var(--zero-space-2);
@@ -97,6 +92,12 @@
   .rows table th {
     top: calc(-1 * var(--zero-space-1));
   }
+}
+
+/* 行を消した後や Shift+Tab でフォーカスの移るボタンを、留まった見出しで隠さない（UI-7-6）。
+   面の scroll-padding にすると、低い面で、面の先頭へ送った知らせが下へ押されて読めなくなる（HZ-191）ので、行のボタンだけに付ける */
+.rows tbody button {
+  scroll-margin-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + 2 * var(--zero-table-cell-padding-y) + var(--zero-border-width-strong) + var(--zero-space-2));
 }
 
 /* 検査の列が残りの幅を取る */
