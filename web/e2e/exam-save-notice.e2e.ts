@@ -62,8 +62,9 @@ test('UI-4-7・UI-7-6（診察の記録の保存。#1361）：通信が切れて
   }
 
   const save = page.getByRole('button', { name: '下書きを保存する' })
-  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できませんでした' })
-  const failedAnywhere = page.getByText('保存できませんでした')
+  // 通信が切れたときは、サーバーで保存し終わっていることがあるので「できませんでした」と言い切らない（#1521）
+  const failure = recordPane.getByRole('alert').filter({ hasText: '保存できたか確かめられませんでした' })
+  const failedAnywhere = page.getByText(/保存できませんでした|保存できたか確かめられませんでした|保存できたか不明/)
   const saved = page.locator('footer').getByText(/^保存しました（\d\d:\d\d）$/)
   const activeTag = () => page.evaluate(() => document.activeElement?.tagName ?? 'BODY')
   /** 押せなくなったボタンからブラウザがフォーカスを外すのは、次に描いた後なので、描き直しを2回待ってから見る。 */
@@ -160,13 +161,13 @@ test('UI-4-7・UI-7-6（診察の記録の保存。#1361）：通信が切れて
     await expectSaved()
   })
 
-  await test.step('失敗の知らせが出たまま、入力を捨てて別の患者の診察画面へ移る：前の患者の知らせは出ない', async () => {
+  await test.step('失敗の知らせが出たまま、確かめの窓の［このまま移る］で別の患者の診察画面へ移る（通信が切れた保存は、届いたか分からない。#1521）：前の患者の知らせは出ない', async () => {
     const connect = await cut()
     await box('O').fill('捨てる所見')
     await save.click()
     await expect(failure).toHaveCount(1)
     await toReception.click()
-    await page.getByRole('dialog').getByRole('button', { name: '入力を捨てて移る' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'このまま移る' }).click()
     await start(second.number)
     await expect(failedAnywhere).toHaveCount(0)
     await connect()

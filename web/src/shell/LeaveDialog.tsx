@@ -11,11 +11,13 @@ type Props = {
   readonly empty: boolean
   /** 前の確かめに替わって出たか。前の窓への続けての押し（ダブルクリック・Enter の2回押し）で、読まれずに抜けるのを止める（#1386、HZ-110）。 */
   readonly follows: boolean
+  /** 診察の記録を保存できたか分からないまま離れるか。入力はサーバーの下書きに残ることがあるので、右のボタンで「入力を捨てて」と言わない（#1521、HZ-110）。 */
+  readonly mayRemain: boolean
   readonly onStay: () => void
   readonly onLeave: () => void
 }
 
-export function LeaveDialog({ action, lines, empty, follows, onStay, onLeave }: Props) {
+export function LeaveDialog({ action, lines, empty, follows, mayRemain, onStay, onLeave }: Props) {
   const stayRef = useRef<HTMLButtonElement>(null)
   /** 前の確かめから替わった時刻。替わったのでなければ null（押しを止めない）。 */
   const replacedAt = useRef<number | null>(null)
@@ -32,6 +34,7 @@ export function LeaveDialog({ action, lines, empty, follows, onStay, onLeave }: 
     if ((e.key === 'Enter' || e.key === ' ') && !takesPress(replacedAt, 1)) e.preventDefault()
   }
   const logout = action === 'logout'
+  const go = logout ? 'ログアウトする' : '移る'
   return (
     <Dialog title={logout ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={onStay} initialFocus={stayRef}>
       {/* 出ている間に追記の保存が終わると文が変わるので、読み上げにも届ける */}
@@ -46,7 +49,7 @@ export function LeaveDialog({ action, lines, empty, follows, onStay, onLeave }: 
         </button>
         <span className="spacer" />
         <button type="button" className={empty ? undefined : 'danger'} onClick={leave}>
-          {empty ? (logout ? 'ログアウトする' : '移る') : logout ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
+          {empty ? go : `${mayRemain ? 'このまま' : '入力を捨てて'}${go}`}
         </button>
       </div>
     </Dialog>

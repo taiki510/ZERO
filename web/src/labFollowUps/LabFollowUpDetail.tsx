@@ -2,10 +2,12 @@
 // 開いている患者の画面。応答の先頭の patientId を開いている患者と照らし、違う応答・患者を切り替える前に頼んだ遅れた応答は出さずに捨てる（FS-1・FS-2）。
 // 記録・確かめの要求の patientId は、開いている患者（FS-3）。値を出すのは訂正の前後の値の表だけで、表は応答が値を持つときだけ作る（FS-8。職種から推し量らない）。
 // 窓は LabFollowUpDialogs.tsx・WithdrawDialog.tsx、連絡の試みの書式は AttemptForm.tsx。操作の後のフォーカスは、ページの外に落とさない（UI-7-6・FS-7）。
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
-import { Button, Notice, Panel, StateLabel, Table, ZeroLook, formatDate, formatDateTime, formatPatientNumber, formatTime } from '../ui'
+import frame from '../patients/PatientFrame.module.css'
+import { Button, Notice, Panel, PatientNumber, StateLabel, Table, ZeroLook, formatDate, formatDateTime, formatTime } from '../ui'
 import { ackBlocked, getFollowUpDetail, type FollowUpAction, type FollowUpDetail, type UnlinkAckedBy } from './api'
 import type { AttemptDraft } from './attemptDraft'
 import { AttemptForm } from './AttemptForm'
@@ -63,6 +65,16 @@ type FocusTo = 'back' | 'keep' | HTMLElement
 
 type Message = { kind: 'done' | 'error' | 'warning'; text: string; /** 連絡の試みの結果は、書式の近くに出す（13.8）。 */ near?: 'form' }
 
+/**
+ * 画面の見出しの行（#1415）。見出しと［対応待ちの一覧に戻る］は、どの状態でも同じものを画面（LabFollowUpsScreen）が持ち、指示を選び直しても作り直さない。
+ * 種類・状態・［指示を取り下げる］は、この詳細が slot の中に描く：見出しの行と中身が、いつも同じ1つの応答から出る（前の指示の状態や操作が残らない。HZ-570・HZ-571）。
+ */
+export type FollowUpHeadRow = {
+  readonly slot: HTMLElement | null
+  readonly titleRef: RefObject<HTMLHeadingElement | null>
+  readonly backRef: RefObject<HTMLButtonElement | null>
+}
+
 type Props = {
   patient: PatientDetail
   session: Session
@@ -73,13 +85,15 @@ type Props = {
   /** 連絡の試みの書きかけ（同じ患者の別の指示を見て戻ったときに残す）と、変わったときの知らせ。 */
   draft?: AttemptDraft | null
   onDraft?: (d: AttemptDraft | null) => void
-  /** ［対応待ちの一覧に戻る］。 */
+  /** 画面の見出しの行。省くと、読めた後に、この部品が自分で見出しの行を描く（部品だけの試験）。 */
+  head?: FollowUpHeadRow
+  /** ［対応待ちの一覧に戻る］（head を渡すときは、画面が描く）。 */
   onBackToList?: () => void
   /** ［この報告の結果を開く］（検査結果の画面を読める職種だけ）。 */
   onOpenReport?: (reportId: string) => void
 }
 
-export function LabFollowUpDetail({ patient, session, followUpId, accessReason = null, onChanged, draft = null, onDraft, onBackToList, onOpenReport }: Props) {
+export function LabFollowUpDetail({ patient, session, followUpId, accessReason = null, onChanged, draft = null, onDraft, head, onBackToList, onOpenReport }: Props) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const round = useRef(0)
   // 知らせは、出した患者と指示に結び付けて持つ（別の患者・指示に切り替えたら出さない。lessons「画面」の #259）
@@ -115,8 +129,10 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   const markSent = (pressed: HTMLElement | null) => {
     lastSent.current = pressed
   }
-  const backRef = useRef<HTMLButtonElement>(null)
-  const titleRef = useRef<HTMLHeadingElement>(null)
+  const ownBack = useRef<HTMLButtonElement>(null)
+  const ownTitle = useRef<HTMLHeadingElement>(null)
+  const backRef = head?.backRef ?? ownBack
+  const titleRef = head?.titleRef ?? ownTitle
   const wantsBack = useRef(false)
   /** 注意の［読み直す］の後：押したボタンが注意ごと消えたら、一覧に戻るボタンでなく画面の見出しに移す（変わった内容を上から読ませる。13.8）。 */
   const wantsTitle = useRef(false)
@@ -139,7 +155,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     wantsBack.current = false
     wantsTitle.current = false
     pressedRef.current = null
-  }, [focusAsk])
+  }, [focusAsk, backRef, titleRef])
 
   /** 詳細を読む。応答の患者・指示が開いているものと違えば null（FS-1）。後から頼んだ読みがあれば、前の応答は捨てる（FS-2）。 */
   const latest = useRef<Promise<Fetched> | null>(null)
@@ -203,6 +219,21 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     }
   }, [read])
 
+  /**
+   * 読めなかったときなどの［読み直す］：押すと、読み込み中の表示でボタンごと消える。フォーカスをページの外（body）に落とさず、待つ間は画面の見出しに置き、
+   * また読めなければ新しい［読み直す］に戻す（UI-7-6）。待つ間に職員がほかへ移っていたら、動かさない。
+   */
+  const readAgainAsked = useRef(false)
+  const readAgainRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!readAgainAsked.current) return
+    if (load.kind !== 'loading') readAgainAsked.current = false
+    const active = document.activeElement
+    const lost = active === null || active === document.body
+    if (load.kind === 'failed' && (lost || active === titleRef.current)) (readAgainRef.current ?? titleRef.current)?.focus()
+    else if (lost) titleRef.current?.focus()
+  }, [load.kind, titleRef])
+
   /** 記録した後：知らせを出し、読み直す。読み直せなければ、画面の内容が古いことを言う（記録したことは変わらない）。 */
   const recorded = async (m: Message, focus: FocusTo) => {
     setDialog(null)
@@ -224,11 +255,19 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     askFocus('keep')
   }
 
-  const back = onBackToList === undefined ? null : (
-    <Button ref={backRef} onClick={onBackToList}>
-      対応待ちの一覧に戻る
-    </Button>
-  )
+  /** 見出しの行。of は、読めた指示の種類・状態・操作（読めていない間は、どの指示のものも出さない）。 */
+  const headRow = (of: ReactNode) => {
+    if (head !== undefined) return head.slot === null ? null : createPortal(of, head.slot)
+    const back = onBackToList !== undefined && <BackToList ref={ownBack} onClick={onBackToList} />
+    if (of === null) return back
+    return (
+      <div className={frame.head}>
+        <FollowUpTitle ref={ownTitle} patient={patient} />
+        {of}
+        {back}
+      </div>
+    )
+  }
   const topMessage = (extra?: ReactNode) =>
     message === null ? null : (
       <Notice kind={message.kind}>
@@ -238,26 +277,40 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
         </span>
       </Notice>
     )
-  const readAgain = <Button onClick={() => void read()}>読み直す</Button>
+  const readAgain = (
+    <Button
+      ref={readAgainRef}
+      onClick={() => {
+        readAgainAsked.current = true
+        void read()
+      }}
+    >
+      読み直す
+    </Button>
+  )
 
   if (load.kind === 'loading')
     return (
       <ZeroLook>
-        {topMessage()}
-        <p role="status">結果への対応を読み込んでいます…</p>
-        {back}
+        {headRow(null)}
+        <div className={styles.message}>
+          {topMessage()}
+          <p role="status" className={styles.text}>
+            結果への対応を読み込んでいます…
+          </p>
+        </div>
       </ZeroLook>
     )
   if (load.kind === 'failed')
     return (
       <ZeroLook>
-        {topMessage()}
-        <Notice kind="error">
-          {load.forbidden ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : '結果への対応を読み込めませんでした。通信を確かめて、読み直してください。'}
-        </Notice>
-        <div className={styles.row}>
-          {!load.forbidden && readAgain}
-          {back}
+        {headRow(null)}
+        <div className={styles.message}>
+          {topMessage()}
+          <Notice kind="error">
+            {load.forbidden ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : '結果への対応を読み込めませんでした。通信を確かめて、読み直してください。'}
+          </Notice>
+          {!load.forbidden && <div className={styles.row}>{readAgain}</div>}
         </div>
       </ZeroLook>
     )
@@ -376,22 +429,19 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
 
   return (
     <ZeroLook>
-      <section className={styles.screen}>
-        <div className={styles.head}>
-          <h2 ref={titleRef} tabIndex={-1} className={styles.title}>
-            結果への対応　対象：患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}
-          </h2>
+      {headRow(
+        <>
           <span>{f.name}</span>
           <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, unlinked)}</StateLabel>
-          <span className={styles.spacer} />
           {canConfirm && open && !unlinked && (
-            <Button variant="quiet" onClick={(e) => openDialog({ kind: 'withdraw' }, e.currentTarget)}>
+            <Button variant="quiet" className={styles.withdraw} onClick={(e) => openDialog({ kind: 'withdraw' }, e.currentTarget)}>
               指示を取り下げる
             </Button>
           )}
-          {back}
-        </div>
-        {message !== null && !nearForm && topMessage(message.text.includes('［読み直す］') ? readAgain : undefined)}
+        </>,
+      )}
+      <section className={styles.detail}>
+        {message !== null && !nearForm && <div className={frame.notices}>{topMessage(message.text.includes('［読み直す］') ? readAgain : undefined)}</div>}
         <div className={styles.columns}>
           <div className={styles.column}>
             <div className={styles.notices}>
@@ -564,6 +614,24 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
         {dialog?.d.kind === 'withdraw' && <WithdrawDialog key={dialog.n} patient={patient} target={f} onClose={withdrawn} />}
       </section>
     </ZeroLook>
+  )
+}
+
+/** 見出し（画面の名前・患者ID・氏名。UI-3-7）。 */
+export function FollowUpTitle({ patient, ref }: { patient: PatientDetail; ref: Ref<HTMLHeadingElement> }) {
+  return (
+    <h1 ref={ref} tabIndex={-1} className={frame.title}>
+      結果への対応　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+    </h1>
+  )
+}
+
+/** ［対応待ちの一覧に戻る］：見出しの行の右の端。 */
+export function BackToList({ onClick, ref }: { onClick: () => void; ref: Ref<HTMLButtonElement> }) {
+  return (
+    <Button ref={ref} className={styles.back} onClick={onClick}>
+      対応待ちの一覧に戻る
+    </Button>
   )
 }
 

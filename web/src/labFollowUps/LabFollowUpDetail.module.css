@@ -1,57 +1,144 @@
-/* LF2 結果への対応の詳細（docs/specs/lab-result-followups.md 13.4）。2列：左は知らせ・指示・値・記録、右は記録する・対応済みにする。 */
-.screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--zero-space-2);
+/*
+ * LF2 結果への対応の詳細（docs/specs/lab-result-followups.md 13.4）。2列：左は知らせ・指示・値・記録、右は記録する・対応済みにする。
+ * 器（#1415 の画面の設計5節）：見出しの行（患者の画面の器 PatientFrame.module.css）・指示の並び・記録の知らせは固定し、左右の列を、残りの高さいっぱいの区画の中で別々に送る。
+ */
+
+/* 見出しの行の中の、指示の種類・状態・［指示を取り下げる］の場所。今の指示のもの（.slot）と、この患者の指示のどれを選んでも足りる見えない場所（.room）を同じます目に重ね、
+   いつもいちばん広いものの幅と高さを取る：段数が、選んだ指示・読み込み中・失敗で変わらず、下の指示の並びが動かない（HZ-570） */
+.headDetail {
+  flex: 1 1 auto;
+  display: grid;
+  min-width: 0;
 }
 
-.head {
+.slot {
+  grid-area: 1 / 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--zero-space-1) var(--zero-space-3);
+  gap: var(--zero-space-1) var(--zero-space-2);
+  min-width: 0;
 }
 
-.spacer {
-  flex: 1;
+.room {
+  visibility: hidden;
 }
 
-.title {
-  margin: 0;
-  font-size: var(--zero-font-size-heading-2);
+.room [data-text]::before {
+  content: attr(data-text);
+}
+
+/* 状態のラベル（StateLabel）と同じ幅 */
+.roomState {
+  padding: 0 var(--zero-space-1);
+  border: var(--zero-border-width) solid;
+  font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
 }
 
-.title:focus-visible {
-  outline: var(--zero-focus-width) solid var(--zero-color-focus);
-  outline-offset: var(--zero-focus-offset);
+/* 見出しの行の中の間隔。種類・状態・2つのボタンが並ぶので、患者の画面の器より詰める：2段に折れると、1366×660 の医師の画面で最後の知らせが下に隠れる（V-11）。
+   器の決まり（.head）より後に読まれるとは限らないので、クラスを重ねて強くする */
+.headRow.headRow {
+  column-gap: var(--zero-space-2);
+}
+
+/* 氏名と種類の間は、氏名の中の空きより狭くしない（続けて読ませない） */
+.headRow > h1 {
+  margin-right: var(--zero-space-2);
+}
+
+/* 操作は右の端に寄せる */
+.withdraw,
+.back {
+  margin-left: auto;
+}
+
+/* 指示の並び（固定）。左に並び、右の端に件数 */
+.orders {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* 数が多いときは、この中で送る（左右の列の高さを奪わない）。4行がちょうど収まり、5行目からは手がかりなしに隠れるので、件数（.orderCount）を送る所の外に置く */
+.orderPane {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  max-height: calc(3.5 * (var(--zero-control-height) + var(--zero-space-1)));
+  overflow-y: auto;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.orderCount {
+  flex: none;
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.orderList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+}
+
+/* 読み込み中・失敗・空・見つからない（本文の大きさ・本文の色。UI-6-10） */
+.message {
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.detail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .columns {
+  flex: 1 1 auto;
   display: grid;
   /* 左を少し広く：知らせが4つ重なる医師の画面で、最後の知らせの見出しまで 1366×660 に入れる。これより右を狭くすると、押せない理由と書式が折れて下に隠れる（V-11） */
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--zero-space-4);
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
 }
 
+/* 列ごとの区画。フォーカスの印が端で切れないよう、余白は区画の中に置く */
 .column {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-3);
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--zero-space-2) var(--zero-space-2) var(--zero-space-2) var(--zero-space-4);
 }
 
-/* 右の列は、左が長くなっても見える位置に留める（13.4） */
+.column > * {
+  flex: none;
+}
+
 .side {
-  position: sticky;
-  top: 0;
+  padding: var(--zero-space-2) var(--zero-space-4) var(--zero-space-2) var(--zero-space-2);
 }
 
 .notices {
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
+}
+
+/* 知らせがなければ、間隔（gap）も残さない（右の列の先頭と高さをそろえる） */
+.notices:empty {
+  display: none;
 }
 
 /* 知らせの部品自身の上下の余白を、並びの間隔（gap）に足さない。4つ重なっても、見出しの文が 1366×660 に入るようにする（V-11） */
