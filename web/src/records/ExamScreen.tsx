@@ -665,6 +665,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     requoteLeft.length === 0
       ? null
       : `引用し直しました（${[...new Set(requoteLeft.map((r) => formatTime(r.at)))].join('・')}）：${requoteLeft.map((r) => r.text).join('、')}。O欄の文に前の値を書いていないか確かめてください。`
+  /** 引用の保存が、引用を除いても 403 だったときの入力。ここから何も変えていない間は、自動の保存で送り直さない（断られる保存を、操作なしで繰り返さない）。 */
+  const deniedAt = useRef<{ readonly form: Soap; readonly reason: string; readonly clinical: ClinicalText | null } | null>(null)
   /** 引用が断られた回数。確定へ進む操作は、待つ間に増えていたら窓を開かない（断られたことを読む前に、引用のない内容を確かめさせない。#1508）。 */
   const refusals = useRef(0)
   /** 引用の操作の結果で、押したボタンが消える（作り直される）ときのフォーカスの行き先の求め（14.5・14.6、UI-7-6）。1つの結果に1回だけ当てる。 */
@@ -1073,11 +1075,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       const d = draftRef.current
       if (d === null || blockRef.current !== null) return null
       refused = []
+      deniedAt.current = null
       if (pendingRef.current.adds.some((a) => a.state === 'unsent')) changePending((now) => ({ ...now, adds: now.adds.map((a) => ({ ...a, state: 'sending' })) }))
       const quotes = pendingRef.current
       attempted = quotes
       const content = formRef.current
       const reason = reasonRef.current
+      const clinical = clinicalRef.current
       const clinicalAt = clinicalAtToSend()
       if (clinicalAt === null) {
         setClinicalMessage('診療の日時を正しく入れてください')
@@ -1216,6 +1220,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       } catch (error) {
         if (error instanceof ForbiddenError && refused.length > 0 && refused.every((r) => r.why.kind === 'forbidden')) {
           // 引用を除いても 403：引用の種類の権限ではなく、保存そのものを断られた（ロック中など）。引用は「保存していない引用」に戻す
+          deniedAt.current = { form: content, reason, clinical } // 応答を待つ間に書き足した分は、今までどおり自動で保存する
           changePending((now) => ({ ...now, adds: [...attempted.adds.filter((a) => !now.adds.includes(a)), ...now.adds] }))
         } else tellRefused(null)
         const text = failure(error, saveFailedText)
@@ -1283,7 +1288,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const discarding = discardOpen !== null
   useEffect(() => {
     if (!dirty || block !== null || confirm !== null || discarding) return
-    const timer = window.setTimeout(() => void saveNow(), autosaveDelayMs)
+    const timer = window.setTimeout(() => {
+      const denied = deniedAt.current
+      if (denied === null || denied.form !== form || denied.reason !== reasonInput || denied.clinical !== clinicalInput) void saveNow()
+    }, autosaveDelayMs)
     return () => window.clearTimeout(timer)
   }, [form, reasonInput, clinicalInput, dirty, block, confirm, discarding, saveNow])
 

@@ -314,3 +314,88 @@ describe('#1508 受入条件1：検査の指示の作成が 5xx（終わった�
     expect(drafts()).toHaveLength(0)
   })
 })
+
+// ---- PR #1528 のレビューで足した試験（上の試験は変えていない） ----
+
+describe('#1508 受入条件1：続けて2件の取消が分からなかった・知らせが頼む操作', () => {
+  const fill = async () => {
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('radio')[1])
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/取消の理由/), { target: { value: '架空の理由' } })
+  }
+  const notes = () => [...document.querySelectorAll<HTMLElement>('.notice')].filter((n) => /検査の指示/.test(n.textContent ?? '') && /取消|作れたか/.test(n.textContent ?? ''))
+
+  it('1件目は取消が終わっていて、2件目は終わっていなかった：2件目の答えだけが先頭に出る（1件目の「取消されていました」を、2件目の答えと読ませない）。どの指示のことかが、検査の名前で分かる', async () => {
+    const { server } = await cancel('前の受付の指示', { wrote: true, answer: failures[0][1] })
+    await press(inDialog('やめる'))
+    expect(notes()[0].textContent).toMatch(/の受付で出した検査の指示（血液：架空検査ア）を取消できたか確かめられませんでした/)
+    await press(within(activeRow('この受付の指示')!).getByRole('button', { name: '取消にする' }))
+    await fill()
+    server.next.push({ wrote: false, answer: failures[0][1] })
+    await press(inDialog('取消にする'))
+    await press(inDialog('やめる'))
+    expect(notes()).toHaveLength(1)
+    expect(notes()[0].textContent).toContain('検査の指示（血液：架空検査ア）を取消できたか確かめられませんでした。読み直したところ、まだ取消されていません。')
+    expect(notes()[0].textContent).not.toContain('の受付で出した')
+    expect(document.activeElement?.contains(notes()[0])).toBe(true)
+  })
+
+  it('2件とも終わっていなかった：後の取消の知らせが先に並び、前の知らせも残る', async () => {
+    const { server } = await cancel('前の受付の指示', { wrote: false, answer: failures[0][1] })
+    await press(inDialog('やめる'))
+    await press(within(activeRow('この受付の指示')!).getByRole('button', { name: '取消にする' }))
+    await fill()
+    server.next.push({ wrote: false, answer: failures[0][1] })
+    await press(inDialog('取消にする'))
+    await press(inDialog('やめる'))
+    expect(notes().map((n) => (n.textContent ?? '').includes('の受付で出した'))).toEqual([false, true])
+  })
+
+  it.each(['この受付の指示', '前の受付の指示'] as const)('%sがまだ取消されていない：知らせの中の［取消にする］から、その指示の取消の窓が開いて取消せる。できたら、フォーカスは完了の知らせへ', async (kind) => {
+    const { server } = await cancel(kind, { wrote: false, answer: failures[0][1] })
+    await press(inDialog('やめる'))
+    await press(within(notes()[0]).getByRole('button', { name: '取消にする' }))
+    expect(screen.getByRole('dialog').textContent).toContain('架空検査ア')
+    await fill()
+    await press(inDialog('取消にする'))
+    expect(server.cancels[1].id).toBe(idOf[kind])
+    expect(server.cancels[1].body.requestId).not.toBe(server.cancels[0].body.requestId)
+    expect(server.cancelled.has(idOf[kind])).toBe(true)
+    expect(document.activeElement?.textContent).toMatch(/検査の指示を取消しました（/)
+  })
+
+  it('前の取消が断られた知らせは、取消し直して成功したら残らない', async () => {
+    const { server } = await cancel('この受付の指示', { wrote: false, answer: () => problem(429, 'too-many-requests') })
+    expect(pageText()).toContain('取消できませんでした')
+    await press(within(activeRow('この受付の指示')!).getByRole('button', { name: '取消にする' }))
+    await fill()
+    await press(inDialog('取消にする'))
+    expect(server.cancelled.has('lo-1')).toBe(true)
+    expect(pageText()).not.toContain('取消できませんでした')
+  })
+
+  it('作成が分からず、読み直しても下書きがない：知らせの中の［もう一度作る］は、同じ requestId で送る', async () => {
+    const { server } = await open()
+    server.next.push({ wrote: false, answer: failures[0][1] })
+    await press(screen.getByRole('button', { name: '新しい検査の指示を書く' }))
+    await press(within(notes()[0]).getByRole('button', { name: 'もう一度作る' }))
+    expect(server.creates).toHaveLength(2)
+    expect(server.creates[1]).toEqual(server.creates[0])
+    expect(server.created.size).toBe(1)
+    expect(notes()).toHaveLength(0)
+  })
+
+  it.each([
+    ['成功した', false],
+    ['また失敗した', true],
+  ] as const)('読み直しも失敗した：［読み直す］は知らせの中に1つだけ出る。押して%sとき、フォーカスは body に落ちず知らせに移る', async (_, fails) => {
+    const { server } = await cancel('この受付の指示', { wrote: false, answer: failures[0][1] })
+    server.lists.push(failures[0][1])
+    await press(inDialog('やめる'))
+    expect(notes()[0].textContent).toContain('［読み直す］を押して、今の状態を見てください。')
+    if (fails) server.lists.push(failures[0][1])
+    await press(within(notes()[0]).getByRole('button', { name: '読み直す' }))
+    expect(document.activeElement?.contains(notes()[0])).toBe(true)
+    expect(document.activeElement).not.toBe(document.body)
+    expect(notes()[0].textContent).toContain(fails ? '［読み直す］を押して' : 'まだ取消されていません')
+  })
+})

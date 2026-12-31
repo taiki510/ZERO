@@ -261,6 +261,20 @@ describe('QU-3・HZ-006：引用の保存が断られても、4欄と［外す�
     expect(sources(saves[2])).toEqual(['m-weight'])
   })
 
+  it('#1508：引用の保存がすべて 403 のとき、操作をしない間は自動の保存で送り直さない（断られる保存を繰り返さない）。書き足せば、また自動で保存する', async () => {
+    const denied = () => problem(403, 'forbidden')
+    const { saves } = serve({ saves: Array.from({ length: 20 }, () => denied) })
+    await open()
+    await quote(/^O欄に引用　体重/)
+    await screen.findByText(/保存していない引用（次の/)
+    expect(saves).toHaveLength(2) // 引用つきと、引用を除いた送り直し
+    // 自動の保存は3秒。長い待ちを1つの act に入れると描き直しが止まるので、短く分ける
+    for (let i = 0; i < 40; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 200))))
+    expect(saves).toHaveLength(2)
+    fireEvent.change(document.getElementById('soap-plan')!, { target: { value: '架空の計画' } })
+    await waitFor(() => expect(saves.length).toBeGreaterThan(2), { timeout: 8000 })
+  })
+
   it('保存できなかった引用は、保存していない入力として数える（離れる前に確かめる）', async () => {
     serve({ saves: [() => problem(500, 'internal-error'), () => problem(500, 'internal-error')] })
     const dirty = vi.fn()

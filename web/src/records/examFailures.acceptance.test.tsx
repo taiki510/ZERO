@@ -36,6 +36,8 @@ const kinds: Record<string, [string, string, string, string]> = {
   'm-pulse-2': ['脈拍', '76', '/min', 'pulse_rate'],
   'm-weight': ['体重', '64.2', 'kg', 'body_weight'],
   'm-weight-2': ['体重', '63.8', 'kg', 'body_weight'],
+  'm-high': ['血圧（上）', '138', 'mm[Hg]', 'systolic_bp'],
+  'm-low': ['血圧（下）', '82', 'mm[Hg]', 'diastolic_bp'],
 }
 const measurement = (id: string, over: Json = {}): Json => {
   const [itemName, value, unit, standardKind] = kinds[id]
@@ -700,6 +702,70 @@ describe('#1508 受入条件7・5：［この画面の入力で保存する］�
     expect(server.finalizes).toHaveLength(0)
     expect(shows(notQuoted)).toBe(true)
     expect(server.state.draft).toMatchObject({ quotations: [], soap: saved })
+  })
+})
+
+// ---- 受入条件7（PR #1528 のレビューで足した試験。上の試験は変えていない） ----
+
+describe('#1508 受入条件7：この画面で診療の日時を書き換えて衝突した（欄は #777 の「診療の日」と「時刻」）', () => {
+  it.each([
+    ['別の画面は日時を変えていない', undefined, '09:55'],
+    ['別の画面も日時を変えていた', '2026-12-12T01:20:00Z', '10:20'],
+  ] as const)('%s：書き換えた日時と、保存されている日時の両方が見比べに出て、［この画面の入力で保存する］で書き換えた日時が保存される', async (_, clinicalAt, stored) => {
+    const { server } = await open()
+    server.otherScreen({ soap: { ...before, subjective: theirS }, ...(clinicalAt === undefined ? {} : { clinicalAt }) })
+    type('subjective', mineS)
+    await press(button('直す'))
+    fireEvent.change(screen.getByLabelText('診療の日'), { target: { value: '2026/12/11' } })
+    fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:05' } })
+    await pressSave()
+    const view = conflictView()
+    expect(text(view)).toContain('診療の日時')
+    expect(text(view)).toMatch(/2026\/12\/11[^/]*10:05/)
+    expect(text(view)).toMatch(new RegExp(`2026/12/12[^/]*${stored}`))
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(server.state.draft!.soap.subjective).toBe(mineS)
+    expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse('2026-12-11T01:05:00Z'))
+  })
+})
+
+describe('#1508 受入条件7：衝突が続けて2回起きても、見比べに「この画面の入力」として出した引用が、そのまま保存される', () => {
+  const sent = (put: Json) => ((put.quotations ?? []) as { sourceId: string }[]).map((q) => q.sourceId)
+  /** 1回目の見比べで［この画面の入力で保存する］を選んだ後、その保存が届く前に、別の画面がもう一度保存していた。 */
+  async function chooseMineTwice(server: ReturnType<typeof serve>, shown: string) {
+    expect(text(conflictView())).toContain(shown)
+    server.otherScreen({ soap: { ...before, subjective: theirS, plan: '別の画面の計画' } })
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(text(conflictView()), '2回目の見比べにも、この画面の引用が出る').toContain(shown)
+    await press(button('この画面の入力で保存する'))
+    await pressSave()
+    expect(server.state.draft!.soap.subjective).toBe(mineS)
+    for (const put of server.puts) expect(new Set(sent(put)).size, '同じ引用を2つ送らない').toBe(sent(put).length)
+    expect(text()).not.toContain('引用できませんでした')
+    expect(text()).not.toContain('保存していない引用')
+    return server.state.draft!.quotations.map((q) => q.sourceId).sort()
+  }
+
+  it.each([
+    ['体重', ['m-weight'], [], '体重 64.2'],
+    ['血圧（上と下の1組）', ['m-high', 'm-low'], [], '血圧 138/82'],
+    ['体重。別の画面は、代わりに脈拍を引用していた', ['m-weight'], ['m-pulse'], '体重 64.2'],
+  ] as const)('保存してあった引用（%s）を、別の画面が外していた', async (_, base, stored, shown) => {
+    const { server } = await open({ quotations: base.map((id) => quotation(id)) })
+    server.otherScreen({ soap: { ...before, subjective: theirS }, quotations: stored.map((id) => quotation(id)) })
+    type('subjective', mineS)
+    await pressSave()
+    expect(await chooseMineTwice(server, shown)).toEqual([...base])
+  })
+
+  it('まだ保存していない引用（体重）を足す保存が衝突した', async () => {
+    const { server } = await open()
+    server.otherScreen({ soap: { ...before, subjective: theirS } })
+    type('subjective', mineS)
+    await press(await screen.findByRole('button', { name: quoteWeight }))
+    expect(await chooseMineTwice(server, '体重 64.2')).toEqual(['m-weight'])
   })
 })
 

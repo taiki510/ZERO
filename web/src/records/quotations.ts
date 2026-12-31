@@ -371,7 +371,9 @@ export function rebasePending(live: readonly Quotation[], pending: PendingQuotes
   const mine = quotesOnScreen(live, pending)
   const stored = new Set(server.map(sourceKey))
   const wanted = new Set(mine.map(sourceKey))
-  const lost = mine.filter((v): v is Quotation => 'quotationId' in v && !stored.has(sourceKey(v)))
+  // 続けて2回衝突したときは、1回目に足し直した引用が、もう足す分に入っている。二重に足すと、サーバーが断って引用が落ちる
+  const adding = new Set(pending.adds.flatMap((a) => a.values).map(sourceKey))
+  const lost = mine.filter((v): v is Quotation => 'quotationId' in v && !stored.has(sourceKey(v)) && !adding.has(sourceKey(v)))
   const adds: QuoteAdd[] = [
     ...groupQuotations(lost).map((values): QuoteAdd => ({ values, state: 'unsent', replaces: [] })),
     ...pending.adds.filter((a) => a.values.some((v) => !stored.has(sourceKey(v)))).map((a): QuoteAdd => ({ ...a, state: 'unsent' })),
