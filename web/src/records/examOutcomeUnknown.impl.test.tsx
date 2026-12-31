@@ -198,7 +198,12 @@ describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）�
     if (unknown) unknownOnce(desk, '500', true)
     else desk.answer(recordSave, () => problem(400, 'validation'))
     await pressSave()
+    const reread = desk.hold(recordsRead)
     await sendDiscard(desk)
+    expect(reread.arrived()).toBe(true)
+    expect(has('下に並べた')).toBe(false) // 読み直しを待つ間は、まだ並べていない
+    await reread.release()
+    await pause()
     expect(notices('破棄していません').map(said)).toEqual([squeeze(notDiscarded)])
     expect(notices('この下書きは')).toHaveLength(1)
     expect(said(notices('この下書きは')[0])).toContain(squeeze(who))
