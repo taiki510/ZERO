@@ -26,6 +26,25 @@ export const examLeftHeads: Record<ExamLeft, string> = {
 /** 入力ではなく、結果が分からないもの（先に確かめる操作を案内する）。 */
 export const isUnknownLeft = (x: ExamLeft): boolean => x === 'disease-unknown' || x === 'guide-unknown' || x === 'prescription-unknown'
 
+/** 処方を作る・写す操作の結果が分からないまま、診察画面を離れる・開き直そうとしたときの案内（#1507）。 */
+export const howPrescriptionUnknown = '処方のタブで、作れたかを確かめてください。'
+export const notReverted = '状態を戻していません。'
+export const notMovedToDocument = '文書を書く画面へは移っていません。'
+const alsoUnsaved = '保存できなかった入力もあります。'
+/** 処方を作れたかが分からず、保存できなかった入力もあるために、状態を戻さなかった理由。 */
+export const notRevertedForBoth = `${examLeftHeads['prescription-unknown']}${notReverted}${howPrescriptionUnknown}${alsoUnsaved}`
+
+/**
+ * 処方を作れたか分かった後に、出したままの理由から「分かっていません」と確かめる案内を外す（済んだ確かめを、まだ要ると読ませない。UI-4-7）。
+ * ほかの理由（保存できなかった入力など）は残す。残る理由がなければ null。
+ */
+export function withoutPrescriptionUnknown(text: string): string | null {
+  const head = examLeftHeads['prescription-unknown']
+  if (!text.includes(head)) return text
+  const rest = text.replace(head, '').replace(howPrescriptionUnknown, '').replace(alsoUnsaved, '保存できなかった入力があります。')
+  return rest === notReverted || rest === notMovedToDocument ? null : rest
+}
+
 /**
  * 離れる前の窓の文。残っているものを1行ずつ全部並べ、「失われます」は最後に1回だけ書く。
  * leave は「離れると」「ログアウトすると」。結果が分からないものは、先に確かめる操作の案内をその行に残す。

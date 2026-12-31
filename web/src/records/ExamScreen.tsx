@@ -72,7 +72,7 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, isUnknownLeft, type ExamLeft } from './leaveExam'
+import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, withoutPrescriptionUnknown, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -274,9 +274,7 @@ function sameSoap(a: Soap, b: Soap): boolean {
 
 /** 節K2 の書きかけがある間は、画面を開き直す操作（状態を戻す）・別の画面へ移る操作へ進まない（#1386、HZ-110）。 */
 const BACKGROUND_INPUT = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
-/** 処方を作る・写す操作の結果が分からないまま、診察画面を離れる・開き直そうとしたときの案内（#1507）。 */
-const howPrescriptionUnknown = '処方のタブで、作れたかを確かめてください。'
-const notRevertedForBackground = `${BACKGROUND_INPUT}状態を戻していません。記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
+const notRevertedForBackground = `${BACKGROUND_INPUT}${notReverted}記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
 
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
 export type ExamFlushResult = readonly ExamLeft[]
@@ -1225,6 +1223,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
 
   // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
   if (message === notRevertedForBackground && !backgroundInput) setMessage(null)
+  // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
+  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput
@@ -2115,7 +2115,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       // ここで描き直すので、記録の保存ができて消える前の失敗の知らせを、下で「理由がもう出ている」と数えない（#1361）
       flushSync(() => setRevertSaving(false))
       if (alive.current && focusIsLost() && !dialogIsOpen()) revertButtonRef.current?.focus({ preventScroll: true })
-      const notReverted = '状態を戻していません。'
       const again = '、もう一度［状態を戻す］を押してください。'
       const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
         'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
@@ -2136,7 +2135,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
-      else setMessage((prev) => (rest.includes('prescription-unknown') ? `${examLeftHeads['prescription-unknown']}${notReverted}${howPrescriptionUnknown}保存できなかった入力もあります。保存するか破棄してから${again}` : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
+      else setMessage((prev) => (rest.includes('prescription-unknown') ? `${notRevertedForBoth}保存するか破棄してから${again}` : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
     } finally {
       setRevertSaving(false)
     }
@@ -2346,10 +2345,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const saveBeforeDocument = async (): Promise<string | null> => {
     const left = await saveBoth()
     // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
-    if (left.length === 0) return backgroundInputNow.current ? `${BACKGROUND_INPUT}文書を書く画面へは移っていません。` : null
+    if (left.length === 0) return backgroundInputNow.current ? `${BACKGROUND_INPUT}${notMovedToDocument}` : null
     const unknown = left.includes('prescription-unknown') ? `${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : ''
     if (left.includes('unsaved')) return `${unknown}${EXAM_UNSAVED}`
-    return `${unknown}${left.filter((x) => x !== 'prescription-unknown').map((x) => examLeftHeads[x]).join('')}文書を書く画面へは移っていません。`
+    return `${unknown}${left.filter((x) => x !== 'prescription-unknown').map((x) => examLeftHeads[x]).join('')}${notMovedToDocument}`
   }
   const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)
   const documentsLeft = documents === undefined || finalizedNotice === null || finalizedNotice !== recordFinalized ? null : documentsAfterFinalize(examDocuments.counts, encounterId)
@@ -2482,7 +2481,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               {
                 id: 'documents',
                 label: documentsTabText(examDocuments.counts, encounterId),
-                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} />,
+                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} rxUnknown={rxUnknown} />,
               },
             ]
           : []),

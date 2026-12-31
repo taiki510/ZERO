@@ -10,9 +10,10 @@ const UNKNOWN = '処方を作れたかどうか分かっていません。処方
 it.each([
   ['記録の下書きは保存できた', false, `${UNKNOWN}文書を書く画面へは移っていません。`],
   ['記録の下書きも保存できなかった', true, `${UNKNOWN}診察の下書きを保存できませんでした。入力は残っています。`],
-])('処方を作れたか分からない間は、文書を作らず、移らず、案内を出す（%s）', async (_, unsaved, text) => {
+])('処方を作れたか分からない間は、文書を作らず、移らず、案内を出す。分かったら、その案内は消え、ほかの理由だけが残る（%s）', async (_, unsaved, text) => {
   const desk = start()
-  desk.answer((c) => c.method === 'POST' && /^\/api\/encounters\/[^/]+\/prescriptions$/.test(c.path), () => json({ status: 500 }, 500), true)
+  let reply = () => json({ status: 500 }, 500)
+  desk.answer((c) => c.method === 'POST' && /^\/api\/encounters\/[^/]+\/prescriptions$/.test(c.path), () => reply(), true)
   await openExam()
   fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
   const rx = () => screen.getByRole('tabpanel', { name: /^処方/ })
@@ -28,4 +29,16 @@ it.each([
   await pause()
   expect(writing()).toBe(false)
   expect(desk.of(createPost)).toEqual([])
+
+  // 作られていないと分かった（サーバーが同じ requestId を探した後の断り）
+  reply = () => json({ type: 'urn:zero:problem:encounter-examination-finished', status: 409 }, 409)
+  fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
+  fireEvent.click(within(rx()).getByRole('button', { name: '作れたか確かめる' }))
+  await waitFor(() => expect(rx().textContent).not.toContain('処方を作れたか確かめられませんでした。'))
+  await openDocTab()
+  await pause()
+  expect(docPane().textContent?.length).toBeGreaterThan(0)
+  expect(document.body.textContent).not.toContain('処方を作れたかどうか分かっていません')
+  expect(docPane().textContent?.includes('文書を書く画面へは移っていません')).toBe(false)
+  expect(docPane().textContent?.includes('診察の下書きを保存できませんでした。入力は残っています。')).toBe(unsaved)
 })
