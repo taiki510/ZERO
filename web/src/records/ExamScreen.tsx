@@ -74,7 +74,7 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, type ExamLeft } from './leaveExam'
+import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, withoutPrescriptionUnknown, withoutUnsavedInput, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -296,7 +296,7 @@ const backgroundLeft: Record<Exclude<BackgroundInput, 'none'>, { readonly what: 
   unclear: { what: `${BACKGROUND_TAB}記録できたか分かっていない入力が残っています。`, how: '同じ操作をもう一度して、記録できたか確かめて' },
   lost: { what: `${BACKGROUND_TAB}書いていた内容の知らせが残っています（今の記録には入っていないことがあります）。`, how: '内容を確かめ、［この知らせを閉じる］を押して' },
 }
-const notRevertedFor = (input: Exclude<BackgroundInput, 'none'>) => `${backgroundLeft[input].what}状態を戻していません。${backgroundLeft[input].how}から、もう一度［状態を戻す］を押してください。`
+const notRevertedFor = (input: Exclude<BackgroundInput, 'none'>) => `${backgroundLeft[input].what}${notReverted}${backgroundLeft[input].how}から、もう一度［状態を戻す］を押してください。`
 const notRevertedTexts = (['input', 'unclear', 'lost'] as const).map(notRevertedFor)
 
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
@@ -542,6 +542,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }, [labPending])
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
+  /** 処方・検査・依頼の面に、保存できていない入力が残っているか（断られて、もう保存を送らないものも数える。#1507）。 */
+  const [rxInputLeft, setRxInputLeft] = useState(false)
+  const [labInputLeft, setLabInputLeft] = useState(false)
+  const [nrInputLeft, setNrInputLeft] = useState(false)
   /** 処方の面の中で、フォーカスを置く先の求め（一覧から開いた訂正の下書き・［処方の面を開く］。prescriptions-ui.md 14.9・14.13）。 */
   const [rxFocus, setRxFocus] = useState<RxFocusRequest | null>(openCorrectionOf === null ? null : { n: 1, correctionOf: openCorrectionOf })
   const correctionOpened = useRef(onCorrectionOpened)
@@ -579,6 +583,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const rxUnpickedRef = useRef(false)
   const reportRxUnpicked = useCallback((unpicked: boolean) => {
     rxUnpickedRef.current = unpicked
+  }, [])
+  /** 処方を作る・写す操作の結果が、まだ分かっていないか（離れると確かめ直せないので、離れる前に知らせる。#1507）。 */
+  const [rxUnknown, setRxUnknown] = useState(false)
+  const rxUnknownRef = useRef(false)
+  const reportRxUnknown = useCallback((unknown: boolean) => {
+    rxUnknownRef.current = unknown
+    setRxUnknown(unknown)
   }, [])
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
@@ -914,8 +925,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   useEffect(() => {
     dxDirtyRef.current = dxDirty
     guideDirtyRef.current = guideDirty
-    onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0)
-  }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, kept, onDirtyChange])
+    onDirtyChange(dirty || rxDirty || rxUnknown || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0)
+  }, [dirty, rxDirty, rxUnknown, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, kept, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   const changeKept = useCallback((next: readonly KeptInput[]) => {
@@ -1270,6 +1281,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     const left: ExamLeft[] = []
     if (dx === 'unknown') left.push('disease-unknown')
     if (guide === 'unknown') left.push('guide-unknown')
+    if (rxUnknownRef.current) left.push('prescription-unknown')
     if (!record || !rx || !lab || !nr) left.push('unsaved')
     if (rxUnpickedRef.current) left.push('prescription-unpicked')
     if (keptRef.current.length > 0) left.push('kept-input')
@@ -1286,6 +1298,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
 
   // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
   if (notRevertedTexts.some((t) => t === message) && (backgroundInput === 'none' || message !== notRevertedFor(backgroundInput))) setMessage(null)
+  // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
+  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
+  // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
+  // 断られて書けなくなった入力（block・kept）は、保存できていないので残す
+  const inputLeft = unsaved || block !== null || kept.length > 0 || rxInputLeft || labInputLeft || nrInputLeft
+  if (message !== null && !inputLeft && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput
@@ -2158,7 +2176,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   /** ［状態を戻す］が押せる形で出ているか（処方・検査の面の案内の出し分け。PR #924 の臨床安全の S1） */
   const revertable = revertOption !== null && revertOption.blockedBy === null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
-  const anyDirty = dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0
+  const anyDirty = dirty || rxDirty || rxUnknown || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0
   /**
    * ［状態を戻す］を押したとき（14.8）。戻した後は画面を開き直す（入力の欄を空にして読み直す）ので、保存していない入力があれば、
    * 画面を離れるときと同じ保存（記録・処方・検査の下書き）をしてから窓を開く。保存できない入力（入れかけの病名・追記、保存の失敗）が
@@ -2198,11 +2216,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       // ここで描き直すので、記録の保存ができて消える前の失敗の知らせを、下で「理由がもう出ている」と数えない（#1361）
       flushSync(() => setRevertSaving(false))
       if (alive.current && focusIsLost() && !dialogIsOpen()) revertButtonRef.current?.focus({ preventScroll: true })
-      const notReverted = '状態を戻していません。'
       const again = '、もう一度［状態を戻す］を押してください。'
       const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
         'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
         'guide-unknown': '先に次回の目安のタブで［保存されたか確かめる］を押してください。',
+        'prescription-unknown': howPrescriptionUnknown,
         'prescription-unpicked': `候補から選ぶか元の薬に戻してから${again}`,
         'kept-input': `要る文を写して［保存できなかった入力を消す］を押してから${again}`,
         'disease-input': `病名を確定するか入力を消してから${again}`,
@@ -2214,10 +2232,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         setMessage(
           rest.length === 1
             ? `${examLeftHeads[rest[0]]}${notReverted}${how[rest[0]]}`
-            : `${rest.map((x) => examLeftHeads[x]).join('')}${notReverted}${rest.filter((x) => x === 'disease-unknown' || x === 'guide-unknown').map((x) => how[x]).join('')}残っている入力を保存・確定するか消してから${again}`,
+            : `${rest.map((x) => examLeftHeads[x]).join('')}${notReverted}${rest.filter(isUnknownLeft).map((x) => how[x]).join('')}残っている入力を保存・確定するか消してから${again}`,
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
-      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`)
+      // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
+      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
     } finally {
       setRevertSaving(false)
     }
@@ -2427,8 +2446,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const saveBeforeDocument = async (): Promise<string | null> => {
     const left = await saveBoth()
     // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
-    if (left.length === 0) return backgroundInputNow.current === 'none' ? null : `${backgroundLeft[backgroundInputNow.current].what}文書を書く画面へは移っていません。`
-    return left.includes('unsaved') ? EXAM_UNSAVED : `${left.map((x) => examLeftHeads[x]).join('')}文書を書く画面へは移っていません。`
+    if (left.length === 0) return backgroundInputNow.current === 'none' ? null : `${backgroundLeft[backgroundInputNow.current].what}${notMovedToDocument}`
+    const unknown = left.includes('prescription-unknown') ? `${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : ''
+    if (left.includes('unsaved')) return `${unknown}${EXAM_UNSAVED}`
+    return `${unknown}${left.filter((x) => x !== 'prescription-unknown').map((x) => examLeftHeads[x]).join('')}${notMovedToDocument}`
   }
   const documentsBar = documents === undefined ? null : documentsBarText(examDocuments.counts, encounterId)
   const documentsLeft = documents === undefined || finalizedNotice === null || finalizedNotice !== recordFinalized ? null : documentsAfterFinalize(examDocuments.counts, encounterId)
@@ -2446,7 +2467,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               onRereadAllergy={() => onRereadAllergy?.()}
               onSummary={setRxSummary}
               onDirtyChange={setRxDirty}
+              onInputLeftChange={setRxInputLeft}
               onUnpickedChange={reportRxUnpicked}
+              onCreateUnknownChange={reportRxUnknown}
               registerFlush={registerRxFlush}
               revertable={revertable}
               onOpenSlips={onOpenSlips}
@@ -2487,6 +2510,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               accessReason={accessReason}
               onSummary={setLabSummary}
               onDirtyChange={setLabDirty}
+              onInputLeftChange={setLabInputLeft}
               registerFlush={registerLabFlush}
               reloadToken={labReload}
               revertable={revertable}
@@ -2526,6 +2550,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
                     accessReason={accessReason}
                     onSummary={setNrSummary}
                     onDirtyChange={setNrDirty}
+                    onInputLeftChange={setNrInputLeft}
                     onUnsavedChange={setNrUnsaved}
                     registerFlush={registerNrFlush}
                     reloadToken={nrReload}
@@ -2560,7 +2585,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               {
                 id: 'documents',
                 label: documentsTabText(examDocuments.counts, encounterId),
-                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} />,
+                panel: <DocumentsPane encounterId={encounterId} patientId={patient.patientId} documents={examDocuments} use={documents} cancelled={encounter.status === 'cancelled'} saveBefore={saveBeforeDocument} rxUnknown={rxUnknown} />,
               },
             ]
           : []),

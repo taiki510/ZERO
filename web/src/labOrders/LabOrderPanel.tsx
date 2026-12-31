@@ -74,6 +74,8 @@ type Props = {
   accessReason?: string | null
   onSummary: (summary: LabSummary) => void
   onDirtyChange: (dirty: boolean) => void
+  /** 保存できていない入力が面に残っているか（断られて、もう保存を送らない下書きの入力も数える。#1507）。 */
+  onInputLeftChange?: (left: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /** 増えるたびに一覧を読み直す（記録の確定が下書きで止まったとき。4.8節）。 */
   reloadToken?: number
@@ -240,7 +242,7 @@ const finalizedText = (author: { staffId: string; displayName: string | null }, 
 
 const contentLine = (c: LabContent) => contentLineOf(c)
 
-export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason = null, onSummary, onDirtyChange, registerFlush, reloadToken = 0, revertable = false }: Props) {
+export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason = null, onSummary, onDirtyChange, onInputLeftChange, registerFlush, reloadToken = 0, revertable = false }: Props) {
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
@@ -436,6 +438,10 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
+  const inputLeft = cards.some((c) => keyOf(c) !== c.savedKey)
+  useEffect(() => {
+    onInputLeftChange?.(inputLeft)
+  }, [inputLeft, onInputLeftChange])
 
   const updateCard = useCallback((id: string, f: (c: Card) => Card) => {
     setCards((cs) => cs.map((c) => (c.labOrderId === id ? f(c) : c)))

@@ -77,3 +77,14 @@
 .pickField {
   scroll-margin-block: var(--zero-space-2);
 }
+
+/* 処方を作る・写すボタン：応答を待つ間は disabled にせず aria-disabled にして、フォーカスを残す（ui-guidelines.md UI-7-9 の(1)。#1507） */
+.create[aria-disabled='true'] {
+  color: var(--zero-color-disabled-text);
+  cursor: not-allowed;
+}
+
+/* 開いた知らせ・写した元がない注意がすぐ下に付く見出し：間を詰め、低い画面（1366×660 の面は高さ 121px）でも一緒に見えやすくする（#1507） */
+.noted {
+  margin-bottom: var(--zero-space-1);
+}

@@ -57,6 +57,8 @@ type Props = {
   accessReason: string | null
   onSummary: (summary: NutritionSummary) => void
   onDirtyChange: (dirty: boolean) => void
+  /** 保存できていない入力が欄に残っているか（断られて、もう保存を送らない下書きの入力も数える。#1507）。 */
+  onInputLeftChange?: (left: boolean) => void
   /** 記録の確定を止める、件数に出ない入力の有無。受付が「診察中」のあいだだけ none 以外になる。 */
   onUnsavedChange: (unsaved: NutritionUnsaved) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
@@ -112,7 +114,7 @@ const afterCancel = (t: Cancel, acceptance: Acceptance | null, first: string, no
   ...(t.cause === 'mixup' ? reissueTexts : []),
 ]
 
-export function NutritionRequestPanel({ encounterId, patient, encounterStatus, encounterLine, accessReason, onSummary, onDirtyChange, onUnsavedChange, registerFlush, reloadToken, revertable, onReadRecord }: Props) {
+export function NutritionRequestPanel({ encounterId, patient, encounterStatus, encounterLine, accessReason, onSummary, onDirtyChange, onInputLeftChange, onUnsavedChange, registerFlush, reloadToken, revertable, onReadRecord }: Props) {
   const env = useContext(PatientsEnvContext)
   const statusLabels = useStatusLabels()
   const headingId = useId()
@@ -341,6 +343,10 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
+  const inputLeft = isDirty(editor)
+  useEffect(() => {
+    onInputLeftChange?.(inputLeft)
+  }, [inputLeft, onInputLeftChange])
 
   // 記録の確定を止める入力（14.6。HZ-511）。サーバーに下書きがあれば件数で止まるので、まだないあいだだけ
   const started = encounterStatus === 'in_examination'
