@@ -1,12 +1,13 @@
 // #1415 の PR A の、実装者の通し試験（画面の設計6節の確かめの表で、実装者が足すとした分）。受入テストは lab-frame.e2e.ts。
 // - V-14 のうち検査結果の画面（LR）：管理栄養士が値を読む。結果がある患者と、ない患者（experience-design.md 7節）
+// - 報告の区画の端いっぱいの知らせで、フォーカスの印が切れない（UI-7-3。PR #1574 の画面の確認 U3）
 // - 区画の中で送っても、Shift+Tab で戻った先が、留めた列・留めた見出しの下に隠れない（UI-7-3）
 // V-14 は「予約一覧（栄養指導）から患者を開く」だが、ここでは F2（患者を探す）で開く。開いた後の画面は同じ。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-frame-panes
 import type { Locator, Page } from '@playwright/test'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
 import {
-  addAllergy, button, daysAgo, importLab, main, nav, openPatient, prepareLongPatient, sameDay, staffPage, type Visit,
+  addAllergy, apiOk, button, daysAgo, importLab, main, nav, openPatient, prepareLongPatient, sameDay, staffPage, type Visit,
 } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
@@ -133,5 +134,52 @@ test('#1415・UI-7-3：1366×660 の医師で、8報告の表を右の端まで�
     const [b, h] = [(await upper.boundingBox())!, (await head.boundingBox())!]
     expect.soft(b.y, '戻った［対応を指示する］が、留めた報告の見出しに重なった').toBeGreaterThanOrEqual(h.y + h.height - 1)
   })
+  for (const s of [admin, clerk, doctor]) await s.close()
+})
+
+test('#1415・UI-7-3（検査結果。医師・1366×660）：開いた報告が、もうこの患者の結果にないときの知らせにキーボードで着くと、フォーカスの印の左右と下が、報告の区画の中に見える（ほかの報告が1つある患者）', async ({ page, browser }) => {
+  await sameDay(page, 300_000)
+  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
+  const v = await prepareLongPatient(clerk.page)
+  for (const at of [daysAgo(3), daysAgo(10)]) await importLab(admin.page, clerk.page, v, birthDate, at)
+  const p = doctor.page
+  type Report = { reportId: string; collectedOn: string }
+  const reports = (await apiOk(p, 'GET', `/api/patients/${v.patientId}/lab-results`)).reports as Report[]
+  const gone = reports.toSorted((a, b) => b.collectedOn.localeCompare(a.collectedOn))[0]!.reportId
+  // 新しい報告に指示を出し、結果への対応から［この報告の結果を開く］で開く
+  const resultIds = ((await apiOk(p, 'GET', `/api/lab-reports/${gone}`)).items as { resultId: string }[]).map((x) => x.resultId)
+  const common = { patientId: v.patientId, linkNo: 1, resultIds }
+  const { reviewId } = await apiOk(p, 'POST', `/api/lab-reports/${gone}/reviews`, { requestId: crypto.randomUUID(), ...common })
+  const { kindId } = ((await apiOk(p, 'GET', '/api/lab-followup-kinds')).items as { kindId: string; code: string }[]).find((k) => k.code === 'phone')!
+  await apiOk(p, 'POST', `/api/lab-reports/${gone}/follow-ups`, { requestId: crypto.randomUUID(), ...common, reviewId, kindId, memo: null, encounterId: null, completeAtVisit: false, occurredAt: null, note: null })
+
+  await resizeAndSettle(p, { width: 1366, height: 660 })
+  await openPatient(p, v)
+  await button(nav(p), '結果への対応').click()
+  const open = button(main(p), 'この報告の結果を開く')
+  await expect(open).toBeVisible()
+  // 開くまでの間に、その報告の結び付けが取り消された（結果の表の応答から、その報告だけを除く）
+  await p.route(new RegExp(`/api/patients/${v.patientId}/lab-results(\\?.*)?$`), async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as { reports: Report[] }
+    await route.fulfill({ response, json: { ...body, reports: body.reports.filter((r) => r.reportId !== gone) } })
+  })
+  await open.focus()
+  await p.keyboard.press('Enter')
+  const notice = p.locator('*:focus')
+  await expect(notice).toContainText('選んだ結果は、もうこの患者の結果ではありません')
+  await layoutSettled(p)
+  const cut = await notice.evaluate((el) => {
+    const style = getComputedStyle(el)
+    if (style.outlineStyle === 'none' || parseFloat(style.outlineWidth) < 3) return ['印がない']
+    const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+    let pane = el.parentElement!
+    while (!/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement!
+    const [a, r] = [pane.getBoundingClientRect(), el.getBoundingClientRect()]
+    const left = a.left + pane.clientLeft
+    const beyond = { 左: left - (r.left - out), 右: r.right + out - (left + pane.clientWidth), 下: r.bottom + out - (a.top + pane.clientTop + pane.clientHeight) }
+    return Object.entries(beyond).filter(([, px]) => px > 1).map(([side]) => side)
+  })
+  expect(cut, 'フォーカスの印で、報告の区画の端で切れた辺').toEqual([])
   for (const s of [admin, clerk, doctor]) await s.close()
 })

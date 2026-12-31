@@ -3,9 +3,38 @@
  * 器（#1415 の画面の設計5節）：見出しの行（患者の画面の器 PatientFrame.module.css）・指示の並び・記録の知らせは固定し、左右の列を、残りの高さいっぱいの区画の中で別々に送る。
  */
 
-/* 見出しの行の中の、指示の種類・状態・［指示を取り下げる］の場所。箱を作らず、見出しの行の並びにそのまま入れる */
+/* 見出しの行の中の、指示の種類・状態・［指示を取り下げる］の場所。今の指示のもの（.slot）と、この患者の指示のどれを選んでも足りる見えない場所（.room）を同じます目に重ね、
+   いつもいちばん広いものの幅と高さを取る：段数が、選んだ指示・読み込み中・失敗で変わらず、下の指示の並びが動かない（HZ-570） */
+.headDetail {
+  flex: 1 1 auto;
+  display: grid;
+  min-width: 0;
+}
+
 .slot {
-  display: contents;
+  grid-area: 1 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  min-width: 0;
+}
+
+.room {
+  visibility: hidden;
+}
+
+.room [data-text]::before {
+  content: attr(data-text);
+}
+
+/* 状態のラベル（StateLabel）と同じ幅 */
+.roomState {
+  padding: 0 var(--zero-space-1);
+  border: var(--zero-border-width) solid;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
 }
 
 /* 見出しの行の中の間隔。種類・状態・2つのボタンが並ぶので、患者の画面の器より詰める：2段に折れると、1366×660 の医師の画面で最後の知らせが下に隠れる（V-11）。
@@ -14,25 +43,35 @@
   column-gap: var(--zero-space-2);
 }
 
-/* 操作は右の端に寄せる。［指示を取り下げる］があるときは、それが寄せる */
+/* 操作は右の端に寄せる */
 .withdraw,
 .back {
   margin-left: auto;
 }
 
-.slot:has(.withdraw) + .back {
-  margin-left: 0;
-}
-
-/* 指示の並び（固定）。数が多いときは、この中で送る（左右の列の高さを奪わない） */
+/* 指示の並び（固定）。左に並び、右の端に件数 */
 .orders {
   flex: none;
-  max-height: calc(3.5 * (var(--zero-control-height) + var(--zero-space-1)));
-  overflow-y: auto;
-  position: relative;
-  padding: var(--zero-space-1) var(--zero-space-4);
+  display: flex;
+  align-items: flex-start;
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
+}
+
+/* 数が多いときは、この中で送る（左右の列の高さを奪わない）。件数（.orderCount）は送る所の外に置く */
+.orderPane {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  max-height: calc(3.5 * (var(--zero-control-height) + var(--zero-space-1)));
+  overflow-y: auto;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.orderCount {
+  flex: none;
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-4);
 }
 
 .orderList {

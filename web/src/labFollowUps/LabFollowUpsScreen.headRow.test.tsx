@@ -136,3 +136,56 @@ describe('#1415：記録の後の読み直しに失敗したとき', () => {
     expect(document.activeElement).not.toBe(document.body)
   })
 })
+
+describe('#1415・HZ-570・HZ-574：見出しの行の場所取りと、開いている指示の件数（PR #1574 のレビューの直し）', () => {
+  const doctor: Session = { ...nurse, userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], permissions: [...nurse.permissions, 'lab_result.confirm'] }
+  const list = [
+    followUp({ followUpId: 'f-1', name: '電話で連絡' }),
+    followUp({ followUpId: 'f-2', name: '受診の案内', state: 'unreached' }),
+    followUp({ followUpId: 'f-3', name: '受診時に説明', state: 'withdrawn', withdrawal: { withdrawnAt: '2026-12-17T05:00:00Z', reason: '架空の理由' } }),
+    followUp({ followUpId: 'f-4', name: '手紙で連絡', state: 'completed', linkUnlinked: null }),
+  ]
+  const rooms = () => [...headRow().querySelectorAll('[data-head-room]')]
+  const show = async (session: Session) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const one = list.find((f) => String(input).startsWith(`/api/patients/p-1/lab-followups/${String(f.followUpId)}`))
+        return json(one ?? { patientId: 'p-1', openCount: 2, openExplainAtVisitCount: 0, reports: [{ reportId: 'r-1', collectedOn: '2026-12-14', followUps: list }] })
+      }),
+    )
+    render(<LabFollowUpsScreen patient={patient} session={session} onBackToList={() => undefined} />)
+    await waitFor(() => expect(inHead('電話で連絡')).toBeTruthy())
+  }
+
+  it('件数は、対応待ちと連絡がつかず残すだけを数える（取り下げ・対応済みを数えない）。閉じたものを表示しても変わらない', async () => {
+    await show(doctor)
+    const nav = screen.getByRole('navigation', { name: '指示の並び' })
+    expect(within(nav).getByText('開いている指示 2件')).toBeTruthy()
+    fireEvent.click(within(nav).getByRole('button', { name: '閉じたものを表示' }))
+    expect(within(nav).getAllByRole('button')).toHaveLength(4)
+    expect(within(nav).getByText('開いている指示 2件')).toBeTruthy()
+  })
+
+  it.each([
+    ['医師', doctor, 1],
+    ['看護師', nurse, 0],
+  ] as const)('%s：見えない場所取りは、選んだ指示によらず同じで、画面の文字・読み上げ・押せるボタンに、選んでいない指示の種類・状態・［指示を取り下げる］を足さない', async (_, session, withdraws) => {
+    await show(session)
+    const before = rooms().map((r) => r.outerHTML)
+    expect(before.length).toBeGreaterThan(0)
+    for (const r of rooms()) {
+      expect(r.getAttribute('aria-hidden')).toBe('true')
+      expect(r.textContent).toBe('')
+    }
+    expect(within(headRow()).queryAllByRole('button', { name: '指示を取り下げる' })).toHaveLength(withdraws)
+    expect(inHead('受診の案内')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /^受診の案内/ }))
+    // 読み込み中：前の指示のものは消えるが、場所は同じ
+    expect(inHead('電話で連絡')).toBeNull()
+    expect(rooms().map((r) => r.outerHTML)).toEqual(before)
+    await waitFor(() => expect(inHead('受診の案内')).toBeTruthy())
+    expect(rooms().map((r) => r.outerHTML)).toEqual(before)
+  })
+})

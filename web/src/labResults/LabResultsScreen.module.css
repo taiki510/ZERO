@@ -45,8 +45,11 @@
   background: var(--zero-color-surface);
 }
 
-/* 右の報告。枠は報告そのものが持つ */
+/* 右の報告。枠は報告そのものが持つ。左右の余白は区画の中に置く（外側の余白と同じだけ外へ広げるので、見える位置は変わらない）：
+   端いっぱいに置く知らせの、フォーカスの印の左右が区画の端で切れない（UI-7-3） */
 .reportPane {
+  margin-inline: calc(-1 * var(--zero-panel-gap));
+  padding-inline: var(--zero-panel-gap);
   position: relative;
   min-width: 0;
   min-height: 0;

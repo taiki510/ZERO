@@ -1,6 +1,7 @@
 // 開いている患者の「結果への対応」（LF2。docs/specs/lab-result-followups.md 13.2・13.4 の1）。7.2 で指示の並びを読み、選んだ指示を詳細（LabFollowUpDetail）に出す。
 // 対応待ちの一覧（LF1）から開いたときは、選んだ行の指示（initialFollowUpId）を最初から開く。ほかの指示の詳細を先に読まない（HZ-570）。
 // 器は画面の設計（#1415）：見出しの行と指示の並びを固定し、どの状態でも同じ見出しの行を出す。種類・状態・［指示を取り下げる］は、詳細が見出しの行の中（slot）に描く。
+// 見出しの行の高さは、どの指示を選んでも変えない（HeadRoom）。
 // 指示の並びの応答も、先頭の patientId を開いている患者と照らし、違う応答・患者を切り替える前に頼んだ遅れた応答は捨てる（FS-1・FS-2）。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '../auth/session'
@@ -12,6 +13,34 @@ import { draftDirt, type AttemptDraft } from './attemptDraft'
 import { BackToList, FollowUpTitle, LabFollowUpDetail } from './LabFollowUpDetail'
 import styles from './LabFollowUpDetail.module.css'
 import { followUpStateText } from './state'
+
+/**
+ * 見出しの行の、種類・状態・［指示を取り下げる］の場所を、見えない形で先に取る。見出しの行の段数（下の指示の並びの上端）は、開いている患者と職種だけで決まり、
+ * どの指示を選んでも、読み込み中・失敗でも変わらない（2度押しの2回目が、動いた並びの別の指示に当たらない。HZ-570・UI-5-6）。
+ * - 開いた指示の状態は、選んだまま「対応待ち」から「連絡がつかず残す」に替わるので、どの指示も長いほうで取る（記録した後も動かさない）。それより長いのは、結び付けの取消の後の状態だけ。
+ * - 文字は CSS で描く（data-text）。画面の文字として探せる所・読み上げに、選んでいない指示の種類や状態を出さない。
+ */
+function HeadRoom({ items, canWithdraw }: { items: readonly FollowUpSummary[]; canWithdraw: boolean }) {
+  const longest = followUpStateText('unreached', false)
+  const rooms = new Map<string, { name: string; state: string; withdraw: boolean }>()
+  for (const i of items) {
+    rooms.set(`open:${i.name}`, { name: i.name, state: longest, withdraw: canWithdraw })
+    if (isOpen(i) && !i.linkUnlinked) continue
+    const state = followUpStateText(i.state, i.linkUnlinked)
+    rooms.set(`${state}:${i.name}`, { name: i.name, state, withdraw: false })
+  }
+  return [...rooms].map(([key, room]) => (
+    <div key={key} aria-hidden="true" data-head-room className={`${styles.slot} ${styles.room}`}>
+      <span data-text={room.name} />
+      <span data-text={room.state} className={styles.roomState} />
+      {room.withdraw && (
+        <Button variant="quiet" tabIndex={-1} className={styles.withdraw}>
+          <span data-text="指示を取り下げる" />
+        </Button>
+      )}
+    </div>
+  ))
+}
 
 /** 書きかけがない（患者を切り替えた直後を含む）。 */
 const noDrafts: ReadonlyMap<string, AttemptDraft> = new Map()
@@ -126,25 +155,32 @@ function FollowUpsOfPatient({ patient, session, accessReason = null, initialFoll
     <ZeroLook>
       <div className={`${frame.head} ${styles.headRow}`}>
         <FollowUpTitle ref={titleRef} patient={patient} />
-        <div ref={setSlot} className={styles.slot} />
+        <div className={styles.headDetail}>
+          <div ref={setSlot} className={styles.slot} />
+          <HeadRoom items={items} canWithdraw={session.permissions.includes('lab_result.confirm')} />
+        </div>
         {onBackToList !== undefined && <BackToList ref={backRef} onClick={onBackToList} />}
       </div>
       {items.length > 1 && (
         <nav aria-label="指示の並び" className={styles.orders}>
-          <ul className={styles.orderList}>
-            {shown.map((i) => (
-              <li key={i.followUpId} ref={i.followUpId === selected ? selectedRef : undefined}>
-                <Button variant={i.followUpId === selected ? 'primary' : 'quiet'} aria-current={i.followUpId === selected ? 'true' : undefined} onClick={() => setSelected(i.followUpId)}>
-                  {`${i.name}　${followUpStateText(i.state, i.linkUnlinked)}　指示 ${formatDateTime(i.instructedAt)}${mine.has(i.followUpId) ? '　書きかけあり' : ''}`}
-                </Button>
-              </li>
-            ))}
-            {!showClosed && closedCount > 0 && (
-              <li>
-                <Button onClick={() => setShowClosed(true)}>閉じたものを表示</Button>
-              </li>
-            )}
-          </ul>
+          <div className={styles.orderPane}>
+            <ul className={styles.orderList}>
+              {shown.map((i) => (
+                <li key={i.followUpId} ref={i.followUpId === selected ? selectedRef : undefined}>
+                  <Button variant={i.followUpId === selected ? 'primary' : 'quiet'} aria-current={i.followUpId === selected ? 'true' : undefined} onClick={() => setSelected(i.followUpId)}>
+                    {`${i.name}　${followUpStateText(i.state, i.linkUnlinked)}　指示 ${formatDateTime(i.instructedAt)}${mine.has(i.followUpId) ? '　書きかけあり' : ''}`}
+                  </Button>
+                </li>
+              ))}
+              {!showClosed && closedCount > 0 && (
+                <li>
+                  <Button onClick={() => setShowClosed(true)}>閉じたものを表示</Button>
+                </li>
+              )}
+            </ul>
+          </div>
+          {/* 並びの中を送っても動かない所に置く。5件目からは並びの下に隠れるので、件数で気づかせる（HZ-574） */}
+          <p className={styles.orderCount}>開いている指示 {items.filter(isOpen).length}件</p>
         </nav>
       )}
       {load.kind === 'loading' && (
