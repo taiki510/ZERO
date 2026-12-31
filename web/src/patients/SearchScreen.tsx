@@ -16,9 +16,11 @@ import styles from './SearchScreen.module.css'
 
 type Props = {
   onOpen: (row: IdentityRow) => void
+  /** 探し始めた（［探す］・欄の Enter）。前に開こうとした患者の読み込みを、枠がやめる（#1539）。 */
+  onSearchStart?: () => void
   /** F2 などで、患者IDの欄にフォーカスを置くたびに変わる値。 */
   focusKey: number
-  /** 画面の上に残す知らせ（登録の結果が分からないまま離れたときなど。4.4節）。 */
+  /** 画面の上に残す知らせ（照らし合わせていた患者を閉じたときなど。4.3節）。 */
   notice: string | null
   /**
    * 患者IDの欄に入れて、開いたときに1回だけ探す値（継続管理の［本体で患者を開く］。care-followup.md 12.2）。
@@ -42,7 +44,7 @@ const columns: Column<IdentityRow>[] = [
   { key: 'marks', header: '印', cell: (row) => (row.hasSameKana || row.hasActiveIdentityLink ? <RowIdentityMarks row={row} /> : '―') },
 ]
 
-export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = null }: Props) {
+export function SearchScreen({ onOpen, onSearchStart, focusKey, notice, initialPatientNumber = null }: Props) {
   const [number, setNumber] = useState(initialPatientNumber ?? '')
   const [kana, setKana] = useState('')
   const [birth, setBirth] = useState('')
@@ -88,6 +90,7 @@ export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = 
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    onSearchStart?.()
     const found: Record<string, string> = {}
     const query: SearchQuery = {}
     const condition: string[] = []

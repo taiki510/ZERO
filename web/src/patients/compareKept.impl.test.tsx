@@ -157,7 +157,7 @@ afterEach(() => {
 })
 
 describe('#1510（HZ-005）：候補を閉じる・残す', () => {
-  it('移る前の確かめが出ている間に候補が届いても、［入力を捨てて移る］で候補は閉じる', async () => {
+  it('候補の読み込み中に行き先を押したら（#1539：押した時点で読み込みをやめる）、移る前の確かめが出ている間に候補が届いても開かず、［入力を捨てて移る］の後にも残らない', async () => {
     const server = await start()
     await fill()
     click('登録する')
@@ -166,7 +166,8 @@ describe('#1510（HZ-005）：候補を閉じる・残す', () => {
     await held.asked()
     click(/患者を探す/, await nav())
     await held.deliver()
-    expect(stage(), '窓の後ろで段が出ている（この場面を作れている）').not.toBeNull()
+    expect(stage(), '窓の後ろで候補が開いた').toBeNull()
+    expect(screen.getByRole('button', { name: DISCARD }), '確かめの窓は出たまま').toBeTruthy()
     click(DISCARD)
     await settle()
     expect(screen.getByLabelText('患者ID')).toBeTruthy()
