@@ -488,7 +488,7 @@ describe('#821 (3) 診察を始める前の文（画面の設計5節の1行目�
     await open(server)
     expect(text(recordPane())).toContain(squeeze(`まだ診察を始めていません（${label}）。［診察を始める］を押すと記録を書けます。`))
     expect(text(recordPane())).not.toContain('この受付はまだ「')
-    expect(field('subjective')).toBeNull()
+    for (const n of names) expect(field(n)?.readOnly ?? true, '始める前は書けない').toBe(true)
     await press(button('診察を始める', recordPane()))
     expect(server.sentOf('start').map((s) => [s.enc, s.body.patientId])).toEqual([['e-1', 'p-1']])
     expect(field('subjective')!.readOnly).toBe(false)
