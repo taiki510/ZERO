@@ -1,5 +1,5 @@
 // #1510 の実装で決めた振る舞いの試験（HZ-005）。受入テスト（compareKept.acceptance）が見ていない道だけを置く：
-// 確かめの窓が出ている間に届いた候補、段の間の読み直し（成功・失敗・待つ間に決めた）、候補を閉じた後の行き先と知らせ、ロックで消えた登録の入力の知らせの種類、段の間の保険の知らせ。
+// 確かめの窓が出ている間に届いた候補、段の間の読み直し（成功・失敗・待つ間に決めた）、別の患者を読み込んでいる間に決めた［同じ人だった］、候補を閉じた後の行き先と知らせ、ロックで消えた登録の入力の知らせの種類、段の間の保険の知らせ。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
@@ -289,7 +289,7 @@ describe('PR #1537 の必須（HZ-005・HZ-007・患者の識別）：別の患�
     expectDecided()
   })
 
-  it('対照：決めなければ、届いた相手が開く。決めた後にもう一度押せば、相手を開ける', async () => {
+  it('対照（止めすぎない）：決めた後にもう一度相手を押せば、相手を開ける', async () => {
     const server = await start()
     await toStage()
     const first = await openOther(server)
