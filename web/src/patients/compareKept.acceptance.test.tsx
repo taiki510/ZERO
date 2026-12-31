@@ -839,12 +839,17 @@ describe('#1510 コメントの3（HZ-005・HZ-007・患者の識別）：候補
     expect(server.writes).toEqual([])
   })
 
-  it('対照（止めすぎない）：確かめの窓で［この画面に残る］を選んだ後に届けば、段が出る。続けて別の候補を押したら、後から押した候補の段だけが出る', async () => {
+  // 行き先を押した時点で読み込みをやめ、残っても戻さない（#1539 の【画面の設計】(5)。#1510 のときは、残った後に届けば段が出る前提だった）
+  it('対照（止めすぎない）：確かめの窓で［この画面に残る］を選んだ後に届いても、候補の一覧のまま（行き先を押した時点で、読み込みをやめている）。もう一度押せば段が出る。続けて別の候補を押したら、後から押した候補の段だけが出る', async () => {
     const { server, held, seen } = await pendingOpen()
     press(within(await navList()).getByRole('button', { name: /患者を探す/ }))
     press(button('この画面に残る', leaveDialog()!))
     await held.deliver()
-    await expectStage('p-1', '残った後に届いた')
+    await settle()
+    await atCandidates()
+    expect(main().textContent, '残った後に届いて、段が出た').not.toContain('登録の途中です')
+    press(button(openButton('p-1')))
+    await expectStage('p-1', '残って、もう一度押した')
     press(button(DIFFERENT))
     await atCandidates()
 

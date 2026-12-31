@@ -1,6 +1,6 @@
 // #1539（リスクA：患者と記録の同一性）の実装前の受入テスト。患者の登録の送信中・患者の読み込み中に画面を移ったら、後から届いた応答で、移った先が患者の画面に替わらないこと（HZ-007）。
-// 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1539 の受入条件と2つのコメント、PR #1537 のコードのレビュー E1（3つの形）と臨床安全のレビュー、patients-ui.md 2.2・4.2〜4.4節、ui-guidelines.md の UI-6-12（守る）、hazards.md の HZ-007・HZ-003。
-// 知らせの文と置き場所は決まっていない。「登録」と、登録できた患者の患者ID が、移った先で操作せずに読めれば（role が status か alert）通る。
+// 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1539 の受入条件と2つのコメント、PR #1537 のコードのレビュー E1（3つの形）と臨床安全のレビュー、patients-ui.md 2.2・4.2〜4.4節、ui-guidelines.md の UI-6-12（守る）、hazards.md の HZ-007・HZ-003、#1539 の【画面の設計】のコメント（下の「画面の設計 (1)」〜「(5)」）。
+// 知らせの文は【画面の設計】(3)・(4) のとおり。文の全体を照らすのは「結果が分からない」だけで、登録できたことは「登録」と患者ID が移った先で操作せずに読めれば（role が status か alert）通る。ほかの行の文と、置き場・消えるときは、実装のPRの試験で確かめる。
 // 照らし合わせの段と、候補の患者の読み込みは compareKept.acceptance.test.tsx（#1510）。ここは、段と関係のない患者の読み込みと、登録の応答を見る。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +57,8 @@ class Server {
   calls: Call[] = []
   /** 重複の候補がいる人（1回目の［登録する］に 409 で答える）。 */
   duplicates = new Set<Person>()
+  /** 「同一人物の疑い」の相手（帯2から直接開ける）。 */
+  linked = new Map<Key, Key>()
   private locked = false
   private addresses = new Map<Key, string>()
   private versions = new Map<Key, number>()
@@ -131,9 +133,11 @@ class Server {
   identity = (k: Key): Json => ({ ...patients[k], hasSameKana: false, hasActiveIdentityLink: false })
   private version = (k: Key) => `v-${patients[k].patientId}-${this.versions.get(k) ?? 1}`
   private detail(k: Key): Json {
+    const other = this.linked.get(k)
     return {
-      ...this.identity(k), demographicsVersion: { versionId: this.version(k), version: this.versions.get(k) ?? 1, changeKind: 'registration', recordedAt: at, recordedBy: staff }, postalCode: null,
-      address: this.addresses.get(k) ?? '架空県架空市本町1-1-1', phone: null, registeredAt: at, registeredBy: staff, pendingCorrectionReview: false, versions: [], identityLinks: [], identityLinkHistory: [],
+      ...this.identity(k), hasActiveIdentityLink: other !== undefined, demographicsVersion: { versionId: this.version(k), version: this.versions.get(k) ?? 1, changeKind: 'registration', recordedAt: at, recordedBy: staff }, postalCode: null,
+      address: this.addresses.get(k) ?? '架空県架空市本町1-1-1', phone: null, registeredAt: at, registeredBy: staff, pendingCorrectionReview: false, versions: [], identityLinkHistory: [],
+      identityLinks: other === undefined ? [] : [{ linkId: 'l-1', otherPatient: patients[other], reason: '架空の理由', createdAt: at, createdBy: staff, removal: null }],
     }
   }
 }
@@ -257,11 +261,13 @@ const screenNow = () => ({
   focus: document.activeElement === document.body ? null : document.activeElement,
   dialogs: screen.queryAllByRole('dialog').map((d) => d.textContent),
 })
+const LOADING = '患者の基本情報を読み込んでいます'
 /** 応答を届けても、出ている画面が（途中の一瞬も）k の画面に替わらず、ほかの何も変わらない。 */
 async function expectUntouched(k: Key, where: string, deliver: () => Promise<void>): Promise<void> {
   const before = screenNow()
   let flashed = false
-  const observer = new MutationObserver(() => void (flashed ||= shown(k) || inBanner().includes(k)))
+  // k が「同一人物の疑い」の相手なら、帯2には初めから k の患者IDが出ている
+  const observer = new MutationObserver(() => void (flashed ||= shown(k) || (inBanner().includes(k) && !before.patient.includes(k))))
   observer.observe(document.body, { childList: true, subtree: true, characterData: true })
   await deliver()
   await settle()
@@ -269,19 +275,37 @@ async function expectUntouched(k: Key, where: string, deliver: () => Promise<voi
   expect({ ...screenNow(), focus: null }, `${where}：移った先の画面が変わった`).toEqual({ ...before, focus: null })
   expect(document.activeElement === before.focus || before.focus === null, `${where}：書いている欄からフォーカスが外れた`).toBe(true)
   expect(flashed, `${where}：一瞬、${k} の画面になった`).toBe(false)
-  expect(main().textContent, `${where}：読み込み中の表示が残った`).not.toContain('患者の基本情報を読み込んでいます')
+  expect(main().textContent, `${where}：読み込み中の表示が残った`).not.toContain(LOADING)
+  // やめた読み込みの失敗の文も出さない（画面の設計 (5)。患者の画面に出ると、いま開いている患者を読めなかったと読める。UI-6-12）
+  expect(notices().filter((t) => /患者の基本情報を読み込めませんでした|この患者を開けませんでした/.test(t)), `${where}：やめた読み込みの失敗の文が出た`).toEqual([])
 }
 const notices = () => [...screen.queryAllByRole('status'), ...screen.queryAllByRole('alert')].map((n) => n.textContent)
+const ABOUT_HANAKO = /試験|花子|シケン|ハナコ|1990/
 /** 花子の登録ができたことが、移った先で分かる（患者IDで、後から探せる）。times は、職員が花子の登録を始めた回数。 */
 const expectRegistrationKnown = (server: Server, where: string, times = 1) => {
   const known = notices().filter((t) => t.includes('登録') && t.includes(num7('hanakoNew')) && !/登録(されて|できて)いません|登録できません/.test(t))
   expect(known, `${where}：花子を登録できたこと（患者ID ${num7('hanakoNew')}）が分からない`).not.toEqual([])
-  // 開いている患者・次の人の登録の画面に、前の人の氏名は出さない（UI-6-12）
-  if (inBanner().length > 0 || screen.queryByLabelText(NAME) !== null) expect(known.join(), `${where}：知らせに前の人の氏名がある`).not.toMatch(/花子/)
+  // 前の人の氏名・カナ・生年月日は、どの画面でも出さない（UI-6-12、画面の設計 (3)）
+  expect(known.join(), `${where}：知らせに前の人の氏名・カナ・生年月日がある`).not.toMatch(ABOUT_HANAKO)
   expect(new Set(server.registrations('hanako').map((c) => c.body.requestId)).size, `${where}：花子を別の識別子で送り直した`).toBe(times)
 }
-/** 登録できたかどうか分かっていないことの知らせ（文は決まっていないので、言い方の幅を持たせる）。 */
-const unclearNotices = () => notices().filter((t) => t.includes('登録') && /分かっていません|分かりません|分からない|確かめられません|確かめられていません/.test(t))
+/**
+ * 花子を登録できたかどうか分かっていないことの知らせが、1件だけ出ている（文は、画面の設計 (3) の「分からない」と (4)）。
+ * 探す手がかり（カナと生年月日）は［患者を探す］の画面でだけ出し、氏名はどの画面でも出さない。sentAt は、最後に送った時刻。
+ */
+async function expectUnclear(where: string, sentAt = '\\d{2}:\\d{2}'): Promise<void> {
+  const text = new RegExp(`${sentAt} に送った前の登録は、できたかどうか分かっていません。入れ直す前に、［患者を探す］で、登録されているかを確かめてください。`)
+  await waitFor(() => expect(notices().join('\n'), `${where}：前の登録ができたか分かっていないことが、分からない`).toMatch(text))
+  expect(main().textContent.split('できたかどうか分かっていません'), `${where}：知らせが1件でない`).toHaveLength(2)
+  const unclear = notices().filter((t) => text.test(t)).join('\n')
+  if (headings().includes('患者を探す')) {
+    expect(unclear, `${where}：探す手がかりがない`).toMatch(/（カナ「シケン\s?ハナコ」、生年月日 1990\/02\/02）/)
+    expect(unclear, `${where}：知らせに前の人の氏名がある`).not.toMatch(/試験|花子/)
+  } else {
+    expect(unclear, where).toContain('カナと生年月日は、［患者を探す］の画面に出ます。')
+    expect(unclear, `${where}：知らせに前の人の氏名・カナ・生年月日がある`).not.toMatch(ABOUT_HANAKO)
+  }
+}
 const expectNoFalseRegistration = (where: string) => expect(notices().filter((t) => /登録しました/.test(t)), `${where}：登録できていないのに「登録しました」と出た`).toEqual([])
 
 /** 直美の登録が、直美の内容と、花子とは別の識別子で送られ、直美が開く。 */
@@ -297,6 +321,7 @@ async function expectNaomiRegistered(server: Server, where: string): Promise<voi
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -502,7 +527,7 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
   }
   /** 登録できたかどうか分からない応答。 */
   const unclear = ['結果が分からない（503）', 'サーバーの誤り（500）', '通信が切れた']
-  it.each(Object.keys(answers))('次の人の登録を入れている間に、前の人の%s が届く：候補も誤りも出ず、欄はそのまま書け、次の人を登録できる（503・500・切断では、前の登録ができたか分かっていないことも、氏名・カナなしで分かる。HZ-003）', async (name) => {
+  it.each(Object.keys(answers))('次の人の登録を入れている間に、前の人の%s が届く：候補も誤りも出ず、欄はそのまま書け、次の人を登録できる（503・500・切断では、前の登録ができたか分かっていないことも、氏名・カナ・生年月日なしで分かる。HZ-003）', async (name) => {
     const server = await start()
     const held = await sendHanako(server)
     await fill('naomi')
@@ -510,11 +535,8 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
     for (const text of ['登録の前に確かめてください', num7('hanakoKnown'), 'カナの形が正しくありません', '住所が長すぎます', '入力した内容とは違う内容で登録されています']) expect(main().textContent, name).not.toContain(text)
     expect(screen.queryByRole('button', { name: '登録されたか確かめる' }), name).toBeNull()
     expectNoFalseRegistration(name)
-    if (unclear.includes(name)) {
-      // 捨てた書き込みを、黙って消さない。次の人の画面なので、前の人の氏名・カナは出さない（UI-6-12）
-      expect(unclearNotices(), `${name}：前の登録ができたか分かっていないことが、分からない`).not.toEqual([])
-      expect(unclearNotices().join(), `${name}：知らせに前の人の氏名・カナがある`).not.toMatch(/試験|花子|シケン|ハナコ/)
-    }
+    // 捨てた書き込みを、黙って消さない（UI-6-12）
+    if (unclear.includes(name)) await expectUnclear(name)
     press(button('登録する'))
     await expectNaomiRegistered(server, name)
   })
@@ -534,14 +556,54 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
     expect(server.registrations('naomi')).toHaveLength(1)
   })
 
-  it.each(unclear)('途中で止まった（患者を探す画面へ移った後に、%s）：できたかどうか分かっていないことと、探す手がかり（カナ）が残る（patients-ui.md 4.4節の3。HZ-003）', async (name) => {
+  it.each(unclear)('途中で止まった（患者を探す画面へ移った後に、%s）：できたかどうか分かっていないことと、探す手がかり（カナと生年月日）が残る（patients-ui.md 4.4節の3。HZ-003）', async (name) => {
     const server = await start()
     const held = await sendHanako(server)
     await go(/患者を探す/)
     await expectUntouched('hanakoNew', name, () => held.deliver(answers[name]))
     expectNoFalseRegistration(name)
-    expect(unclearNotices().filter((t) => /シケン\s*ハナコ/.test(t)), `${name}：花子を登録できたか分かっていないことが、分からない`).not.toEqual([])
+    await expectUnclear(name)
     expect(server.registrations('hanako')).toHaveLength(1)
+  })
+
+  it.each(['予約一覧', '別の患者を開いて住所を書いている', '別の患者の過去の記録'])('途中で止まった（%s へ移った後に、503）：どの画面でも、できたかどうか分かっていないことが、氏名・カナ・生年月日なしで分かる。その後［患者を探す］へ移ると、カナと生年月日が出る（画面の設計 (4)。HZ-003）', async (name) => {
+    const place = places[name]!
+    const server = await start()
+    const held = await sendHanako(server)
+    await place.go(server)
+    await expectUntouched('hanakoNew', name, () => held.deliver(answers['結果が分からない（503）']))
+    expectNoFalseRegistration(name)
+    await expectUnclear(name)
+    await place.carryOn?.(server)
+    await go(/患者を探す/)
+    await expectUnclear(`${name} から患者を探すへ`)
+  })
+
+  it.each(['予約一覧', '次の人の登録を入れている（E1 の1つ目の形）'])('途中で止まった（登録の画面で「確かめられませんでした」と出てから、%s へ移る）：できたかどうか分かっていないことが、移った先でも分かる（画面の設計 (4)。HZ-003）', async (name) => {
+    const place = places[name]!
+    const server = await start()
+    const held = await sendHanako(server)
+    await held.deliver(answers['結果が分からない（503）'])
+    expect(button('登録されたか確かめる')).toBeDefined()
+    await place.go(server)
+    await expectUnclear(name)
+    await place.carryOn?.(server)
+  })
+
+  it.each(['入力が不正（400）', '権限がない（403）'])('［登録されたか確かめる］の送り直しの途中で移り、%s が届く：最初の送信が通っていないとは言えないので、「できませんでした」でなく「分かっていません」と出る。時刻は、最後に送った時刻（画面の設計 (2)・(3)。HZ-003）', async (name) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-12T01:12:00Z') })
+    const server = await start()
+    const first = await sendHanako(server)
+    await first.deliver(answers['結果が分からない（503）'])
+    vi.setSystemTime(new Date('2026-12-12T01:15:00Z'))
+    const again = server.holdRegistration()
+    press(button('登録されたか確かめる'))
+    await again.asked()
+    vi.setSystemTime(new Date('2026-12-12T01:18:00Z'))
+    await go('予約一覧')
+    await expectUntouched('hanakoNew', name, () => again.deliver(answers[name]))
+    await expectUnclear(name, '10:15')
+    expect(notices().filter((t) => /登録.*できませんでした|まだ登録していません/.test(t)), `${name}：登録されていないと言い切った`).toEqual([])
   })
 })
 
@@ -576,9 +638,8 @@ describe('#1539 受入条件1(a)・(b)・2（HZ-007・HZ-003）：登録はで�
 
 describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の読み込み中に画面を移り、後から応答が届いても、移った先は替わらない', () => {
   /** 太郎を開いた後、太朗（同じ読み）を読み込んでいる間に移る。 */
-  const moves: Record<string, Place & { onPatient?: true }> = {
+  const moves: Record<string, Place> = {
     '左の列の［基本情報］で前の患者に戻り、住所を書いている': {
-      onPatient: true,
       go: async () => {
         await go('基本情報')
         await expectOpen('taro', '前の患者に戻った')
@@ -587,7 +648,6 @@ describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の�
       carryOn: (server) => saveWriting(server, 'taro'),
     },
     '前の患者の過去の記録': {
-      onPatient: true,
       go: () => go('過去の記録'),
       carryOn: async () => {
         await go('基本情報')
@@ -596,7 +656,6 @@ describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の�
     },
     // 次の2つは、左の列の共通の口（Workspace の go）を通らない移り先
     '前の患者の［検査結果］': {
-      onPatient: true,
       go: async () => {
         await go('検査結果')
         await expectLabResults('検査結果へ移った')
@@ -651,8 +710,6 @@ describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の�
     const held = await loading(server)
     await moves[move]!.go(server)
     await expectUntouched('taroAlike', where, () => held.deliver(readAnswers[answer]))
-    // 前の患者の画面に出すと、いま開いている患者を読めなかったと読める（UI-6-12 の「今の対象の知らせとして出さない」）。患者の画面でない所では、出すかどうかを問わない
-    if (moves[move]!.onPatient) expect(notices().filter((t) => /患者の基本情報を読み込めませんでした|この患者を開けませんでした/.test(t)), where).toEqual([])
     expect(server.writes).toEqual([])
     await (move === '次の人の登録を入れている' ? naomiAlone() : moves[move]!.carryOn?.(server))
   })
@@ -692,6 +749,227 @@ describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の�
     await open('taroAlike')
     await startWriting()
     await saveWriting(server, 'taroAlike')
+  })
+})
+
+// ───────── 画面の設計 (5)：読み込み中に、いま出ている画面の行き先をもう一度押す ─────────
+
+describe('#1539 受入条件1(b)・2、画面の設計 (5)（HZ-007・患者の識別）：患者の読み込み中に、いま出ているのと同じ画面をもう一度押す・探し直すと、押した時点で読み込みをやめ、後から応答が届いても替わらない', () => {
+  const answerNames = Object.keys(readAnswers)
+  /** 押した直後（次の応答を待たない）に、読み込みをやめている。 */
+  const expectStopped = (where: string) => expect(main().textContent, `${where}：押した時点で、読み込みをやめていない`).not.toContain(LOADING)
+  const searchForm = () => screen.getByRole('form', { name: '患者を探す条件' })
+  const startTyping = () => type('患者ID', '123')
+  const openByRow = async (k: Key) => {
+    fireEvent.keyDown(screen.getByRole('row', { name: new RegExp(num7(k)) }), { key: 'Enter' })
+    await expectOpen(k, '探し直した患者')
+  }
+  /** ［患者を探す］の画面のままの押し直し。press：押す。then：その後の作業を始める。carryOn：届いた後も続けられる。 */
+  const again: Record<string, { press: () => void; then: () => Promise<void> | void; carryOn: () => Promise<void> }> = {
+    'F2': { press: () => fireEvent.keyDown(window, { key: 'F2' }), then: startTyping, carryOn: () => open('hanakoKnown') },
+    '左の列の［患者を探す］': { press: () => press(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: /患者を探す/ })), then: startTyping, carryOn: () => open('hanakoKnown') },
+    '別の人を［探す］': {
+      press: () => {
+        type('患者ID', patients.hanakoKnown.patientNumber)
+        press(button('探す'))
+      },
+      then: async () => void (await screen.findByRole('row', { name: new RegExp(num7('hanakoKnown')) })),
+      carryOn: () => openByRow('hanakoKnown'),
+    },
+    '別の人を、欄の Enter で探す': {
+      press: () => {
+        type('患者ID', patients.hanakoKnown.patientNumber)
+        // jsdom は、欄の Enter でフォームを送らない
+        fireEvent.submit(searchForm())
+      },
+      then: async () => void (await screen.findByRole('row', { name: new RegExp(num7('hanakoKnown')) })),
+      carryOn: () => openByRow('hanakoKnown'),
+    },
+  }
+  it.each(Object.keys(again).flatMap((w) => answerNames.map((a) => [w, a] as const)))('［患者を探す］で行を開いた直後に、%s、応答：%s', async (way, answer) => {
+    const where = `${way}・${answer}`
+    const server = await start()
+    await open('taro')
+    const held = server.holdRead('taroAlike')
+    await pressRow('taroAlike')
+    await held.asked()
+    expect(main().textContent, '読み込み中').toContain(LOADING)
+    again[way]!.press()
+    expectStopped(where)
+    await again[way]!.then()
+    await settle()
+    await expectUntouched('taroAlike', where, () => held.deliver(readAnswers[answer]))
+    await again[way]!.carryOn()
+  })
+
+  /** 太郎を開き、帯2の「同一人物の疑い」の相手（太朗）を読み込んでいる。基本情報は出たまま。 */
+  const loadLinked = async (server: Server, writing: boolean) => {
+    server.linked.set('taro', 'taroAlike')
+    await pressRow('taro')
+    await waitFor(() => expect(shown('taro')).toBe(true))
+    await settle()
+    if (writing) await startWriting()
+    const held = server.holdRead('taroAlike')
+    press(button(`患者ID ${num7('taroAlike')}`, banner()))
+    await discardIfAsked()
+    await held.asked()
+    expect(main().textContent, '読み込み中').toContain(LOADING)
+    expect(shown('taro'), '読み込みの間は、基本情報が出たまま').toBe(true)
+    return held
+  }
+  it.each(answerNames)('基本情報を出したまま相手を読み込んでいる間に、左の列の［基本情報］を押す：画面も書きかけもそのままで、読み込みだけをやめる。応答：%s', async (answer) => {
+    const server = await start()
+    const held = await loadLinked(server, false)
+    await startWriting()
+    const before = screenNow()
+    press(within(await nav()).getByRole('button', { name: '基本情報' }))
+    expectStopped(answer)
+    expect({ ...screenNow(), focus: null }, `${answer}：押し直しで、画面か書きかけが変わった`).toEqual({ ...before, focus: null })
+    await expectUntouched('taroAlike', answer, () => held.deliver(readAnswers[answer]))
+    await saveWriting(server, 'taro')
+  })
+
+  it.each(['窓が出ている間', '［この画面に残る］の後'] as const)('読み込み中に行き先を押し、離れる前の確かめで［この画面に残る］を選んでも、読み込みは戻らない（応答が届くのは%s）', async (when) => {
+    const server = await start()
+    const held = await loadLinked(server, true)
+    press(within(await nav()).getByRole('button', { name: '予約一覧' }))
+    const dialog = leaveDialog()
+    expect(dialog, '書きかけがあるので、確かめが出る').not.toBeNull()
+    expectStopped(when)
+    const deliver = () => expectUntouched('taroAlike', when, () => held.deliver())
+    if (when === '窓が出ている間') await deliver()
+    press(button('この画面に残る', dialog!))
+    await settle()
+    if (when === '［この画面に残る］の後') await deliver()
+    expect(leaveDialog()).toBeNull()
+    expect(shown('taro'), when).toBe(true)
+    await saveWriting(server, 'taro')
+  })
+
+  it('対照（止めすぎない）：欄に打つだけでは、読み込みをやめない（待てば開く）', async () => {
+    const server = await start()
+    await open('taro')
+    const held = server.holdRead('taroAlike')
+    await pressRow('taroAlike')
+    await held.asked()
+    type('患者ID', '999')
+    type('カナ（先頭から）', 'カク')
+    await settle()
+    expect(main().textContent, '読み込みが続いている').toContain(LOADING)
+    await held.deliver()
+    await expectOpen('taroAlike', '欄に打っただけ')
+  })
+})
+
+// ───────── 画面の設計 (1)：離れる前の確かめの窓が出ている間に、登録の応答が届く ─────────
+
+describe('#1539 受入条件1(a)・2、画面の設計 (1)（HZ-007・HZ-003）：送信中に離れる前の確かめの窓が出ている間に届いた登録の応答は、答えるまで当てない', () => {
+  /** answer：届く応答。stayed：残ったら、ふつうの登録と同じに当たる。left：移ったら、前の登録の結果として知らせる。 */
+  const lates: Record<string, { answer?: () => Answer; stayed: (server: Server) => Promise<void>; left: (server: Server) => Promise<void> | void }> = {
+    '登録できた（201）': {
+      stayed: async (server) => {
+        await expectOpen('hanakoNew', '残った')
+        expect(main().textContent).toMatch(new RegExp(`登録しました.*${num7('hanakoNew')}`))
+        await startWriting()
+        await saveWriting(server, 'hanakoNew')
+      },
+      left: (server) => expectRegistrationKnown(server, '移った'),
+    },
+    '重複の候補（409）': {
+      answer: () => duplicate('hanako'),
+      stayed: async (server) => {
+        press(await screen.findByRole('button', { name: DISTINCT }), 0)
+        await expectOpen('hanakoNew', '残って、別人として登録した')
+        expect(new Set(server.registrations('hanako').map((c) => c.body.requestId)).size).toBe(1)
+      },
+      left: () => expect(notices().join('\n')).toMatch(/\d{2}:\d{2} に送った前の登録は、まだ登録していません。/),
+    },
+    '入力が不正（400）': {
+      answer: () => problem(400, 'validation', { errors: { address: ['住所が長すぎます'] } }),
+      stayed: async () => {
+        expect(main().textContent).toContain('住所が長すぎます')
+        type('住所', '架空県架空市花見台9')
+        press(button('登録する'))
+        await expectOpen('hanakoNew', '残って、直して登録した')
+      },
+      left: () => expect(notices().join('\n')).toMatch(/\d{2}:\d{2} に送った前の登録は、できませんでした。/),
+    },
+    '結果が分からない（503）': {
+      answer: () => problem(503, 'commit-outcome-unknown'),
+      stayed: async (server) => {
+        press(await screen.findByRole('button', { name: '登録されたか確かめる' }))
+        await expectOpen('hanakoNew', '残って、登録されたか確かめた')
+        expect(new Set(server.registrations('hanako').map((c) => c.body.requestId)).size).toBe(1)
+      },
+      left: () => expectUnclear('移った'),
+    },
+  }
+  const readsOfHanako = (server: Server) => server.calls.filter((c) => byUrl(c.url) === 'hanakoNew')
+  /** 窓の後ろで応答が届いても、画面も窓も知らせも変わらず、登録した患者を読みにも行かない。 */
+  const expectHeldBack = async (server: Server, held: Held, name: string) => {
+    const before = notices()
+    await expectUntouched('hanakoNew', `${name}：窓が出ている間`, () => held.deliver(lates[name]!.answer))
+    expect(notices(), `${name}：窓が出ている間に、知らせが変わった`).toEqual(before)
+    expect(main().textContent, `${name}：窓の後ろは、送っている途中のまま`).toContain('登録しています')
+    expect(readsOfHanako(server), `${name}：答える前に、登録した患者を読んだ`).toEqual([])
+  }
+  const askToLeave = async () => {
+    press(within(await nav()).getByRole('button', { name: '予約一覧' }))
+    const dialog = leaveDialog()
+    expect(dialog, '送っている間に移ろうとしたら、確かめが出る').not.toBeNull()
+    return dialog!
+  }
+  /** 登録は取り消されないので、「登録されていません」と言い切らない（HZ-003）。 */
+  const expectSentText = (dialog: HTMLElement) => {
+    expect(dialog.textContent).toContain('登録を送りました。できたかどうかは、まだこの画面に出ていません。移っても、登録は取り消されません。結果は、移った先の画面の上に出します。')
+    expect(dialog.textContent).not.toContain('登録されていません')
+  }
+
+  it.each(Object.keys(lates))('%s が届いた後に［この画面に残る］：ふつうの登録と同じに当たり、続けられる', async (name) => {
+    const server = await start()
+    const held = await sendHanako(server)
+    const dialog = await askToLeave()
+    await expectHeldBack(server, held, name)
+    expectSentText(dialog)
+    press(button('この画面に残る', dialog))
+    await settle()
+    expect(leaveDialog()).toBeNull()
+    await lates[name]!.stayed(server)
+  })
+
+  it.each(Object.keys(lates))('%s が届いた後に［入力を捨てて移る］：移った先は替わらず、前の登録の結果が1件だけ知らされる', async (name) => {
+    const server = await start()
+    const held = await sendHanako(server)
+    const dialog = await askToLeave()
+    await expectHeldBack(server, held, name)
+    expectSentText(dialog)
+    press(button('入力を捨てて移る', dialog))
+    await screen.findByRole('heading', { level: 1, name: '予約一覧' })
+    await settle()
+    expect(shown('hanakoNew'), name).toBe(false)
+    expect(inBanner(), name).toEqual([])
+    expect(screen.queryAllByRole('dialog'), name).toEqual([])
+    for (const text of [num7('hanakoKnown'), '住所が長すぎます']) expect(main().textContent, name).not.toContain(text)
+    expect(readsOfHanako(server), `${name}：移った後に、登録した患者を読んだ`).toEqual([])
+    await lates[name]!.left(server)
+    expect(main().textContent.split('に送った前の登録'), `${name}：知らせが1件でない`).toHaveLength(2)
+    expect(notices().join('\n'), `${name}：知らせに前の人の氏名・カナ・生年月日がある`).not.toMatch(ABOUT_HANAKO)
+    expect(server.registrations('hanako')).toHaveLength(1)
+  })
+
+  it.each(['この画面に残る', '入力を捨ててログアウトする'])('ログアウトの前の確かめの窓が出ている間に 201 が届き、［%s］：答えるまで当てない', async (choice) => {
+    const server = await start()
+    const held = await sendHanako(server)
+    press(button('ログアウト', screen.getByRole('banner')))
+    const dialog = await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })
+    await expectHeldBack(server, held, '登録できた（201）')
+    expect(dialog.textContent).toContain('登録を送りました。できたかどうかは、まだこの画面に出ていません。ログアウトしても登録は取り消されませんが、結果の知らせは出ません。この画面に残って、結果を待ってください。')
+    press(button(choice, dialog))
+    if (choice === 'この画面に残る') return lates['登録できた（201）']!.stayed(server)
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: '業務の行き先' })).toBeNull())
+    await settle()
+    expect(readsOfHanako(server), 'ログアウトした後に、登録した患者を読んだ').toEqual([])
+    expect(document.body.textContent).not.toContain(num7('hanakoNew'))
   })
 })
 
