@@ -3,7 +3,7 @@
 // 処方の「作れたか分からない」（#1507）と重なったときの知らせ、済んだ理由が出たままにならないこと。架空の患者・職員・薬だけを使う。
 import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createPost, docPane, examBar, haruko, json, openDocTab, openExam, orderTab, orders, pause, press, pressable, problem, recordFinalize, recordSave, squeeze, start, stop, writing, type Call, type Desk } from '../documents/documentKit.test'
+import { createPost, docPane, examBar, haruko, json, openDocTab, openExam, orderTab, orders, pause, press, pressable, problem, recordFinalize, recordSave, squeeze, start, stop, unmount, writing, type Call, type Desk } from '../documents/documentKit.test'
 import { encounterDetail } from '../nextVisit/testkit'
 import { draft as rxDraft, line, listJson, p1 as rxPatient, rx, visit, world } from '../prescriptions/correctionKit.test'
 import { examLeftHeads, howFinalizeUnknown, notMovedForFinalize, notMovedForRecord, notRevertedForFinalize, notRevertedForRecord, withoutRecordUnknown, type RecordNow } from './leaveExam'
@@ -260,6 +260,29 @@ describe('#1521 受入条件1・2：確定が分からない間に、処方の�
       expect(within(d).getAllByRole('button').map((b) => b.textContent)).toEqual(['この画面に残る', discard])
     },
   )
+
+  it('［状態を戻す］：ほかに書きかけがなくても、窓を開かずに同じ1文を出す（開き直すと［確定されたか確かめる］が消える）', async () => {
+    const { desk } = await open()
+    await unknownFinalize(desk)
+    await push('状態を戻す')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(said(notices('状態を戻していません')[0])).toBe(squeeze(notRevertedForFinalize))
+    expect(screen.getByRole('button', { name: '確定されたか確かめる' })).toBeTruthy()
+  })
+
+  it.each([['最初の確定', false], ['確かめ直し', true]])('%sの答え（200）を待つ間に画面が消えた（ロックなど）：答えが届いても、文書の件数の読み直しを含めて、続きの要求を1つも送らない（次にログインした人の Cookie で送らない）', async (_, again) => {
+    const { desk } = await open()
+    if (again) await unknownFinalize(desk)
+    const held = desk.hold(recordFinalize)
+    await push(again ? '確定されたか確かめる' : '内容を確かめて確定する', again ? undefined : examBar())
+    await push(again ? '確定されたか確かめる' : '確定する', screen.getByRole('dialog', { name: '記録を確定する' }))
+    expect(held.arrived()).toBe(true)
+    unmount()
+    const sent = desk.calls.length
+    await held.release()
+    await pause()
+    expect(desk.calls.slice(sent)).toEqual([])
+  })
 
   it('［状態を戻す］・文書へ移る：先に確定を確かめるのが順番なので、確定の1文だけを出す。確かめて確定していたと分かったら、どちらの文も消える', async () => {
     const { desk } = await open()
