@@ -249,6 +249,48 @@ describe('UI-5-6（#1391）：知らせを読む前の、続けての押し・En
   })
 })
 
+describe('UI-6-9（#1391）：知らせが面の外に隠れている間の［保存する］は受けず、知らせを見せる（面を下へ送って印を付けた後など）', () => {
+  /** text を含む知らせだけを、画面の上の外に置く（jsdom は配置を計算しない）。 */
+  const hide = (text: RegExp) => {
+    const real = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.tabIndex === -1 && text.test(this.textContent ?? '') && this.textContent?.startsWith('注意') === true ? new DOMRect(0, -200, 500, 100) : real.call(this)
+    })
+  }
+
+  it.each<[string, RegExp, () => Promise<void>]>([
+    ['印を付けた後の読み直しで替わった', /架空 看子が基本情報を変えました/, async () => {
+      server.add({ address: '架空県架空市9-9' })
+      await addLink()
+    }],
+    ['断られた時に職員がほかの所にいて、知らせへ移らなかった', /架空 看子が先に基本情報を変えました/, async () => {
+      server.add({ address: '架空県架空市9-9' })
+      const hold = deferred()
+      server.holdRead = hold.promise
+      await save()
+      screen.getByRole('button', { name: '同一人物の疑いの印を付ける' }).focus()
+      hold.resolve()
+      await settle()
+    }],
+  ])('%s', async (_, text, prepare) => {
+    await start('contact')
+    put('住所', '架空県架空市7-7')
+    hide(text)
+    await prepare()
+    const count = server.sent.length
+    await save()
+    expect(server.sent, '見えていない知らせのまま送っている').toHaveLength(count)
+    expect(document.activeElement?.textContent).toMatch(text)
+    clock.now += 150
+    click('保存する')
+    await settle()
+    expect(server.sent, '知らせへ送った直後の、続けての押しを受けている').toHaveLength(count)
+    expect(server.now().address).toBe('架空県架空市9-9')
+    await save()
+    expect(server.now()).toMatchObject({ address: '架空県架空市7-7', recordedBy: me })
+  })
+})
+
 describe('UI-6-9・UI-7-6・UI-7-9（#1391）：送った後のフォーカスは、結果の知らせへ移す', () => {
   it.each<[string, () => void, RegExp]>([
     ['409（別の職員が先に変えた）', () => server.add({ phone: '00099999999' }), /先に基本情報を変えました/],

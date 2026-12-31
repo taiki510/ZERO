@@ -37,6 +37,7 @@ import { PatientAppointmentsSection } from '../appointments/PatientAppointments'
 import type { TodayEncounter } from '../reception/api'
 import type { EncounterScreen } from '../reception/openActions'
 import { Choice } from './Choices'
+import { shownWithoutScroll } from '../records/shownWithoutScroll'
 import { TodayCard } from './TodayCard'
 import { usePatientToday } from './usePatientToday'
 import { DECIDE_FIRST, RECORDING_BLOCKED } from './compareStep'
@@ -575,7 +576,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload, myStaffId }: EditPr
     versionNow.current = detail.currentVersionId
   }, [detail.currentVersionId])
 
-  /** 送った結果の知らせを出した回数と、受けなかった押しの回数。増えるたびに、知らせへフォーカスを移す。 */
+  /** 送った結果の知らせを出した回数。増えるたびに、知らせへフォーカスを移す。 */
   const [told, setTold] = useState(0)
   const tell = (m: NonNullable<Message>) => {
     setNotice(m)
@@ -584,17 +585,37 @@ function EditForm({ mode, detail, onCancel, onSaved, reload, myStaffId }: EditPr
   const formRef = useRef<HTMLFormElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const unknownRef = useRef<HTMLDivElement>(null)
+  /** 面を送って見せた知らせ。 */
+  const brought = useRef(new Set<HTMLElement>())
+  /** 知らせへフォーカスを移す（面の外にあれば、見えるところまで送られる）。 */
+  const bring = (el: HTMLElement | null) => {
+    if (el === null) return
+    el.focus()
+    brought.current.add(el)
+  }
   // 送っている間は欄もボタンも押せないので、フォーカスは body に落ちる（UI-7-6・UI-7-9）。知らせへ移すと、知らせが面の中へ送られ（UI-6-9）、
   // 続けての Enter でも送られない。待つ間に職員がほかの所へ移っていたら奪わない。
   useEffect(() => {
     if (told === 0 || dialogIsOpen()) return
-    if (focusIsLost() || formRef.current?.contains(document.activeElement) === true) (unknownRef.current ?? noticeRef.current ?? besideRef.current)?.focus()
+    if (focusIsLost() || formRef.current?.contains(document.activeElement) === true) bring(unknownRef.current ?? noticeRef.current)
   }, [told])
-  /** 知らせが出た時刻。読む前の、続けての押しで、ほかの職員の値を上書きしない（UI-5-6。住所・電話番号には確かめの窓がない）。 */
   const toldAt = useRef<number | null>(null)
   useLayoutEffect(() => {
+    brought.current.clear()
     if (notice !== null || moved !== null) toldAt.current = performance.now()
   }, [notice, moved])
+  /**
+   * 住所・電話番号には確かめの窓がないので、知らせを読む前の押しで、ほかの職員の値を上書きしない。知らせが出てから1秒までの押し（欄の Enter も。UI-5-6）と、
+   * 知らせが面の外に隠れている間の押し（印を付けて下へ送られている、など。UI-6-9）は受けず、知らせを見せる。
+   */
+  const readsNotices = (): boolean => {
+    const shown = [noticeRef.current, besideRef.current].filter((n) => n !== null)
+    const hidden = shown.find((n) => !brought.current.has(n) && !shownWithoutScroll(n))
+    if (takesPress(toldAt, 1) && hidden === undefined) return true
+    toldAt.current = performance.now()
+    bring(hidden ?? shown[0] ?? null)
+    return false
+  }
   const env = useContext(PatientsEnvContext)
   const failure = useFailureText()
   const firstRef = useRef<HTMLInputElement>(null)
@@ -797,11 +818,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload, myStaffId }: EditPr
         e.preventDefault()
         if (locked) return
         if (mode === 'contact') {
-          // 欄やボタンの Enter も、知らせが出てから1秒は受けない（読み直しは、欄に打っている間にも終わる）
-          if (!takesPress(toldAt, 1)) {
-            setTold((n) => n + 1)
-            return
-          }
+          if (!readsNotices()) return
           const body = build()
           if (body !== null) void send(body)
         }
