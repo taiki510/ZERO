@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 import frame from '../patients/PatientFrame.module.css'
-import { Button, Notice, Panel, StateLabel, Table, ZeroLook, formatDate, formatDateTime, formatPatientNumber, formatTime } from '../ui'
+import { Button, Notice, Panel, PatientNumber, StateLabel, Table, ZeroLook, formatDate, formatDateTime, formatTime } from '../ui'
 import { ackBlocked, getFollowUpDetail, type FollowUpAction, type FollowUpDetail, type UnlinkAckedBy } from './api'
 import type { AttemptDraft } from './attemptDraft'
 import { AttemptForm } from './AttemptForm'
@@ -621,7 +621,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
 export function FollowUpTitle({ patient, ref }: { patient: PatientDetail; ref: Ref<HTMLHeadingElement> }) {
   return (
     <h1 ref={ref} tabIndex={-1} className={frame.title}>
-      結果への対応　対象：患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}
+      結果への対応　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
     </h1>
   )
 }

@@ -62,7 +62,6 @@
 .table th,
 .table td {
   padding: var(--zero-space-1) var(--zero-space-2);
-  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   border-right: var(--zero-border-width) solid var(--zero-color-border);
   vertical-align: top;
   background: var(--zero-color-surface);
@@ -72,6 +71,16 @@
   position: sticky;
   top: 0;
   z-index: 1;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+/* 行の境の線は、下の行の上の端に引く。行の高さが1px に満たない端数を持つので、上の行の下の端に引くと、留めた項目の列で、次の行の地の色が線を覆って所々消える */
+.table tbody tr + tr > * {
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.table tbody tr:last-child > * {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
 }
 
 .table tr > :first-child {

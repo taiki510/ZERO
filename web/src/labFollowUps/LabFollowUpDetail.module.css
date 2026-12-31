@@ -92,6 +92,11 @@
   gap: var(--zero-space-1);
 }
 
+/* 知らせがなければ、間隔（gap）も残さない（右の列の先頭と高さをそろえる） */
+.notices:empty {
+  display: none;
+}
+
 /* 知らせの部品自身の上下の余白を、並びの間隔（gap）に足さない。4つ重なっても、見出しの文が 1366×660 に入るようにする（V-11） */
 .notices [data-kind] {
   margin: 0;

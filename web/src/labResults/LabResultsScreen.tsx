@@ -192,7 +192,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
           </div>
         )}
         {table.kind === 'ok' && reports.length === 0 && (
-          <div className={`${frame.area} ${lr.empty}`}>
+          <div className={lr.empty}>
             {missingNotice}
             <p className={lr.message}>この患者の検査結果はありません。</p>
           </div>
