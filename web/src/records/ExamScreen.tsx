@@ -342,6 +342,8 @@ function sameSoap(a: Soap, b: Soap): boolean {
 /** 節K2 の書きかけがある間は、画面を開き直す操作（状態を戻す）・別の画面へ移る操作へ進まない（#1386、HZ-110）。 */
 const BACKGROUND_INPUT = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
 const notRevertedForBackground = `${BACKGROUND_INPUT}${notReverted}記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
+/** 破棄が衝突で断られ、2つの内容を並べたとき（#1521 の画面の設計16節）。 */
+const notDiscarded = '何も破棄していません。下に並べた2つの内容から残すほうを選んでから、もう一度［下書きを破棄する］を押してください。'
 
 /** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
 export type ExamFlushResult = readonly ExamLeft[]
@@ -504,6 +506,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       return text === null ? null : { text, ofSave: false }
     })
   }, [])
+  /** 頼んだ操作（破棄・［状態を戻す］）をしていない知らせ。衝突の知らせが同時に出ても、上にあるこちらから見せる（UI-6-9。#1521） */
+  const tellNotDone = (text: string) => setPaneMessage({ text, ofSave: false, reveal: true })
   const setSaveFailure = useCallback((text: string) => setPaneMessage({ text, ofSave: true }), [])
   const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
@@ -1973,9 +1977,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         }
         setDiscardOpen(null)
         if (r.problem.type === 'draft-revision-conflict') {
-          const where = saveUnknownRef.current === null ? '別の画面で保存されています' : '保存されています（結果を確かめられなかった、この画面の保存かもしれません）'
-          setMessage(`この下書きは${where}。何も破棄していません。内容を確かめてから、もう一度［下書きを破棄する］を押してください。`)
           await onProblem(r.problem, '破棄できませんでした')
+          // 2つの内容を並べられたときだけ出す（読み直せなかった・別の下書きに替わったときは、その知らせが出ている）。誰がいつ保存したかは、並べた知らせが書く
+          if (blockRef.current?.kind === 'conflict') tellNotDone(notDiscarded)
           return
         }
         if (r.problem.type === 'record-context-mismatch') {
@@ -2330,12 +2334,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
    */
   const pressRevert = async (): Promise<void> => {
     if (backgroundInput) {
-      setMessage(notRevertedForBackground)
+      tellNotDone(notRevertedForBackground)
       return
     }
     if (!anyDirty) {
       // 確定できたか分からない間に開き直すと、［確定されたか確かめる］が消える（#1521）
-      if (block?.kind === 'unknown-finalize') setMessage(notRevertedForFinalize)
+      if (block?.kind === 'unknown-finalize') tellNotDone(notRevertedForFinalize)
       else setRevertOpen(true)
       return
     }
@@ -2348,7 +2352,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         if (!mayOpen()) return
         // 待つ間に既往歴などを書き始めた：戻すと画面を開き直すので、窓を開かない
         if (backgroundInputNow.current) {
-          setMessage(notRevertedForBackground)
+          tellNotDone(notRevertedForBackground)
           return
         }
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
@@ -2365,12 +2369,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       const again = '、もう一度［状態を戻す］を押してください。'
       if (saved.includes('finalize-unknown')) {
         // 先に確定を確かめるのが順番なので、ほかの理由は並べない（各面の知らせに出ている。#1521 の画面の設計14節）
-        setMessage(notRevertedForFinalize)
+        tellNotDone(notRevertedForFinalize)
         return
       }
       if (saved.includes('record-unknown')) {
         // 保存の失敗の知らせを、戻していないことまで書いた1つに置き換える（#1521）
-        setMessage(notRevertedForRecord(afterSaveUnknown(), saved.filter((x) => x !== 'record-unknown')))
+        tellNotDone(notRevertedForRecord(afterSaveUnknown(), saved.filter((x) => x !== 'record-unknown')))
         return
       }
       const how: Record<Exclude<ExamLeft, 'unsaved' | 'record-unknown' | 'orders-unsaved'>, string> = {
@@ -2383,14 +2387,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       }
       const rest = saved.filter((x) => x !== 'unsaved' && x !== 'record-unknown' && x !== 'orders-unsaved')
       if (rest.length === saved.length)
-        setMessage(
+        tellNotDone(
           rest.length === 1
             ? `${examLeftHeads[rest[0]]}${notReverted}${how[rest[0]]}`
             : `${rest.map((x) => examLeftHeads[x]).join('')}${notReverted}${rest.filter(isUnknownLeft).map((x) => how[x]).join('')}残っている入力を保存・確定するか消してから${again}`,
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
-      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
+      else if (rest.includes('prescription-unknown')) tellNotDone(notRevertedForBoth)
+      else setPaneMessage((now) => ({ ...(now ?? { text: `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`, ofSave: false }), reveal: true }))
     } finally {
       setRevertSaving(false)
     }
