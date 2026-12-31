@@ -16,6 +16,7 @@ import filterStyles from './HistoryScreen.module.css'
 import { ReportMarks, ReviewStateLabel } from '../labResults/LabReport'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
+import { KeepPairs } from '../prescriptions/KeepPairs'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
 import { formatServiceDate } from '../reception/format'
 import { visitText } from '../reception/visit'
@@ -616,7 +617,7 @@ function PrescriptionLines({ row }: { row: HistoryPrescription }) {
     <ul>
       {row.lines.map((l) => (
         <li key={l.lineNo}>
-          {lineSummary(l)}
+          <KeepPairs>{lineSummary(l)}</KeepPairs>
           {l.note !== '' && `　補足：${l.note}`}
         </li>
       ))}

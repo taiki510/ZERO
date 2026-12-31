@@ -21,8 +21,8 @@ const LONG_DRUG = `架空の${'長い名前の'.repeat(38)}薬錠 250mg`.slice(0
 const SHOWN_DRUG = `架空の${'長'.repeat(14)}`
 
 type Place = '先頭' | '最後'
-/** 途中で変える、サーバーの答え。sourceGone は、最後に写した処方が写す元の一覧からなくなったこと。listFails は、処方の一覧が次の1回だけ届かないこと。posts は、作る要求への答え（先頭から順に使う。尽きたら本物のサーバーへ送る）。 */
-type Answers = { sourceGone: boolean; listFails: boolean; posts: ('届かない' | '権限なし')[] }
+/** 途中で変える、サーバーの答え。sourceGone は、最後に写した処方が写す元の一覧からなくなったこと。listFails は、処方の一覧が次の1回だけ読めないこと（true は通信の失敗、500 はサーバーの失敗）。posts は、作る要求への答え（先頭から順に使う。尽きたら本物のサーバーへ送る）。 */
+type Answers = { sourceGone: boolean; listFails: boolean | 500; posts: ('届かない' | '権限なし')[] }
 
 /**
  * 準備：確定した処方が3件と、2行の下書き（写しでない）が others 件ある、診察中の受付を医師で開く。
@@ -57,9 +57,10 @@ async function prepare(page: Page, drugName: string, others: number, place: Plac
       if (next === '権限なし') return route.fulfill({ status: 403, json: { type: 'urn:zero:problem:forbidden', title: 'x', status: 403 } })
       return route.fallback()
     }
-    if (answers.listFails) {
+    if (answers.listFails !== false) {
+      const { listFails } = answers
       answers.listFails = false
-      return route.abort('connectionreset')
+      return listFails === 500 ? route.fulfill({ status: 500, json: { title: 'x', status: 500 } }) : route.abort('connectionreset')
     }
     const response = await route.fetch()
     const json = (await response.json()) as { myDrafts: { copiedFrom: Json | null }[] }
@@ -137,27 +138,33 @@ test('#1507・UI-6-9：処方を写した応答も、続く一覧の読み直し
   await snap(page, 'rx-create-unknown-list-failed')
 })
 
-for (const height of [660, 768])
-  test(`#1507・HZ-104・UI-6-2・UI-7-6：処方は作れた（201）が、続く一覧の読み直しだけが届かないとき、「処方は作れています」の全文と、名指しした［読み直す］が同時に見える。［読み直す］は1つだけで、また届かなくても見えたまま。読めたら、書きかけの下書きがほかに2件あっても、作れた下書きの見出しと「開きました」が見え、フォーカスが見出しにある（1366×${height}）`, async ({ page }) => {
+const UNREAD = 'この受付の処方を読み込めませんでした。確定した処方も下書きも、今は見えていません。処方は作れています。［読み直す］を押すと、一覧に出ます。'
+for (const [height, fails, how] of [
+  [660, true, '通信の失敗'],
+  [768, true, '通信の失敗'],
+  [660, 500, 'サーバーの 500'],
+  [768, 500, 'サーバーの 500'],
+] as const)
+  test(`#1507・#821・HZ-104・UI-6-2・UI-7-6：処方は作れた（201）が、続く一覧の読み直しだけが読めないとき（${how}）、「この受付の処方を読み込めませんでした。…処方は作れています」の全文と、名指しした［読み直す］が同時に見える。［読み直す］は1つだけで、また届かなくても見えたまま。読めたら、書きかけの下書きがほかに2件あっても、作れた下書きの見出しと「開きました」が見え、フォーカスが見出しにある（1366×${height}）`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height })
     const { answers } = await prepare(page, LONG_DRUG, 2, '最後')
     const made = pane(page).locator('[data-rx-create-made]')
     const reread = made.getByRole('button', { name: '読み直す', exact: true })
     const expectMadeSeen = async () => {
-      await expect(pane(page).getByText('処方を読み込めませんでした。通信を確かめて、もう一度試してください。')).toHaveCount(1)
+      await expect(pane(page).getByText('処方を読み込めませんでした。通信を確かめて、もう一度試してください。')).toHaveCount(fails === true ? 1 : 0)
       await expect(async () => {
-        expect(await unseen(made, '処方は作れています。［読み直す］を押すと、一覧に出ます。')).toBeNull()
+        expect(await unseen(made, UNREAD)).toBeNull()
       }).toPass({ timeout: 10_000 })
       await expectSeen([['［読み直す］', reread]])
       await expect(pane(page).getByRole('button', { name: '読み直す', exact: true })).toHaveCount(1)
     }
-    answers.listFails = true
+    answers.listFails = fails
     await copyButtons(page).last().click()
     await expectMadeSeen()
     expect(await made.evaluate((el) => document.activeElement !== document.body && document.activeElement?.contains(el) === true)).toBe(true)
-    await snap(page, `rx-create-made-unread-${height}`)
+    await snap(page, `rx-create-made-unread-${height}${fails === 500 ? '-500' : ''}`)
 
-    answers.listFails = true
+    answers.listFails = fails
     await reread.click()
     await expect(reread).toBeVisible()
     await expectMadeSeen()
@@ -169,7 +176,7 @@ for (const height of [660, 768])
     await expect(copiedHead(page)).toBeFocused()
     const opened = pane(page).getByText(/の受診の処方を写した下書きを開きました。/)
     await expectSeen([['新しい下書きの見出し', copiedHead(page)], ['「開きました」', opened]])
-    await snap(page, `rx-create-made-opened-${height}`)
+    await snap(page, `rx-create-made-opened-${height}${fails === 500 ? '-500' : ''}`)
   })
 
 for (const height of [660, 768])
