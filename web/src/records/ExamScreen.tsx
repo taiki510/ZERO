@@ -73,7 +73,7 @@ import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
-import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, withoutPrescriptionUnknown, type ExamLeft } from './leaveExam'
+import { examLeftHeads, howPrescriptionUnknown, isUnknownLeft, notMovedToDocument, notReverted, notRevertedForBoth, withoutPrescriptionUnknown, withoutUnsavedInput, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -535,6 +535,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }, [labPending])
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
+  /** 処方・検査・依頼の面に、保存できていない入力が残っているか（断られて、もう保存を送らないものも数える。#1507）。 */
+  const [rxInputLeft, setRxInputLeft] = useState(false)
+  const [labInputLeft, setLabInputLeft] = useState(false)
+  const [nrInputLeft, setNrInputLeft] = useState(false)
   /** 処方の面の中で、フォーカスを置く先の求め（一覧から開いた訂正の下書き・［処方の面を開く］。prescriptions-ui.md 14.9・14.13）。 */
   const [rxFocus, setRxFocus] = useState<RxFocusRequest | null>(openCorrectionOf === null ? null : { n: 1, correctionOf: openCorrectionOf })
   const correctionOpened = useRef(onCorrectionOpened)
@@ -1289,6 +1293,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   if (message === notRevertedForBackground && !backgroundInput) setMessage(null)
   // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
   if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
+  // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
+  // 断られて書けなくなった入力（block・kept）は、保存できていないので残す
+  const inputLeft = unsaved || block !== null || kept.length > 0 || rxInputLeft || labInputLeft || nrInputLeft
+  if (message !== null && !inputLeft && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
   const backgroundInputNow = useRef(backgroundInput)
   useLayoutEffect(() => {
     backgroundInputNow.current = backgroundInput
@@ -2221,7 +2229,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
-      else setMessage((prev) => (rest.includes('prescription-unknown') ? `${notRevertedForBoth}保存するか破棄してから${again}` : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
+      else setMessage((prev) => (rest.includes('prescription-unknown') ? notRevertedForBoth : prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`))
     } finally {
       setRevertSaving(false)
     }
@@ -2452,6 +2460,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               onRereadAllergy={() => onRereadAllergy?.()}
               onSummary={setRxSummary}
               onDirtyChange={setRxDirty}
+              onInputLeftChange={setRxInputLeft}
               onUnpickedChange={reportRxUnpicked}
               onCreateUnknownChange={reportRxUnknown}
               registerFlush={registerRxFlush}
@@ -2494,6 +2503,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               accessReason={accessReason}
               onSummary={setLabSummary}
               onDirtyChange={setLabDirty}
+              onInputLeftChange={setLabInputLeft}
               registerFlush={registerLabFlush}
               reloadToken={labReload}
               revertable={revertable}
@@ -2533,6 +2543,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
                     accessReason={accessReason}
                     onSummary={setNrSummary}
                     onDirtyChange={setNrDirty}
+                    onInputLeftChange={setNrInputLeft}
                     onUnsavedChange={setNrUnsaved}
                     registerFlush={registerNrFlush}
                     reloadToken={nrReload}

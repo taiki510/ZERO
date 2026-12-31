@@ -138,6 +138,41 @@ test('#1507・UI-6-9：処方を写した応答も、続く一覧の読み直し
 })
 
 for (const height of [660, 768])
+  test(`#1507・HZ-104・UI-6-2・UI-7-6：処方は作れた（201）が、続く一覧の読み直しだけが届かないとき、「処方は作れています」の全文と、名指しした［読み直す］が同時に見える。［読み直す］は1つだけで、また届かなくても見えたまま。読めたら、書きかけの下書きがほかに2件あっても、作れた下書きの見出しと「開きました」が見え、フォーカスが見出しにある（1366×${height}）`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height })
+    const { answers } = await prepare(page, LONG_DRUG, 2, '最後')
+    const made = pane(page).locator('[data-rx-create-made]')
+    const reread = made.getByRole('button', { name: '読み直す', exact: true })
+    const expectMadeSeen = async () => {
+      await expect(pane(page).getByText('処方を読み込めませんでした。通信を確かめて、もう一度試してください。')).toHaveCount(1)
+      await expect(async () => {
+        expect(await unseen(made, '処方は作れています。［読み直す］を押すと、一覧に出ます。')).toBeNull()
+      }).toPass({ timeout: 10_000 })
+      await expectSeen([['［読み直す］', reread]])
+      await expect(pane(page).getByRole('button', { name: '読み直す', exact: true })).toHaveCount(1)
+    }
+    answers.listFails = true
+    await copyButtons(page).last().click()
+    await expectMadeSeen()
+    expect(await made.evaluate((el) => document.activeElement !== document.body && document.activeElement?.contains(el) === true)).toBe(true)
+    await snap(page, `rx-create-made-unread-${height}`)
+
+    answers.listFails = true
+    await reread.click()
+    await expect(reread).toBeVisible()
+    await expectMadeSeen()
+    await expect(reread).toBeFocused()
+
+    await reread.click()
+    await expect(openDrafts(page)).toHaveCount(3)
+    await expect(made).toHaveCount(0)
+    await expect(copiedHead(page)).toBeFocused()
+    const opened = pane(page).getByText(/の受診の処方を写した下書きを開きました。/)
+    await expectSeen([['新しい下書きの見出し', copiedHead(page)], ['「開きました」', opened]])
+    await snap(page, `rx-create-made-opened-${height}`)
+  })
+
+for (const height of [660, 768])
   test(`#1507・HZ-140・HZ-104・UI-6-9：開いた下書きの写した元が今の一覧にないとき、書きかけの下書きがほかに2件あって新しい下書きが最後に並んでも、注意の全文が見え、フォーカスは下書きの見出しにある。確定の窓を開いて閉じても、保存しても、注意はそのカードに残る（1366×${height}）`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height })
     const { answers } = await prepare(page, LONG_DRUG, 2, '最後')

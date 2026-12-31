@@ -121,6 +121,8 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void
   /** 薬の欄に、候補から選んでいない文字が残っているか（保存されないので、離れる前に保存の失敗とは別の文で知らせる。#1475）。 */
   onUnpickedChange?: (unpicked: boolean) => void
+  /** 保存できていない入力が面に残っているか。onDirtyChange と違い、断られてもう保存を送らない下書きの入力も数える（印が消えたことを「保存できた」と読まない。#1507）。 */
+  onInputLeftChange?: (left: boolean) => void
   /** 処方を作る・写す操作の結果が、まだ分かっていないか（応答を待つ間を含む）。離れると確かめられなくなるので、離れる前に知らせる（#1507）。 */
   onCreateUnknownChange?: (unknown: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
@@ -389,7 +391,7 @@ type CreateOp = {
   readonly known: ReadonlySet<string>
   readonly phase: 'sending' | 'checking' | 'unknown' | 'untellable' | 'made'
   readonly madeId: string | null
-  /** 一度でも結果が分からなくなったか（分かった後に、開いたことを知らせる）。 */
+  /** 一度でも結果が分からなくなったか、作れた後の一覧を読めなかったか（下書きを開いたときに、開いたことを知らせる）。 */
   readonly doubted: boolean
   /** 知らせに足す文（確かめ直しで権限がないと断られたとき）。 */
   readonly extra: string | null
@@ -409,7 +411,7 @@ type Held = { readonly id: string; readonly of: 'finalize' | 'cancel'; readonly 
  */
 type FocusTarget = { kind: 'notice' } | { kind: 'unsaved'; id: string } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
   /** 処方を作る・写す操作の結果（#1507）。押したボタン（from）か body にフォーカスがあるときだけ移す。 */
-  | { kind: 'create'; at: 'unknown' | 'notice' | 'head'; id: string; from: HTMLElement }
+  | { kind: 'create'; at: 'unknown' | 'made' | 'notice' | 'head'; id: string; from: HTMLElement }
 
 type Current =
   | { kind: 'ok'; rx: FinalizedRx; encounter: EncounterDetail; data: EncounterPrescriptions }
@@ -425,6 +427,7 @@ export function PrescriptionPanel({
   onSummary,
   onDirtyChange,
   onUnpickedChange,
+  onInputLeftChange,
   onCreateUnknownChange,
   registerFlush,
   revertable = false,
@@ -548,9 +551,11 @@ export function PrescriptionPanel({
     }
     const find = (attribute: string, id: string) => Array.from(root.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === id) ?? null
     const shown = () => (noticeRef.current?.firstElementChild ?? null) as HTMLElement | null
+    const first = () =>
+      root.querySelector<HTMLElement>('[data-rx-list="finalized"] [data-rx-head]') ?? root.querySelector<HTMLElement>('[data-rx-head]') ?? root.querySelector<HTMLElement>('[data-rx-other]') ?? shown() ?? root.querySelector<HTMLElement>('h3')
     let el: HTMLElement | null = null
     if (target.kind === 'create') {
-      el = target.at === 'head' ? find('data-rx-head', target.id) : target.at === 'unknown' ? root.querySelector<HTMLElement>('[data-rx-create-unknown]') : shown()
+      el = target.at === 'head' ? find('data-rx-head', target.id) : target.at === 'unknown' ? root.querySelector<HTMLElement>('[data-rx-create-unknown]') : target.at === 'made' ? root.querySelector<HTMLElement>('[data-rx-create-made]') : shown()
       if (el === null) return
       nextFocus.current = null
       if (!focusIsLost() && document.activeElement !== target.from) return
@@ -570,12 +575,12 @@ export function PrescriptionPanel({
       if (card !== undefined && card.reasonError !== null) el = at?.querySelector<HTMLElement>('textarea') ?? null
       else if (card !== undefined && card.errors.length > 0 && message === null) el = at?.querySelector<HTMLElement>('.field-error') ?? null
       el ??= shown() ?? find('data-rx-unsaved', target.id)
-    } else if (target.kind === 'first')
-      el = root.querySelector('[data-rx-list="finalized"] [data-rx-head]') ?? root.querySelector('[data-rx-head]') ?? root.querySelector('[data-rx-other]') ?? shown() ?? root.querySelector('h3')
+    } else if (target.kind === 'first') el = first()
     else {
       nextFocus.current = null
       if (!focusIsLost()) return
-      el = heldRef.current ?? shown() ?? (target.id === null ? null : find('data-rx-head', target.id))
+      // id が null は［読み直す］の後。知らせがなければ、読めた一覧の先頭へ（body に落としたままにしない。UI-7-6）
+      el = heldRef.current ?? shown() ?? (target.id === null ? first() : find('data-rx-head', target.id))
     }
     if (el === null) return
     nextFocus.current = null
@@ -722,6 +727,13 @@ export function PrescriptionPanel({
     [settleCreate],
   )
 
+  /** 一覧を読めなかった。作れたと分かった処方をまだ開けていなければ、開けたときに、どれを開いたかを知らせる（ほかの下書きと見分ける。#1507）。 */
+  const listFailed = useCallback(() => {
+    setList({ phase: 'failed' })
+    const op = createOpRef.current
+    if (op?.phase === 'made') writeCreateOp({ ...op, doubted: true })
+  }, [writeCreateOp])
+
   /** 受付の処方の一覧を読み直す。合わない・失敗なら null（表示は「読み込めませんでした」）。 */
   const loadList = useCallback(async (): Promise<EncounterPrescriptions | null> => {
     const mine = ++listSeq.current
@@ -729,19 +741,19 @@ export function PrescriptionPanel({
       const r = await withReason((reason) => fetchPrescriptions(encounterId, reason))
       if (!alive.current || mine !== listSeq.current) return null
       if (!r.ok || !matches(r.value)) {
-        setList({ phase: 'failed' })
+        listFailed()
         return null
       }
       applyList(r.value)
       return r.value
     } catch (error) {
       if (!alive.current || mine !== listSeq.current) return null
-      setList({ phase: 'failed' })
+      listFailed()
       const text = failure(error, '処方を読み込めませんでした')
       if (text !== '') setMessage((now) => now ?? { kind: 'error', text })
       return null
     }
-  }, [encounterId, matches, failure, withReason, applyList])
+  }, [encounterId, matches, failure, withReason, applyList, listFailed])
 
   /**
    * 一覧の自分の下書きを、カードに当てる。手元のカードを残すのは、版と試みの番号まで同じ下書きだけ（PU-8）。
@@ -830,6 +842,11 @@ export function PrescriptionPanel({
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
+
+  const inputLeft = cards.some((c) => cardKey(c) !== c.savedKey)
+  useEffect(() => {
+    onInputLeftChange?.(inputLeft)
+  }, [inputLeft, onInputLeftChange])
 
   /** 作れたかどうかが、まだ分かっていない（離れる前に知らせる。この画面で確かめられなくなった後は、できない操作を頼まないので知らせない）。 */
   const createPending = createOp !== null && (createOp.phase === 'sending' || createOp.phase === 'checking' || createOp.phase === 'unknown')
@@ -1127,7 +1144,7 @@ export function PrescriptionPanel({
       const data = await loadList()
       if (data !== null) takeDrafts(data)
       // 読めなかった：「処方は作れています」を出す（madeUnread）。後から頼んだ読みに追い越されたときは、その読みの一覧で開く
-      else if (alive.current && listSeq.current === mine) focusSoon({ kind: 'create', at: 'notice', id: '', from: op.from })
+      else if (alive.current && listSeq.current === mine) focusSoon({ kind: 'create', at: 'made', id: '', from: op.from })
       return
     }
     const p = r.problem
@@ -1789,8 +1806,16 @@ export function PrescriptionPanel({
     </>
   )
 
-  /** 作れたと分かったが、一覧を読めていない（読み直しがまた失敗しても、作れていることを消さない）。 */
-  const madeUnread = createOp?.phase === 'made' && list.phase === 'failed'
+  /** 作れたと分かったが、一覧を読めていない（読み直す間も、読み直しがまた失敗しても、作れていることを消さない）。 */
+  const madeUnread = createOp?.phase === 'made' && list.phase !== 'ok'
+  /** ［読み直す］：読めなかった一覧を、もう一度読む。 */
+  const rereadList = async () => {
+    if (list.phase === 'loading') return
+    clearNotices()
+    setList({ phase: 'loading' })
+    await reload()
+    if (nextFocus.current === null) focusSoon({ kind: 'lost', id: null })
+  }
   const notices = (
     <ZeroLook>
       <div className={cardStyles.notices} ref={noticeRef} data-rx-notices="">
@@ -1800,8 +1825,17 @@ export function PrescriptionPanel({
           </div>
         )}
         {madeUnread && (
-          <div tabIndex={-1}>
-            <Notice kind="info">処方は作れています。［読み直す］を押すと、一覧に出ます。</Notice>
+          // ボタンは、名指しする文と同じ段に続ける（分けて面の下に置くと、低い画面で見えない。UI-6-2）
+          <div tabIndex={-1} data-rx-create-made="">
+            <Notice kind="info">
+              <p className={cardStyles.text}>
+                処方は作れています。［読み直す］を押すと、一覧に出ます。{' '}
+                {/* 待つ間も disabled にせず、フォーカスを残す（UI-7-9 の(1)） */}
+                <Button className={cardStyles.small} aria-disabled={list.phase === 'loading' || undefined} aria-busy={list.phase === 'loading' || undefined} onClick={() => void rereadList()}>
+                  {list.phase === 'loading' ? '読み直しています…' : '読み直す'}
+                </Button>
+              </p>
+            </Notice>
           </div>
         )}
         {message !== null && (
@@ -1896,21 +1930,13 @@ export function PrescriptionPanel({
         {list.phase === 'loading' ? (
           <p role="status">処方を読み込んでいます…</p>
         ) : (
-          <>
-            <Notice kind="error">処方を読み込めませんでした。［読み直す］を押してください。</Notice>
-            <Button
-              onClick={() =>
-                void (async () => {
-                  clearNotices()
-                  setList({ phase: 'loading' })
-                  await reload()
-                  if (nextFocus.current === null) focusSoon({ kind: 'lost', id: null })
-                })()
-              }
-            >
-              読み直す
-            </Button>
-          </>
+          // 「処方は作れています」の知らせに［読み直す］があるときは、同じボタンを2つ並べない
+          !madeUnread && (
+            <>
+              <Notice kind="error">処方を読み込めませんでした。［読み直す］を押してください。</Notice>
+              <Button onClick={() => void rereadList()}>読み直す</Button>
+            </>
+          )
         )}
         {dialogs}
       </div>
