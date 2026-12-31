@@ -1,0 +1,384 @@
+// #821 の (1)（リスクA）：処方の面と操作の列の置き方を、本物のブラウザで測る（画面の設計 2026-12-30 の8節と、実装の前の3点の決定の「実装のPRで確かめること」）。開発担当が書いた。
+//   V-03（処方を書きながら、アレルギーと SOAP が見える）、横のはみ出し、操作の列、Tab の順、投与総量の行、V-07 の2つの窓、文書の面の知らせ。
+// 折れない「時点と量の組」は prescription-dose-pairs、作れたか分からない知らせは prescription-create-unknown-layout が見る。
+// 文は1つずつ「全部の行が見えるか」で見る（visible.ts。toBeInViewport は一部が入るだけで通るため使わない）。架空の患者だけを使う。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e prescription-panel-layout
+import type { Locator, Page } from '@playwright/test'
+import { expect, test } from './support/test.ts'
+import { snap } from './support/album.ts'
+import { loginByScreen } from './support/devApp.ts'
+import { layoutSettled } from './support/layout.ts'
+import { addAllergy, apiOk, openExam, own, physicianDraft, prepareLongPatient, prepareVisit, sameDay, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { lines, logout, masters, prescribe } from './support/prescriptionSlips.ts'
+import { expectSeen, hiddenBecause } from './support/visible.ts'
+
+type Size = { width: number; height: number }
+const SMALL: Size = { width: 1366, height: 660 }
+const STANDARD: Size = { width: 1366, height: 768 }
+const WIDE: Size = { width: 1920, height: 1080 }
+const at = (s: Size) => `${s.width}×${s.height}`
+
+const CONFIRM = '内容を確かめて確定する'
+const SAVE = '下書きを保存する'
+const ALLERGY = /アレルギー[：:]\s*あり/
+/** マスタの上限（200文字）の薬の名前。 */
+const LONG_DRUG = `架空の${'長い名前の'.repeat(38)}薬錠 250mg`.slice(0, 200)
+const LONG_TEXT = '架空の長い文。'.repeat(60)
+
+const pane = (page: Page, tab: RegExp = /^処方/) => page.getByRole('tabpanel', { name: tab })
+/** 行 n の薬の段（薬・量・用法・日数）。 */
+const row = (page: Page, n: number) => pane(page).getByRole('row').filter({ has: page.getByRole('cell', { name: String(n), exact: true }) })
+const control = (page: Page, n: number, role: 'combobox' | 'textbox', name: string) => row(page, n).getByRole(role, { name, exact: true })
+
+const dose = (amount: string, unit = 'tablet') => ({ mode: 'uniform', amount, unit, per: 'once', substance: 'product' })
+const byTiming = { mode: 'per_timing', unit: 'tablet', substance: 'product', doses: [{ timing: 'morning', amount: '1' }, { timing: 'noon', amount: '0.5' }, { timing: 'evening', amount: '1' }] }
+const days = { duration: { kind: 'days', value: '28' }, note: '' }
+
+/** 準備：架空の患者（アレルギーあり）の受付を、医師が［診察を始める］まで進める。 */
+async function startedVisit(page: Page, size: Size, long = false): Promise<Visit> {
+  await page.setViewportSize(size)
+  await page.goto('/')
+  await sameDay(page, 240000)
+  await loginByScreen(page, 'dev-clerk')
+  const v = long ? await prepareLongPatient(page) : await prepareVisit(page, '試験 桜子', '1959-04-04', uniqueKana(6))
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  await addAllergy(page, v)
+  await startExamination(page, v)
+  return v
+}
+
+/** 準備（API。医師で）：処方の下書きを1件作る。 */
+async function draftRx(page: Page, v: Visit, rows: Json[]): Promise<void> {
+  const made = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/prescriptions`, { requestId: crypto.randomUUID(), patientId: v.patientId })
+  await apiOk(page, 'PUT', `/api/prescriptions/${String(made.prescriptionId)}/draft`, { ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: made.revision, dispensing: 'outside', lines: rows.map((r, i) => ({ ...r, lineNo: i + 1 })) })
+}
+
+/** 準備（API。医師で）：検査の指示の下書き（本日・外注）を1件作る。 */
+async function draftLab(page: Page, v: Visit, count: number): Promise<void> {
+  const tests = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string }[]
+  const made = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: v.patientId })
+  await apiOk(page, 'PUT', `/api/lab-orders/${String(made.labOrderId)}/draft`, { ...own(v), expectedRevision: made.revision, timing: 'same_day', destination: 'outside', items: tests.slice(0, count).map((t, i) => ({ itemNo: i + 1, testReleaseId: t.releaseId, testCode: t.code })) })
+}
+
+/** 診察画面で処方の面を開き、下書きの行が出て配置が落ち着くまで待つ。 */
+async function openRx(page: Page, v: Visit): Promise<void> {
+  await openExam(page, v)
+  await page.getByRole('tab', { name: /^処方/ }).click()
+  await expect(pane(page).getByRole('button', { name: CONFIRM }).first()).toBeVisible()
+  await layoutSettled(page)
+}
+
+/** 投与総量の要らない薬2行（V-03 の約束の範囲）。 */
+async function twoTablets(page: Page): Promise<Json[]> {
+  const m = await masters(page)
+  return [
+    { ...m.drug('ZX0002'), dose: dose('1'), ...m.usage('ZU0102'), ...days },
+    { ...m.drug('ZX0004'), dose: dose('0.5'), ...m.usage('ZU0102'), ...days },
+  ]
+}
+
+const rowItems = (page: Page, n: number): [string, Locator][] => [
+  [`${n}行目の薬`, control(page, n, 'combobox', '薬')],
+  [`${n}行目の量の基準`, control(page, n, 'combobox', '量の基準')],
+  [`${n}行目の量`, control(page, n, 'textbox', '量')],
+  [`${n}行目の単位`, control(page, n, 'combobox', '単位')],
+  [`${n}行目の日数`, control(page, n, 'textbox', '日数')],
+]
+const frameItems = (page: Page): [string, Locator][] => [
+  ['帯2のアレルギーの印', page.getByRole('region', { name: '開いている患者' }).getByText(ALLERGY)],
+  ['面の先頭のアレルギーの文', pane(page).getByText(ALLERGY)],
+  ...['S（患者の訴え）', 'O（所見）', 'A（評価）', 'P（計画）'].map((label): [string, Locator] => [`SOAP の見出し ${label}`, page.getByText(label, { exact: true })]),
+]
+const heads = (page: Page): [string, Locator][] => ['行', '薬', '量', '用法', '日数'].map((name) => [`列の見出し「${name}」`, pane(page).getByRole('columnheader', { name, exact: true })])
+
+/** 中身の幅が、面の幅に収まっているか（面の中の区画も）。はみ出しているものを返す。 */
+const wider = (scope: Locator) =>
+  scope.evaluate((root) => {
+    const right = root.getBoundingClientRect().left + root.clientWidth
+    const out: string[] = root.scrollWidth > root.clientWidth + 1 ? [`面の中身 ${root.scrollWidth}px > 面 ${root.clientWidth}px`] : []
+    for (const el of root.querySelectorAll<HTMLElement>('td, th, input, select, button, p, li, label, span')) {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.right > right + 1) out.push(`${el.tagName}「${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 20)}」の右端 ${Math.round(r.right)} > ${Math.round(right)}`)
+    }
+    return out
+  })
+
+/** 操作の列：確定が1行の高さで、面の幅の中にあり、同じ段なら保存から24px以上離れている。 */
+async function expectActions(scope: Locator, when: string): Promise<void> {
+  const save = scope.getByRole('button', { name: SAVE })
+  const confirm = scope.getByRole('button', { name: CONFIRM })
+  await expect(save).toHaveCount(1)
+  await expect(confirm).toHaveCount(1)
+  await confirm.scrollIntoViewIfNeeded()
+  const shape = await scope.evaluate((root, names) => {
+    const buttons = Array.from(root.querySelectorAll('button'))
+    const [s, c] = names.map((n) => buttons.find((b) => b.textContent?.trim() === n)!)
+    const lineCount = (b: HTMLElement) => {
+      const range = document.createRange()
+      range.selectNodeContents(b)
+      return new Set(Array.from(range.getClientRects(), (r) => Math.round(r.top))).size
+    }
+    const [sr, cr, pr] = [s, c, root].map((e) => e.getBoundingClientRect())
+    const others = buttons.filter((b) => b !== c && b.getBoundingClientRect().width > 0).map((b) => b.getBoundingClientRect())
+    // 確定に最も近い、ほかのボタンとの間（縦に離れているか、横に離れているか）
+    const gaps = others.map((o) => Math.max(o.left - cr.right, cr.left - o.right, o.top - cr.bottom, cr.top - o.bottom))
+    return {
+      saveLines: lineCount(s), confirmLines: lineCount(c),
+      inside: cr.left >= pr.left - 1 && cr.right <= pr.left + root.clientWidth + 1,
+      sameRow: Math.abs(sr.top + sr.height / 2 - cr.top - cr.height / 2) < 4,
+      fromSave: Math.round(Math.max(cr.left - sr.right, cr.top - sr.bottom)),
+      nearest: Math.round(Math.min(...gaps)),
+    }
+  }, [SAVE, CONFIRM])
+  expect(shape, when).toMatchObject({ saveLines: 1, confirmLines: 1, inside: true })
+  if (shape.sameRow) expect(shape.fromSave, `${when}：保存と確定の間`).toBeGreaterThanOrEqual(24)
+  expect(shape.nearest, `${when}：確定と、最も近いほかのボタンの間`).toBeGreaterThan(0)
+}
+
+/** Tab で進み、フォーカスのある欄・ボタンの名前を順に返す。 */
+async function tabOrder(page: Page, from: Locator, count: number): Promise<string[]> {
+  await from.focus()
+  const names: string[] = []
+  for (let i = 0; i < count; i++) {
+    names.push(
+      await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement
+        return (el.getAttribute('aria-label') ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent ?? '').trim()
+      }),
+    )
+    await page.keyboard.press('Tab')
+  }
+  return names
+}
+
+test(`#821 V-03・P-14・HZ-408：${at(STANDARD)} で処方の下書き2行（投与総量の要らない薬。氏名の短い患者、問診の申告なし）を書きながら、帯2のアレルギーの印・面の先頭のアレルギーの文・列の見出し・1行目と2行目の薬と量・SOAP の見出し4つが、面を送らずに、項目ごとに全部見える`, async ({ page }) => {
+  const v = await startedVisit(page, STANDARD)
+  await draftRx(page, v, await twoTablets(page))
+  await openRx(page, v)
+  await expectSeen([...frameItems(page), ...heads(page), ...rowItems(page, 1), ...rowItems(page, 2)])
+  await snap(page, 'rx-panel-768')
+})
+
+test(`#821 V-03・P-14・HZ-408：${at(SMALL)} では1行目の薬と量まで見え、2行目は面を送って読む（送った後も、帯2の印・アレルギーの文は1つは見えたまま）`, async ({ page }) => {
+  const v = await startedVisit(page, SMALL)
+  await draftRx(page, v, await twoTablets(page))
+  await openRx(page, v)
+  await expectSeen([...frameItems(page), ...heads(page), ...rowItems(page, 1)])
+  await control(page, 2, 'textbox', '量').scrollIntoViewIfNeeded()
+  await expectSeen([frameItems(page)[0], ...rowItems(page, 2)])
+})
+
+test(`#821 2節：${at(WIDE)} では、欄ごとに名前（薬・量・用法・日数）が見え、2行とも操作の列まで面を送らずに入る`, async ({ page }) => {
+  const v = await startedVisit(page, WIDE)
+  await draftRx(page, v, await twoTablets(page))
+  await openRx(page, v)
+  await expectSeen([...frameItems(page), ...rowItems(page, 1), ...rowItems(page, 2), ['確定のボタン', pane(page).getByRole('button', { name: CONFIRM })]])
+  // 欄の名前は CSS で出す（::before）ので、出ている字を計算した値で見る
+  for (const n of [1, 2])
+    expect(await row(page, n).evaluate((tr) => Array.from(tr.querySelectorAll('td[data-label]'), (td) => getComputedStyle(td, '::before').content.replaceAll('"', '')))).toEqual(['薬', '量', '用法', '日数'])
+  await snap(page, 'rx-panel-1080')
+})
+
+for (const size of [STANDARD, WIDE])
+  test(`#821 2節・HZ-104：${at(size)} で、薬の名前200文字・時点ごとの量・投与総量（桁の案内と、半角に直した知らせ）・処方と検査の下書きがあっても、指示の面は横にはみ出さず、投与総量の行は薬の下の段の先頭に全部見える`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    const m = await masters(page)
+    // 名前だけを上限の長さに差し替える（中身と番号は本物のサーバーのまま）
+    await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      const json = (await response.json()) as { myDrafts: { lines: Json[] }[] }
+      for (const d of json.myDrafts) for (const l of d.lines) l.drugName = LONG_DRUG
+      await route.fulfill({ response, json })
+    })
+    await draftRx(page, v, [
+      { ...m.drug('ZX0001'), dose: byTiming, ...m.usage('ZU0103'), ...days },
+      { ...m.drug('ZX0101'), dose: dose('6', 'unit'), ...m.usage('ZU0201'), ...days },
+    ])
+    await draftLab(page, v, 3)
+    await openRx(page, v)
+    await expect(control(page, 1, 'combobox', '薬')).toHaveValue(LONG_DRUG)
+
+    const total = pane(page).getByRole('textbox', { name: '投与総量（製剤量）' })
+    const unit = pane(page).getByRole('combobox', { name: '投与総量の単位' })
+    await expect(total).toHaveCount(1)
+    await total.fill('３') // 全角。保存すると半角に直した知らせが出る
+    await pane(page).getByRole('button', { name: SAVE }).click()
+    await expect(pane(page).getByText(/保存しました/)).toBeVisible()
+    await expect(total).toHaveValue('3')
+    await layoutSettled(page)
+    expect(await wider(pane(page))).toEqual([])
+    const cell = pane(page).getByRole('cell').filter({ has: total })
+    await total.scrollIntoViewIfNeeded()
+    await expectSeen([['投与総量の数', total], ['投与総量の単位', unit], ['桁の案内', cell.getByText(/^(整数で|小数は\d桁まで)$/).first()], ['半角に直した知らせ', cell.getByRole('status')]])
+    // 補足とは別の1行で、その上にある
+    const box = (await total.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual((await cell.getByRole('textbox', { name: '補足' }).boundingBox())!.y + 1)
+    await snap(page, `rx-panel-total-${size.height}`)
+
+    await page.getByRole('tab', { name: /^検査/ }).click()
+    await expect(pane(page, /^検査/).getByRole('button', { name: CONFIRM })).toBeVisible()
+    await layoutSettled(page)
+    expect(await wider(pane(page, /^検査/))).toEqual([])
+  })
+
+for (const size of [SMALL, STANDARD, WIDE])
+  test(`#821 2節・VD-4-2・UI-2-6：${at(size)} で、処方と検査の操作の列は、保存の前も「保存しました」の後も、確定のボタンが1行の高さで面の中にあり、保存から24px以上離れている`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    await draftRx(page, v, await twoTablets(page))
+    await draftLab(page, v, 1)
+    await openRx(page, v)
+    for (const [name, tab] of [['処方', /^処方/], ['検査', /^検査/]] as const) {
+      await page.getByRole('tab', { name: tab }).click()
+      const p = pane(page, tab)
+      await expect(p.getByRole('button', { name: CONFIRM })).toBeVisible()
+      await layoutSettled(page)
+      await expectActions(p, `${name}・保存の前`)
+      if (name === '処方') await p.getByRole('textbox', { name: '日数' }).first().fill('14')
+      else await p.getByRole('radiogroup', { name: /^外注・院内/ }).getByRole('radio').nth(1).click()
+      await p.getByRole('button', { name: SAVE }).click()
+      await expect(p.getByText(/保存しました/)).toBeVisible()
+      await layoutSettled(page)
+      await expectActions(p, `${name}・「保存しました」の後`)
+    }
+  })
+
+for (const size of [STANDARD, WIDE])
+  test(`#821 2節・UI-7-2：${at(size)} で、処方の行の Tab の順が見た目と同じ（薬 → 基準・量・単位 → 用法 → 日数 → 補足 → 時点ごと → 行を消す。投与総量の要る薬では、日数の次に投与総量の数・単位）`, async ({ page }) => {
+    const v = await startedVisit(page, size)
+    const m = await masters(page)
+    await draftRx(page, v, [(await twoTablets(page))[0], { ...m.drug('ZX0101'), dose: dose('6', 'unit'), ...m.usage('ZU0201'), ...days }])
+    await openRx(page, v)
+    const head = ['薬', '量の基準', '量', '単位', '用法', '日数']
+    const tail = ['補足', '時点ごとに量を変える', '行を消す']
+    expect(await tabOrder(page, control(page, 1, 'combobox', '薬'), 9)).toEqual([...head, ...tail])
+    expect(await tabOrder(page, control(page, 2, 'combobox', '薬'), 11)).toEqual([...head, '投与総量（製剤量）', '投与総量の単位', ...tail])
+  })
+
+/** V-07 の4つの時点で、患者（氏名・患者ID・生年月日）と、実行のボタン・［やめる］の全部が見える。finalize は確定の口の URL。 */
+async function expectWindowAtFourMoments(page: Page, dialog: Locator, v: Visit, finalize: string, extra: (when: string) => Promise<void>): Promise<void> {
+  const patient = (): [string, Locator][] => [
+    ['氏名', dialog.getByText(v.name, { exact: true })],
+    ['患者ID', dialog.getByText(v.number, { exact: true })],
+    ['生年月日', dialog.getByText(/1958\/03\/14/)],
+  ]
+  const check = async (when: string, button: string) => {
+    await layoutSettled(page)
+    for (const [name, target] of [...patient(), [button, dialog.getByRole('button', { name: button })] as [string, Locator], ['［やめる］', dialog.getByRole('button', { name: 'やめる', exact: true })] as [string, Locator]]) {
+      await expect(target.first(), `${when}：${name} がない`).toBeVisible()
+      expect.soft(await hiddenBecause(target.first()), `${when}：${name} の全部が見えない`).toBeNull()
+    }
+    await extra(when)
+  }
+  await check('開いた直後', '確定する')
+  await dialog.evaluate((d) => {
+    for (const el of [d, ...d.querySelectorAll('*')]) if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== 'visible') el.scrollTop = el.scrollHeight
+  })
+  await check('内容の区画を最後まで送った後', '確定する')
+  let lose = () => {}
+  const gate = new Promise<void>((resolve) => (lose = resolve))
+  await page.route(finalize, async (route) => {
+    await gate
+    await route.abort('connectionreset')
+  })
+  await dialog.getByRole('button', { name: '確定する', exact: true }).click()
+  await expect(dialog.getByText('確定しています…').first()).toBeVisible()
+  await check('「確定しています…」の間', '確定しています…')
+  lose()
+  await expect(dialog.getByRole('button', { name: '確定されたか確かめる' })).toBeVisible()
+  await check('結果が分からない間', '確定されたか確かめる')
+}
+
+for (const size of [SMALL, STANDARD]) {
+  test(`#821 V-07・HZ-101・HZ-104・HZ-115：${at(size)} で、最も長い氏名・SOAP の4欄に長い文・処方の行の文が最も長い形（作れたか分からず、一覧も読めない）でも、記録の確定の窓の患者とボタンは4つの時点で見え、処方の行は区画を送れば全部読める`, async ({ page }) => {
+    const v = await startedVisit(page, size, true)
+    await physicianDraft(page, v, { subjective: LONG_TEXT, objective: LONG_TEXT, assessment: LONG_TEXT, plan: LONG_TEXT })
+    await prescribe(page, { ...v, birthDate: '1958-03-14' }, 1)
+    await openExam(page, v)
+    await page.getByRole('tab', { name: /^処方/ }).click()
+    await pane(page).getByRole('button', { name: '前回の処方を写す' }).click()
+    const copy = pane(page).getByRole('button', { name: 'この処方を写す' }).first()
+    await expect(copy).toBeVisible()
+    await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, (route) => route.abort('connectionreset'))
+    await copy.click()
+    await expect(pane(page).getByRole('button', { name: '作れたか確かめる' })).toBeVisible()
+    await page.locator('footer').getByRole('button', { name: CONFIRM }).click()
+    const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+    await expect(dialog).toBeVisible()
+    const line = dialog.getByText('確かめられていません（処方の一覧を読み込めていません）。前の操作で処方を作れたかも確かめられていません。')
+    await expect(line).toHaveCount(1)
+    await line.scrollIntoViewIfNeeded()
+    await layoutSettled(page)
+    await expectSeen([['処方の行の注意', line]])
+    await snap(page, `rx-record-confirm-${size.height}`)
+    await expectWindowAtFourMoments(page, dialog, v, '**/api/records/*/finalize', async (when) => {
+      await expect(line, when).toHaveCount(1)
+    })
+  })
+
+  test(`#821 V-07・HZ-101・HZ-140：${at(size)} で、最も長い氏名・写した下書き8行・写した元が今の一覧にない注意でも、処方の確定の窓の患者とボタンは4つの時点で見え、注意の全文は区画の外に留まり、内容の区画は96px以上ある`, async ({ page }) => {
+    const v = await startedVisit(page, size, true)
+    await prescribe(page, { ...v, birthDate: '1958-03-14' }, 8, { lines: await lines(page, '1', 8) })
+    // 写した後の写す元の一覧から、写した元をなくす（訂正・取消されたときの形）
+    let gone = false
+    await page.route(`**/api/encounters/${v.encounterId}/prescription-sources`, async (route) => {
+      const response = await route.fetch()
+      const json = (await response.json()) as { items: Json[] }
+      if (gone) json.items = []
+      await route.fulfill({ response, json })
+    })
+    await openExam(page, v)
+    await page.getByRole('tab', { name: /^処方/ }).click()
+    await pane(page).getByRole('button', { name: '前回の処方を写す' }).click()
+    const copy = pane(page).getByRole('button', { name: 'この処方を写す' })
+    await expect(copy).toHaveCount(1)
+    // 作る応答だけが届かず、作れたかを確かめた後の読み直しで、元がなくなっている
+    let lost = true
+    await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, async (route) => {
+      if (route.request().method() !== 'POST' || !lost) return route.fallback()
+      lost = false
+      gone = true
+      await route.fetch()
+      await route.abort('connectionreset')
+    })
+    await copy.click()
+    await pane(page).getByRole('button', { name: '作れたか確かめる' }).click()
+    const card = pane(page).getByRole('article').filter({ has: page.getByRole('heading', { name: /下書き.*写し（元：/ }) })
+    const GONE = '写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。'
+    await expect(card.getByText(GONE)).toHaveCount(1)
+    await card.getByRole('button', { name: CONFIRM }).click()
+    const dialog = page.getByRole('dialog', { name: '処方を確定する' })
+    await expect(dialog.getByRole('row').filter({ hasText: /（ZX[0-9A-Z]+）/ })).toHaveCount(8)
+    const heights: string[] = []
+    await expectWindowAtFourMoments(page, dialog, v, '**/api/prescriptions/*/finalize', async (when) => {
+      await expectSeen([[`${when}：元がない注意`, dialog.getByText(GONE)]])
+      // 8行の表を送っている区画の、見えている高さ
+      const height = await dialog.getByRole('table').first().evaluate((t) => {
+        let p = t.parentElement
+        while (p !== null && !['auto', 'scroll'].includes(getComputedStyle(p).overflowY)) p = p.parentElement
+        return p === null ? -1 : p.clientHeight
+      })
+      heights.push(`${when} ${height}px`)
+      expect.soft(height, `${when}：内容の区画の高さ`).toBeGreaterThanOrEqual(96)
+    })
+    test.info().annotations.push({ type: '内容の区画の高さ', description: heights.join('、') })
+    console.log(`#821 V-07 ${at(size)}：${heights.join('、')}`)
+    await snap(page, `rx-confirm-source-gone-${size.height}`)
+  })
+}
+
+test(`#821・UI-6-9（PR #1529 の画面の確認 R2）：${at(SMALL)} で、処方を作れたか分からないまま文書の面で［療養計画書を作る］を押すと、断りの知らせの全文が面の中に見える`, async ({ page }) => {
+  const v = await startedVisit(page, SMALL, true)
+  await openExam(page, v)
+  await page.getByRole('tab', { name: /^処方/ }).click()
+  await page.route(`**/api/encounters/${v.encounterId}/prescriptions`, (route) => (route.request().method() === 'POST' ? route.abort('connectionreset') : route.fallback()))
+  await pane(page).getByRole('button', { name: '新しい処方を書く' }).click()
+  await expect(pane(page).getByRole('button', { name: '作れたか確かめる' })).toBeVisible()
+  await page.getByRole('tab', { name: /^文書/ }).click()
+  await pane(page, /^文書/).getByRole('button', { name: '療養計画書を作る' }).click()
+  const note = pane(page, /^文書/).getByText(/処方を作れたかどうか分かっていません/)
+  await expect(note).toHaveCount(1)
+  await layoutSettled(page)
+  await expectSeen([['断りの知らせ', note]])
+})
