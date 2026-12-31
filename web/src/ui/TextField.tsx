@@ -109,8 +109,8 @@ type SelectFieldProps = FrameProps &
   }
 
 /** 選ぶ欄。 */
-export function SelectField({ label, hint, error, unit, labelHidden, className, children, ...rest }: SelectFieldProps) {
-  const props = { label, hint, error, unit, labelHidden }
+export function SelectField({ label, hint, error, unit, labelHidden, labelBeside, className, children, ...rest }: SelectFieldProps) {
+  const props = { label, hint, error, unit, labelHidden, labelBeside }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>

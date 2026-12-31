@@ -413,22 +413,6 @@ fieldset.form-row > legend.label {
   font: inherit;
 }
 
-/* 病名の面（docs/specs/diseases-ui.md 4.1）：マスタにない病名は文字の見た目も変える（斜体にしない。破線の下線）。印の文字「マスタにない病名」と併せて出す。 */
-.disease-uncoded {
-  text-decoration: underline dashed;
-  text-underline-offset: 0.25em;
-}
-
-.disease-mark {
-  font-weight: bold;
-}
-
-.disease-form {
-  margin-top: 1rem;
-  padding: 0.5rem 1rem;
-  border: 1px solid #555;
-}
-
 /* 候補の一覧：↑↓ で選んでいる行を、背景・枠・「▶」の印で示す（色だけにしない。UI-8-3） */
 .drug-options {
   list-style: none;
@@ -484,29 +468,12 @@ fieldset.form-row > legend.label {
   margin-bottom: 0.5rem;
 }
 
-/* ---- 検査の指示（docs/specs/lab-orders-ui.md 4〜10節） ---- */
-/* 下書きは破線の枠・黄系の淡い背景、確定は実線の枠、取消は灰色の帯（ui-guidelines 4節。打ち消し線は使わない）。 */
+/* ---- 検査の指示（看護師の段L5「本日の検査」と、過去の記録の行。docs/specs/lab-orders-ui.md 9・10節） ---- */
 .lab-card {
   margin: 0.5rem 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid #1a1a1a;
   list-style: none;
-}
-
-.lab-card-draft {
-  border: 2px dashed #8a6d00;
-  background: #fffdf3;
-}
-
-.lab-card-cancelled {
-  border-color: #777;
-}
-
-.lab-cancel-band {
-  margin: 0.25rem 0;
-  padding: 0.25rem 0.5rem;
-  border-left: 4px solid #555;
-  background: #ddd;
 }
 
 .lab-due-list {
@@ -518,47 +485,10 @@ fieldset.form-row > legend.label {
   margin: 0.125rem 0 0.125rem 1.5rem;
 }
 
-/* 選び直しが要る（注意の見た目。赤系にしない。UI-8-4）。 */
-.lab-mark {
-  border: 2px solid #8a6d00;
-  padding: 0 0.25rem;
-  font-weight: normal;
-}
-
-
-.lab-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  align-items: flex-start;
-}
-
-.lab-radio {
-  margin: 0.5rem 0;
-  border: none;
-  padding: 0;
-}
-
-.lab-radio legend {
-  font-weight: bold;
-}
-
-.lab-radio label {
-  margin-right: 1rem;
-}
-
 .lab-due-stage {
   margin: 0.5rem 0;
   padding: 0.5rem 0.75rem;
   border: 2px solid #1a1a1a;
-}
-
-.lab-confirm dt {
-  font-weight: bold;
-}
-
-.lab-confirm dd {
-  margin: 0 0 0.5rem 1rem;
 }
 
 /* ---- 確定した記録への追記（#548。docs/specs/record-addenda.md 9節） ---- */

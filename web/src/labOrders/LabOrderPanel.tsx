@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, formatDateOf, Notice, parseDateInput, PatientNumber } from '../ui'
+import { Button, DateField, Dialog, DialogActions, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, PatientNumber, SelectField, StateLabel, Table, TextArea } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -282,6 +282,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   /** 取消の完了の知らせ（この受付の指示・前の受付の指示）。 */
   const doneRef = useRef<HTMLDivElement>(null)
   const dueDoneRef = useRef<HTMLDivElement>(null)
+  /** 取消できた回数。増えるたびに、完了の知らせの先頭まで面を送る（看護師に伝える文を、低い画面で面の外に残さない。UI-6-9、HZ-508）。 */
+  const [cancelledCount, setCancelledCount] = useState<number | null>(null)
   /** ［読み直す］を押した後、消えたボタンの代わりにフォーカスを置く（UI-7-6）。 */
   const refocus = useRef(false)
   const reloadButtonRef = useRef<HTMLButtonElement>(null)
@@ -684,7 +686,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     if (!refocus.current || list.phase === 'loading') return
     refocus.current = false
     if (!focusIsLost() || dialogIsOpen()) return
-    const to = unsettledAt.current ?? answerRef.current
+    const to = unsettledAt.current ?? answerRef.current ?? doneRef.current ?? dueDoneRef.current
     if (to !== null) to.focus({ preventScroll: true })
     else (document.getElementById('lab-due-title') ?? reloadButtonRef.current)?.focus()
   }, [list.phase])
@@ -750,6 +752,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   useReveal(answerRef, refused)
   // 一覧を読めなかった表示に替わったとき・読み直して戻ったときも、知らせまで送り直す
   useReveal(unsettledAt, unsettledCount === null ? null : `${unsettledCount}:${list.phase}`)
+  const cancelledShown = cancelledCount === null ? null : `${cancelledCount}:${list.phase}`
+  useReveal(doneRef, cancelledShown)
+  useReveal(dueDoneRef, cancelledShown)
   /**
    * 確定を断られたとき・確定の準備で別の画面の保存に気づいたとき（窓はまだない）：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
    * 移すのは、フォーカスが失われたか、窓を閉じて押したボタンに戻ったときだけ（UI-7-9）。答えを行や欄の近くに出したときは、そのボタンに残すか、カードの見出しへ。
@@ -908,10 +913,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         ]
         if (t.kind === 'due') setDueNotice(lines)
         else setNotice(lines)
+        setCancelledCount((n) => (n ?? 0) + 1)
         await reloadAndTake()
-        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）
+        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）。
+        // 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
         window.setTimeout(() => {
-          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus()
+          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
         }, 0)
         return
       }
@@ -1061,16 +1068,19 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const masterText = master.phase === 'ok' ? master.text : master.phase === 'loading' ? '読み込んでいます…' : master.phase === 'none' ? '読み込まれていません（管理者に頼んでください）' : '読み込めませんでした'
 
   return (
-    <div className="lab-panel" ref={rootRef}>
+    <div className={styles.panel} ref={rootRef}>
       {notice !== null && (
-        <div className="notice notice-done" role="status" ref={doneRef} tabIndex={-1}>
-          <strong className="notice-label">完了：</strong>
-          {notice.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
-          <button type="button" onClick={() => setNotice(null)}>
-            閉じる
-          </button>
+        <div ref={doneRef} tabIndex={-1}>
+          <Notice kind="done">
+            {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+            {notice[0]}
+            {notice.slice(1).map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+            <Button className={styles.small} onClick={() => setNotice(null)}>
+              閉じる
+            </Button>
+          </Notice>
         </div>
       )}
       {unsettledNotes}
@@ -1081,42 +1091,42 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         </div>
       )}
 
-      <section aria-labelledby="lab-due-title" className="lab-due">
-        <h3 id="lab-due-title" tabIndex={-1}>この受付に当たる、前の受付で出した検査の指示（{due.length}件）</h3>
+      <section aria-labelledby="lab-due-title">
+        {/* 0件は1行だけ（4.1。#821）。［読み直す］の後のフォーカスの行き先なので、0件でも同じ ID を持たせる */}
+        {due.length === 0 ? (
+          <p id="lab-due-title" tabIndex={-1}>
+            この受付に当たる、前の受付で出した検査の指示はありません
+          </p>
+        ) : (
+          <h3 id="lab-due-title" tabIndex={-1}>
+            この受付に当たる、前の受付で出した検査の指示（{due.length}件）
+          </h3>
+        )}
         {dueNotice !== null && (
-          <div className="notice notice-done" role="status" ref={dueDoneRef} tabIndex={-1}>
-            <strong className="notice-label">完了：</strong>
-            {dueNotice.map((l) => (
-              <p key={l}>{l}</p>
-            ))}
-            <button type="button" onClick={() => setDueNotice(null)}>
-              閉じる
-            </button>
+          <div ref={dueDoneRef} tabIndex={-1}>
+            <Notice kind="done">
+              {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+              {dueNotice[0]}
+              {dueNotice.slice(1).map((l) => (
+                <p key={l}>{l}</p>
+              ))}
+              <Button className={styles.small} onClick={() => setDueNotice(null)}>
+                閉じる
+              </Button>
+            </Notice>
           </div>
         )}
-        {due.length === 0 ? (
-          <p>この受付に当たる、前の受付で出した検査の指示はありません</p>
-        ) : (
-          <ul className="lab-due-list">
+        {due.length > 0 && (
+          <ul className={styles.list}>
             {due.map((d) => (
-              <li key={d.labOrderId} className="lab-card lab-card-finalized">
-                <p>
-                  指示の日 {formatServiceDate(d.orderedOn)}　{staffName(d.author)}　確定　{contentLine(d)}　{progressText(d.progress)}
-                  <span className="spacer" />
-                  {d.authoredByMe ? (
-                    <button
-                      type="button"
-                      className="danger"
-                      disabled={panelBlock !== null}
-                      onClick={() => openCancelDue(d)}
-                    >
-                      取消にする
-                    </button>
-                  ) : (
-                    <span className="field-hint">取消できるのは指示した医師（{staffName(d.author)}）だけです</span>
-                  )}
-                </p>
-                <p className="lab-items">{groupBySpecimen(d.items)}</p>
+              <li key={d.labOrderId} className={styles.card}>
+                <div className={styles.head}>
+                  <p>
+                    指示の日 {formatServiceDate(d.orderedOn)}　{staffName(d.author)}　<StateLabel kind="confirmed" />　{contentLine(d)}　{progressText(d.progress)}
+                  </p>
+                  <CancelEntry order={d} disabled={panelBlock !== null} onOpen={() => openCancelDue(d)} />
+                </div>
+                <p className={styles.items}>{groupBySpecimen(d.items)}</p>
               </li>
             ))}
           </ul>
@@ -1164,39 +1174,27 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         )
       })}
 
-      <section aria-labelledby="lab-finalized-title" className="lab-finalized">
+      <section aria-labelledby="lab-finalized-title">
         <h3 id="lab-finalized-title">この受付の確定した検査の指示（{data.finalized.length}件）</h3>
         {data.finalized.length === 0 && cards.length === 0 && data.otherDrafts.length === 0 && <p>この受付の検査の指示はまだありません</p>}
         {data.finalized.map((f, i) => (
-          <article key={f.versionId} className="lab-card lab-card-finalized" aria-label={`確定した検査の指示${i + 1}`}>
-            <h4>
-              検査の指示{i + 1}　確定（確定：{staffName(f.author)} {formatDate(f.finalizedAt)} {formatTime(f.finalizedAt)}）
-            </h4>
+          <article key={f.versionId} className={styles.card} aria-label={`確定した検査の指示${i + 1}`}>
+            <div className={styles.head}>
+              <h4>
+                検査の指示{i + 1}　<StateLabel kind="confirmed" /> <span className={styles.meta}>（確定：{staffName(f.author)} {formatDate(f.finalizedAt)} {formatTime(f.finalizedAt)}）</span>
+              </h4>
+              <CancelEntry order={f} disabled={panelBlock !== null} onOpen={() => openCancelHere(f)} />
+            </div>
             <p>
               {contentLine(f)}　{progressText(f.progress)}
             </p>
-            <p className="lab-items">{groupBySpecimen(f.items)}</p>
-            <p className="form-actions">
-              <span className="spacer" />
-              {f.authoredByMe ? (
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={panelBlock !== null}
-                  onClick={() => openCancelHere(f)}
-                >
-                  取消にする
-                </button>
-              ) : (
-                <span className="field-hint">取消できるのは指示した医師（{staffName(f.author)}）だけです</span>
-              )}
-            </p>
+            <p className={styles.items}>{groupBySpecimen(f.items)}</p>
           </article>
         ))}
       </section>
 
       {data.cancelled.length > 0 && (
-        <section aria-labelledby="lab-cancelled-title" className="lab-cancelled">
+        <section aria-labelledby="lab-cancelled-title">
           <h3 id="lab-cancelled-title">この受付で取消した検査の指示（{data.cancelled.length}件）</h3>
           {data.cancelled.map((c) => (
             <CancelledCard
@@ -1210,10 +1208,10 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       )}
 
       {!finished && encounterStatus !== 'cancelled' && (
-        <p className="form-actions">
-          <button type="button" disabled={!canCreate} onClick={() => void create()}>
+        <p>
+          <Button disabled={!canCreate} onClick={() => void create()}>
             新しい検査の指示を書く
-          </button>
+          </Button>
           {master.phase === 'none' && <span className="field-hint">この医療機関には検査の一覧が読み込まれていません。管理者に頼んでください</span>}
         </p>
       )}
@@ -1239,15 +1237,18 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           <p>
             検査の指示{discard.index}（{discard.card.rows.length}項目）の下書きを破棄します。破棄した下書きは戻せません（破棄したことは記録に残ります）。
           </p>
-          <div className="dialog-actions">
-            <button type="button" ref={discardCancelRef} onClick={() => setDiscard(null)}>
-              やめる
-            </button>
-            <span className="spacer" />
-            <button type="button" className="danger" onClick={() => void doDiscard(discard.card, discard.index)}>
-              破棄する
-            </button>
-          </div>
+          <DialogActions
+            cancel={
+              <Button ref={discardCancelRef} onClick={() => setDiscard(null)}>
+                やめる
+              </Button>
+            }
+            action={
+              <Button variant="heavy" onClick={() => void doDiscard(discard.card, discard.index)}>
+                破棄する
+              </Button>
+            }
+          />
         </Dialog>
       )}
       {cancel !== null && (
@@ -1265,21 +1266,34 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   )
 }
 
+/** 確定した指示の［取消にする］（カードの右の端。UI-2-6）。取消できるのは指示した医師だけで、ほかの医師にはその理由を出す。 */
+function CancelEntry({ order, disabled, onOpen }: { order: FinalizedLab | DueLab; disabled: boolean; onOpen: () => void }) {
+  return order.authoredByMe ? (
+    <Button variant="heavy" className={`${styles.small} ${styles.end}`} disabled={disabled} onClick={onOpen}>
+      取消にする
+    </Button>
+  ) : (
+    <span className={`field-hint ${styles.end}`}>取消できるのは指示した医師（{staffName(order.author)}）だけです</span>
+  )
+}
+
 function CancelledCard({ order, open, onToggle }: { order: CancelledLab; open: boolean; onToggle: () => void }) {
   return (
-    <article className="lab-card lab-card-cancelled">
-      <p className="lab-cancel-band">
-        取消した検査の指示です。有効な指示ではありません（取消：{staffName(order.cancelledBy)} {formatDate(order.cancelledAt)} {formatTime(order.cancelledAt)}　区分：{cancelCauseText(order.cause)}　理由：{order.reason}）
+    <article className={`${styles.card} ${styles.voided}`}>
+      <p>
+        <StateLabel kind="voided" /> 取消した検査の指示です。有効な指示ではありません（取消：{staffName(order.cancelledBy)} {formatDate(order.cancelledAt)} {formatTime(order.cancelledAt)}　区分：{cancelCauseText(order.cause)}　理由：{order.reason}）
       </p>
-      <button type="button" aria-expanded={open} onClick={onToggle}>
-        中身を見る
-      </button>
+      <p>
+        <Button className={styles.small} aria-expanded={open} onClick={onToggle}>
+          中身を見る
+        </Button>
+      </p>
       {open && (
         <div>
           <p>
             {contentLine(order)}　{finalizedText(order.author, order.finalizedAt)}
           </p>
-          <p className="lab-items">{groupBySpecimen(order.items)}</p>
+          <p className={styles.items}>{groupBySpecimen(order.items)}</p>
         </div>
       )}
     </article>
@@ -1347,6 +1361,19 @@ function DraftCard({
     onChange((c) => ({ ...c, rows: [...c.rows, { key: newKey(), releaseId: t.releaseId, code: t.code, name: t.name, specimen: t.specimen, availability: 'ok' }], errors: { ...c.errors, search: undefined } }))
   }
 
+  const removeRow = (r: Row, press: React.MouseEvent) => {
+    // 次の行がこの行の場所へ上がってくる。続けての押し（マウスは同じ所、キーボードはフォーカスの移った先）で、その行まで消さない（HZ-104。#821）
+    if (press.detail === 0) holdRepressKey()
+    else holdRepress(press)
+    const next = card.rows[card.rows.indexOf(r) + 1]
+    onChange((c) => ({ ...c, rows: c.rows.filter((x) => x.key !== r.key) }))
+    // 消した後のフォーカスは次の行の［行を消す］、最後の行なら検索の欄（4.2）。
+    window.setTimeout(() => {
+      const target = next === undefined ? document.getElementById(searchId) : document.querySelector<HTMLElement>(`[data-row-remove="${next.key}"]`)
+      target?.focus()
+    }, 0)
+  }
+
   const addSet = () => {
     if (sets.phase !== 'ok') return
     const set = sets.sets.find((s) => s.setId === setId)
@@ -1374,51 +1401,49 @@ function DraftCard({
   }
 
   return (
-    <article className="lab-card lab-card-draft" aria-labelledby={`lab-card-title-${card.labOrderId}`}>
+    <article className={`${styles.card} ${styles.draft}`} aria-labelledby={`lab-card-title-${card.labOrderId}`}>
       <h4 id={`lab-card-title-${card.labOrderId}`} tabIndex={-1}>
-        検査の指示{index}　下書き{card.lastDraftedAt !== null && `（最後に保存 ${formatTime(card.lastDraftedAt)}）`}
+        検査の指示{index}　<StateLabel kind="draft" />
+        {card.lastDraftedAt !== null && <span className={styles.meta}>{` （最後に保存 ${formatTime(card.lastDraftedAt)}）`}</span>}
       </h4>
       {card.block === 'mismatch' && <p>この検査の指示は読むだけにしました（保存していません）。</p>}
       {card.block === 'conflict' && (
         <p>
-          <button type="button" onClick={onReload}>
+          <Button className={styles.small} onClick={onReload}>
             保存されている内容に切り替える
-          </button>
+          </Button>
         </p>
       )}
-      <div className="lab-add">
+      <div className={styles.add}>
         <LabTestPicker id={searchId} readOnly={readOnly} masterText={masterText} onPick={addTest} />
-        <span className="lab-set-picker">
+        <span className={styles.setArea}>
           {sets.phase === 'loading' && <span>セットを読み込んでいます…</span>}
           {sets.phase === 'failed' && (
             <span>
-              セットを読み込めませんでした
-              <button type="button" onClick={onReloadSets}>
+              セットを読み込めませんでした{' '}
+              <Button className={styles.small} onClick={onReloadSets}>
                 読み直す
-              </button>
+              </Button>
             </span>
           )}
           {sets.phase === 'ok' && sets.sets.length === 0 && <span>セットはまだ作られていません（管理者が設定します）</span>}
           {sets.phase === 'ok' && sets.sets.length > 0 && (
-            <>
-              <label>
-                セットから足す{' '}
-                <select value={setId} disabled={readOnly} onChange={(e) => setSetId(e.target.value)}>
-                  <option value="">セットを選ぶ</option>
-                  {sets.sets.map((s) => {
-                    const bad = s.items.filter((i) => i.availability !== 'ok').length
-                    return (
-                      <option key={s.setId} value={s.setId}>
-                        {s.name}（{s.items.length}項目{bad > 0 ? `。うち今は使えない ${bad}` : ''}）
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
-              <button type="button" disabled={readOnly || setId === ''} onClick={addSet}>
+            <span className={styles.sets}>
+              <SelectField label="セットから足す" labelBeside className={styles.setSelect} value={setId} disabled={readOnly} onChange={(e) => setSetId(e.target.value)}>
+                <option value="">セットを選ぶ</option>
+                {sets.sets.map((s) => {
+                  const bad = s.items.filter((i) => i.availability !== 'ok').length
+                  return (
+                    <option key={s.setId} value={s.setId}>
+                      {s.name}（{s.items.length}項目{bad > 0 ? `。うち今は使えない ${bad}` : ''}）
+                    </option>
+                  )
+                })}
+              </SelectField>
+              <Button className={styles.small} disabled={readOnly || setId === ''} onClick={addSet}>
                 セットを足す
-              </button>
-            </>
+              </Button>
+            </span>
           )}
         </span>
       </div>
@@ -1428,63 +1453,54 @@ function DraftCard({
           {card.errors.search}
         </p>
       )}
-      <table className="lab-rows">
-        <thead>
-          <tr>
-            <th scope="col">行</th>
-            <th scope="col">検査</th>
-            <th scope="col">検体</th>
-            <th scope="col">符号</th>
-            <th scope="col">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {card.rows.length === 0 && (
-            <tr>
-              <td colSpan={5}>検査はまだ入っていません</td>
-            </tr>
-          )}
-          {card.rows.map((r, i) => (
-            <tr key={r.key}>
-              <td>{i + 1}</td>
-              <td>
-                {r.name}
-                {r.availability !== 'ok' && <strong className="lab-mark">　{availabilityLabels[r.availability]}</strong>}
-              </td>
-              <td>{specimenText(r.specimen)}</td>
-              <td>{r.code}</td>
-              <td>
-                <button
-                  type="button"
-                  data-row-remove={r.key}
-                  disabled={readOnly}
-                  onClick={() => {
-                    const next = card.rows[i + 1]
-                    onChange((c) => ({ ...c, rows: c.rows.filter((x) => x.key !== r.key) }))
-                    // 消した後のフォーカスは次の行の［行を消す］、最後の行なら検索の欄（4.2）。
-                    window.setTimeout(() => {
-                      const target = next === undefined ? document.getElementById(searchId) : document.querySelector<HTMLElement>(`[data-row-remove="${next.key}"]`)
-                      target?.focus()
-                    }, 0)
-                  }}
-                >
+      <div className={styles.rows}>
+        <Table
+          caption={`検査の指示${index}の検査`}
+          captionHidden
+          columns={[
+            { key: 'number', header: '行', cell: (r) => card.rows.indexOf(r) + 1 },
+            {
+              key: 'test',
+              header: '検査',
+              cell: (r) => (
+                <>
+                  {r.name}
+                  {r.availability !== 'ok' && (
+                    <>
+                      {' '}
+                      <Mark kind="caution">{availabilityLabels[r.availability]}</Mark>
+                    </>
+                  )}
+                </>
+              ),
+            },
+            { key: 'specimen', header: '検体', noWrap: true, cell: (r) => specimenText(r.specimen) },
+            { key: 'code', header: '符号', noWrap: true, cell: (r) => r.code },
+            {
+              key: 'operation',
+              header: '操作',
+              cell: (r) => (
+                <Button variant="quiet" data-row-remove={r.key} disabled={readOnly} onClick={(e) => removeRow(r, e)}>
                   行を消す
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                </Button>
+              ),
+            },
+          ]}
+          rows={card.rows}
+          rowKey={(r) => r.key}
+          rowLabel={(r) => `行 ${card.rows.indexOf(r) + 1}　${r.name}`}
+          emptyText="検査はまだ入っていません"
+        />
+      </div>
       {card.setNotice !== null && (
-        <div className="notice notice-warning" role="status">
-          <strong className="notice-label">知らせ：</strong>
-          {card.setNotice}
-          <button type="button" onClick={() => onChange((c) => ({ ...c, setNotice: null }))}>
+        <Notice kind="warning">
+          {card.setNotice}{' '}
+          <Button className={styles.small} onClick={() => onChange((c) => ({ ...c, setNotice: null }))}>
             閉じる
-          </button>
-        </div>
+          </Button>
+        </Notice>
       )}
-      <fieldset className="lab-radio" role="radiogroup" aria-labelledby={`${radioName}-timing`}>
+      <fieldset className={styles.radio} role="radiogroup" aria-labelledby={`${radioName}-timing`}>
         <legend id={`${radioName}-timing`}>検査の日（必須）*</legend>
         {(['same_day', 'next_visit', 'date'] as const).map((t) => (
           <label key={t}>
@@ -1536,7 +1552,7 @@ function DraftCard({
         )}
         {where !== null && <p className="field-hint">{where}</p>}
       </fieldset>
-      <fieldset className="lab-radio" role="radiogroup" aria-labelledby={`${radioName}-dest`}>
+      <fieldset className={styles.radio} role="radiogroup" aria-labelledby={`${radioName}-dest`}>
         <legend id={`${radioName}-dest`}>外注・院内（必須）*</legend>
         {(['outside', 'inside'] as const).map((d) => (
           <label key={d}>
@@ -1723,7 +1739,7 @@ function ConfirmDialog({
       <p>{encounterLine}</p>
       <p>確定すると、この指示は書き換えられません（訂正はまだ使えません。誤りは取消して新しく出します）。受付の状態は変わりません。</p>
       <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する検査の指示の内容">
-        <dl className="lab-confirm">
+        <dl className={styles.confirm}>
           <dt>検査の日</dt>
           <dd>
             {timingText(d.timing, d.scheduledOn)}
@@ -1740,9 +1756,9 @@ function ConfirmDialog({
         </dl>
         <p>
           この受付の他の検査の指示（確定 {finalized.length} 件・あなたの下書き {Math.max(otherDrafts, 0)} 件）／この受付に当たる前の指示（{due.length} 件）{' '}
-          <button type="button" aria-expanded={confirm.showOthers} disabled={sending} onClick={onToggleOthers}>
+          <Button className={styles.small} aria-expanded={confirm.showOthers} disabled={sending} onClick={onToggleOthers}>
             開く
-          </button>
+          </Button>
         </p>
         {confirm.showOthers && (
           <ul>
@@ -1762,21 +1778,24 @@ function ConfirmDialog({
       </div>
       {confirm.phase === 'unknown' && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}
-      <div className="dialog-actions">
-        <button type="button" disabled={sending} onClick={onCancel}>
-          やめる
-        </button>
-        <span className="spacer" />
-        {confirm.phase === 'unknown' ? (
-          <button type="button" className="primary" onClick={onSend}>
-            確定されたか確かめる
-          </button>
-        ) : (
-          <button type="button" className="primary" disabled={sending} onClick={onSend}>
-            確定する
-          </button>
-        )}
-      </div>
+      <DialogActions
+        cancel={
+          <Button disabled={sending} onClick={onCancel}>
+            やめる
+          </Button>
+        }
+        action={
+          confirm.phase === 'unknown' ? (
+            <Button variant="heavy" onClick={onSend}>
+              確定されたか確かめる
+            </Button>
+          ) : (
+            <Button variant="heavy" disabled={sending} onClick={onSend}>
+              確定する
+            </Button>
+          )
+        }
+      />
     </Dialog>
   )
 }
@@ -1799,8 +1818,14 @@ function CancelDialog({
   onSend: () => void
 }) {
   const firstRadio = useRef<HTMLInputElement>(null)
+  const reissue = useRef<HTMLDivElement>(null)
   const name = useId()
   const sending = target.phase === 'sending'
+  const mixup = target.cause === 'mixup'
+  // 低い画面でも、「取り違え」を選んだ所で出し直しの文が見えるよう、区画をその文まで送る（正しい患者に指示を出したと思い込んだまま押さない。6節）
+  useLayoutEffect(() => {
+    if (mixup) reissue.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [mixup])
   const o = target.order
   const missing = [target.cause === null ? '区分を選んでいません' : null, target.reason.trim() === '' ? '取消の理由を入れていません' : null].filter((x) => x !== null)
   return (
@@ -1815,74 +1840,79 @@ function CancelDialog({
       ) : (
         <p>指示を出した受付：{encounterLine}</p>
       )}
-      <div className="lab-card lab-card-finalized">
-        <p>
-          {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
-        </p>
-        <p className="lab-items">{groupBySpecimen(o.items)}</p>
-      </div>
-      <fieldset role="radiogroup" aria-labelledby={`${name}-cause`} className="lab-radio">
-        <legend id={`${name}-cause`}>区分（必須）*</legend>
-        {(['mixup', 'other'] as const).map((c, i) => (
-          <label key={c}>
-            <input
-              ref={i === 0 ? firstRadio : undefined}
-              type="radio"
-              name={`${name}-cause`}
-              value={c}
-              checked={target.cause === c}
-              disabled={sending || target.phase === 'unknown'}
-              onChange={() => onChange((t) => ({ ...t, cause: c }))}
-            />
-            {cancelCauseLabels[c]}
-          </label>
-        ))}
-      </fieldset>
-      <div className="reason-field">
-        <label htmlFor={`${name}-reason`}>取消の理由*（500文字まで）</label>
-        <p className="field-hint">理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）</p>
-        <textarea
-          id={`${name}-reason`}
+      {/* 低い画面・長い注意でも、患者・押せない理由・操作の列が窓から出ないよう、中身だけを送る（V-07） */}
+      <div className={`confirm-content ${styles.cancelBody}`} role="region" tabIndex={0} aria-label="取消する検査の指示の内容">
+        <div className={styles.card}>
+          <p>
+            {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
+          </p>
+          <p className={styles.items}>{groupBySpecimen(o.items)}</p>
+        </div>
+        <fieldset role="radiogroup" aria-labelledby={`${name}-cause`} className={styles.radio}>
+          <legend id={`${name}-cause`}>区分（必須）*</legend>
+          {(['mixup', 'other'] as const).map((c, i) => (
+            <label key={c}>
+              <input
+                ref={i === 0 ? firstRadio : undefined}
+                type="radio"
+                name={`${name}-cause`}
+                value={c}
+                checked={target.cause === c}
+                disabled={sending || target.phase === 'unknown'}
+                onChange={() => onChange((t) => ({ ...t, cause: c }))}
+              />
+              {cancelCauseLabels[c]}
+            </label>
+          ))}
+        </fieldset>
+        {mixup && (
+          <div ref={reissue} className={styles.reissue}>
+            {reissueTexts.map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </div>
+        )}
+        {/* 書かないことの注意は、欄を書いている間も区画の下に隠れないよう、欄の上（名前の行）に置く */}
+        <TextArea
+          label="取消の理由*（500文字まで）"
+          labelNote="理由には、取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める看護師にも見えます）"
+          fill
           rows={2}
           maxLength={500}
           value={target.reason}
           readOnly={sending || target.phase === 'unknown'}
           onChange={(e) => onChange((t) => ({ ...t, reason: e.target.value }))}
         />
+        <p>取消した指示は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
+        <p>取消すと、この指示は「本日の検査あり」に出なくなります。</p>
+        {stale && (
+          <p>
+            <strong>{staleDisplayText}</strong>
+          </p>
+        )}
       </div>
-      <p>取消した指示は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
-      <p>取消すと、この指示は「本日の検査あり」に出なくなります。</p>
-      {stale && (
-        <p>
-          <strong>{staleDisplayText}</strong>
-        </p>
-      )}
-      {target.cause === 'mixup' && (
-        <div className="lab-reissue">
-          {reissueTexts.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
-        </div>
-      )}
       {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}
       {target.error !== null && <Notice kind="error">{target.error}</Notice>}
       {target.phase === 'unknown' && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
       {sending && <p role="status">取消しています…</p>}
-      <div className="dialog-actions">
-        <button type="button" disabled={sending} onClick={onCancel}>
-          やめる
-        </button>
-        <span className="spacer" />
-        {target.phase === 'unknown' ? (
-          <button type="button" className="danger" onClick={onSend}>
-            取消されたか確かめる
-          </button>
-        ) : (
-          <button type="button" className="danger" disabled={sending || missing.length > 0} onClick={onSend}>
-            取消にする
-          </button>
-        )}
-      </div>
+      <DialogActions
+        cancel={
+          <Button disabled={sending} onClick={onCancel}>
+            やめる
+          </Button>
+        }
+        action={
+          target.phase === 'unknown' ? (
+            <Button variant="heavy" onClick={onSend}>
+              取消されたか確かめる
+            </Button>
+          ) : (
+            <Button variant="heavy" disabled={sending || missing.length > 0} onClick={onSend}>
+              取消にする
+            </Button>
+          )
+        }
+      />
     </Dialog>
   )
 }

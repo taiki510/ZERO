@@ -417,7 +417,9 @@ describe('取消（6節・6.1。REQ-410 の3）', () => {
       return undefined
     })
     show({ onSummary: (s) => summaries.push(s) })
-    expect(await screen.findByText(/指示の日 2026\/11\/06（金）\s架空 一郎\s確定\s次回の受診時\s外注\s指示済み/)).toBeTruthy()
+    // 「確定」は共通の札（別の要素）なので、行の文字を続けて読む（#821）
+    const dueLine = (await screen.findByText(/^指示の日 2026\/11\/06（金）/)).textContent
+    expect(dueLine).toMatch(/^指示の日 2026\/11\/06（金）\s架空 一郎\s確定\s次回の受診時\s外注\s指示済み$/)
     expect(screen.getByText('血液：HbA1c、空腹時血糖')).toBeTruthy()
     // タブの件数はパネルの effect（描画の後に走る）から届く。findBy* は DOM が変わった時点で終わり、effect はその後の
     // 別のタスクで走ることがあるので、描画の直後に読まず待って確かめる（CI で 'loading' を読んで落ちた。#657・#715）
