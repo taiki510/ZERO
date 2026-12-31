@@ -78,7 +78,7 @@ const wider = (pane: Locator) =>
 for (const size of sizes) {
   const at = `${size.width}×${size.height}`
 
-  test(`#821(2)：${at} で、200文字の病名と3つの印がある病名の表は横にはみ出さず、病名の列が最も広い。印と病名は全部読め、［取消にする］は同じ段の隣のボタンから24px以上離れている`, async ({ page }) => {
+  test(`#821(2)：${at} で、200文字の病名と3つの印がある病名の表は横にはみ出さず、病名の列が最も広い。印と病名の文字は列の幅で切れず、［取消にする］は同じ段の隣のボタンから24px以上離れている`, async ({ page }) => {
     const pane = await openDiseases(page, size)
     expect.soft(await wider(pane), '横のはみ出し').toEqual([])
     for (const [name, table] of [['継続中', openTable(pane)], ['転帰済み', closedTable(pane)]] as const) {
@@ -88,11 +88,9 @@ for (const size of sizes) {
       const rest = widths.filter(([head]) => head !== '病名')
       expect.soft(own![1], `${name}の表の列の幅：${JSON.stringify(widths)}`).toBeGreaterThan(Math.max(...rest.map(([, w]) => w)))
     }
-    // 印は、行の頭まで送れば全部の文字が見える
     const long = row(pane, LONG)
-    await long.evaluate((tr) => tr.scrollIntoView({ block: 'center' }))
     for (const mark of ['主病', '疑い', 'マスタにない病名']) await expect.soft(long, mark).toContainText(mark)
-    // 病名の文字が、列の幅で切れていない（省略・隠れがない）
+    // 印と病名の文字が、列の幅で切れていない（省略・隠れがない）
     const cut = await long.evaluate((tr) => [...tr.querySelectorAll<HTMLElement>('td, td *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible').map((el) => (el.textContent ?? '').slice(0, 12)))
     expect.soft(cut, '列の幅で切れている文字').toEqual([])
 

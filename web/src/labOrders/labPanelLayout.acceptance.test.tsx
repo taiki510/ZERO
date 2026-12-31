@@ -168,7 +168,7 @@ function fill(d: HTMLElement, reason = '架空の理由：入れ間違えた') {
 
 const [A, B, C, D, E, F, G] = tests.map((t) => t.name)
 
-describe('#821(2) 検査のカードの状態の札（UI-4-1、VD-2-6。HZ-507・HZ-508 のうち、下書き・確定・取消の見分け）', () => {
+describe('#821(2) 検査のカードの状態の札（UI-4-1、VD-2-6。HZ-507 のうち、下書き・確定・取消の見分け）', () => {
   it('下書きは「下書き」、確定は「確定」、取消は「取消」の共通の札を、それぞれのカードだけに出す。最後に保存した時刻と、確定した人・取消した人の文も残る', async () => {
     await open([draft('lo-1', A), draft('lo-2', B), finalized('lo-3', C), cancelled('lo-4', D)])
     for (const [test, n] of [[A, 1], [B, 2]] as const) {
@@ -225,7 +225,7 @@ async function closeIfOpen() {
   if (d !== null) await press(button(d, 'やめる'))
 }
 
-describe('#821(2) 終わっていない確定・取消を、終わった札で見せない（HZ-507・HZ-508）', () => {
+describe('#821(2) 終わっていない確定・取消を、終わった札で見せない（HZ-507 のうち、この面の札）', () => {
   it.each([...refusals, ['409（別の画面で保存された）', () => problem(409, 'draft-revision-conflict', { lastDraftedAt: at })] as (typeof refusals)[number]])(
     '確定の答えが%s：下書きの札のままで、確定の札はどこにも出ない',
     async (_, answer) => {
