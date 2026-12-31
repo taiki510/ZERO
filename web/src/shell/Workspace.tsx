@@ -18,6 +18,7 @@ import { PatientScreen, type ReloadPatient } from '../patients/PatientScreen'
 import { CANDIDATE_CLOSED, RECORDING_BLOCKED, registerLostText, type CompareStage, type RegisterLoss } from '../patients/compareStep'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
+import { lateRegistrationKind, lateRegistrationText, latePatientId, leftRegistration, putLateRegistration, type LateRegistration, type RegistrationResult, type SentRegistration } from '../patients/lateRegistration'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
 import { SearchScreen } from '../patients/SearchScreen'
 import { BillingScreen } from '../billing/BillingScreen'
@@ -240,6 +241,21 @@ type LeavePrompt = {
 }
 /** 出している確かめ。n は確かめごとに変わり、窓を作り直す。follows：前の確かめに替わって出た（続けての押しを受けない。LeaveDialog）。 */
 type ShownLeavePrompt = LeavePrompt & { readonly n: number; readonly follows: boolean }
+/** 登録の途中で離れる前の確かめの文（patients-ui.md 4.2・4.4節）。送った後は「登録されていません」と書かない（登録は取り消されない。HZ-003）。 */
+function registerLeaveText(phase: RegState['phase'] | 'comparing', action: LeaveAction): string {
+  const logout = action === 'logout'
+  const verb = logout ? 'ログアウトしますか' : '移りますか'
+  if (phase === 'comparing') return `登録の途中です。入力を捨てて${verb}。`
+  if (phase === 'sending')
+    return `登録を送りました。できたかどうかは、まだこの画面に出ていません。${
+      logout ? 'ログアウトしても登録は取り消されませんが、結果の知らせは出ません。この画面に残って、結果を待ってください。' : '移っても、登録は取り消されません。結果は、移った先の画面の上に出します。'
+    }`
+  if (phase === 'reused')
+    return `この登録の画面から、既に患者が登録されています。${
+      logout ? 'ログアウトすると、この案内は消えます。先に、登録された患者を確かめてください。' : '移ると、入力した内容は消えます。登録された患者の確かめ方は、移った先の画面の上に出します。'
+    }`
+  return `入力した内容は登録されていません。入力を捨てて${verb}。`
+}
 const addendumSavedText = '追記の下書きは保存できました。保存していない入力はもうありません。'
 /**
  * 確かめの文。出ている間に追記の書きかけがすべて保存できたら（保存の成功の応答を受け取ったときだけ）、残っているものだけにする。
@@ -423,9 +439,34 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   useEffect(() => {
     if (document.activeElement === null || document.activeElement === document.body) staffValueNotice.current?.focus()
   }, [])
+  const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
+  /** 開いている途中の要求の世代（なければ null）。開く途中に届いた読み直しの応答も捨てる。 */
+  const pendingOpen = useRef<number | null>(null)
+  /** 開く理由の窓（1つ）と、窓を待っている求め（reasonAsks.ts。#1207）。 */
+  const { prompt: reasonPrompt, ask: askReason, showNext: showNextReason, dropWaiting: dropWaitingReasons, endAll: endReasons } = useReasonAsks(pendingOpen)
+  /** 登録した患者の読み込みを、開く前にやめたときに行うこと（登録できたことを知らせる。#1539）。 */
+  const openingLeft = useRef<(() => void) | null>(null)
+  const [openingsStopped, setOpeningsStopped] = useState(0)
+  /**
+   * 読み込んでいる途中の別の患者（と、その開く理由の求め）をやめる。後から届いた応答は当てず、失敗の文も理由の窓も出さない。
+   * 行き先を押した時点（guard・go など）で呼ぶ（［この画面に残る］を選んでも戻さない。HZ-007・#1539）。画面を替える口 setView でも呼び、
+   * 確かめを通らない移り方が残っていても、移った先が後から替わらないようにする。
+   * 開いている患者と、その読み直しはそのまま（世代を進めない。#1510）。待たせていた読みの求めは、移らずに残ったときだけ後で出す。
+   */
+  const cancelOpening = useCallback(() => {
+    if (pendingOpen.current === null) return
+    pendingOpen.current = null
+    dropWaitingReasons('open')
+    setOpening(null)
+    setOpeningsStopped((n) => n + 1)
+    const left = openingLeft.current
+    openingLeft.current = null
+    left?.()
+  }, [dropWaitingReasons])
   /** 最後に移った画面（離れる前の確かめに答えた後、移った先を見るため）。 */
   const viewNow = useRef(view)
   const setView = useCallback((next: View) => {
+    cancelOpening()
     viewNow.current = next
     if (next === 'register') setRegisterLostSeen(true)
     if (next === 'questionnaire') setLostNotice(false)
@@ -434,11 +475,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setLabLinked(null)
     }
     setViewOnly(next)
-  }, [])
+  }, [cancelOpening])
   const [opened, setOpened] = useState<Opened | null>(null)
-  const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
   const [openError, setOpenError] = useState<string | null>(null)
   const [reg, setReg] = useState<RegState | null>(null)
+  /** 登録の画面を離れた後の、登録の結果の知らせ（送った順に、登録ごとに1件。#1539）。ロック・ログアウトで画面ごと消える。 */
+  const [lateRegistrations, setLateRegistrations] = useState<readonly LateRegistration[]>([])
+  const noteLateRegistration = useCallback((late: LateRegistration) => setLateRegistrations((all) => putLateRegistration(all, late)), [])
   const [notices, setNotices] = useState<readonly ReactNode[]>([])
   const [searchNotice, setSearchNotice] = useState<string | null>(null)
   const [bannerNotice, setBannerNotice] = useState<string | null>(null)
@@ -656,6 +699,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }, [])
   const [leavePrompt, setLeavePrompt] = useState<ShownLeavePrompt | null>(null)
   const leavePromptSeq = useRef(0)
+  const leavePromptShown = useRef(false)
+  useLayoutEffect(() => {
+    leavePromptShown.current = leavePrompt !== null
+  }, [leavePrompt])
   /** 画面ごとの、追記の下書きの書きかけの鍵。離れる前の確かめを出すときに写し、出ている間は保存できたものだけを外す。 */
   const addendaNow = useRef<Record<AddendaPlace, ReadonlySet<string>>>({ exam: new Set(), history: new Set() })
   const addendaChanged = useCallback((of: AddendaPlace, keys: ReadonlySet<string>, saved: string | null) => {
@@ -674,10 +721,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 後から開いた患者が黙って入れ替わらないようにする（レビューの必須：患者の取り違え）。
    */
   const generation = useRef(0)
-  /** 開いている途中の要求の世代（なければ null）。開く途中に届いた読み直しの応答も捨てる。 */
-  const pendingOpen = useRef<number | null>(null)
-  /** 開く理由の窓（1つ）と、窓を待っている求め（reasonAsks.ts。#1207）。 */
-  const { prompt: reasonPrompt, ask: askReason, showNext: showNextReason, dropWaiting: dropWaitingReasons, endAll: endReasons } = useReasonAsks(pendingOpen)
   /** いま開いている患者と登録の入力。応答を待った後・確かめの窓に答えた後に、古い描画の値で決めないため。 */
   const openedNow = useRef(opened)
   const regNow = useRef(reg)
@@ -685,6 +728,49 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     openedNow.current = opened
     regNow.current = reg
   }, [opened, reg])
+  /** 業務画面が出ているか（ロック・ログアウトで消えた後は、届いた応答の続きをしない。UI-6-12）。 */
+  const alive = useRef(false)
+  useLayoutEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  /** 離れる前の確かめに答えるまで持っておく、登録の答え。 */
+  const heldAnswer = useRef<{ readonly late: LateRegistration; readonly apply: () => void } | null>(null)
+  /** 登録の途中のものを捨てる。送った登録があれば、その結果（または、待っていること）を移った先で知らせる。 */
+  const dropRegistration = useCallback(() => {
+    const left = regNow.current
+    const held = heldAnswer.current
+    regNow.current = null
+    heldAnswer.current = null
+    setReg(null)
+    const late = held?.late ?? (left === null ? null : leftRegistration(left))
+    if (late !== null) noteLateRegistration(late)
+  }, [noteLateRegistration])
+  /** 登録の答えが届いた。送ったときの登録の画面を離れていれば、当てずに知らせる（次の人の登録・別の患者の画面に当てない。HZ-007・HZ-003）。 */
+  const onRegistrationAnswer = useCallback(
+    (sent: SentRegistration, answer: RegistrationResult | { readonly kind: 'unauthorized' }, apply: () => void) => {
+      if (!alive.current) return
+      if (answer.kind === 'unauthorized') return onUnauthorized()
+      const late = { ...sent, result: answer }
+      const here = regNow.current?.requestId === sent.requestId
+      const waits = here && (leavePromptShown.current || logoutInFlight.current)
+      if (here && !waits) return apply()
+      // 403 は、知らせる・持っておくより先に、セッションの状態を問い直す（UI-6-6）
+      if (answer.kind === 'forbidden') onForbidden?.()
+      if (waits) heldAnswer.current = { late, apply }
+      else noteLateRegistration(late)
+    },
+    [noteLateRegistration, onForbidden, onUnauthorized],
+  )
+  // ［この画面に残る］を選んだ・ログアウトできなかった。持っていた答えを、ふつうの登録と同じに当てる
+  useEffect(() => {
+    if (leavePrompt !== null || loggingOut || heldAnswer.current === null) return
+    const { apply } = heldAnswer.current
+    heldAnswer.current = null
+    apply()
+  }, [leavePrompt, loggingOut])
   /** 読み直しの通し番号。同じ患者の読み直しが重なったときは、最後に頼んだものだけを当てる（古い内容で新しい内容を上書きしない）。 */
   const reloadSeq = useRef(0)
   /**
@@ -762,6 +848,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   // 画面を移ったら、窓を待っている読みの求めは要らない（読んでいた画面がもうない。移った先に、関係のない理由の窓を後から出さない。#1207）。
   useEffect(() => dropWaitingReasons('read'), [view, dropWaitingReasons])
+  // 別の患者の読み込みをやめて、同じ画面に残った。待たせていた、開いている患者の読みの求めを出す（離れる途中・確かめの窓の間は出さない）。
+  useEffect(() => {
+    if (leavePrompt === null && leaveWaits.current === 0) showNextReason()
+  }, [openingsStopped, leavePrompt, showNextReason])
 
   // 帯2の変化の知らせは、切り替えた直後の短い間だけ出す（UI-3-6）。
   useEffect(() => {
@@ -813,7 +903,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面と、開く理由の求めも捨てる。 */
   const closePatient = useCallback(() => {
     generation.current++
-    pendingOpen.current = null
+    cancelOpening()
     openedToken.current++
     endReasons()
     setOpening(null)
@@ -825,26 +915,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setNutritionRecord(null)
     setNutritionReading(null)
     setNutritionEncounter(null)
-  }, [keepEncounterScreens, endReasons])
-
-  /** 読み込んでいる途中の別の患者（と、その開く理由の求め）をやめる。開いている患者と、その読み直しはそのまま（世代を進めない。#1510）。 */
-  const cancelOpening = useCallback(() => {
-    if (pendingOpen.current === null) return
-    pendingOpen.current = null
-    dropWaitingReasons('open')
-    setOpening(null)
-    // 待たせていた、開いている患者の読みの求めを出す
-    showNextReason()
-  }, [dropWaitingReasons, showNextReason])
+  }, [keepEncounterScreens, endReasons, cancelOpening])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
     async (
       patientId: PatientId,
       identity: string,
-      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; bookFrom?: GuideSource; encounterId?: string; rowEncounterId?: string },
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; bookFrom?: GuideSource; encounterId?: string; rowEncounterId?: string; /** 開く前に離れた（別の患者を開き始めた・行き先を押した）。 */ onLeft?: () => void },
     ): Promise<boolean> => {
       const mine = ++generation.current
+      openingLeft.current?.()
+      openingLeft.current = after?.onLeft ?? null
       pendingOpen.current = mine
       leaveMark.current++
       // 前に開き始めた患者の、まだ出していない窓は出さない（後から頼んだほうだけを開く）
@@ -875,6 +957,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 照らし合わせる登録の入力がもうなければ、候補を開かない（段なしで開かない）
         const stage = after?.compare === true ? compareStageOf(regNow.current) : null
         if (after?.compare === true && stage === null) return false
+        // 開けた。この後の画面の切り替え（setView）を、読み込みの途中の移動とみなさない
+        pendingOpen.current = null
+        openingLeft.current = null
         generation.current++
         const token = ++openedToken.current
         // 前の患者の求めは要らない。窓が出ていれば閉じる（切り替えた後の帯2の上に、前の患者の窓を残さない。#1207）
@@ -890,7 +975,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token, stage }
         })
         // 登録の途中の入力は、開けた今、捨てる（候補を開いたときは段が持つ）。開けなければ残る
-        setReg(null)
+        dropRegistration()
+        setLateRegistrations((all) => all.filter((l) => latePatientId(l) !== result.detail.patientId))
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
         keepEncounterScreens(after?.encounterId ?? null)
         setOpenedRow(after?.rowEncounterId === undefined ? null : { token, encounterId: after.rowEncounterId })
@@ -910,12 +996,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       } finally {
         if (pendingOpen.current === mine) {
           pendingOpen.current = null
+          openingLeft.current = null
           // 開かずに終わった（やめた・失敗した）。待たせていた、開いている患者の読みの求めを出す
           showNextReason()
         }
       }
     },
-    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView, askReason, showNextReason, dropWaitingReasons, endReasons],
+    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView, askReason, showNextReason, dropWaitingReasons, endReasons, dropRegistration],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -938,38 +1025,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
     })
   }, [loadDetail, setView])
-
-  /**
-   * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
-   * 氏名・カナ・生年月日が変わっていたときの帯2の文と、読めずに閉じるときに前に付ける文は、頼む側が決める（既定は置かない。ReloadPatient）。
-   */
-  const reload = useCallback<ReloadPatient>(async (cause, lead = '') => {
-    // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
-    // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
-    if (opened === null || openedToken.current !== opened.token) return
-    // 前の「訂正しました」は、断られた後（ほかの操作の後も）には残さない。断られた訂正の完了と読むため（#1391）
-    if (cause === 'others') setBannerNotice((cur) => (cur !== null && cur.startsWith(CORRECTED) ? null : cur))
-    const mine = generation.current
-    const seq = ++reloadSeq.current
-    const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
-    // 読み直しの間に別の患者を開いた・開き始めた・閉じたとき、後から別の読み直しを頼んだときは、応答を捨てる（成功も失敗も）。
-    if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
-    if (r.kind === 'ok') {
-      if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
-        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : CORRECTED}：${r.detail.name}`)
-      }
-      // 待つ間に段を終えていることがあるので、今の値の中身だけを替える
-      setOpened((cur) => (cur !== null && cur.token === opened.token ? { ...cur, detail: r.detail } : cur))
-    } else {
-      // 読めなかったときは画面Cを出さない（前の内容も出さない）。
-      const stage = openedNow.current?.stage ?? null
-      closePatient()
-      // 照らし合わせの途中なら、登録の入力を持って候補の一覧に戻る
-      if (stage !== null) setReg(stage.reg)
-      setView(stage === null ? 'home' : 'register')
-      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。'))
-    }
-  }, [opened, loadDetail, closePatient, setView])
 
   const loadCount = useCallback(() => {
     if (!can(PERM.reviews)) return
@@ -1178,7 +1233,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 離れると失われる入力。画面の中の移動（guard）とブラウザの確かめが、同じ答えを使う（unsaved.ts。#1363）。 */
   const comparing = opened !== null && opened.stage !== null
   const register = comparing ? 'input' : reg === null ? 'none' : reg.phase === 'unknown' ? 'unknown' : hasInput(reg) ? 'input' : 'none'
-  useReportUnsaved(onRegisterInputChange, reg !== null && ['sending', 'unknown', 'reused'].includes(reg.phase) ? 'unclear' : register === 'none' ? 'none' : 'input', 'none')
+  // 結果を待っている・分かっていない登録（離れた後のものと、登録した患者を読み込んでいる間を含む）は、ロックで知らせごと消えるので、解いた後に知らせる（#1539）
+  const registrationUnclear =
+    (reg !== null && ['sending', 'unknown', 'reused'].includes(reg.phase)) || (view === 'register' && reg === null && opening !== null) || lateRegistrations.some((l) => l.result.kind === 'waiting' || l.result.kind === 'unclear')
+  useReportUnsaved(onRegisterInputChange, registrationUnclear ? 'unclear' : register === 'none' ? 'none' : 'input', 'none')
   const hasPatient = opened !== null
   const unsaved = useMemo(
     () =>
@@ -1214,6 +1272,52 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     unsavedNow.current = unsaved
     backgroundInputs.current = [['アレルギー', allergyInput], ['既往歴・他院の処方薬', medicalInput]]
   }, [unsaved, allergyInput, medicalInput])
+
+  /**
+   * 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。
+   * 氏名・カナ・生年月日が変わっていたときの帯2の文と、読めずに閉じるときに前に付ける文は、頼む側が決める（既定は置かない。ReloadPatient）。
+   */
+  const reload = useCallback<ReloadPatient>(async (cause, lead = '') => {
+    // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
+    // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
+    if (opened === null || openedToken.current !== opened.token) return
+    // 前の「訂正しました」は、断られた後（ほかの操作の後も）には残さない。断られた訂正の完了と読むため（#1391）
+    if (cause === 'others') setBannerNotice((cur) => (cur !== null && cur.startsWith(CORRECTED) ? null : cur))
+    const mine = generation.current
+    const seq = ++reloadSeq.current
+    const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
+    // 読み直しの間に別の患者を開いた・開き始めた・閉じたとき、後から別の読み直しを頼んだときは、応答を捨てる（成功も失敗も）。
+    if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
+    if (r.kind === 'ok') {
+      if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
+        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : CORRECTED}：${r.detail.name}`)
+      }
+      // 待つ間に段を終えていることがあるので、今の値の中身だけを替える
+      setOpened((cur) => (cur !== null && cur.token === opened.token ? { ...cur, detail: r.detail } : cur))
+    } else {
+      // 読めなかったときは画面Cを出さない（前の内容も出さない）。書きかけの入力も一緒に消えるので、何が失われたかを書く（#1492、HZ-110）。
+      const whose = `${opened.detail.name}さん（患者ID ${formatPatientNumber(opened.detail.patientNumber)}）の`
+      const lost = [
+        ...backgroundInputs.current.flatMap(([section, input]) =>
+          input === 'none'
+            ? []
+            : input === 'unclear'
+              ? [`${whose}${section}は、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。`]
+              : input === 'lost'
+                ? [`${whose}${section}に出ていた、書いていた内容の知らせは失われました。開き直して、今の記録を確かめてください。`]
+              : [`${whose}${section}に入れていた、記録していない内容は失われました。`],
+        ),
+        ...(unsavedNow.current.has('insurance') ? [`${whose}保険・資格確認に入れていた、記録していない内容は失われました。`] : []),
+      ].join('')
+      const stage = openedNow.current?.stage ?? null
+      closePatient()
+      // 照らし合わせの途中なら、登録の入力を持って候補の一覧に戻る
+      if (stage !== null) setReg(stage.reg)
+      setView(stage === null ? 'home' : 'register')
+      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。') + lost)
+    }
+  }, [opened, loadDetail, closePatient, setView])
+
   /** 閉じる前に確かめる入力がある窓の数（予診の訂正・テンプレート）。 */
   const [unsavedWindows, setUnsavedWindows] = useState(0)
   const holdUnsaved = useCallback<HoldUnsaved>(() => {
@@ -1226,10 +1330,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめるかどうかは unsaved で決める（印を直接読まない）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
    * ここでは入力の印を消さない（unsaved.ts の頭の注）。移れば画面が消えて画面の側が消し、移れずに残ったら次も確かめる。
+   * 患者の読み込み中に行き先を押したら、押した時点で読み込みをやめる。別の患者を開く操作（target あり）でも同じ：確かめの窓の後ろで前に頼んだ患者に替わらず、
+   * ［この画面に残る］を選んだら、どちらの患者も開かない（#1539）。
    * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
   const guard = useCallback(
     (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
+      cancelOpening()
       // 離れる前の保存を待った後に出す確かめ。待つ間にほかの窓（破棄・開く理由など）が開いていたら、重ねずに今の画面に残る（UI-5-11。#1322）。
       // 前の離れる操作の確かめが出ているときは、後に押した操作の確かめに替える。
       const askAfterWait = (next: LeavePrompt) => {
@@ -1260,6 +1367,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           .map(([section, input]) =>
             input === 'unclear'
               ? `${name}さんの${section}を記録できたか分かっていません。${leave}、入れた内容は失われます。先に、もう一度同じ操作をして確かめてください（二重には記録されません）。`
+              : input === 'lost'
+                ? // もう記録できない内容なので、「戻れば記録できる」と読ませない
+                  `${name}さんの${section}に、書いていた内容の知らせが残っています（今の記録には入っていないことがあります）。${leave}、その内容は読めなくなります。先に、${section}の知らせを確かめてください。`
               : `${name}さんの${section}に、記録していない入力があります（自動では記録されません）。${leave}、入れた内容は失われます。`,
           )
         const others = now.has('patient') || now.has('insurance')
@@ -1284,7 +1394,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           const comparingNow = openedNow.current !== null && openedNow.current.stage !== null
           // 同じ人かを決めていない候補を、開いたまま残さない。読み込み中の候補も、後から届いても開かない
           if (comparingNow || regNow.current !== null) closePatient()
-          setReg(null)
+          dropRegistration()
           proceed()
           if (comparingNow && patientViews.includes(viewNow.current)) {
             setSearchFocus((n) => n + 1)
@@ -1334,30 +1444,23 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      if (unsaved.has('registerUnknown') && reg !== null) {
-        const { body } = validateForm(reg.form)
+      // 登録の入力は、すべての確かめに答えてから捨てる。ログアウトは、終えられなければこの画面に残るので、入力も［登録されたか確かめる］も残す
+      if (unsaved.has('registerUnknown')) {
         askFirst({
           action,
           message:
             action === 'logout'
               ? '登録できたかどうか、まだ分かっていません。ログアウトすると、登録を確かめるための案内も消えます。先に［登録されたか確かめる］を押してください。'
               : '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
-          // ログアウトは、終えられなければこの画面に残るので、入力も［登録されたか確かめる］も残す（下の登録の途中も同じ）
-          proceed: action === 'logout' ? onward : () => {
-            setReg(null)
-            setSearchNotice(
-              `さきほどの登録は、できたかどうか分かっていません。患者を探して、登録されているかを確かめてください（カナ「${body?.nameKana ?? reg.form.nameKana}」、生年月日 ${body ? formatBirth(body.birthDate) : reg.form.birth}）。`,
-            )
-            proceed()
-          },
+          proceed: () => leaveRest(askNext),
         })
         return
       }
       if (unsaved.has('register')) {
         askFirst({
           action,
-          message: comparing ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
-          // 開いている患者の記録に書きかけがあれば、続けて確かめる（照らし合わせの段の間は書けないので、ない。#1499）。登録の入力は、すべての確かめに答えてから捨てる
+          message: registerLeaveText(comparing ? 'comparing' : (reg?.phase ?? 'input'), action),
+          // 開いている患者の記録に書きかけがあれば、続けて確かめる（照らし合わせの段の間は書けないので、ない。#1499）
           proceed: () => leaveRest(askNext),
         })
         return
@@ -1441,7 +1544,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest(askFirst)
     },
-    [unsaved, reg, comparing, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, careContact, measurementItemsDirty, preinterviewUnclear, leaving, closePatient, setView],
+    [unsaved, reg, comparing, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, careContact, measurementItemsDirty, preinterviewUnclear, leaving, closePatient, setView, cancelOpening, dropRegistration],
   )
 
   /**
@@ -1458,13 +1561,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       onLogout().catch(() => {
         logoutInFlight.current = false
         setLoggingOut(false)
+        // 登録した患者の読み込みは押した時点でやめたので、戻る登録の画面がない。患者IDの知らせを使える、患者を探す画面にする（#1539）
+        if (viewNow.current === 'register' && regNow.current === null) setView('search')
         setLogoutError('ログアウトできませんでした。この端末はまだあなたの名前で使える状態です。通信を確かめて、もう一度［ログアウト］を押してください。離席するときは［ロック］を押してください。')
       })
     }, undefined, 'logout')
-  }, [guard, onLogout])
+  }, [guard, onLogout, setView])
 
   const go = useCallback(
     (next: View) => {
+      cancelOpening()
       // 入力のある画面で、左の列の今の画面をもう一度押しても、何も離れないので確かめない。
       if (view === next && staysWhenPressedAgain.includes(next)) return
       guard(() => {
@@ -1508,7 +1614,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView(next)
       }, undefined, 'move', next !== 'register')
     },
-    [guard, closePatient, setView, view],
+    [guard, closePatient, setView, view, cancelOpening],
   )
 
   /**
@@ -1638,6 +1744,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 診察画面などの書きかけは、ほかの行き先と同じ確かめを通す。
    */
   const openOwnFollowUps = (followUpId: string | null) => {
+    cancelOpening()
     if (opened === null || (view === 'labFollowUps' && followUpId === null)) return
     const token = opened.token
     guard(
@@ -1703,6 +1810,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }
   /** 左の列・会計連携・処方箋の「文書」。 */
   const openDocuments = () => {
+    cancelOpening()
     if (opened === null || view === 'documents') return
     const { token } = opened
     guard(() => showDocuments(token, null, null), undefined, 'move', true)
@@ -1981,6 +2089,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 保存していない入力があれば、閉じる患者と開く作業の患者の両方を書いて確かめる（UI-3-8）。
    */
   const openCareTask = (request: OpenTaskRequest, from?: 'list' | 'metrics') => {
+    cancelOpening()
     guard(
       () => {
         closePatient()
@@ -2104,9 +2213,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const onRegistered = async (registered: Registered, afterUnknown: boolean) => {
+  /** 登録した（既に登録されていた）患者を開く。開く前に離れたら、画面は替えずに、late を移った先で知らせる（#1539）。 */
+  const openRegistered = async (registered: Registered, afterUnknown: boolean, late: LateRegistration | null) => {
     const number = formatPatientNumber(registered.patientNumber)
+    let left = false
     setReg(null)
+    // 描き直しより先に読みの応答が届いても、終えた登録を「待っています」と知らせない
+    regNow.current = null
     const ok = await openPatient(registered.patientId, `患者ID ${number}`, {
       notices: [
         <span key="r">
@@ -2114,8 +2227,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         </span>,
         ...(afterUnknown ? ['入力を直したいときは、登録された内容を見てから［氏名・生年月日・性別を訂正する］で訂正してください。'] : []),
       ],
+      onLeft: () => {
+        left = true
+        if (late !== null) noteLateRegistration(late)
+      },
     })
-    if (!ok) {
+    if (!ok && !left) {
       setView('search')
       setSearchNotice(`登録しました（患者ID ${number}）。患者は開いていません。`)
     }
@@ -2388,6 +2505,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onDismissChanged={allergy.dismissChanged}
                   onReread={() => allergy.reread('retry')}
                   onOpenSection={() => {
+                    cancelOpening()
                     allergy.dismissChanged()
                     const focus = () => window.setTimeout(() => document.getElementById('allergy-title')?.focus(), 0)
                     if (view === 'patient') focus()
@@ -2548,6 +2666,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                               className={styles.navItem}
                               aria-current={view === 'slips' ? 'page' : undefined}
                               onClick={() => {
+                                cancelOpening()
                                 if (view === 'slips') return
                                 if (slipsHere) go('slips')
                                 else openSlipsHere({ encounterId: hereEncounter.encounterId, prescriptionId: null }, null)
@@ -2578,6 +2697,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                         className={styles.navItem}
                         aria-current={view === 'nutritionRecord' || view === 'nutritionRequest' ? 'page' : undefined}
                         onClick={() => {
+                          cancelOpening()
                           if (view !== 'nutritionRecord') openNutritionRecord({ kind: 'nav' })
                         }}
                       >
@@ -2628,11 +2748,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
             {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。過去の記録では面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない。
                 ほかの画面では留めない：継続管理の「この作業の患者」や報告の見出しなど、同じ所に留まる見出しを隠す（HZ-006） */}
-            {printLateText !== null && (
+            {(printLateText !== null || lateRegistrations.length > 0) && (
               <div className={view === 'history' ? styles.lateNotice : undefined}>
-                <Notice kind="warning">
-                  {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
-                </Notice>
+                {printLateText !== null && (
+                  <Notice kind="warning">
+                    {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
+                  </Notice>
+                )}
+                {/* 離れた後の、登録の結果（#1539）。同じ登録の知らせは、待っている知らせと同じ場所で替わる */}
+                {lateRegistrations.map((late) => (
+                  <Notice key={late.requestId} kind={lateRegistrationKind(late)}>
+                    {lateRegistrationText(late, opened?.ref.patientId ?? null, view === 'search')}{' '}
+                    {late.result.kind !== 'waiting' && (
+                      <Button onClick={() => closeLate(() => setLateRegistrations((all) => all.filter((l) => l.requestId !== late.requestId)))}>この知らせを閉じる</Button>
+                    )}
+                  </Notice>
+                ))}
               </div>
             )}
             {documentLateTexts.map((text) => (
@@ -2889,6 +3020,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 <SearchScreen
                   key={searchPrefill === null ? 'search' : `prefill-${searchPrefill.n}`}
                   onOpen={openRow}
+                  onSearchStart={cancelOpening}
                   focusKey={searchFocus}
                   notice={searchNotice}
                   initialPatientNumber={searchPrefill?.number ?? null}
@@ -2980,7 +3112,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 <RegisterScreen
                   state={reg}
                   setState={(update) => setReg((s) => (s === null ? s : typeof update === 'function' ? update(s) : update))}
-                  onRegistered={(r, u) => void onRegistered(r, u)}
+                  onRegistered={(r, u, sent) => void openRegistered(r, u, { ...sent, result: { kind: 'registered', patient: r } })}
+                  onOpenReused={(r) => void openRegistered(r, true, leftRegistration(reg))}
+                  onAnswer={onRegistrationAnswer}
                   onOpenCandidate={(c) => void onOpenCandidate(c)}
                   onStopOpening={closePatient}
                 />
@@ -3120,7 +3254,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       }
                     : undefined
                 }
-                backgroundInput={medicalInput !== 'none'}
+                backgroundInput={medicalInput}
                 background={
                   <MedicalSectionView
                     who={backgroundWho(opened)}

@@ -2,9 +2,11 @@
 // 器（#820 の画面の設計6節）：見出しの行と下の帯は動かさず、入力（B1）・候補の表（B2）の区画だけを送る。
 // 状態（入力と requestId）は業務画面の枠が持つ。候補を開いて確かめる間（4.3節）も、入力と requestId を捨てないため。
 import { useEffect, useLayoutEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
 import { identityText, useFailureText } from './env'
 import { formatBirth, normalizeKana, parseBirthDate, sameText, sexLabels, sexOrder } from './format'
+import type { RegistrationResult, SentRegistration } from './lateRegistration'
 import { fieldOrder, validateForm, type RegForm, type RegState } from './registration'
 import { Button, Mark, Notice, PatientNumber, TextField, ZeroLook } from '../ui'
 import { Choice, Choices } from './Choices'
@@ -16,13 +18,21 @@ import styles from './RegisterScreen.module.css'
 type Props = {
   state: RegState
   setState: Dispatch<SetStateAction<RegState>>
-  onRegistered: (registered: Registered, afterUnknown: boolean) => void
+  /** 登録した患者を開く。sent は、その登録の送信（開く前に離れたときに、結果を知らせるため）。 */
+  onRegistered: (registered: Registered, afterUnknown: boolean, sent: SentRegistration) => void
+  /** 既に登録されていた患者を開く（［患者ID … を開く］）。 */
+  onOpenReused: (registered: Registered) => void
+  /**
+   * 送信の答えが届いた。画面に当てる（apply を呼ぶ）かどうかは、枠が決める：この登録から離れていれば当てずに知らせ、
+   * 離れる前の確かめが出ている間は持っておく（この画面はもう消えていることがある。#1539）。
+   */
+  onAnswer: (sent: SentRegistration, answer: RegistrationResult | { readonly kind: 'unauthorized' }, apply: () => void) => void
   onOpenCandidate: (candidate: Candidate) => void
   /** 読み込んでいる候補を開くのをやめる（入力に戻った・別人として登録した後に届いても、候補を開かない。#1510） */
   onStopOpening?: () => void
 }
 
-export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate, onStopOpening }: Props) {
+export function RegisterScreen({ state, setState, onRegistered, onOpenReused, onAnswer, onOpenCandidate, onStopOpening }: Props) {
   const failure = useFailureText()
   const b2Ref = useRef<HTMLHeadingElement>(null)
   const { form, phase } = state
@@ -96,7 +106,11 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
       return
     }
     const fromUnknown = phase === 'unknown'
-    setState((s) => ({ ...s, form: { ...s.form, nameKana: body.nameKana }, errors: {}, formError: null, phase: 'sending', lastDecision: decision }))
+    const sent: SentRegistration = { requestId: state.requestId, sentAt: new Date().toISOString(), nameKana: body.nameKana, birthDate: body.birthDate }
+    /** 登録されなかった答え。前の送信の結果が分からないままなら、送り直しの判定より前に断られただけのことがあるので、「できなかった」と言い切らない。 */
+    const refused = (kind: 'failed' | 'forbidden'): RegistrationResult => ({ kind: state.mayBeRegistered ? 'unclear' : kind })
+    const unknown = () => onAnswer(sent, { kind: 'unclear' }, () => setState((s) => ({ ...s, phase: 'unknown', mayBeRegistered: true })))
+    setState((s) => ({ ...s, form: { ...s.form, nameKana: body.nameKana }, errors: {}, formError: null, phase: 'sending', lastDecision: decision, sentAt: sent.sentAt }))
     try {
       const result = await registerPatient({
         ...body,
@@ -104,13 +118,13 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
         ...(decision ? { duplicateDecision: { kind: 'register_as_distinct', candidatePatientIds: state.candidates.map((c) => c.patientId) } } : {}),
       })
       if (result.ok) {
-        onRegistered(result.value, fromUnknown)
+        onAnswer(sent, { kind: 'registered', patient: result.value }, () => onRegistered(result.value, fromUnknown, sent))
         return
       }
       const { problem } = result
       if (problem.status === 409 && problem.type === 'duplicate-candidates') {
         const parsed = parseCandidates(problem.body)
-        setState((s) => {
+        onAnswer(sent, { kind: 'candidates' }, () => setState((s) => {
           const before = s.shownIds
           const added = before.length === 0 ? [] : parsed.candidates.map((c) => c.patientId).filter((id) => !before.includes(id))
           return {
@@ -120,8 +134,9 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
             truncated: parsed.truncated,
             shownIds: parsed.candidates.map((c) => c.patientId),
             addedIds: added,
+            mayBeRegistered: false,
           }
-        })
+        }))
         return
       }
       if (problem.status === 409 && problem.type === 'request-id-reused') {
@@ -131,12 +146,12 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
         } catch {
           registered = null
         }
-        setState((s) => ({ ...s, phase: 'reused', reused: registered }))
+        onAnswer(sent, { kind: 'reused', patient: registered }, () => setState((s) => ({ ...s, phase: 'reused', reused: registered })))
         return
       }
       if (problem.status >= 500) {
         // 登録できたかどうか分からない（503 commit-outcome-unknown・temporarily-unavailable など）。4.4節。
-        setState((s) => ({ ...s, phase: 'unknown' }))
+        unknown()
         return
       }
       if (problem.status === 400) {
@@ -150,18 +165,26 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
         // 欄の誤りも知らないキーの文もない 400（偽造リクエスト対策のトークンの誤りなど）でも、登録できなかったことを文字で残す（UI-6-2・6-3）。
         const formError =
           other !== null ? `登録できませんでした。入力は残っています。${other}` : first === undefined ? '登録できませんでした。入力は残っています。時間をおいてもう一度試してください。' : null
-        setState((s) => ({ ...s, phase: 'input', errors: errorsFromServer, formError }))
-        if (first) focusField(first)
+        onAnswer(sent, refused('failed'), () => {
+          setState((s) => ({ ...s, phase: 'input', errors: errorsFromServer, formError }))
+          if (first) focusField(first)
+        })
         return
       }
-      setState((s) => ({ ...s, phase: fromUnknown ? 'unknown' : 'input', formError: '登録できませんでした。入力は残っています。時間をおいてもう一度試してください。' }))
+      onAnswer(sent, refused('failed'), () =>
+        setState((s) => ({ ...s, phase: fromUnknown ? 'unknown' : 'input', formError: '登録できませんでした。入力は残っています。時間をおいてもう一度試してください。' })),
+      )
     } catch (error) {
       if (error instanceof NetworkError) {
-        setState((s) => ({ ...s, phase: 'unknown' }))
+        unknown()
         return
       }
-      const message = failure(error, '登録できませんでした。入力は残っています')
-      setState((s) => ({ ...s, phase: fromUnknown ? 'unknown' : 'input', formError: message === '' ? null : message }))
+      // ここに来るほかの失敗は、読めない形の 2xx など。離れた後の知らせでは「できなかった」と言い切らない
+      const answer = error instanceof UnauthorizedError ? ({ kind: 'unauthorized' } as const) : error instanceof ForbiddenError ? refused('forbidden') : ({ kind: 'unclear' } as const)
+      onAnswer(sent, answer, () => {
+        const message = failure(error, '登録できませんでした。入力は残っています')
+        setState((s) => ({ ...s, phase: fromUnknown ? 'unknown' : 'input', formError: message === '' ? null : message, mayBeRegistered: answer.kind === 'unclear' }))
+      })
     }
   }
 
@@ -305,7 +328,7 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate,
                   登録されたか確かめる
                 </Button>
               )}
-              {phase === 'reused' && state.reused !== null && <ReusedOpen registered={state.reused} onOpen={(r) => onRegistered(r, true)} />}
+              {phase === 'reused' && state.reused !== null && <ReusedOpen registered={state.reused} onOpen={onOpenReused} />}
             </div>
           </div>
         </form>

@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Zero.Kernel.Data;
 
@@ -30,9 +32,10 @@ public static class ProblemTypes
 /// <summary>
 /// 要求の処理で出た例外を、決まった応答に変える（audit-integrity-chain.md 7節の表）。
 /// 本文は種類・題名・状態・追跡IDだけで、例外の文言・パス・要求の値を入れない（閲覧の失敗で患者情報や患者IDを返さない。NFR-016 の3・4）。
-/// アプリのログには、ASP.NET Core の例外の処理が例外の種類と文言を出す（Npgsql はDBの詳細（DETAIL）を既定で伏せる）。
+/// ここで処理済みにした例外は、ASP.NET Core の例外の処理がログを出さない（.NET 10 の既定）ので、500 はここで記録する（#1424）。
+/// 記録するのは、追跡ID・例外の型の連なり・SQLSTATE・呼び出しの場所だけ。例外の文言・Data・要求のパスは、値（患者情報や患者ID）が入りうるので出さない。
 /// </summary>
-internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
+internal sealed partial class DatabaseFailureExceptionHandler(ILogger<DatabaseFailureExceptionHandler> logger) : IExceptionHandler
 {
     /// <summary>一時的な障害として扱う SQLSTATE（PostgreSQL 17 付録A）。</summary>
     private static readonly HashSet<string> TransientStates = new(StringComparer.Ordinal)
@@ -56,6 +59,12 @@ internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
         }
 
         var (status, type, title) = Classify(exception);
+        var traceId = Activity.Current?.Id ?? httpContext.TraceIdentifier;
+        if (status == StatusCodes.Status500InternalServerError && logger.IsEnabled(LogLevel.Error))
+        {
+            LogInternalError(logger, traceId, Describe(exception));
+        }
+
         httpContext.Response.StatusCode = status;
         await httpContext.Response.WriteAsJsonAsync(
             new
@@ -63,7 +72,7 @@ internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
                 type,
                 title,
                 status,
-                traceId = Activity.Current?.Id ?? httpContext.TraceIdentifier,
+                traceId,
             },
             options: null,
             contentType: "application/problem+json",
@@ -79,7 +88,16 @@ internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
                 "保存されたかどうか分かりません。同じ操作をする前に、保存されたかを確かめてください。");
         }
 
-        var root = exception is DbUpdateException { InnerException: { } inner } ? inner : exception;
+        // EF Core は、一時的な障害と見た失敗を InvalidOperationException に包んで投げる（読み：中が PostgresException など。
+        // 保存：中が DbUpdateException で、その中が DB の例外）。中が DB の失敗のときだけ包みを解く（ほかの InvalidOperationException は不具合）。
+        var root = exception is InvalidOperationException { InnerException: DbUpdateException or NpgsqlException or TimeoutException }
+            ? exception.InnerException
+            : exception;
+        if (root is DbUpdateException { InnerException: { } inner })
+        {
+            root = inner;
+        }
+
         var transient = root switch
         {
             PostgresException postgres => TransientStates.Contains(postgres.SqlState) || postgres.SqlState.StartsWith("08", StringComparison.Ordinal),
@@ -91,4 +109,25 @@ internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
             ? (StatusCodes.Status503ServiceUnavailable, ProblemTypes.TemporarilyUnavailable, "一時的に処理できませんでした。少し待ってから、もう一度操作してください（保存されていません）。")
             : (StatusCodes.Status500InternalServerError, ProblemTypes.InternalError, "処理できませんでした。管理者に連絡してください。");
     }
+
+    /// <summary>例外と中の例外を、外から順に「型（SQLSTATE）」と呼び出しの場所で書き出す。文言は読まない。</summary>
+    private static string Describe(Exception exception)
+    {
+        var text = new StringBuilder();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            text.Append(current.GetType().FullName);
+            if (current is PostgresException postgres)
+            {
+                text.Append(" SQLSTATE=").Append(postgres.SqlState);
+            }
+
+            text.AppendLine().AppendLine(current.StackTrace);
+        }
+
+        return text.ToString();
+    }
+
+    [LoggerMessage(EventId = 8402, Level = LogLevel.Error, Message = "500 を返しました（追跡ID {TraceId}）。例外：{Exceptions}")]
+    private static partial void LogInternalError(ILogger logger, string traceId, string exceptions);
 }

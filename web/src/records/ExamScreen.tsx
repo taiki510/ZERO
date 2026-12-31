@@ -12,6 +12,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, DateTimeField, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, joinClinicInput, Mark, Notice, PatientNumber, splitClinicInput, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
 import { dialogIsOpen, notProceeded, useWindowGate } from '../shell/leaving'
+import type { BackgroundInput } from '../shell/unsaved'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
@@ -153,7 +154,7 @@ type Props = {
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
   /** 節K2 に、記録していない入力があるか。診察画面の下書きの保存では残せない（#1386）。 */
-  backgroundInput?: boolean
+  backgroundInput?: BackgroundInput
   /** 参照の面の［検査結果］のタブ（LX。lab-results-review.md 13.3）を出すか（7.1 を読む権限 record.history.read.view）と、［確認済みにする］を出すか（lab_result.confirm。医師だけ）。表示の補助で、許可はサーバー。 */
   labResults?: { canConfirm: boolean; /** 結果への対応（報告の「対応」の欄・確認の続き・受診時に説明の件数。lab-result-followups.md 13.7）を使う職種に渡す。 */ followUps?: FollowUpUse; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
@@ -340,8 +341,14 @@ function sameSoap(a: Soap, b: Soap): boolean {
 }
 
 /** 節K2 の書きかけがある間は、画面を開き直す操作（状態を戻す）・別の画面へ移る操作へ進まない（#1386、HZ-110）。 */
-const BACKGROUND_INPUT = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、入力が残っています（自動では記録されません）。'
-const notRevertedForBackground = `${BACKGROUND_INPUT}${notReverted}記録するか［やめる］を押してから、もう一度［状態を戻す］を押してください。`
+const BACKGROUND_TAB = '参照の［病名・既往歴］のタブの既往歴・他院の処方薬に、'
+const backgroundLeft: Record<Exclude<BackgroundInput, 'none'>, { readonly what: string; readonly how: string }> = {
+  input: { what: `${BACKGROUND_TAB}入力が残っています（自動では記録されません）。`, how: '記録するか［やめる］を押して' },
+  unclear: { what: `${BACKGROUND_TAB}記録できたか分かっていない入力が残っています。`, how: '同じ操作をもう一度して、記録できたか確かめて' },
+  lost: { what: `${BACKGROUND_TAB}書いていた内容の知らせが残っています（今の記録には入っていないことがあります）。`, how: '内容を確かめ、［この知らせを閉じる］を押して' },
+}
+const notRevertedFor = (input: Exclude<BackgroundInput, 'none'>) => `${backgroundLeft[input].what}${notReverted}${backgroundLeft[input].how}から、もう一度［状態を戻す］を押してください。`
+const notRevertedTexts = (['input', 'unclear', 'lost'] as const).map(notRevertedFor)
 /** 破棄が衝突で断られ、2つの内容を並べたとき（#1521 の画面の設計16節）。 */
 const notDiscarded = '何も破棄していません。下に並べた2つの内容から残すほうを選んでから、もう一度［下書きを破棄する］を押してください。'
 
@@ -455,7 +462,7 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = false, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = 'none', labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -1414,7 +1421,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }, [registerFlush, saveBoth])
 
   // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
-  if (message === notRevertedForBackground && !backgroundInput) setMessage(null)
+  if (notRevertedTexts.some((t) => t === message) && (backgroundInput === 'none' || message !== notRevertedFor(backgroundInput))) setMessage(null)
   // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
   if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
   // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
@@ -2333,8 +2340,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
    * 押せる形のまま押したときに確かめる（#666 の受入条件3。PR #924 の CI）。
    */
   const pressRevert = async (): Promise<void> => {
-    if (backgroundInput) {
-      tellNotDone(notRevertedForBackground)
+    if (backgroundInput !== 'none') {
+      tellNotDone(notRevertedFor(backgroundInput))
       return
     }
     if (!anyDirty) {
@@ -2351,8 +2358,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         // 待つ間に離れようとした・確定の窓などが出た：窓を重ねない（UI-5-11。#1296）
         if (!mayOpen()) return
         // 待つ間に既往歴などを書き始めた：戻すと画面を開き直すので、窓を開かない
-        if (backgroundInputNow.current) {
-          tellNotDone(notRevertedForBackground)
+        if (backgroundInputNow.current !== 'none') {
+          tellNotDone(notRevertedFor(backgroundInputNow.current))
           return
         }
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
@@ -2605,7 +2612,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const saveBeforeDocument = async (): Promise<string | null> => {
     const left = await saveBoth()
     // 節K2 の書きかけは、保存を待つ間に書き始めたものも含めて、保存の後に見る
-    if (left.length === 0) return backgroundInputNow.current ? `${BACKGROUND_INPUT}${notMovedToDocument}` : null
+    if (left.length === 0) return backgroundInputNow.current === 'none' ? null : `${backgroundLeft[backgroundInputNow.current].what}${notMovedToDocument}`
     const unknown = left.includes('prescription-unknown') ? `${examLeftHeads['prescription-unknown']}${howPrescriptionUnknown}` : ''
     const heads = left.filter((x) => x !== 'prescription-unknown' && x !== 'record-unknown').map((x) => examLeftHeads[x]).join('')
     // 先に確定を確かめるのが順番なので、ほかの理由は並べない（#1521 の画面の設計14節）

@@ -23,7 +23,8 @@ async function apiOk(page: Page, method: string, path: string, body?: unknown): 
 }
 
 function uniqueKana(): string {
-  const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホ'
+  // 「ナ」「ハ」は使わない：症例の固定の読み（カクウ ナツオ・カクウ ハルコ）に先頭一致すると、後で流れる CASE-01・02 が落ちる（#1567）
+  const letters = 'アイウエオカキクケコサシスセソタチツテトニヌネノヒフヘホ'
   return `カクウ ${Array.from({ length: 7 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}`
 }
 

@@ -137,7 +137,11 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   /** 同じ患者のもう一方の作業に替わった知らせ（患者は同じなので、患者の枠は太くしない。12.4）。 */
   const [replaced, setReplaced] = useState<string | null>(null)
   const [contact, setContact] = useState<ContactForm | null>(null)
+  /** 送って応答を待つ間は、入力を変えられない（待つ間に書いたものが、記録された後に知らせなしに消えないように。UI-5-10 の(3)、#1492、HZ-110）。 */
   const [contactSending, setContactSending] = useState(false)
+  /** 書いている間に作業が閉じられて、記録できなくなった連絡。中身を、職員が閉じるまで見せる（#1492、HZ-110）。 */
+  const [lostContact, setLostContact] = useState<ContactForm | null>(null)
+  const lostContactNote = useRef<HTMLDivElement>(null)
   /** サーバーが未来の日時として断った（端末の時計が進んでいるとき）。日か時刻を直すまで欄に出す。 */
   const [contactRefusedAsFuture, setContactRefusedAsFuture] = useState(false)
   /** 欄を離れたときに読めなかったか。読める値に直したら誤りは消える。 */
@@ -318,6 +322,16 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const detail = view.kind === 'ok' ? view.detail : null
   const patient = detail?.patient ?? null
   const isOpen = detail !== null && detail.status === 'open'
+  if (contact !== null && detail !== null && !isOpen && !contactSending) {
+    if (contactTouched(contact)) setLostContact(contact)
+    setContact(null)
+  }
+  // 書いていた書式ごと消えてフォーカスが落ちたときだけ、残した中身へ移す（UI-7-6）
+  useEffect(() => {
+    if (lostContact === null || !focusFree(null)) return
+    lostContactNote.current?.focus({ preventScroll: true })
+    lostContactNote.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [lostContact])
 
   /**
    * ［連絡を記録する］。閉じているときだけ新しい書式（新しい clientRequestId。12.6）を作る。書いている間に押したら、その書式へ戻るだけにし、
@@ -349,13 +363,13 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   }
   /** 日・時刻の欄を離れた：読めたら決まりの形にそろえ、読めなければ欄の下に誤りを出す。 */
   const leaveDate = () => {
-    if (contact === null) return
+    if (contact === null || contactSending) return
     const date = parseDateInput(contact.date)
     setContactWrong((w) => ({ ...w, date: date === null }))
     if (date !== null && slashDate(date) !== contact.date) edit({ date: slashDate(date) })
   }
   const leaveTime = () => {
-    if (contact === null) return
+    if (contact === null || contactSending) return
     const time = parseTimeInput(contact.time)
     setContactWrong((w) => ({ ...w, time: time === null }))
     if (time !== null && time !== contact.time) edit({ time })
@@ -403,6 +417,8 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
       }
       if (failure.field === 'attemptedAt') setContactRefusedAsFuture(true)
       if (failure.unclear === true) setContact((c) => (c === null ? c : { ...c, unclear: true }))
+      // 前に送った分とは別の連絡として送る（12.8）。同じ鍵のままだと、何度押しても断られて記録できない
+      if (failure.newRequest === true) setContact((c) => (c === null ? c : { ...c, unclear: false, requestId: crypto.randomUUID() }))
     } finally {
       contactInFlight.current = false
       setContactSending(false)
@@ -593,6 +609,28 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                 {detail.otherOpenTasks.map((t) => (
                   <p key={t.taskId}>「{kindLabel(t.kind)}」の作業の連絡は、その作業に記録されています。</p>
                 ))}
+                {lostContact !== null && (
+                  <div ref={lostContactNote} tabIndex={-1} className={styles.lost}>
+                    <Notice kind="warning">
+                      <p>
+                        {lostContact.who}への連絡を書いている間に、この作業が閉じられました。
+                        {lostContact.unclear ? '書いていた連絡を記録できたかどうかは、分かっていません。下の連絡の記録で確かめてください。' : '書いていた連絡は、記録していません。'}
+                      </p>
+                      <p className={styles.note}>
+                        書いていた内容：{lostContact.date} {lostContact.time}　{methodLabel(lostContact.method)}・{lostContact.result === null ? '結果は選んでいません' : resultLabel(lostContact.result)}
+                        {lostContact.note.trim() !== '' && `　メモ：${lostContact.note}`}
+                      </p>
+                      <Button
+                        onClick={() => {
+                          setLostContact(null)
+                          heading.current?.focus() // 押したボタンは消える（UI-7-6）
+                        }}
+                      >
+                        この知らせを閉じる
+                      </Button>
+                    </Notice>
+                  </div>
+                )}
                 {writing && (
                   <fieldset ref={contactForm} className={styles.form}>
                     <legend>
@@ -608,6 +646,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                         invalid={contactFuture}
                         describedBy={contactFuture ? futureId : undefined}
                         value={contact.date}
+                        readOnly={contactSending}
                         onChange={(e) => editWhen({ date: e.target.value })}
                         onBlur={leaveDate}
                       />
@@ -618,6 +657,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                         invalid={contactFuture}
                         describedBy={contactFuture ? futureId : undefined}
                         value={contact.time}
+                        readOnly={contactSending}
                         onChange={(e) => editWhen({ time: e.target.value })}
                         onBlur={leaveTime}
                       />
@@ -632,7 +672,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                       <legend>方法</legend>
                       {methods.map((m) => (
                         <label key={m.code}>
-                          <input type="radio" name="care-method" checked={contact.method === m.code} onChange={() => edit({ method: m.code })} />
+                          <input type="radio" name="care-method" disabled={contactSending} checked={contact.method === m.code} onChange={() => edit({ method: m.code })} />
                           {m.label}
                         </label>
                       ))}
@@ -641,7 +681,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                       <legend>結果（既定はありません）</legend>
                       {results.map((r) => (
                         <label key={r.code}>
-                          <input type="radio" name="care-result" checked={contact.result === r.code} onChange={() => edit({ result: r.code })} />
+                          <input type="radio" name="care-result" disabled={contactSending} checked={contact.result === r.code} onChange={() => edit({ result: r.code })} />
                           {r.label}
                         </label>
                       ))}
@@ -650,6 +690,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                       label="メモ（方法か結果が「その他」のときは入れてください）"
                       error={contactNoteMissing ? 'メモを入れてください（「その他」を選んだときは必須です）。' : null}
                       value={contact.note}
+                      readOnly={contactSending}
                       onChange={(e) => edit({ note: e.target.value })}
                       rows={2}
                       maxLength={2000}
@@ -666,6 +707,11 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                       </Button>
                       <span className={styles.spacer} />
                       {contact.result === null && <span className={styles.hint}>結果を選ぶと記録できます。</span>}
+                      {contactSending && (
+                        <span role="status" className={styles.hint}>
+                          終わるまで書き換えられません。
+                        </span>
+                      )}
                       {/* 送っている間も、押したボタンからフォーカスを落とさない（disabled にしない。UI-7-9） */}
                       <Button variant="primary" disabled={!contactReady} aria-disabled={contactSending || undefined} aria-busy={contactSending || undefined} onClick={() => void submitContact()}>
                         {contactSending ? '記録しています…' : '記録する'}

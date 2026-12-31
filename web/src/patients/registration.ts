@@ -30,6 +30,10 @@ export type RegState = {
   earlyKey: string
   /** 最後に送った要求が「別人として登録する」だったか（結果が分からないとき、同じ内容で送り直すため）。 */
   lastDecision: boolean
+  /** 最後に送った時刻（まだ送っていなければ null）。離れた後の結果の知らせで、どの登録かを名指しする。 */
+  sentAt: string | null
+  /** この識別子の前の送信の結果が分かっていない（既に登録されていることがある）。 */
+  mayBeRegistered: boolean
 }
 
 export function newRegState(): RegState {
@@ -48,6 +52,8 @@ export function newRegState(): RegState {
     early: null,
     earlyKey: '',
     lastDecision: false,
+    sentAt: null,
+    mayBeRegistered: false,
   }
 }
 

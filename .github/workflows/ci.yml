@@ -228,7 +228,10 @@ jobs:
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 上限は止まった検査を打ち切るためのもので、検査の中身ではない。15分では成功が 14分55秒まで来て、打ち切られた（#1567）。
+    # ほぼ全部が vitest（351ファイルで約840秒）。打ち切られた910秒×1.5（#603 の決め方）＝約23分を切り上げて25分にした。
+    # 成功が17分を超えるようになったら、上限を上げる前に vitest の --shard で組に分けることを検討する。
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: web

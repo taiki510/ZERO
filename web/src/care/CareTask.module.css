@@ -219,6 +219,15 @@
   overflow-wrap: anywhere;
 }
 
+/* 作業が閉じられて記録できなくなった連絡の中身 */
+.lost {
+  margin: 0 0 var(--zero-space-2);
+}
+
+.lost:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+}
+
 /* K4 連絡を記録する */
 .form {
   display: block;

@@ -17,6 +17,13 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 残せなかった入力の中身（長い文・改行も、書いたとおりに読めるように） */
+.lost {
+  margin: 0 0 var(--zero-space-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* 知らせを見える所まで送ったとき、区画の端にくっつけない（フォーカスの枠も切れない） */
 .focusable {
   scroll-margin-block: var(--zero-space-2);
