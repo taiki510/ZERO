@@ -745,7 +745,7 @@ for (const size of sizes) {
       await expectSeen([[`${what}の知らせ`, notice]])
       expect(await notice.evaluate((e) => document.activeElement?.contains(e) === true && document.activeElement !== document.body), `${what}の後のフォーカス`).toBe(true)
     }
-    const failed = '記録できませんでした。時間をおいてもう一度操作してください。'
+    const failed = '記録できたかどうか分かりません。時間をおいて、もう一度同じ操作をしてください（二重には記録されません）。'
     const retract = async (item: Locator) => {
       await item.getByRole('button', { name: '取り消す' }).click()
       const dialog = page.getByRole('dialog')
@@ -961,7 +961,7 @@ for (const size of [...sizes, wide]) {
         if (b === null) throw new Error('ボタンの位置が測れない')
         return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
       }
-      const notice = medical.getByText(turn === 'ok' ? '「架空薬8番錠（試験用）」の「変わりない」を記録しました。' : '記録できませんでした。時間をおいてもう一度操作してください。', { exact: true })
+      const notice = medical.getByText(turn === 'ok' ? '「架空薬8番錠（試験用）」の「変わりない」を記録しました。' : '記録できたかどうか分かりません。時間をおいて、もう一度同じ操作をしてください（二重には記録されません）。', { exact: true })
 
       // 1回押して、知らせを見せた後の並びを知る。知らせはいつも同じ高さに出るので、次に押したときも同じ並びになる
       await same(8).scrollIntoViewIfNeeded()

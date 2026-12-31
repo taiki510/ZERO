@@ -905,10 +905,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       setOpened({ ref: opened.ref, detail: r.detail, token: opened.token })
     } else {
-      // 読めなかったときは画面Cを出さない（前の内容も出さない）。
+      // 読めなかったときは画面Cを出さない（前の内容も出さない）。書きかけの入力も一緒に消えるので、何が失われたかを書く（#1492、HZ-110）。
+      const whose = `${opened.detail.name}さん（患者ID ${formatPatientNumber(opened.detail.patientNumber)}）の`
+      const lost = [
+        ...backgroundInputs.current.flatMap(([section, input]) =>
+          input === 'none'
+            ? []
+            : input === 'unclear'
+              ? [`${whose}${section}は、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。`]
+              : [`${whose}${section}に入れていた、記録していない内容は失われました。`],
+        ),
+        ...(unsavedNow.current.has('insurance') ? [`${whose}保険・資格確認に入れていた、記録していない内容は失われました。`] : []),
+      ].join('')
       closePatient()
       setView('home')
-      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。'))
+      setOpenError(lead + (r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。') + lost)
     }
   }, [opened, loadDetail, closePatient, setView])
 
