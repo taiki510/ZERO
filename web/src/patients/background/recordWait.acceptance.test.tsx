@@ -2,7 +2,7 @@
 // 実装より先に、実装者とは別に qa が書いた。照らしたもの：#1492 の本文と申し送り、patient-background.md 6.1・6.2・13.6・13.7節、care-followup.md 8.2・12.6、ui-guidelines.md UI-5-10・UI-6-7、HZ-110。
 // 直し方（待つ間は書けなくする・書いた分を残す）は決めない。待つ間に「書けた」ものだけを数え、応答の後に「画面に残る」「記録されている」「消えたと知らせる」のどれかなら通す。
 // 書く・押す操作は本物のブラウザに合わせ、書けない欄（readOnly・disabled）、押せないボタン、開いている窓の後ろでは何も起きないように作る（fireEvent だけだと readOnly の欄にも入る）。
-// 架空の患者・職員・薬だけを使う。偽のサーバーは shell/unsavedKit.test.tsx に、二重送信の判定・取り消し・服用終了・「なし」を足したもの。
+// 架空の患者・職員・薬だけを使う。偽のサーバーは shell/unsavedKit.test.tsx に、二重送信の判定・取り消し・服用終了・「なし」を足したもの。 #1543 のレビューを受けて、件への操作の答えを本物の判定の順に合わせ、窓で書き直して送る場面と、見えないタブの場面を足した。
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Session } from '../../auth/session'
@@ -38,76 +38,163 @@ const entriesOf = ([allergies, medical]: Json[]) =>
   [...(allergies!.categories as Json[]).flatMap((x) => x.entries as Json[]), ...((medical!.medicalHistory as Json).entries as Json[]), ...((medical!.outsideMedications as Json).activeEntries as Json[])]
 const lists = ['allergies', 'medical-background']
 
-/** P1 に、薬・食物のアレルギー、既往2件、他院の薬2件がある。 */
+type Author = 'self' | 'other'
+type Kind = 'created' | 'corrected' | 'retracted' | 'discontinued' | 'reconfirmed'
+/** 件の版。restId は、土台の偽のサーバー（unsavedKit）が持つ版の ID。 */
+type Version = { id: string; restId: string; kind: Kind; by: Author }
+type StateEvent = { id: string; kind: string; source: unknown; by: Author }
+const kinds: Record<string, Kind> = { versions: 'corrected', retraction: 'retracted', discontinuation: 'discontinued', reconfirmation: 'reconfirmed' }
+const sameJson = (x: unknown, y: unknown) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null)
+
+/**
+ * P1 に、薬・食物のアレルギー、既往2件、他院の薬2件がある。
+ * 件・「なし」の答えは、本物のサーバーの判定の順に合わせる（BackgroundEndpoints.cs の EntryOperationOnceAsync・NoneAsync、patient-background.md 5.2・6.1〜6.6節）：
+ * 知らない版 404 → 患者の食い違い 409 → 古い版なら（見ていた版の次の版を、同じ職員が同じ操作で書いていれば 200、違えば 409 version-conflict）→ 状態による 409 → 記録 201。
+ * 200 のとき中身を比べるのは訂正（と「なし」の出どころ）だけ。取り消しの理由と終了の時期は比べないので、書き直して送っても 200 が返り、書き直した分は記録されない。
+ */
 async function serveBackgrounds(): Promise<Clinic> {
   const { server } = serveClinic()
-  const retracted = new Set<string>()
+  const logs = new Map<string, Version[]>()
   const ended = new Map<string, string | null>()
-  const none: Record<string, Json> = {}
+  const events = new Map<string, StateEvent[]>()
   const reasons: Json[] = []
-  const sent = new Map<string, string>()
-  const live = (list: unknown) => (list as (Json & { entryId: string })[]).filter((e) => !retracted.has(e.entryId))
-  const read = (c: Call, body: Json): Json => {
+  /** 受け付けた作成・連絡の中身（鍵ごと）。断ったものは入れない。 */
+  const created = new Map<string, string>()
+  const rest = server.first
+  let taskClosed = false
+
+  const logOf = (e: Json): Version[] => {
+    const id = String(e.entryId)
+    if (!logs.has(id)) logs.set(id, [{ id: String(e.versionId), restId: String(e.versionId), kind: 'created', by: 'self' }])
+    return logs.get(id)!
+  }
+  const statusOf = (log: Version[]) => log.findLast((v) => v.kind === 'retracted' || v.kind === 'discontinued')?.kind ?? 'active'
+  const live = (list: unknown) =>
+    (list as Json[]).filter((e) => statusOf(logOf(e)) !== 'retracted').map((e): Json & { entryId: string } => ({ ...e, entryId: String(e.entryId), versionId: logOf(e).at(-1)!.id, version: logOf(e).length }))
+  const pushEvent = (key: string, kind: string, by: Author, source: unknown = null) => {
+    const log = events.get(key) ?? []
+    events.set(key, [...log, { id: `se-${key}-${log.length + 1}`, kind, by, source }])
+  }
+  /** 「なし（確認済み）」は、後に件が足されると効力を失う（台帳の先頭が「なし」のときだけ効く）。 */
+  const stateOf = (key: string) => {
+    const head = events.get(key)?.at(-1)
+    return {
+      stateEventId: head?.id ?? null,
+      noneConfirmation: head?.kind === 'none_confirmed' ? { stateEventId: head.id, confirmedAt: jst('10:12'), confirmedOn: '2026-12-17', confirmedBy: doctor, source: head.source, lastCheckedOn: null } : null,
+    }
+  }
+  const statusWith = (count: number, state: ReturnType<typeof stateOf>, present = 'present') => (count > 0 ? present : state.noneConfirmation !== null ? 'none_confirmed' : 'unconfirmed')
+  const read = (body: Json): Json => {
     const patientId = String(body.patientId)
-    if (c.path.includes('/allergies'))
+    if (body.categories !== undefined)
       return {
         ...body,
         categories: (body.categories as Json[]).map((x) => {
           const entries = live(x.entries)
-          const confirmed = entries.length === 0 ? (none[`${patientId}:${String(x.category)}`] ?? null) : null
-          return { ...x, entries, status: entries.length > 0 ? 'present' : confirmed !== null ? 'none_confirmed' : 'unconfirmed', noneConfirmation: confirmed }
+          const state = stateOf(`${patientId}:${String(x.category)}`)
+          return { ...x, ...state, entries, status: statusWith(entries.length, state) }
         }),
       }
-    const history = body.medicalHistory as Json
-    const outside = body.outsideMedications as Json
-    const drugs = live(outside.activeEntries)
-    const active = drugs.filter((e) => !ended.has(e.entryId))
+    const history = live((body.medicalHistory as Json).entries)
+    const drugs = live((body.outsideMedications as Json).activeEntries)
+    const active = drugs.filter((e) => statusOf(logs.get(e.entryId)!) === 'active')
+    const [historyState, outsideState] = [stateOf(`${patientId}:medical-history`), stateOf(`${patientId}:outside-medications`)]
     return {
       ...body,
-      medicalHistory: { ...history, entries: live(history.entries) },
+      medicalHistory: { ...historyState, status: statusWith(history.length, historyState), entries: history },
       outsideMedications: {
-        ...outside, status: active.length > 0 ? 'active_present' : 'unconfirmed', activeEntries: active,
-        discontinuedEntries: drugs.filter((e) => ended.has(e.entryId)).map((e) => ({ ...e, endedPeriod: ended.get(e.entryId), discontinuedOn: '2026-12-17', discontinuedBy: doctor })),
+        ...outsideState, status: statusWith(active.length, outsideState, 'active_present'), activeEntries: active,
+        discontinuedEntries: drugs.filter((e) => !active.includes(e)).map((e) => ({ ...e, endedPeriod: ended.get(e.entryId) ?? null, discontinuedOn: '2026-12-17', discontinuedBy: doctor })),
       },
     }
   }
-  const rest = server.first
-  let taskClosed = false
+  /** 土台の偽のサーバーが持つ件（取り消し済みも含む）と、その区分の鍵。 */
+  const stored = async (c: Call, patientId: string): Promise<{ entry: Json; key: string }[]> => {
+    const [allergies, medical] = await Promise.all(lists.map(async (p) => (await (await rest({ ...c, method: 'GET', path: `/api/patients/${patientId}/${p}` })!).json()) as Json))
+    return [
+      ...(allergies!.categories as Json[]).flatMap((x) => (x.entries as Json[]).map((entry) => ({ entry, key: `${patientId}:${String(x.category)}` }))),
+      ...((medical!.medicalHistory as Json).entries as Json[]).map((entry) => ({ entry, key: `${patientId}:medical-history` })),
+      ...((medical!.outsideMedications as Json).activeEntries as Json[]).map((entry) => ({ entry, key: `${patientId}:outside-medications` })),
+    ]
+  }
+  const written = (log: Version[], status: number) => reply({ versionId: log.at(-1)!.id, stateEventId: null, recordedBy: doctor }, status)
+
+  /** 件への操作（訂正・取り消し・服用終了・変わりない）。 */
+  const operate = async (c: Call, patientId: string, entryId: string, kind: Kind, by: Author): Promise<Response> => {
+    const target = (await stored(c, patientId)).find((x) => x.entry.entryId === entryId)
+    if (target === undefined) return problem(404, 'not-found')
+    const { entry, key } = target
+    const log = logOf(entry)
+    const seen = log.findIndex((v) => v.id === c.body.expectedVersionId)
+    if (seen < 0) return problem(404, 'not-found')
+    if (c.body.patientId !== patientId) return problem(409, 'patient-mismatch')
+    const { patientId: _p, expectedVersionId: _v, section: _s, ...content } = c.body
+    const same = kind !== 'corrected' || Object.entries(content).every(([k, v]) => sameJson(entry[k], v))
+    if (seen !== log.length - 1) {
+      const next = log.at(-1)!
+      return seen === log.length - 2 && next.kind === kind && next.by === by && same ? written(log, 200) : problem(409, 'version-conflict')
+    }
+    if (statusOf(log) === 'retracted') return problem(409, 'background-entry-retracted')
+    if (statusOf(log) === 'discontinued' && (kind === 'discontinued' || kind === 'reconfirmed')) return problem(409, 'background-entry-discontinued')
+    const { id, restId } = log.at(-1)!
+    if (kind !== 'corrected') {
+      reasons.push({ path: c.path, ...c.body })
+      if (kind === 'discontinued') ended.set(entryId, (c.body.endedPeriod as string | null) ?? null)
+      if (kind !== 'reconfirmed') pushEvent(key, `entry_${kind}`, by)
+      log.push({ id: `${id}+`, restId, kind, by })
+      return written(log, 201)
+    }
+    if (same) return written(log, 200) // 何も変わらない：版を足さない
+    const r = await rest({ ...c, body: { ...c.body, expectedVersionId: restId } })!
+    if (r.status !== 201) return r
+    log.push({ id: `${id}+`, restId: String(((await r.json()) as Json).versionId), kind, by })
+    return written(log, 201)
+  }
+
+  /** 「なし（確認済み）」の記録（6.4節）。 */
+  const confirmNone = async (c: Call, patientId: string, section: string): Promise<Response> => {
+    const key = `${patientId}:${section}`
+    if (c.body.patientId !== patientId) return problem(409, 'patient-mismatch')
+    const log = events.get(key) ?? []
+    const head = log.at(-1)
+    const expected = c.body.expectedStateEventId ?? null
+    if ((head?.id ?? null) !== expected) {
+      const again = (log.at(-2)?.id ?? null) === expected && head?.kind === 'none_confirmed' && head.by === 'self' && head.source === c.body.source
+      return again ? reply({ stateEventId: head.id, recordedBy: doctor }) : problem(409, 'version-conflict')
+    }
+    if ((await stored(c, patientId)).some((x) => x.key === key && statusOf(logOf(x.entry)) === 'active')) return problem(409, 'background-entries-exist')
+    reasons.push({ path: c.path, ...c.body })
+    pushEvent(key, 'none_confirmed', 'self', c.body.source)
+    return reply({ stateEventId: events.get(key)!.at(-1)!.id, recordedBy: doctor }, 201)
+  }
+
   server.first = (c) => {
     if (c.path === '/api/care/staff-candidates') return reply({ items: [{ staffId: clinicNurse.staffId, displayName: '架空 看子', roles: ['nurse'], isCurrentUser: true }] })
     if (taskClosed && c.path === '/api/care/tasks/t-3')
       return Promise.resolve(rest(c)!).then(async (r) => reply({ ...((await r.json()) as Json), status: 'done', outcome: 'other', closedAt: jst('10:12'), closedBy: doctor, closeNote: null }))
-    if (taskClosed && c.method === 'POST' && c.path.startsWith('/api/care/tasks/t-3/')) return problem(409, 'task-closed')
-    if (c.method === 'GET' && /^\/api\/patients\/p-[123]\/(allergies|medical-background)(\/refresh)?$/.test(c.path)) return Promise.resolve(rest(c)!).then(async (r) => reply(read(c, (await r.json()) as Json)))
+    if (c.method === 'GET' && /^\/api\/patients\/p-[123]\/(allergies|medical-background)(\/refresh)?$/.test(c.path)) return Promise.resolve(rest(c)!).then(async (r) => reply(read((await r.json()) as Json)))
     if (c.method !== 'POST') return rest(c)
-    const entryId = /\/entries\/([^/]+)\//.exec(c.path)?.[1] ?? ''
-    if (retracted.has(entryId)) return problem(409, 'background-entry-retracted')
-    // 二重送信（6.1・6.2節、care-followup.md 8.2）：同じ鍵・同じ中身なら前の結果を返して足さない。中身が違えば断る
-    const key = c.body.requestId ?? c.body.clientRequestId ?? (c.path.endsWith('/versions') ? `${c.path}:${String(c.body.expectedVersionId)}` : null)
-    if (typeof key === 'string' && /\/(allergies|medical-background|tasks)\//.test(c.path)) {
+    const care = c.path.startsWith('/api/care/tasks/t-3/')
+    const creation = /^\/api\/patients\/(p-[123])\/(?:allergies|medical-background\/(medical-history|outside-medications))\/entries$/.exec(c.path)
+    // 作成（6.1節）と連絡（care-followup.md 8.2節）の二重送信：同じ鍵・同じ中身なら前の結果を返して足さない。中身が違えば断る。連絡は、作業が閉じているかより先に見る
+    if (creation !== null || c.path === '/api/care/tasks/t-3/contacts') {
+      if (creation !== null && c.body.patientId !== creation[1]) return problem(409, 'patient-mismatch')
+      const requestId = care ? `contact:${String(c.body.clientRequestId)}` : `entry:${String(c.body.requestId)}` // 本物でも、作成と連絡の鍵は別の表にある
       const content = JSON.stringify([c.path, c.body])
-      const earlier = sent.get(key)
-      if (earlier === content) return reply({ versionId: 'again', stateEventId: null, recordedBy: doctor })
-      if (earlier !== undefined) return problem(409, c.path.endsWith('/versions') ? 'version-conflict' : c.body.clientRequestId === undefined ? 'request-id-reused' : 'client-request-id-reused')
-      sent.set(key, content)
-      return rest(c)
+      const earlier = created.get(requestId)
+      if (earlier !== undefined) return earlier === content ? reply({ versionId: 'again', stateEventId: null, recordedBy: doctor }) : problem(409, care ? 'client-request-id-reused' : 'request-id-reused')
+      if (care && taskClosed) return problem(409, 'task-closed')
+      return Promise.resolve(rest(c)!).then((r) => {
+        if (r.status === 201) created.set(requestId, content)
+        if (r.status === 201 && creation !== null) pushEvent(`${creation[1]!}:${creation[2] ?? String(c.body.category)}`, 'entry_created', 'self')
+        return r
+      })
     }
-    const write = /^\/api\/patients\/(p-[123])\/.*\/(retraction|discontinuation|reconfirmation|none-confirmations)$/.exec(c.path)
-    if (write === null) return rest(c)
-    if (c.body.patientId !== write[1]) return problem(409, 'patient-mismatch')
-    const record = () => {
-      reasons.push({ path: c.path, ...c.body })
-      if (write[2] === 'retraction') retracted.add(entryId)
-      if (write[2] === 'discontinuation') ended.set(entryId, (c.body.endedPeriod as string | null) ?? null)
-      if (write[2] === 'none-confirmations')
-        none[`${write[1]}:${/\/categories\/(\w+)\//.exec(c.path)?.[1] ?? ''}`] = { stateEventId: 's-none', confirmedAt: jst('10:12'), confirmedOn: '2026-12-17', confirmedBy: doctor, source: c.body.source, lastCheckedOn: null }
-      return reply({ versionId: 'w-1', stateEventId: 's-w', recordedBy: doctor }, 201)
-    }
-    if (entryId === '') return record()
-    // 件への操作は、今の版を指していなければ断る（patient-background.md 5.2節）
-    return Promise.all(lists.map(async (p) => (await rest({ ...c, method: 'GET', path: `/api/patients/${write[1]}/${p}` })!).json() as Promise<Json>)).then((all) =>
-      entriesOf(all).find((e) => e.entryId === entryId)?.versionId === c.body.expectedVersionId ? record() : problem(409, 'version-conflict'),
-    )
+    if (care && taskClosed) return problem(409, 'task-closed')
+    const operation = /^\/api\/patients\/(p-[123])\/.*entries\/([^/]+)\/(versions|retraction|discontinuation|reconfirmation)$/.exec(c.path)
+    if (operation !== null) return operate(c, operation[1]!, operation[2]!, kinds[operation[3]!]!, 'self')
+    const none = /^\/api\/patients\/(p-[123])\/.*\/(?:categories|sections)\/([^/]+)\/none-confirmations$/.exec(c.path)
+    return none === null ? rest(c) : confirmNone(c, none[1]!, none[2]!)
   }
   const post = (path: string, body: Json) => fetch(`/api/patients/p-1/${path}`, { method: 'POST', body: JSON.stringify({ ...body, patientId: 'p-1' }) })
   await post('allergies/entries', { requestId: 'r-1', category: 'food', cause: '架空の果物', symptom: null })
@@ -121,16 +208,21 @@ async function serveBackgrounds(): Promise<Clinic> {
     if (found === undefined) throw new Error(`「${name}」の件がない`)
     return found
   }
+  /** ほかの職員の操作。 */
+  const byOther = async (name: string, kind: Kind, content: (e: Json) => Json) => {
+    const e = await named(name)
+    const path = `/api/patients/p-1/${'cause' in e ? 'allergies' : 'medical-background'}/entries/${String(e.entryId)}/${kind === 'corrected' ? 'versions' : 'retraction'}`
+    const call: Call = { method: 'POST', path, query: new URLSearchParams(), headers: new Headers(), body: { ...content(e), patientId: 'p-1', expectedVersionId: e.versionId }, raw: null }
+    expect((await operate(call, 'p-1', String(e.entryId), kind, 'other')).status, 'ほかの職員の操作が通らない').toBe(201)
+  }
   return {
     server,
-    retract: async (name) => {
-      retracted.add(String((await named(name)).entryId))
-    },
-    correct: async (name, value) => {
-      const { entryId, versionId, version: _version, ...content } = await named(name)
-      const [list, field] = 'cause' in content ? ['allergies', 'symptom'] : ['medical-background', 'conditionName' in content ? 'note' : 'dosage']
-      expect((await post(`${list}/entries/${String(entryId)}/versions`, { ...content, [field]: value, expectedVersionId: versionId })).status, 'ほかの職員の訂正が通らない').toBe(201)
-    },
+    retract: (name) => byOther(name, 'retracted', () => ({ reason: '架空の別の職員の理由' })),
+    correct: (name, value) =>
+      byOther(name, 'corrected', (e) => {
+        const [fields, field] = 'cause' in e ? [['category', 'cause', 'symptom'], 'symptom'] : 'conditionName' in e ? [['conditionName', 'period', 'note', 'source'], 'note'] : [['drugName', 'dosage', 'prescriber', 'source'], 'dosage']
+        return { ...Object.fromEntries((fields as string[]).map((k) => [k, e[k] ?? null])), [field as string]: value }
+      }),
     closeTask: () => {
       taskClosed = true
     },
@@ -233,7 +325,13 @@ const inRadio = (scope: () => HTMLElement, name: string, mark: string): Field =>
 /** 「書いたものは残っていない」と分かる文。例：「待つ間に書き足した内容は、記録していません」。文は画面の設計が決めるので、ここでは語だけを見る。 */
 const lossTold = /(入力|書き足|書きかけ|書いた|入れた|入れて|打った|直して(いた|いる))[^。]*(消えま|消えて|失われ|なくなり|捨てま|残って(い)?ません|記録していません|記録されていません|含まれていません|入っていません)/
 const screenText = () => document.body.textContent
-const told = () => lossTold.test(screenText())
+/** 今見えている文。選んでいないタブの面（hidden）の中は、職員には見えないので除く。 */
+const visibleText = () => {
+  const copy = document.body.cloneNode(true) as HTMLElement
+  copy.querySelectorAll('[hidden], [aria-hidden="true"]').forEach((e) => e.remove())
+  return copy.textContent
+}
+const told = () => lossTold.test(visibleText())
 
 /** 主張そのもの：待つ間に書いたものは、画面に残るか、記録されているか、消えたと知らせる。 */
 async function expectKept(typed: readonly Field[], clinic: Clinic, when: string, patientId?: string): Promise<void> {
@@ -542,7 +640,7 @@ const windows: Record<string, Window> = {
   '既往歴の取り消しの理由': reasonWindow(medical, '架空の胃潰瘍'),
   '他院の薬の取り消しの理由': reasonWindow(medical, '架空薬B'),
   '服用終了の時期': { open: () => press('服用終了にする', entryRow(medical, '架空薬B')), first: inBox(dialog, /終了の時期/, '架空の11月'), more: inBox(dialog, /終了の時期/, '架空の11月の終わり'), run: '服用終了にする', path: /\/discontinuation$/, old: '架空薬B' },
-  '「なし」の出どころ': { open: () => press('なし（確認済み）を記録する', quietly(() => within(allergy()).getByRole('row', { name: /^その他/ }))), first: inSelect(dialog, 'self_report'), more: inSelect(dialog, 'family_report'), run: 'なし（確認済み）を記録する', path: /\/none-confirmations$/, old: null },
+  '「なし」の出どころ': { open: () => press(/^なし（確認済み）を記録(する|し直す)$/, quietly(() => within(allergy()).getByRole('row', { name: /^その他/ }))), first: inSelect(dialog, 'self_report'), more: inSelect(dialog, 'family_report'), run: 'なし（確認済み）を記録する', path: /\/none-confirmations$/, old: null },
 }
 
 describe('#1492 受入条件1〜3（同じ形の欄。HZ-110）：確かめの窓の中の入力も、応答を待つ間に書き足したものが知らせなしに消えない', () => {
@@ -799,12 +897,16 @@ describe('#1492 受入条件2（HZ-110。次の操作まで）：失敗や衝突
         ['403 → 403', refused(403, 'forbidden')],
       ] as [string, Outcome | null][]).map(([what, outcome]) => [name, what, outcome] as const),
     ),
-  )('%s：%s の後も、最後に入れた内容が窓（閉じていれば、開き直した窓）に残り、送れば記録される', async (name, _what, outcome) => {
+  )('%s：%s の後も、最後に入れた内容が窓（閉じていれば、開き直した窓）に残り、送れば記録される', async (name, what, outcome) => {
+    const mayLock = what.startsWith('500')
     const w = windows[name]!
     const clinic = await start(nurse)
     expect(w.open()).toBe(true)
-    for (const [i, input] of [w.first, w.more].entries()) {
-      expect(write(input), `${i + 1}回目に書けない`).toBe(true)
+    let input = w.first
+    for (const [i, next] of [w.first, w.more].entries()) {
+      // 500 の後は、記録できたか分からないので、入力を止めて同じ内容で送り直す作りでもよい（13.7節）
+      if (write(next)) input = next
+      else expect([i, mayLock], `${i + 1}回目に書けない`).toEqual([1, true])
       // 409：ほかの職員が件を先に訂正した。件のない「なし」だけは、応答を差し替える
       if (outcome === null && w.old !== null) await clinic.correct(w.old, `架空の別の職員の訂正${i + 1}`)
       const gate = outcome === null && w.old !== null ? null : holdNext(clinic.server, w.path)
@@ -819,8 +921,63 @@ describe('#1492 受入条件2（HZ-110。次の操作まで）：失敗や衝突
     }
     expect(press(w.run, dialog())).toBe(true)
     await settle()
-    expect(await clinic.state(), '読み直した後に送っても記録されない').toContain(w.more.mark)
+    expect(await clinic.state(), '読み直した後に送っても記録されない').toContain(input.mark)
     expect(dialogOpen()).toBe(false)
+  })
+
+  /** 1回目を空のまま送る（時期は任意）。 */
+  const blankFirst: Window = { ...windows['服用終了の時期']!, first: { ...windows['服用終了の時期']!.first, value: '', mark: '"endedPeriod":null' } }
+  const windowsOrBlank: Record<string, Window> = { ...windows, '服用終了の時期（1回目は空）': blankFirst }
+  it.each(
+    Object.keys(windowsOrBlank).flatMap((name) =>
+      ([
+        ['通信が切れた → 窓の中で書き直して送る', lostAfter, null, false],
+        ['503 commit-outcome-unknown → 窓の中で書き直して送る', unclearAfter, null, false],
+        ['通信が切れた → 送り直しが403 → 書き直して送る', lostAfter, refused(403, 'forbidden'), false],
+        ['通信が切れた → 送り直しが、中身を見る前の400 → 書き直して送る', lostAfter, () => new Response('', { status: 400 }), false],
+        ['通信が切れた → 読み直しが届く前に窓を閉じて開き直し、書き直して送る', lostAfter, null, true],
+      ] as [string, Outcome, Outcome | null, boolean][]).map(([what, one, two, reopened]) => [name, what, one, two, reopened] as const),
+    ),
+  )('%s：1回目は実は記録された。%s。書き直した内容は、記録されるか、画面に残るか、記録していないと知らせる（書き直せない作りでもよい）。記録は1回だけ', async (name, _what, one, two, reopened) => {
+    const w = windowsOrBlank[name]!
+    const clinic = await start(nurse)
+    expect(w.open()).toBe(true)
+    if (!has(w.first)) expect(write(w.first)).toBe(true)
+    // 送った後の読み直しを、窓を開き直すまで止める
+    let stopReads = false
+    const waitingReads: (() => void)[] = []
+    if (reopened) {
+      const rest = clinic.server.first
+      clinic.server.first = (c) => {
+        if (!stopReads || c.method !== 'GET' || !/\/p-1\/(allergies|medical-background)/.test(c.path)) return rest(c)
+        return new Promise<Response>((ok, ng) => waitingReads.push(() => void Promise.resolve(rest(c)!).then(ok, ng)))
+      }
+    }
+    for (const outcome of [one, ...(two === null ? [] : [two])]) {
+      const gate = holdNext(clinic.server, w.path)
+      expect(press(w.run, dialog()), '送る操作がない').toBe(true)
+      await gate.sent()
+      stopReads = reopened
+      await gate.release(outcome)
+    }
+    if (reopened) {
+      expect(press('やめる', dialog())).toBe(true)
+      w.open()
+    }
+    const rewritten = dialogOpen() && write(w.more)
+    if (dialogOpen()) expect(press(w.run, dialog()), 'もう一度送る操作がない').toBe(true)
+    await settle()
+    stopReads = false
+    await act(async () => waitingReads.splice(0).forEach((go) => go()))
+    await settle()
+    const said = told()
+    const state = await clinic.state()
+    expect(state, '1回目に送ったものが記録にない').toContain(w.first.mark)
+    expect([...state.matchAll(/"path":"[^"]+"/g)], '記録は1回だけ').toHaveLength(1)
+    if (!rewritten || said) return
+    if (!dialogOpen()) w.open()
+    await settle()
+    await expectKept([w.more], clinic, `${name}を書き直して送った後`)
   })
 
   // A の件が409で閉じた後に、別の件 B の操作をしてから、A の窓を開き直す
@@ -885,7 +1042,7 @@ describe('#1492 受入条件2（HZ-110。次の操作まで）：失敗や衝突
 describe('#1492 受入条件2・3（HZ-110。同じ形の欄）：連絡を書いている間・送って待つ間に、ほかの職員が作業を閉じても、書いたものが知らせなしに消えない', () => {
   const scene = scenes.継続管理の連絡!
   /** 書式が消えても、書いたメモを読むだけの文で示していれば、画面に残っていると数える。 */
-  const seen = (f: Field) => has(f) || screenText().includes(f.value ?? f.name)
+  const seen = (f: Field) => has(f) || visibleText().includes(f.value ?? f.name)
   const afterClosed = async (clinic: Clinic, entries: number, fields: readonly Field[]) => {
     // 閉じたと読み直した：開いている作業の操作の帯がなくなる
     await waitFor(() => expect(screen.queryByRole('button', { name: '作業を閉じる' }), '閉じた作業として読み直していない').toBeNull())
@@ -1005,6 +1162,79 @@ describe('#1492 申し送り R6（HZ-110）：直している件を、ほかの�
     await settle()
     expect(entryRow(c.section, c.old), '取り消された件が、直せる件として残っている').toBeNull()
     await expectKept([c.first], clinic, '件がなくなった後')
+  })
+})
+
+describe('#1492 申し送り R6（HZ-110・UI-3-8）：直している件がなくなったことが、見えない所で起きても、閉じずに離れても、書いたものは知らせなしに消えない', () => {
+  const mine: Record<string, { old: string; field: Field }> = {
+    既往歴の訂正: { old: '架空の胃潰瘍', field: inBox(medical, /^補足/, '架空の大事な補足') },
+    他院の処方薬の訂正: { old: '架空薬B', field: inBox(medical, /^用法・用量/, '架空の1日2回に変わった') },
+  }
+  const openHistory = () => void fireEvent.click(screen.getByRole('tab', { name: /^病名・既往歴/ }))
+  const away: Record<string, () => void> = { 受付一覧へ移る: () => void fireEvent.click(navButton('受付一覧')), 帯から別の患者を開く: () => openLinkedPatient('e-2') }
+  /** ほかの職員が件を取り消し、窓に戻ったときの自動の読み直しで反映される。 */
+  const goneByOther = async (clinic: Clinic, old: string) => {
+    await clinic.retract(old)
+    const earlier = clinic.server.calls.length
+    vi.setSystemTime(new Date(Date.now() + 60_000))
+    fireEvent.focus(window)
+    await waitFor(() => expect(clinic.server.calls.slice(earlier).some((c) => c.path.includes('/p-1/medical-background')), '読み直していない').toBe(true))
+    await settle()
+  }
+  /** 診察画面で件を直しているまま、別のタブへ移る。 */
+  const editThenTab = async (name: string, tab: RegExp) => {
+    const { old, field } = mine[name]!
+    const clinic = await start({ who: clinicDoctor, open: scenes['既往歴（診察画面）']!.open })
+    expect(press('直す', entryRow(medical, old))).toBe(true)
+    expect(write(field)).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: tab }))
+    await settle()
+    expect(screen.getByRole('tab', { name: tab }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('button', { name: '＋既往を記録する' }), '既往歴の節が見えたまま').toBeNull()
+    return { clinic, old, value: field.value! }
+  }
+  /** 離れようとして、捨てる前の確かめが出る。戻れば、書いた中身を読める。 */
+  const expectAsked = async (where: string, value: string, back: () => void) => {
+    await expectLeaveDialog(where)
+    await stay()
+    back()
+    await settle()
+    expect(visibleText().includes(value) || [...document.querySelectorAll<Box>('input, textarea')].some((b) => b.value === value), '残って戻っても、書いた中身が読めない').toBe(true)
+  }
+
+  it.each(Object.keys(mine).flatMap((name) => ([['本日と前回', /^本日と前回/], ['検査結果', /^検査結果/]] as const).flatMap(([tab, pattern]) => Object.keys(away).map((how) => [name, tab, how, pattern] as const))))('診察画面・%s：［%s］のタブを見ている間に件がなくなり、そのまま%s。見えている所で知らせてあるか、離れる前に確かめる', async (name, _tab, how, pattern) => {
+    const { clinic, old, value } = await editThenTab(name, pattern)
+    await goneByOther(clinic, old)
+    if (visibleText().includes(value) || told()) return
+    away[how]!()
+    await expectAsked('見えないタブの書きかけの件がなくなった後', value, openHistory)
+  })
+
+  it('対照（診察画面）：見えないタブに書きかけがあり、件が残っていれば、離れる前に確かめる', async () => {
+    const { value } = await editThenTab('既往歴の訂正', /^検査結果/)
+    away.受付一覧へ移る!()
+    await expectAsked('見えないタブの書きかけ', value, openHistory)
+  })
+
+  it.each([
+    ['アレルギーの訂正', allergy, '架空抗菌薬K', inBox(allergy, /^症状/, '架空の大事な症状')],
+    ['既往歴の訂正', medical, '架空の胃潰瘍', mine.既往歴の訂正!.field],
+  ] as [string, () => HTMLElement, string, Field][])('基本情報・%s：件がなくなった知らせを閉じずに離れると、確かめが出る（13.7節の「職員が閉じるまで残す」）。閉じた後は、確かめずに離れられる', async (_name, section, old, field) => {
+    const clinic = await start(nurse)
+    expect(press('直す', entryRow(section, old))).toBe(true)
+    expect(write(field)).toBe(true)
+    await goneByOther(clinic, old)
+    expect(visibleText()).toContain(field.value)
+    away.受付一覧へ移る!()
+    await expectAsked('知らせを閉じていない', field.value!, () => undefined)
+    const close = within(section()).queryByRole('button', { name: /閉じる$/ })
+    expect(close, '知らせを閉じる操作がない').not.toBeNull()
+    fireEvent.click(close!)
+    await settle()
+    expect(visibleText()).not.toContain(field.value)
+    away.受付一覧へ移る!()
+    await settle()
+    expect(screen.queryByRole('dialog'), '知らせを閉じた後も、確かめが出る').toBeNull()
   })
 })
 
@@ -1265,6 +1495,41 @@ describe('#1492 操作の順番を変えても成り立つこと（HZ-110）', (
 })
 
 describe('試験の部品：偽のサーバーが、二重送信・取り消し・別の患者を、設計メモのとおりに答える', () => {
+  const sender = () => async (path: string, body: Json): Promise<[number, string]> => {
+    const r = await fetch(`/api/patients/p-1/${path}`, { method: 'POST', body: JSON.stringify({ patientId: 'p-1', ...body }) })
+    return [r.status, String(((await r.json()) as Json).type ?? '').replace('urn:zero:problem:', '')]
+  }
+  it('取り消し・服用終了の送り直し：同じ職員なら、理由・時期を書き直しても200で、記録は1回目のまま（本物は中身を比べない。6.3・6.6節）', async () => {
+    const clinic = await serveBackgrounds()
+    const send = sender()
+    const medicalNow = (await (await fetch('/api/patients/p-1/medical-background')).json()) as { outsideMedications: { activeEntries: Json[] } }
+    const { entryId, versionId } = medicalNow.outsideMedications.activeEntries.find((e) => e.drugName === '架空薬B')!
+    const [drug, drugPath] = [String(versionId), `medical-background/entries/${String(entryId)}`]
+    expect(await send(`${drugPath}/discontinuation`, { expectedVersionId: drug, endedPeriod: null })).toEqual([201, ''])
+    expect(await send(`${drugPath}/discontinuation`, { expectedVersionId: drug, endedPeriod: '架空の書き直した時期' })).toEqual([200, ''])
+    expect(await send(`${drugPath}/discontinuation`, { expectedVersionId: `${drug}+`, endedPeriod: null })).toEqual([409, 'background-entry-discontinued'])
+    expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1', reason: '架空の1回目' })).toEqual([201, ''])
+    expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1', reason: '架空の書き直した理由' })).toEqual([200, ''])
+    expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1+', reason: '架空の3回目' })).toEqual([409, 'background-entry-retracted'])
+    expect(await clinic.state()).toContain('架空の1回目')
+    expect(await clinic.state()).not.toMatch(/架空の書き直した|架空の3回目/)
+    // ほかの職員が先に取り消していれば、送り直しとは見ない
+    await clinic.retract('架空の胃潰瘍')
+    expect(await send('medical-background/entries/mh-p-1/retraction', { expectedVersionId: 'mhv-p-1', reason: '架空の遅れた理由' })).toEqual([409, 'version-conflict'])
+  })
+  it('訂正と「なし」の送り直し：中身・出どころまで同じときだけ200。断られた送信は、二重送信の判定に数えない（6.2・6.4節）', async () => {
+    const clinic = await serveBackgrounds()
+    const send = sender()
+    const note = (value: string, expectedVersionId = 'mhv-p-1') => send('medical-background/entries/mh-p-1/versions', { expectedVersionId, section: 'medical_history', conditionName: '架空の胃潰瘍', period: '2010年', note: value, source: 'self_report' })
+    expect([await note('架空の補足1'), await note('架空の補足1'), await note('架空の補足2')]).toEqual([[201, ''], [200, ''], [409, 'version-conflict']])
+    expect(await note('架空の補足2')).toEqual([409, 'version-conflict'])
+    const none = (source: string, category = 'other') => send(`allergies/categories/${category}/none-confirmations`, { expectedStateEventId: null, source })
+    expect([await none('self_report'), await none('self_report'), await none('family_report')]).toEqual([[201, ''], [200, ''], [409, 'version-conflict']])
+    expect(await none('self_report', 'drug')).toEqual([409, 'background-entries-exist'])
+    const state = await clinic.state()
+    expect(state).toContain('架空の補足1')
+    expect(state).not.toMatch(/架空の補足2|"family_report"/)
+  })
   it('同じ鍵・同じ中身は200で足さず、中身が違えば409。取り消した件は読みから消え、P2 には何も入らない', async () => {
     const clinic = await serveBackgrounds()
     const send = async (path: string, body: Json) => (await fetch(`/api/patients/p-1/${path}`, { method: 'POST', body: JSON.stringify({ patientId: 'p-1', ...body }) })).status
@@ -1274,7 +1539,7 @@ describe('試験の部品：偽のサーバーが、二重送信・取り消し�
     expect([await send('allergies/entries', content), await send('allergies/entries', content), await send('allergies/entries', { ...content, symptom: '架空の症状' })]).toEqual([201, 200, 409])
     expect(await entries()).toBe(first + 1)
     expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1', reason: '架空の理由' })).toBe(201)
-    expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1', reason: '架空の理由' })).toBe(409)
+    expect(await send('allergies/entries/al-p-1/retraction', { expectedVersionId: 'alv-p-1', reason: '架空の理由' })).toBe(200)
     expect(await entries()).toBe(first)
     expect(await clinic.state('p-2')).not.toMatch(/架空の目印|架空の理由/)
     expect(careTaskPatient.name).not.toBe('架空　春子')
@@ -1282,8 +1547,11 @@ describe('試験の部品：偽のサーバーが、二重送信・取り消し�
     await clinic.correct('架空の胃潰瘍', '架空の別の職員の訂正')
     expect(await send('medical-background/entries/mh-p-1/retraction', { expectedVersionId: 'mhv-p-1', reason: '架空の古い版' })).toBe(409)
     expect(await clinic.state()).toContain('架空の別の職員の訂正')
+    const contactOf = async (clientRequestId: string, result: string) => (await fetch('/api/care/tasks/t-3/contacts', { method: 'POST', body: JSON.stringify({ clientRequestId, result }) })).status
+    expect(await contactOf('x-1', 'not_reached')).toBe(201)
     clinic.closeTask()
-    expect((await fetch('/api/care/tasks/t-3/contacts', { method: 'POST', body: JSON.stringify({ clientRequestId: 'x-2', result: 'reached' }) })).status).toBe(409)
+    // 閉じた後でも、前に記録した連絡の送り直しは200（本物は、閉じているかより先に二重送信を見る）
+    expect([await contactOf('x-1', 'not_reached'), await contactOf('x-1', 'reached'), await contactOf('x-2', 'reached')]).toEqual([200, 409, 409])
     expect(await clinic.state()).not.toMatch(/架空の古い版|"reached"/)
   })
 })
