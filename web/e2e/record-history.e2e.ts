@@ -123,7 +123,7 @@ test('REQ-302・HZ-006・007：2つのタブで P1 と P1\' の過去の記録�
   await expect(list2).not.toContainText(p1.text)
   // 行は、その患者の記録だけ（行に持たせた患者ID）。
   for (const [tab, visit] of [[page, p1], [tab2, p1b]] as const) {
-    const ids = await tab.locator('.history-list article').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-patient-id')))
+    const ids = await tab.getByRole('list', { name: /診療の日時の新しい順/ }).locator('article').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-patient-id')))
     expect(ids).toEqual([visit.patientId])
   }
 

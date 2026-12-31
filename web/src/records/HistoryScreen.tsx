@@ -4,15 +4,16 @@
 // 遅れて届いた前の応答は、他の画面（ListScreens・ExamScreen）と同じ effect の live の印で捨て、描画のときも頼んだ条件の印で照らす。
 // 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type AccessReason, type PatientDetail, type StaffRef } from '../patients/api'
 import { parsePatientId } from '../patients/patientId'
 import { ReasonDeclinedError, useAlive, useWithReason } from '../prescriptions/slipFlow'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
-import { Button, DateField, Dialog, formatDate, formatTime, Notice, parseDateInput, SelectField, StateLabel } from '../ui'
-import filterStyles from './HistoryScreen.module.css'
+import { Button, DateField, Dialog, DialogActions, formatDate, formatTime, Notice, parseDateInput, SelectField, StateLabel, ZeroLook } from '../ui'
+import frame from '../patients/PatientFrame.module.css'
+import css from './HistoryScreen.module.css'
 import { ReportMarks, ReviewStateLabel } from '../labResults/LabReport'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
@@ -32,6 +33,7 @@ import { useAddendaDirty, type AddendaChanged, type ReportAddendum } from './add
 import type { Reread } from './AddendumDraftEditor'
 import { draftKey, liveAddendaBadge } from './addendumFormat'
 import styles from './addenda.module.css'
+import { useSteadyPane } from './steadyPane'
 import type { PreinterviewRow } from './preinterview'
 import { At, PreinterviewView } from './PreinterviewView'
 import { usePreinterviewEditing, type PreinterviewEditing } from './usePreinterviewEditing'
@@ -110,6 +112,9 @@ const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) ===
 
 const noReason = () => Promise.resolve(null)
 
+/** 送る区画の頭に空けておく高さの、初めの値。後は steadyPane.ts が書き換える（値が変わらない定数なので、描き直しでは戻らない）。 */
+const noHeldRoom = { '--pane-held': '0px' } as CSSProperties
+
 export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onAddendaChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
   /** 欄に入れている条件。診療の日は打った文字のまま持ち、当てる・比べるときは読み取った値にする（#777）。 */
@@ -134,6 +139,12 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   }, [accessReason])
   const headingRef = useRef<HTMLHeadingElement>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
+  // 知らせが出ても消えても、読んでいる行・書いている欄を画面の同じ位置に保つ
+  const paneRef = useRef<HTMLDivElement>(null)
+  /** ［絞り込む］［絞り込みをやめる］を押した回数。押して知らせが消えても、ボタンを動かさない（2度押しが、上がってきた一覧の操作に当たるため）。 */
+  const [filterPresses, setFilterPresses] = useState(0)
+  const pressed = () => setFilterPresses((n) => n + 1)
+  useSteadyPane(paneRef, filterPresses)
 
   // 追記の下書きの書きかけ（下書きごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
   const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty(onAddendaChange)
@@ -283,96 +294,128 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const pending = !sameFilter(wanted, filter)
 
   return (
-    <section aria-labelledby="history-screen-title">
-      <h1 id="history-screen-title" tabIndex={-1} ref={headingRef}>
-        過去の記録：{patient.name}（患者ID {formatPatientNumber(patient.patientNumber)}）
-      </h1>
-      <form
-        className={`history-filter ${filterStyles.filter}`}
-        aria-label="記録の絞り込み"
-        onSubmit={(e) => {
-          e.preventDefault()
-          apply()
-        }}
-      >
-        <SelectField label="職種" value={draftFilter.profession} onChange={(e) => setDraftFilter({ ...draftFilter, profession: e.target.value as HistoryProfession | '' })}>
-          <option value="">すべて</option>
-          {(Object.keys(professionLabels) as HistoryProfession[]).map((p) => (
-            <option key={p} value={p}>
-              {professionLabels[p]}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField label="記録の種類" value={draftFilter.recordType} onChange={(e) => setDraftFilter({ ...draftFilter, recordType: e.target.value as HistoryRecordType | '' })}>
-          <option value="">すべて</option>
-          {(Object.keys(recordTypeLabels) as HistoryRecordType[]).map((t) => (
-            <option key={t} value={t}>
-              {recordTypeLabels[t]}
-            </option>
-          ))}
-        </SelectField>
-        <DateField submitted={dayTries} label="診療の日（から）" value={draftFilter.from} onChange={(from) => setDraftFilter((f) => ({ ...f, from }))} />
-        <DateField submitted={dayTries} label="診療の日（まで）" value={draftFilter.to} onChange={(to) => setDraftFilter((f) => ({ ...f, to }))} />
-        {/* 欄の下の1行の分だけ高さが違うので、ラベルのないものは欄の段にそろえる */}
-        <div className={filterStyles.rest}>
-          <label className={filterStyles.check}>
-            <input type="checkbox" checked={draftFilter.includeVoided === true} onChange={(e) => setDraftFilter({ ...draftFilter, includeVoided: e.target.checked })} />
-            取消を表示
-          </label>
-          <button type="submit" className="primary">
-            絞り込む
-          </button>
-          <button type="button" onClick={() => askFilter(noHistoryFilter, true)}>
-            絞り込みをやめる
-          </button>
+    <section aria-labelledby="history-screen-title" className={frame.screen}>
+      {/* 固定の側：どの患者の、どの条件の、いつ時点の一覧かを、一覧をどこまで送っても見えるようにする（UI-3-7・UI-4-7・UI-6-10） */}
+      <ZeroLook>
+        <div className={frame.head}>
+          <h1 id="history-screen-title" tabIndex={-1} ref={headingRef} className={frame.title}>
+            過去の記録：{patient.name}（患者ID {formatPatientNumber(patient.patientNumber)}）
+          </h1>
+          {rereading && current !== null && (
+            <p role="status" className={css.rereading}>
+              過去の記録を読み直しています…
+            </p>
+          )}
         </div>
-      </form>
-      {rangeError !== null && <Notice kind="error">{rangeError}</Notice>}
-      {/* 一覧に当てている条件を、欄の値とは別に文字で出す（UI-6-10）。欄を変えて［絞り込む］を押していないときは、そのことも出す。 */}
-      <p className="history-applied" aria-live="polite">
-        一覧の絞り込み：{appliedText ?? 'なし（すべての記録）'}
-      </p>
-      {pending && (
-        <Notice kind="warning">
-          欄の条件は、まだ一覧に当てていません。下の一覧は「{appliedText ?? '絞り込みなし'}」の条件のものです。欄の条件で見るには［絞り込む］を押してください。
-        </Notice>
-      )}
-      {current === null && <p role="status">過去の記録を読み込んでいます…</p>}
-      {rereading && current !== null && <p role="status">過去の記録を読み直しています…</p>}
-      {current?.kind === 'refused' && current.message !== '' && (
-        <>
-          <Notice kind="error">{current.message}</Notice>
-          <button type="button" onClick={() => void rereadFromAlert([])}>
-            もう一度読み込む
-          </button>
-        </>
-      )}
-      {current?.kind === 'ok' && current.alert !== null && (
-        <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
-      )}
-      {editing.notice}
-      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} includesVoided={filter.includeVoided === true} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} print={print} />}
-      {editing.dialog}
-      {filterPrompt !== null && (
-        <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
-          <p>{patient.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。絞り込みを変えると、入れた内容は失われます。</p>
-          <div className="dialog-actions">
-            <Button variant="primary" ref={stayRef} onClick={() => setFilterPrompt(null)}>
-              この画面に残る
+        <div className={frame.fixed}>
+          {/* 一覧に当てている条件を、欄の値とは別に文字で出す（UI-6-10）。欄を変えて［絞り込む］を押していないときは、そのことも出す。 */}
+          <p className={css.applied} aria-live="polite">
+            一覧の絞り込み：{appliedText ?? 'なし（すべての記録）'}
+          </p>
+        </div>
+        <div className={frame.notices}>
+          {rangeError !== null && <Notice kind="error">{rangeError}</Notice>}
+          {pending && (
+            <Notice kind="warning">
+              欄の条件は、まだ一覧に当てていません。下の一覧は「{appliedText ?? '絞り込みなし'}」の条件のものです。欄の条件で見るには［絞り込む］を押してください。
+            </Notice>
+          )}
+          {current?.kind === 'refused' && current.message !== '' && (
+            <>
+              <Notice kind="error">{current.message}</Notice>
+              <div className={css.actions}>
+                <Button onClick={() => void rereadFromAlert([])}>もう一度読み込む</Button>
+              </div>
+            </>
+          )}
+          {current?.kind === 'ok' && current.alert !== null && (
+            <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
+          )}
+          {editing.notice}
+        </div>
+      </ZeroLook>
+      {/* 送る側：絞り込みの欄と一覧。知らせは上の固定の側だけに出し入れし、この区画は作り直さない（書きかけの追記が消えるため） */}
+      <div ref={paneRef} className={`${frame.area} ${css.pane}${pending ? '' : ` ${css.room}`}`} style={noHeldRoom} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
+        <form
+          className={css.filter}
+          aria-label="記録の絞り込み"
+          onSubmit={(e) => {
+            e.preventDefault()
+            pressed()
+            apply()
+          }}
+        >
+          <SelectField label="職種" value={draftFilter.profession} onChange={(e) => setDraftFilter({ ...draftFilter, profession: e.target.value as HistoryProfession | '' })}>
+            <option value="">すべて</option>
+            {(Object.keys(professionLabels) as HistoryProfession[]).map((p) => (
+              <option key={p} value={p}>
+                {professionLabels[p]}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="記録の種類" value={draftFilter.recordType} onChange={(e) => setDraftFilter({ ...draftFilter, recordType: e.target.value as HistoryRecordType | '' })}>
+            <option value="">すべて</option>
+            {(Object.keys(recordTypeLabels) as HistoryRecordType[]).map((t) => (
+              <option key={t} value={t}>
+                {recordTypeLabels[t]}
+              </option>
+            ))}
+          </SelectField>
+          <DateField submitted={dayTries} label="診療の日（から）" value={draftFilter.from} onChange={(from) => setDraftFilter((f) => ({ ...f, from }))} />
+          <DateField submitted={dayTries} label="診療の日（まで）" value={draftFilter.to} onChange={(to) => setDraftFilter((f) => ({ ...f, to }))} />
+          {/* 欄の下の1行の分だけ高さが違うので、ラベルのないものは欄の段にそろえる */}
+          <div className={css.rest}>
+            <label className={css.check}>
+              <input type="checkbox" checked={draftFilter.includeVoided === true} onChange={(e) => setDraftFilter({ ...draftFilter, includeVoided: e.target.checked })} />
+              取消を表示
+            </label>
+            <Button type="submit" variant="primary">
+              絞り込む
             </Button>
-            <span className="spacer" />
             <Button
-              variant="heavy"
+              variant="quiet"
               onClick={() => {
-                setFilterPrompt(null)
-                setRangeError(null)
-                changeFilter(filterPrompt.next, filterPrompt.clearing)
+                pressed()
+                askFilter(noHistoryFilter, true)
               }}
             >
-              {filterPrompt.clearing ? '入力を捨てて絞り込みをやめる' : '入力を捨てて絞り込む'}
+              絞り込みをやめる
             </Button>
           </div>
-        </Dialog>
+        </form>
+        {current === null && (
+          <p role="status" className={css.message}>
+            過去の記録を読み込んでいます…
+          </p>
+        )}
+        {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} includesVoided={filter.includeVoided === true} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} print={print} />}
+      </div>
+      {editing.dialog}
+      {filterPrompt !== null && (
+        <ZeroLook>
+          <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
+            <p>{patient.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。絞り込みを変えると、入れた内容は失われます。</p>
+            <DialogActions
+              cancel={
+                <Button variant="primary" ref={stayRef} onClick={() => setFilterPrompt(null)}>
+                  この画面に残る
+                </Button>
+              }
+              action={
+                <Button
+                  variant="heavy"
+                  onClick={() => {
+                    setFilterPrompt(null)
+                    setRangeError(null)
+                    changeFilter(filterPrompt.next, filterPrompt.clearing)
+                  }}
+                >
+                  {filterPrompt.clearing ? '入力を捨てて絞り込みをやめる' : '入力を捨てて絞り込む'}
+                </Button>
+              }
+            />
+          </Dialog>
+        </ZeroLook>
       )}
     </section>
   )
@@ -386,7 +429,7 @@ function HistoryAlert({ alert, at, dirty, busy, onReread }: { alert: Alert; at: 
       {ended
         ? `書きかけの追記の下書き（${alert.labels.join('、')}）が、別の画面で確定または破棄されています。この入力はもう保存できません。要る文を写してから、［入力を捨てて読み直す］を押してください。`
         : `過去の記録を読み直せませんでした。下の一覧は ${formatTime(at)} 時点のものです。${dirty ? '書きかけの追記は残っています。' : ''}`}
-      <div className={styles.abandon}>
+      <div className={ended ? styles.abandon : css.actions}>
         <Button disabled={busy} onClick={() => onReread(ended ? alert.keys : [])}>
           {ended ? '入力を捨てて読み直す' : 'もう一度読み直す'}
         </Button>
@@ -450,21 +493,23 @@ function HistoryList({
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : t === 'lab-report' ? '検査結果' : recordTypeLabels[t])).join('、')
   return (
     <>
-      {history.otherDrafts.some((d) => d.addendumOfRecordId === null) && (
-        <Notice kind="info">
-          他の職員の下書き（未確定）があります：{history.otherDrafts.filter((d) => d.addendumOfRecordId === null).map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
-        </Notice>
-      )}
-      {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
-      {history.unknownRecordCount > 0 && <Notice kind="warning">この画面では出せない記録が {history.unknownRecordCount}件あります（種類が分からないため、一覧に出していません）。</Notice>}
+      <ZeroLook>
+        {history.otherDrafts.some((d) => d.addendumOfRecordId === null) && (
+          <Notice kind="info">
+            他の職員の下書き（未確定）があります：{history.otherDrafts.filter((d) => d.addendumOfRecordId === null).map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
+          </Notice>
+        )}
+        {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
+        {history.unknownRecordCount > 0 && <Notice kind="warning">この画面では出せない記録が {history.unknownRecordCount}件あります（種類が分からないため、一覧に出していません）。</Notice>}
+      </ZeroLook>
       {entries.length === 0 ? (
         <>
-          {history.unknownRecordCount > 0 || (omittedText !== null && appliedText !== null) ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はありません（取消した記録を除く）。'}</p>}
+          {history.unknownRecordCount > 0 || (omittedText !== null && appliedText !== null) ? null : <p className={css.message}>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はありません（取消した記録を除く）。'}</p>}
           {/* 取消した記録があるかは、この読みでは分からない。「記録は1つもない」と読ませない（UI-6-10） */}
-          {!includesVoided && <p>取消した記録も見るときは、［取消を表示］に印を付けて［絞り込む］を押してください。</p>}
+          {!includesVoided && <p className={css.message}>取消した記録も見るときは、［取消を表示］に印を付けて［絞り込む］を押してください。</p>}
         </>
       ) : (
-        <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
+        <ol className={css.list} aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
             e.kind === 'preinterview' ? (
               <li key={`pi:${e.row.preinterviewId}`}>
@@ -508,7 +553,11 @@ function HistoryList({
           )}
         </ol>
       )}
-      {history.truncated && <Notice kind="warning">記録が多いため、新しいほうから一部だけを出しています。期間を絞ってください。</Notice>}
+      {history.truncated && (
+        <ZeroLook>
+          <Notice kind="warning">記録が多いため、新しいほうから一部だけを出しています。期間を絞ってください。</Notice>
+        </ZeroLook>
+      )}
     </>
   )
 }
@@ -519,10 +568,50 @@ function PreinterviewItem({ row, editing }: { row: HistoryPreinterview; editing:
   return <PreinterviewView row={row} heading={<>診療の日時 <At>{formatDateTime(row.clinicalAt)}</At>　{recordTypeLabels.preinterview}</>} actions={patientId === null ? {} : editing.actionsOf(row, patientId, row.encounterId)} />
 }
 
-function statusLabel(row: HistoryRow): string {
-  if (row.status === 'draft') return row.versionNumber >= 2 ? `訂正の下書き（第${row.versionNumber}版・あなたの下書き・未確定）` : '下書き（あなたの下書き・未確定）'
-  if (row.voiding !== null) return `取消（取消：${staffName(row.voiding.voidedBy)} ${formatDateTime(row.voiding.voidedAt)}　理由：${row.voiding.reason}）`
-  return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
+/** 状態の札と、その後ろの説明（職員・日時・理由など）。札は折り返さないので、長くなる説明は札の外に置く。続けて読むと「取消（取消：…）」になる。 */
+function Status({ kind, label, detail = '' }: { kind: 'draft' | 'confirmed' | 'corrected' | 'voided'; label: string; detail?: string }) {
+  return (
+    <>
+      <StateLabel kind={kind}>{label}</StateLabel>
+      {detail !== '' && <span className={css.detail}>{detail}</span>}
+    </>
+  )
+}
+
+/** 確定した今の版の状態（記録・処方で同じ）。 */
+function FinalizedStatus({ versionNumber }: { versionNumber: number }) {
+  return versionNumber >= 2 ? <Status kind="corrected" label={`訂正あり（第${versionNumber}版）`} /> : <Status kind="confirmed" label="確定" />
+}
+
+/** 記録（医師の記録・栄養指導の記録）の状態。 */
+function RecordStatus({ row }: { row: HistoryRow | HistoryNutritionRecord }) {
+  if (row.status === 'draft')
+    return row.versionNumber >= 2 ? <Status kind="draft" label="訂正の下書き" detail={`（第${row.versionNumber}版・あなたの下書き・未確定）`} /> : <Status kind="draft" label="下書き" detail="（あなたの下書き・未確定）" />
+  if (row.voiding !== null) return <Status kind="voided" label="取消" detail={`（取消：${staffName(row.voiding.voidedBy)} ${formatDateTime(row.voiding.voidedAt)}　理由：${row.voiding.reason}）`} />
+  return <FinalizedStatus versionNumber={row.versionNumber} />
+}
+
+/** 確定か取消かだけを持つもの（検査の指示・栄養指導の依頼）の状態。 */
+function OrderStatus({ row }: { row: HistoryLabOrder | HistoryNutritionRequest }) {
+  return row.cancellation === null ? <Status kind="confirmed" label="確定" detail={`（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）`} /> : <Status kind="voided" label="取消" />
+}
+
+/** 記録の枠の形。形は補助で、状態は見出しの札の文字で読ませる（UI-4-1）。 */
+const cardClass = (shape: 'plain' | 'draft' | 'voided') => (shape === 'plain' ? css.record : `${css.record} ${css[shape]}`)
+const shapeOf = (row: HistoryRow | HistoryNutritionRecord) => (row.status === 'draft' ? 'draft' : row.voiding !== null ? 'voided' : 'plain')
+
+/** 版の一覧の開け閉め。閉じると中の［閉じる］も消えるので、フォーカスを開いたボタンへ戻す（UI-7-6）。 */
+function useVersionsToggle() {
+  const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  return {
+    open,
+    toggle: { ref: buttonRef, 'aria-expanded': open, onClick: () => setOpen((o) => !o) },
+    close: () => {
+      setOpen(false)
+      buttonRef.current?.focus()
+    },
+  }
 }
 
 function HistoryItem({
@@ -547,37 +636,37 @@ function HistoryItem({
   print?: PrintUse
 }) {
   const draft = row.status === 'draft'
-  const [versionsOpen, setVersionsOpen] = useState(false)
+  const versions = useVersionsToggle()
   return (
     <article
-      className={draft ? 'finalized-record history-draft' : row.voiding !== null ? 'finalized-record voided' : 'finalized-record'}
+      className={cardClass(shapeOf(row))}
       data-record-id={row.recordId}
       data-patient-id={row.patientId}
       data-version-id={row.versionId ?? ''}
     >
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}　
-        <span className="history-status">{statusLabel(row)}</span>
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}{'　'}
+        <RecordStatus row={row} />
         {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
         {liveAddendaBadge(row.addenda) !== null && `　${liveAddendaBadge(row.addenda)}`}
       </h3>
-      <p>
+      <p className={css.line}>
         書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
         {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
       </p>
       {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} quoted={row.quotationCount > 0} /> : <SoapView soap={row} quoted={row.quotationCount > 0} />}
       {/* 引用は件数だけ（値は版の中身で見る）。確かめられないだけのものも含むので「変わった」と言い切らない（record-quotations.md 14.7） */}
       {row.quotationCount > 0 && (
-        <p>
+        <p className={styles.quotationLine}>
           引用 {row.quotationCount}件{row.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
         </p>
       )}
       {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0 || print !== undefined) && (
-        <button type="button" aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
-          {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : row.quotationCount > 0 ? '引用した値を見る' : '版を開く'}
-        </button>
+        <div className={css.actions}>
+          <Button {...versions.toggle}>{row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : row.quotationCount > 0 ? '引用した値を見る' : '版を開く'}</Button>
+        </div>
       )}
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
+      {versions.open && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={versions.close} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
       {!draft && row.versionId !== null && row.encounterId !== null && (
         <AddendaSection
           original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: originalLabel(row) }}
@@ -607,14 +696,15 @@ function prescriptionCancelBand(c: HistoryPrescriptionCancellation): string {
   return `取消した処方です。有効な処方ではありません（取消：${staffName(c.cancelledBy)} ${formatDateTime(c.cancelledAt)}　区分：${prescriptionCancelCauseLabels[c.cause]}　理由：${c.reason}）`
 }
 
-function prescriptionStatusLabel(row: HistoryPrescription): string {
-  if (row.cancellation !== null) return `取消（取消：${staffName(row.cancellation.cancelledBy)} ${formatDateTime(row.cancellation.cancelledAt)}　理由：${row.cancellation.reason}）`
-  return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
+function PrescriptionStatus({ row }: { row: HistoryPrescription }) {
+  const c = row.cancellation
+  if (c !== null) return <Status kind="voided" label="取消" detail={`（取消：${staffName(c.cancelledBy)} ${formatDateTime(c.cancelledAt)}　理由：${c.reason}）`} />
+  return <FinalizedStatus versionNumber={row.versionNumber} />
 }
 
 function PrescriptionLines({ row }: { row: HistoryPrescription }) {
   return (
-    <ul>
+    <ul className={css.lines}>
       {row.lines.map((l) => (
         <li key={l.lineNo}>
           <KeepPairs>{lineSummary(l)}</KeepPairs>
@@ -629,17 +719,13 @@ function PrescriptionLines({ row }: { row: HistoryPrescription }) {
 function CancelledPrescriptionContent({ row, cancellation }: { row: HistoryPrescription; cancellation: HistoryPrescriptionCancellation }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="voided-record">
-      <p className="voided-band">{prescriptionCancelBand(cancellation)}</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <>
+      <p className={css.band}>{prescriptionCancelBand(cancellation)}</p>
+      <Button aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? '取消した処方を閉じる' : '取消した処方を開く'}
-      </button>
-      {open && (
-        <div className="voided-content">
-          <PrescriptionLines row={row} />
-        </div>
-      )}
-    </div>
+      </Button>
+      {open && <PrescriptionLines row={row} />}
+    </>
   )
 }
 
@@ -652,7 +738,7 @@ function PrescriptionItem({ row }: { row: HistoryPrescription }) {
   const cancelled = row.cancellation
   return (
     <article
-      className={cancelled !== null ? 'finalized-record voided' : 'finalized-record'}
+      className={cardClass(cancelled !== null ? 'voided' : 'plain')}
       data-prescription-id={row.prescriptionId}
       data-patient-id={row.patientId}
       data-version-id={row.versionId}
@@ -660,14 +746,14 @@ function PrescriptionItem({ row }: { row: HistoryPrescription }) {
     >
       <h3>
         受診 {visitText(row)}　{recordTypeLabels.prescription}{'　'}
-        <span className="history-status">{prescriptionStatusLabel(row)}</span>
+        <PrescriptionStatus row={row} />
       </h3>
-      <p>
+      <p className={css.line}>
         {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}
         {row.versionNumber >= 2 && `（第${row.versionNumber}版。訂正の確定）`}
       </p>
       {cancelled === null && row.correctionInProgress !== null && (
-        <p className="history-status">訂正中（{staffName(row.correctionInProgress.author)}が第{row.correctionInProgress.versionNumber}版を下書き中。確定するまでこの版が今の処方です）</p>
+        <p className={css.line}>訂正中（{staffName(row.correctionInProgress.author)}が第{row.correctionInProgress.versionNumber}版を下書き中。確定するまでこの版が今の処方です）</p>
       )}
       {cancelled !== null ? <CancelledPrescriptionContent row={row} cancellation={cancelled} /> : <PrescriptionLines row={row} />}
     </article>
@@ -682,10 +768,10 @@ function labCancelBand(c: NonNullable<HistoryLabOrder['cancellation']>): string 
 function LabOrderContent({ row }: { row: HistoryLabOrder }) {
   return (
     <>
-      <p>
+      <p className={css.line}>
         指示の日 {formatServiceDate(row.orderedOn)}　{timingText(row.timing, row.scheduledOn)}　{row.destination === null ? '外注・院内：不明' : destinationLabels[row.destination]}
       </p>
-      <p className="lab-items">{groupBySpecimen(row.items)}</p>
+      <p className={css.items}>{groupBySpecimen(row.items)}</p>
     </>
   )
 }
@@ -696,22 +782,13 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
  */
 function NutritionRecordItem({ row, patient, accessReason, links, onOpenLabReport, print }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks; onOpenLabReport?: (reportId: string) => void; print?: PrintUse }) {
   const draft = row.status === 'draft'
-  const [versionsOpen, setVersionsOpen] = useState(false)
+  const versions = useVersionsToggle()
   const [now] = useState(() => new Date().toISOString())
-  const status = draft
-    ? row.versionNumber >= 2
-      ? `訂正の下書き（第${row.versionNumber}版・あなたの下書き・未確定）`
-      : '下書き（あなたの下書き・未確定）'
-    : row.voiding !== null
-      ? `取消（取消：${staffName(row.voiding.voidedBy)} ${formatDateTime(row.voiding.voidedAt)}　理由：${row.voiding.reason}）`
-      : row.versionNumber >= 2
-        ? `訂正あり（第${row.versionNumber}版）`
-        : '確定'
   const mark = row.readState !== null && (isUnread(row.readState) || row.readState === 'voided_unacknowledged') ? readStateText(row.readState) : null
   return (
-    <article className={draft ? 'finalized-record history-draft' : row.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={row.recordId} data-patient-id={row.patientId} data-version-id={row.versionId ?? ''}>
+    <article className={cardClass(shapeOf(row))} data-record-id={row.recordId} data-patient-id={row.patientId} data-version-id={row.versionId ?? ''}>
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.nutrition_guidance}　<span className="history-status">{status}</span>
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.nutrition_guidance}　<RecordStatus row={row} />
         {mark !== null && (
           <>
             {'　'}
@@ -719,25 +796,23 @@ function NutritionRecordItem({ row, patient, accessReason, links, onOpenLabRepor
           </>
         )}
       </h3>
-      <p>
+      <p className={css.line}>
         書いた職員：{staffName(row.author)}（{professionLabels.dietitian}）{row.finalizedAt !== null && `　確定：${formatDateTime(row.finalizedAt)}`}
       </p>
-      <p>
+      <p className={css.line}>
         時間 {minutesText(row.guidanceMinutes)}　{formText(row.guidanceForm)}　{row.request === null ? '依頼なし' : `依頼：${requestText(row.request, now)}`}
       </p>
       {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} labels={fieldLabels} /> : <SoapView soap={row} labels={fieldLabels} />}
-      <div className={styles.abandon}>
+      <div className={css.actions}>
         {!draft && links?.onRead !== undefined && <Button onClick={() => links.onRead?.(row.recordId)}>開いて読む</Button>}
         {links?.onWrite !== undefined && links.onWrite.myName === staffName(row.author) && (
           <Button onClick={() => links.onWrite?.open({ encounterId: row.encounterId, recordId: row.recordId, draft })}>栄養指導の画面で開く</Button>
         )}
         {!draft && (row.versionNumber >= 2 || row.voiding !== null || print !== undefined) && (
-          <Button aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
-            {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : '版を開く'}
-          </Button>
+          <Button {...versions.toggle}>{row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : '版を開く'}</Button>
         )}
       </div>
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
+      {versions.open && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={versions.close} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
     </article>
   )
 }
@@ -751,7 +826,7 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
   const [open, setOpen] = useState(false)
   return (
     <article
-      className={cancelled !== null ? 'finalized-record voided' : 'finalized-record'}
+      className={cardClass(cancelled !== null ? 'voided' : 'plain')}
       data-nutrition-request-id={row.nutritionRequestId}
       data-patient-id={row.patientId}
       data-version-id={row.versionId}
@@ -759,27 +834,27 @@ function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
     >
       <h3>
         受診 {visitText(row)}　{recordTypeLabels['nutrition-request']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
+        <OrderStatus row={row} />
       </h3>
       {cancelled === null ? (
         <RequestTextList text={row} />
       ) : (
-        <div className="voided-record">
-          <p className="voided-band">
+        <>
+          <p className={css.band}>
             取消した依頼です。有効な依頼ではありません（取消：{staffName(cancelled.cancelledBy)} {formatDateTime(cancelled.cancelledAt)}　区分：{causeText(cancelled.cause)}）
           </p>
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <Button aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             {open ? '取り消された内容を閉じる' : '取り消された内容を見る'}
-          </button>
+          </Button>
           {open && (
-            <div className="voided-content">
-              <p>
+            <>
+              <p className={css.line}>
                 依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.finalizedAt)}
               </p>
               <RequestTextList text={row} />
-            </div>
+            </>
           )}
-        </div>
+        </>
       )}
     </article>
   )
@@ -793,7 +868,7 @@ function LabReportItem({ row, onOpen }: { row: HistoryLabReport; onOpen?: (repor
   const names = row.itemNames.split('・').filter((n) => n !== '')
   const items = names.length === 0 ? '' : names.length === 1 ? names[0] : `${names[0]} ほか${names.length - 1}項目`
   return (
-    <article className="finalized-record" data-lab-report-id={row.reportId} data-patient-id={row.patientId}>
+    <article className={css.record} data-lab-report-id={row.reportId} data-patient-id={row.patientId}>
       <h3>
         検査結果　採取 {formatDate(row.collectedOn)}（届いた日 {formatDate(row.reportedOn).slice(5)}）{'　'}
         <ReviewStateLabel state={row.reviewState} />
@@ -804,18 +879,16 @@ function LabReportItem({ row, onOpen }: { row: HistoryLabReport; onOpen?: (repor
           </>
         )}
       </h3>
-      <p>
+      <p className={css.line}>
         {row.sourceName}　{items}
       </p>
-      <p>
+      <p className={css.line}>
         <ReportMarks urgent={row.hasUrgentFlag} outside={row.hasOutOfReference} blocked={row.blockedCorrection} unlinkedElsewhere={row.sameSpecimenUnlinked} />
       </p>
       {onOpen !== undefined && (
-        <p>
-          <button type="button" onClick={() => onOpen(row.reportId)}>
-            検査結果の画面で開く
-          </button>
-        </p>
+        <div className={css.actions}>
+          <Button onClick={() => onOpen(row.reportId)}>検査結果の画面で開く</Button>
+        </div>
       )}
     </article>
   )
@@ -830,7 +903,7 @@ function LabOrderItem({ row }: { row: HistoryLabOrder }) {
   const [open, setOpen] = useState(false)
   return (
     <article
-      className={cancelled !== null ? 'finalized-record voided' : 'finalized-record'}
+      className={cardClass(cancelled !== null ? 'voided' : 'plain')}
       data-lab-order-id={row.labOrderId}
       data-patient-id={row.patientId}
       data-version-id={row.versionId}
@@ -838,22 +911,18 @@ function LabOrderItem({ row }: { row: HistoryLabOrder }) {
     >
       <h3>
         受診 {visitText(row)}　{recordTypeLabels['lab-order']}{'　'}
-        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.finalizedAt)}）` : '取消'}</span>
+        <OrderStatus row={row} />
       </h3>
       {cancelled === null ? (
         <LabOrderContent row={row} />
       ) : (
-        <div className="voided-record">
-          <p className="voided-band">{labCancelBand(cancelled)}</p>
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <>
+          <p className={css.band}>{labCancelBand(cancelled)}</p>
+          <Button aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             {open ? '取消した検査の指示を閉じる' : '取消した検査の指示を開く'}
-          </button>
-          {open && (
-            <div className="voided-content">
-              <LabOrderContent row={row} />
-            </div>
-          )}
-        </div>
+          </Button>
+          {open && <LabOrderContent row={row} />}
+        </>
       )}
     </article>
   )

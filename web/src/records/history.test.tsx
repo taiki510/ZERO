@@ -395,7 +395,9 @@ describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
     expect(cancelled.getAttribute('data-prescription-id')).toBe('rx-c')
     expect(cancelled.getAttribute('data-status')).toBe('cancelled')
     expect(cancelled.className).toContain('voided')
-    const status = within(cancelled as HTMLElement).getByText(/^取消（/)
+    // 状態は見出しで見る（状態の札と、職員・日時・理由が別の要素に分かれてもよい。#1415）
+    const status = within(cancelled as HTMLElement).getByRole('heading', { level: 3 })
+    expect(status.textContent).toMatch(/処方\s*取消/)
     expect(status.textContent).not.toContain('確定')
     expect(cancelled.textContent).toContain('取消した処方です。有効な処方ではありません')
     expect(cancelled.textContent).toContain('区分：取り違え（別の患者・別の受付に確定した）')

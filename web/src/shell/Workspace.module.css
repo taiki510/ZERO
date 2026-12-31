@@ -238,25 +238,9 @@
   padding: var(--zero-space-3) var(--zero-space-4);
 }
 
-/* 遅れて届いた結果の知らせ（過去の記録の画面だけ）：面をどこまで送っていても見えるように、本体の区画の上に留める（窓は z-index 20 で上に出る） */
+/* 遅れて届いた結果の知らせを並べる包み（過去の記録の画面）。留めるのは器（.mainWork の「最後の子だけが縮む」）が受け持つ。左右は見出しの行にそろえる */
 .lateNotice {
-  position: sticky;
-  /* .main の上の余白の分だけ上げ、知らせの上に本文をのぞかせない */
-  top: calc(var(--zero-space-3) * -1);
-  z-index: 6;
-  background: var(--zero-color-bg);
-}
-
-/* 留めた知らせの陰に、フォーカスを移した欄を入れない（知らせ2行の高さ） */
-.main:has(> .lateNotice) {
-  scroll-padding-top: calc(var(--zero-control-height) * 3);
-}
-/* 知らせが並んだときは、その件数ぶん（1件は2行まで）空ける。Tab で戻った先が、留めた知らせに隠れない（#1539） */
-.main:has(> .lateNotice > :nth-child(2)) {
-  scroll-padding-top: calc(var(--zero-control-height) * 6);
-}
-.main:has(> .lateNotice > :nth-child(3)) {
-  scroll-padding-top: calc(var(--zero-control-height) * 9);
+  padding: 0 var(--zero-space-4);
 }
 
 /* 作業の型の画面（診察画面 X）と一覧の型の画面（受付一覧 R1。#819）：本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする（4節） */

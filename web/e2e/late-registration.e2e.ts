@@ -6,6 +6,7 @@ import type { Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { apiOk, nav, openPatient, physicianRecord, prepareVisit, sameDay, soap, startExamination, uniqueKana } from './support/nutrition.ts'
+import { hiddenBecause } from './support/visible.ts'
 
 const register = async (page: Page, name: string, birth: string) => {
   await nav(page).getByRole('button', { name: '新しい患者を登録する' }).click()
@@ -127,14 +128,17 @@ test('#1539 画面の設計 (3)：過去の記録で前の登録の知らせが1
     await card.getByRole('button', { name: /版/ }).first().click()
     await page.getByRole('button', { name: 'この版を開く' }).first().click()
     await expect(page.getByRole('button', { name: 'この版を印刷する' })).toBeVisible()
+    // 送るのは、最後のボタンを含むいちばん近い区画（#1415 で、本体（main）から、知らせの下の「絞り込みの欄と記録の一覧」の区画に移った）
     const seen = await page.evaluate(() => {
-      const main = document.querySelector('main')!
-      main.scrollTop = main.scrollHeight
-      const buttons = [...main.querySelectorAll<HTMLElement>('button')]
-      buttons[buttons.length - 1]!.focus()
-      return main.scrollTop
+      const last = [...document.querySelectorAll<HTMLElement>('main button')].at(-1)!
+      let pane = last.parentElement!
+      while (pane.tagName !== 'MAIN' && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement!
+      pane.scrollTop = pane.scrollHeight
+      last.focus()
+      return pane.scrollTop
     })
     expect(seen, '面が送れる長さになっていない').toBeGreaterThan(200)
+    for (const [i, notice] of (await notices.all()).entries()) expect(await hiddenBecause(notice), `${count}件：下まで送った所で、知らせの${i + 1}件目の全部が見えない`).toBeNull()
     let checked = 0
     for (let i = 0; i < 20; i++) {
       await page.keyboard.press('Shift+Tab')
@@ -142,11 +146,16 @@ test('#1539 画面の設計 (3)：過去の記録で前の登録の知らせが1
         const e = document.activeElement as HTMLElement
         const pinned = [...document.querySelectorAll<HTMLElement>('main > div')].find((d) => d.textContent.includes('に送った前の登録'))!
         if (!document.querySelector('main')!.contains(e) || pinned.contains(e)) return null
-        return { name: e.textContent, top: e.getBoundingClientRect().top, bottom: pinned.getBoundingClientRect().bottom }
+        // 送る区画そのものにも Tab で止まる。中身が区画より長いので、全部が見えるかは照らさない
+        const pane = e.getAttribute('role') === 'region'
+        return { name: pane ? '送る区画' : e.textContent, pane, top: e.getBoundingClientRect().top, bottom: pinned.getBoundingClientRect().bottom }
       })
       if (at === null) break
-      checked++
       expect(at.top, `${count}件：［${at.name}］が、留めた知らせに隠れた`).toBeGreaterThanOrEqual(at.bottom - 1)
+      if (at.pane) continue
+      checked++
+      // 知らせと重ならなくても、送る区画の端（知らせ・見出し・条件の行の下）で切れれば読めない
+      expect(await hiddenBecause(page.locator(':focus')), `${count}件：［${at.name}］の全部が見えない`).toBeNull()
     }
     expect(checked, '戻った先を1つも確かめていない').toBeGreaterThan(3)
   }
