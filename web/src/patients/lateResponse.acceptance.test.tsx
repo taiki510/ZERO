@@ -43,7 +43,7 @@ const at = '2026-12-01T00:00:00Z'
 const session: Session = {
   userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600,
   permissions: [
-    'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'appointment.manage.view', 'appointment.manage', 'record.history.read', 'record.history.read.view',
+    'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'appointment.manage.view', 'appointment.manage', 'record.history.read', 'record.history.read.view', 'lab_result.confirm.view',
   ],
 }
 
@@ -85,6 +85,10 @@ class Server {
     if (url === '/api/patients' && method === 'POST') return this.register(call)
     if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
     if (url === '/api/reception/options') return json({ departments: [{ id: 'dep-1', code: '01', name: '内科' }], physicians: [] })
+    if (url === '/api/lab-reviews/pending/count') return json({ mine: 0, all: 0, reviewerInactive: 0, unlinkNotices: 0, blockedCorrectionNotices: 0 })
+    if (url === '/api/lab-reviews/pending?scope=mine') return json({ totalCount: 0, urgentCount: 0, highlightAfterDays: null, highlightAfterDaysSource: 'default', unlinkNotices: [], blockedCorrectionNotices: [], items: [] })
+    const lab = /^\/api\/patients\/(p-\d)\/lab-results$/.exec(url)
+    if (lab !== null) return json({ patientId: lab[1], pendingCount: 0, series: [], reports: [] })
     const saved = /^\/api\/patients\/(p-\d)\/demographics-versions$/.exec(url)
     if (saved !== null && method === 'POST') {
       const k = byId(saved[1]!)
@@ -276,6 +280,8 @@ const expectRegistrationKnown = (server: Server, where: string, times = 1) => {
   if (inBanner().length > 0 || screen.queryByLabelText(NAME) !== null) expect(known.join(), `${where}：知らせに前の人の氏名がある`).not.toMatch(/花子/)
   expect(new Set(server.registrations('hanako').map((c) => c.body.requestId)).size, `${where}：花子を別の識別子で送り直した`).toBe(times)
 }
+/** 登録できたかどうか分かっていないことの知らせ（文は決まっていないので、言い方の幅を持たせる）。 */
+const unclearNotices = () => notices().filter((t) => t.includes('登録') && /分かっていません|分かりません|分からない|確かめられません|確かめられていません/.test(t))
 const expectNoFalseRegistration = (where: string) => expect(notices().filter((t) => /登録しました/.test(t)), `${where}：登録できていないのに「登録しました」と出た`).toEqual([])
 
 /** 直美の登録が、直美の内容と、花子とは別の識別子で送られ、直美が開く。 */
@@ -494,7 +500,9 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
     'サーバーの誤り（500）': () => problem(500, 'internal-error'),
     '通信が切れた': offline,
   }
-  it.each(Object.keys(answers))('次の人の登録を入れている間に、前の人の%s が届く：候補も誤りも出ず、欄はそのまま書け、次の人を登録できる', async (name) => {
+  /** 登録できたかどうか分からない応答。 */
+  const unclear = ['結果が分からない（503）', 'サーバーの誤り（500）', '通信が切れた']
+  it.each(Object.keys(answers))('次の人の登録を入れている間に、前の人の%s が届く：候補も誤りも出ず、欄はそのまま書け、次の人を登録できる（503・500・切断では、前の登録ができたか分かっていないことも、氏名・カナなしで分かる。HZ-003）', async (name) => {
     const server = await start()
     const held = await sendHanako(server)
     await fill('naomi')
@@ -502,6 +510,11 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
     for (const text of ['登録の前に確かめてください', num7('hanakoKnown'), 'カナの形が正しくありません', '住所が長すぎます', '入力した内容とは違う内容で登録されています']) expect(main().textContent, name).not.toContain(text)
     expect(screen.queryByRole('button', { name: '登録されたか確かめる' }), name).toBeNull()
     expectNoFalseRegistration(name)
+    if (unclear.includes(name)) {
+      // 捨てた書き込みを、黙って消さない。次の人の画面なので、前の人の氏名・カナは出さない（UI-6-12）
+      expect(unclearNotices(), `${name}：前の登録ができたか分かっていないことが、分からない`).not.toEqual([])
+      expect(unclearNotices().join(), `${name}：知らせに前の人の氏名・カナがある`).not.toMatch(/試験|花子|シケン|ハナコ/)
+    }
     press(button('登録する'))
     await expectNaomiRegistered(server, name)
   })
@@ -521,13 +534,13 @@ describe('#1539 受入条件1(a)の3つ目の形（HZ-007・患者の識別）�
     expect(server.registrations('naomi')).toHaveLength(1)
   })
 
-  it.each(['結果が分からない（503）', 'サーバーの誤り（500）', '通信が切れた'])('途中で止まった（患者を探す画面へ移った後に、%s）：できたかどうか分かっていないことと、探す手がかり（カナ）が残る（patients-ui.md 4.4節の3。HZ-003）', async (name) => {
+  it.each(unclear)('途中で止まった（患者を探す画面へ移った後に、%s）：できたかどうか分かっていないことと、探す手がかり（カナ）が残る（patients-ui.md 4.4節の3。HZ-003）', async (name) => {
     const server = await start()
     const held = await sendHanako(server)
     await go(/患者を探す/)
     await expectUntouched('hanakoNew', name, () => held.deliver(answers[name]))
     expectNoFalseRegistration(name)
-    expect(notices().filter((t) => t.includes('登録') && /分かっていません|分かりません|確かめられません/.test(t) && /シケン\s*ハナコ/.test(t)), `${name}：花子を登録できたか分かっていないことが、分からない`).not.toEqual([])
+    expect(unclearNotices().filter((t) => /シケン\s*ハナコ/.test(t)), `${name}：花子を登録できたか分かっていないことが、分からない`).not.toEqual([])
     expect(server.registrations('hanako')).toHaveLength(1)
   })
 })
@@ -581,9 +594,44 @@ describe('#1539 受入条件1(b)・2（HZ-007・患者の識別）：患者の�
         await expectOpen('taro', '前の患者のまま')
       },
     },
+    // 次の2つは、左の列の共通の口（Workspace の go）を通らない移り先
+    '前の患者の［検査結果］': {
+      onPatient: true,
+      go: async () => {
+        await go('検査結果')
+        await expectLabResults('検査結果へ移った')
+      },
+      carryOn: async (server) => {
+        await expectLabResults('届いた後')
+        expect(new Set(server.calls.filter((c) => c.url.includes('/lab-results')).map((c) => byId(c.url.split('/')[3]!))), '検査結果を読んだ患者').toEqual(new Set(['taro']))
+        await go('基本情報')
+        await expectOpen('taro', '前の患者のまま')
+        await startWriting()
+        await saveWriting(server, 'taro')
+      },
+    },
+    '業務の一覧の［未確認の結果］': {
+      go: async () => {
+        await go(/^未確認の結果/)
+        await screen.findByRole('heading', { level: 1, name: '未確認の結果' })
+        await screen.findByText('自分が確認する未確認の結果はありません。')
+      },
+      carryOn: async (server) => {
+        await go('基本情報')
+        await expectOpen('taro', '前の患者のまま')
+        await startWriting()
+        await saveWriting(server, 'taro')
+      },
+    },
     '予約一覧': places['予約一覧']!,
     'システムの状態': places['システムの状態']!,
     '次の人の登録を入れている': places['次の人の登録を入れている（E1 の1つ目の形）']!,
+  }
+  /** 太郎の検査結果の画面が出ている。 */
+  const expectLabResults = async (where: string) => {
+    await waitFor(() => expect(main().textContent, where).toContain('この患者の検査結果はありません。'))
+    expect(within(main()).getByRole('heading', { name: /^検査結果/ }).textContent, where).toContain(num7('taro'))
+    expect(inBanner(), `${where}：帯2の患者`).toEqual(['taro'])
   }
   const loading = async (server: Server) => {
     const held = server.holdRead('taroAlike')
