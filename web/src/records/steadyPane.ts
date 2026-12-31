@@ -41,7 +41,7 @@ function keepPlace(pane: HTMLElement, before: Place): void {
   else if (now.bottom > box.bottom - ring) pane.scrollTop += Math.min(now.bottom - box.bottom + ring, now.top - box.top - ring)
 }
 
-/** 区画の頭に空けておく高さ（px）の性質の名前。画面の CSS が、区画の頭の余白に足す。 */
+/** 区画の頭に空けておく高さ（px）の性質の名前。初めの値（0px）は画面が style で入れ、画面の CSS が区画の頭の余白に足す。 */
 const heldName = '--pane-held'
 
 /**

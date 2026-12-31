@@ -4,7 +4,7 @@
 // 遅れて届いた前の応答は、他の画面（ListScreens・ExamScreen）と同じ effect の live の印で捨て、描画のときも頼んだ条件の印で照らす。
 // 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type AccessReason, type PatientDetail, type StaffRef } from '../patients/api'
 import { parsePatientId } from '../patients/patientId'
@@ -110,6 +110,9 @@ const originalLabel = (row: HistoryRow) => `診療の日時 ${formatDateTime(row
 const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) === JSON.stringify(b)
 
 const noReason = () => Promise.resolve(null)
+
+/** 送る区画の頭に空けておく高さの、初めの値。後は steadyPane.ts が書き換える（値が変わらない定数なので、描き直しでは戻らない）。 */
+const noHeldRoom = { '--pane-held': '0px' } as CSSProperties
 
 export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onAddendaChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
@@ -331,7 +334,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         </div>
       </ZeroLook>
       {/* 送る側：絞り込みの欄と一覧。知らせは上の固定の側だけに出し入れし、この区画は作り直さない（書きかけの追記が消えるため） */}
-      <div ref={paneRef} className={`${frame.area} ${css.pane}${pending ? '' : ` ${css.room}`}`} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
+      <div ref={paneRef} className={`${frame.area} ${css.pane}${pending ? '' : ` ${css.room}`}`} style={noHeldRoom} role="region" aria-label="絞り込みの欄と記録の一覧" tabIndex={0}>
         <form
           className={css.filter}
           aria-label="記録の絞り込み"

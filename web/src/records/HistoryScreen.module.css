@@ -22,7 +22,6 @@
  * --pane-held：絞り込みのボタンを押して消えた知らせの分を、空けたままにする高さ（steadyPane.ts が入れる）。
  */
 .pane {
-  --pane-held: 0px;
   padding: calc(var(--zero-space-2) + var(--pane-held)) var(--zero-space-4) var(--zero-space-2);
 }
 
