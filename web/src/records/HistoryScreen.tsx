@@ -137,7 +137,10 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const stayRef = useRef<HTMLButtonElement>(null)
   // 知らせが出ても消えても、読んでいる行・書いている欄を画面の同じ位置に保つ
   const paneRef = useRef<HTMLDivElement>(null)
-  useSteadyPane(paneRef)
+  /** ［絞り込む］［絞り込みをやめる］を押した回数。押して知らせが消えても、ボタンを動かさない（2度押しが、上がってきた一覧の操作に当たるため）。 */
+  const [filterPresses, setFilterPresses] = useState(0)
+  const pressed = () => setFilterPresses((n) => n + 1)
+  useSteadyPane(paneRef, filterPresses)
 
   // 追記の下書きの書きかけ（下書きごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
   const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty(onAddendaChange)
@@ -334,6 +337,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
           aria-label="記録の絞り込み"
           onSubmit={(e) => {
             e.preventDefault()
+            pressed()
             apply()
           }}
         >
@@ -364,7 +368,13 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
             <Button type="submit" variant="primary">
               絞り込む
             </Button>
-            <Button variant="quiet" onClick={() => askFilter(noHistoryFilter, true)}>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                pressed()
+                askFilter(noHistoryFilter, true)
+              }}
+            >
               絞り込みをやめる
             </Button>
           </div>

@@ -1,8 +1,9 @@
 // #1415 の PR B（過去の記録 H を器に載せ替える）の、実装者の通し試験。受入テスト（history-frame.e2e.ts）が見る印刷の遅れた知らせとは別の知らせで、
 // 画面の試験（jsdom）では測れない位置だけを見る。架空の患者を API で作り、読み直しの応答だけを失敗に替える。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e history-notice
+import type { Locator } from '@playwright/test'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
-import { addEncounter, button, main, nav, openPatient, physicianRecord, prepareVisit, sameDay, staffPage, uniqueKana, type Soap } from './support/nutrition.ts'
+import { addEncounter, button, main, nav, openPatient, physicianRecord, prepareVisit, recordBody, sameDay, staffPage, uniqueKana, type Soap } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
 
@@ -90,6 +91,96 @@ test('#1415・VD-5-16：絞り込みの欄を変えて「まだ一覧に当て�
       await expect(notice).toHaveCount(0)
       await layoutSettled(m)
       for (const [i, y] of (await places()).entries()) expect(Math.abs(y - before[i]!), `${when}：知らせが消えて動いた`).toBeLessThanOrEqual(1)
+    }
+  }
+  await close()
+})
+
+test('#1415・コードR1：期間が逆の知らせと「まだ一覧に当てていません」（1366 の幅では2行）が、［絞り込みをやめる］や［絞り込む］を押して消えても、押したボタンは動かず、同じ所の2回目の押しで先頭の予診の訂正・取消の窓が開かない。空けた所は、一覧を送って画面の外に出たらなくなる（1366×660・1366×768・1920×1080）', async ({ browser, page }) => {
+  await sameDay(page, 120_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const v = await prepareVisit(clerk.page, '架空 知らせ次郎', '1958-03-14', uniqueKana())
+  await clerk.close()
+  const { page: m, close } = await staffPage(browser, 'dev-doctor')
+  await physicianRecord(m, v, { ...long('診察'), objective: lines('診察の所見', 60) })
+  await recordBody(m, v, { body_height: '158.2', body_weight: '58.4' })
+  const apply = button(main(m), '絞り込む')
+  const clear = button(main(m), '絞り込みをやめる')
+  const reversed = main(m).getByText('期間の終わりは、始まりと同じかそれより後の日にしてください。')
+  const pending = main(m).getByText(/欄の条件は、まだ一覧に当てていません。/)
+  const list = main(m).getByRole('list', { name: /診療の日時の新しい順/ })
+  const pane = main(m).getByRole('region', { name: '絞り込みの欄と記録の一覧' })
+  const topOf = async (target: Locator) => (await target.boundingBox())!.y
+  const days = async (from: string, to: string) => {
+    await main(m).getByLabel('診療の日（から）').fill(from)
+    await main(m).getByLabel('診療の日（まで）').fill(to)
+    await main(m).getByLabel('診療の日（まで）').press('Tab')
+  }
+  /** 開き直して、先頭が自分の予診（［取消にする］がある）であることを確かめる。 */
+  const open = async () => {
+    await openPatient(m, v)
+    await button(nav(m), /^過去の記録/).click()
+    await expect(button(list.getByRole('listitem').first(), '取消にする')).toBeVisible()
+    await layoutSettled(m)
+  }
+  /** ボタンの中の1点（上からの割合）を押し、知らせが消えて一覧が出た後に、同じ点をもう一度押す。 */
+  const pressTwice = async (target: Locator, at: number, when: string) => {
+    const box = (await target.boundingBox())!
+    const point = [box.x + box.width / 2, box.y + box.height * at] as const
+    await m.mouse.click(...point)
+    await expect(reversed).toHaveCount(0)
+    await expect(pending).toHaveCount(0)
+    await expect(button(list.getByRole('listitem').first(), '取消にする')).toBeVisible()
+    await layoutSettled(m)
+    expect(Math.abs((await topOf(target)) - box.y), `${when}：押したボタンが動いた`).toBeLessThanOrEqual(1)
+    await m.mouse.click(...point)
+    await layoutSettled(m)
+    await expect(m.getByRole('dialog'), `${when}：2回目の押しで窓が開いた`).toHaveCount(0)
+  }
+  for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+    await resizeAndSettle(m, size)
+    const where = `${size.width}×${size.height}`
+
+    // 条件を4つとも当ててから、期間を逆にして当てようとし、［絞り込みをやめる］
+    await open()
+    const start = await topOf(clear)
+    await main(m).getByLabel('職種').selectOption({ label: '医師' })
+    await main(m).getByLabel('記録の種類').selectOption({ label: '予診' })
+    await main(m).getByRole('checkbox', { name: '取消を表示' }).check()
+    await days('2020-01-01', '2030-01-01')
+    await apply.click()
+    await expect(pending).toHaveCount(0)
+    await days('2030-01-01', '2020-01-01')
+    await apply.click()
+    await expect(reversed).toBeVisible()
+    await layoutSettled(m)
+    const lineCount = await pending.evaluate((el) => new Set(Array.from((() => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects() })(), (r) => Math.round(r.top))).size)
+    if (size.width === 1366) expect(lineCount, `場面（${where}）：まだ当てていない知らせが2行でない`).toBe(2)
+    await pressTwice(clear, 0.5, `${where}、［絞り込みをやめる］`)
+
+    // 空けた所が画面の外に出るまで送る：送った分だけ動き（空けた所がなくなっても、見えている中身は跳ばない）、戻すと開いたときの位置
+    const before = await topOf(clear)
+    expect(before - start, `場面（${where}）：空けた所がない`).toBeGreaterThan(40)
+    await pane.hover()
+    await m.mouse.wheel(0, 300)
+    await expect.poll(async () => Math.round(before - 300 - (await topOf(clear))), `${where}：送った分と違うだけ動いた`).toBe(0)
+    await expect.poll(() => pane.evaluate((el) => el.style.getPropertyValue('--pane-held')), `${where}：空けた所が残った`).toBe('0px')
+    await layoutSettled(m)
+    expect(Math.abs(before - 300 - (await topOf(clear))), `${where}：空けた所がなくなって、見えている中身が動いた`).toBeLessThanOrEqual(1)
+    await pane.evaluate((el) => (el.scrollTop = 0))
+    await layoutSettled(m)
+    expect(Math.abs((await topOf(clear)) - start), `${where}：開いたときの位置に戻らない`).toBeLessThanOrEqual(1)
+
+    // 期間を逆にして当てようとし、日付を消してから［絞り込む］。下の端でも押す
+    for (const at of [0.5, 0.95]) {
+      await open()
+      await days('2030-01-01', '2020-01-01')
+      await apply.click()
+      await expect(reversed).toBeVisible()
+      await days('', '')
+      await expect(pending).toHaveCount(0)
+      await layoutSettled(m)
+      await pressTwice(apply, at, `${where}、日付を消した後の［絞り込む］（上から${at * 100}%）`)
     }
   }
   await close()

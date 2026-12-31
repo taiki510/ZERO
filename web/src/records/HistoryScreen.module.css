@@ -17,9 +17,13 @@
   line-height: var(--zero-line-height-dense);
 }
 
-/* 送る区画。フォーカスの印は内側に出す（端で切れないように） */
+/*
+ * 送る区画。フォーカスの印は内側に出す（端で切れないように）。
+ * --pane-held：絞り込みのボタンを押して消えた知らせの分を、空けたままにする高さ（steadyPane.ts が入れる）。
+ */
 .pane {
-  padding: var(--zero-space-2) var(--zero-space-4);
+  --pane-held: 0px;
+  padding: calc(var(--zero-space-2) + var(--pane-held)) var(--zero-space-4) var(--zero-space-2);
 }
 
 /*
@@ -28,7 +32,7 @@
  */
 .room {
   padding-top: calc(
-    var(--zero-space-2) + var(--zero-space-2) * 4 + var(--zero-border-width) * 2 + var(--zero-font-size-body) * var(--zero-line-height-body)
+    var(--pane-held) + var(--zero-space-2) + var(--zero-space-2) * 4 + var(--zero-border-width) * 2 + var(--zero-font-size-body) * var(--zero-line-height-body)
   );
 }
 
