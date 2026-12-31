@@ -47,11 +47,13 @@ describe('#1415 受入条件14（予診の訂正・取消の知らせ。受入�
     }
     // 予診の台帳の応答に、書きかけの追記がある記録を足す。読み直しは、gate が開くまで届かない
     let gate: Promise<void> = Promise.resolve()
-    kit.server.first = async (c) => {
-      const answer = kit.respond(c)
-      if (answer === undefined || !isHistory(c.path)) return answer ?? kit.server.answer(c)
+    const withRecord = async (answer: Response) => {
       await gate
       return pre.reply({ ...((await answer.json()) as Record<string, unknown>), records: [record] })
+    }
+    kit.server.first = (c) => {
+      const answer = kit.respond(c)
+      return answer !== undefined && isHistory(c.path) ? withRecord(answer) : answer
     }
     const hold = () => {
       let open: () => void = () => undefined
