@@ -2,13 +2,14 @@
 //   ［行を消す］の2度押し・続けての Enter で次の行まで消えない（HZ-104）／留まった見出しに、キーボードで戻った行が隠れない（UI-7-6）／
 //   前の受付の指示が並ぶ低い画面でも、取消の窓の患者と操作（V-07）と、知らせが頼むボタンの下の端（PR #1528 の画面の確認 R2）が見える。
 //   取消の窓で「取り違え」を選ぶと、低い画面でも、出し直しの文の全部が押す前に見える（PR #1587 の動作確認の推奨1）。
+//   「取り違え」で取消した後、看護師に伝える文の全部が、面を手で送らなくても見える（PR #1587 の臨床安全の必須 M1。HZ-508）。
 // 札・窓・ボタンの部品は web/src/labOrders/labPanelLayout.acceptance.test.tsx、面の幅と操作の列は prescription-panel-layout が見る。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-panel-rows
 import type { Page } from '@playwright/test'
 import { snap } from './support/album.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { layoutSettled } from './support/layout.ts'
-import { apiOk, button, openExam, orders, own, prepareVisit, sameDay, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
+import { apiOk, button, openExam, orders, own, prepareLongPatient, prepareVisit, sameDay, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { logout } from './support/prescriptionSlips.ts'
 import { expect, test } from './support/test.ts'
 import { expectSeen, hiddenBecause, unseen } from './support/visible.ts'
@@ -18,13 +19,13 @@ const sizes: Size[] = [{ width: 1366, height: 660 }, { width: 1366, height: 768 
 const pane = (page: Page) => orders(page).getByRole('tabpanel')
 const removes = (page: Page) => pane(page).getByRole('button', { name: '行を消す', exact: true })
 
-/** 医師が診察を始めた受付に、検査が count 件の指示（当日・外注）を作る。finalize なら確定まで進める。 */
-async function visitWithLab(page: Page, size: Size, count: number, finalize = false): Promise<Visit> {
+/** 医師が診察を始めた受付に、検査が count 件の指示（当日・外注）を作る。finalize なら確定まで進める。long なら氏名が最も長い患者にする。 */
+async function visitWithLab(page: Page, size: Size, count: number, finalize = false, long = false): Promise<Visit> {
   await page.setViewportSize(size)
   await page.goto('/')
   await sameDay(page, 240000)
   await loginByScreen(page, 'dev-clerk')
-  const v = await prepareVisit(page, '試験 藤子', '1957-07-07', uniqueKana(6))
+  const v = long ? await prepareLongPatient(page) : await prepareVisit(page, '試験 藤子', '1957-07-07', uniqueKana(6))
   await logout(page)
   await loginByScreen(page, 'dev-doctor')
   await startExamination(page, v)
@@ -169,3 +170,55 @@ for (const count of [2, 12])
     await expect(button(dialog, '取消にする')).toBeEnabled()
     await expectReissue('理由を先に書いたとき')
   })
+
+/** 取消の後の知らせの、看護師に伝える文（「古い表示の文」。lab-orders-ui.md 6節）。 */
+const tellNurse = '看護師の画面（本日の検査）と受付一覧は、読み直すまで前の内容のままです。採血の用意が始まっていれば、看護師に伝えてください。'
+
+for (const size of sizes.slice(0, 2))
+  for (const count of [2, 12])
+    for (const kind of ['この受付', '前の受付'] as const)
+      test(`#821(2)・HZ-508（${size.width}×${size.height}）：${kind}の検査${count}件の指示${count === 12 ? '（氏名が最も長い患者）' : ''}を「取り違え」で取消すと、「取消しました」と、看護師に伝える文の全部が、面を手で送らなくても見える。フォーカスは知らせにある`, async ({ page }) => {
+        const v = await visitWithLab(page, size, count, true, count === 12)
+        // 前の受付の指示は別の日の受付から来るので、この受付の本物の指示を、一覧の応答の中で前の受付の側へ移して作る（取消は本物のサーバーに届く）
+        if (kind === '前の受付')
+          await page.route(`**/api/encounters/${v.encounterId}/lab-orders`, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue()
+            const response = await route.fetch()
+            const body = (await response.json()) as Json & { finalized: Json[] }
+            const due = body.finalized.map((f) => ({ ...f, orderEncounterId: v.encounterId, orderedOn: '2026-11-01', timing: 'next_visit' }))
+            await route.fulfill({ response, json: { ...body, finalized: [], due } })
+          })
+        await openLab(page, v)
+        await button(pane(page), '取消にする').click()
+        const dialog = page.getByRole('dialog')
+        await dialog.getByRole('radio', { name: /^取り違え/ }).check()
+        const reason = dialog.getByRole('textbox', { name: /^取消の理由/ })
+        await reason.click()
+        await reason.fill('架空の理由')
+        await button(dialog, '取消にする').click()
+        await expect(dialog).toHaveCount(0)
+        await expect(button(pane(page), '取消にする')).toHaveCount(0) // 一覧の読み直しまで済んだ
+        await expect(pane(page).locator(':focus')).toContainText(tellNurse)
+        await layoutSettled(page)
+        for (const text of [/検査の指示を取消しました（[^）]*）。/, tellNurse]) expect.soft(await unseen(pane(page), text), String(text)).toBeNull()
+        // snap は画面の大きさを変えるので、測った後に撮る
+        if (size.height === 660 && count === 12) await snap(page, kind === 'この受付' ? 'lab-cancelled-mixup' : 'lab-cancelled-mixup-due')
+      })
+
+test('#821(2)・HZ-508（1366×660）：取消はできたが一覧の読み直しに失敗したとき、［読み直す］で戻ると、看護師に伝える文の全部が見え、フォーカスは知らせにある', async ({ page }) => {
+  const v = await visitWithLab(page, sizes[0]!, 12, true)
+  await openLab(page, v)
+  await button(pane(page), '取消にする').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: /^取り違え/ }).check()
+  await dialog.getByRole('textbox', { name: /^取消の理由/ }).fill('架空の理由')
+  const list = `**/api/encounters/${v.encounterId}/lab-orders`
+  await page.route(list, (route) => route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ type: 'urn:zero:problem:internal-error', title: 'x', status: 500 }) }))
+  await button(dialog, '取消にする').click()
+  await expect(pane(page).getByText(/検査の指示を読み込めませんでした。/)).toBeVisible()
+  await page.unroute(list)
+  await button(pane(page), '読み直す').click()
+  await expect(pane(page).locator(':focus')).toContainText(tellNurse)
+  await layoutSettled(page)
+  expect(await unseen(pane(page), tellNurse)).toBeNull()
+})

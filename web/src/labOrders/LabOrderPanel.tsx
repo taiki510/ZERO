@@ -282,6 +282,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   /** 取消の完了の知らせ（この受付の指示・前の受付の指示）。 */
   const doneRef = useRef<HTMLDivElement>(null)
   const dueDoneRef = useRef<HTMLDivElement>(null)
+  /** 取消できた回数。増えるたびに、完了の知らせの先頭まで面を送る（看護師に伝える文を、低い画面で面の外に残さない。UI-6-9、HZ-508）。 */
+  const [cancelledCount, setCancelledCount] = useState<number | null>(null)
   /** ［読み直す］を押した後、消えたボタンの代わりにフォーカスを置く（UI-7-6）。 */
   const refocus = useRef(false)
   const reloadButtonRef = useRef<HTMLButtonElement>(null)
@@ -684,7 +686,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     if (!refocus.current || list.phase === 'loading') return
     refocus.current = false
     if (!focusIsLost() || dialogIsOpen()) return
-    const to = unsettledAt.current ?? answerRef.current
+    const to = unsettledAt.current ?? answerRef.current ?? doneRef.current ?? dueDoneRef.current
     if (to !== null) to.focus({ preventScroll: true })
     else (document.getElementById('lab-due-title') ?? reloadButtonRef.current)?.focus()
   }, [list.phase])
@@ -750,6 +752,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   useReveal(answerRef, refused)
   // 一覧を読めなかった表示に替わったとき・読み直して戻ったときも、知らせまで送り直す
   useReveal(unsettledAt, unsettledCount === null ? null : `${unsettledCount}:${list.phase}`)
+  const cancelledShown = cancelledCount === null ? null : `${cancelledCount}:${list.phase}`
+  useReveal(doneRef, cancelledShown)
+  useReveal(dueDoneRef, cancelledShown)
   /**
    * 確定を断られたとき・確定の準備で別の画面の保存に気づいたとき（窓はまだない）：窓を閉じて答えを出し、フォーカスを答えの知らせへ移す（UI-6-9・UI-7-6。読み直しを待たない）。
    * 移すのは、フォーカスが失われたか、窓を閉じて押したボタンに戻ったときだけ（UI-7-9）。答えを行や欄の近くに出したときは、そのボタンに残すか、カードの見出しへ。
@@ -908,10 +913,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         ]
         if (t.kind === 'due') setDueNotice(lines)
         else setNotice(lines)
+        setCancelledCount((n) => (n ?? 0) + 1)
         await reloadAndTake()
-        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）
+        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）。
+        // 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
         window.setTimeout(() => {
-          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus()
+          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
         }, 0)
         return
       }
@@ -1065,7 +1072,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       {notice !== null && (
         <div ref={doneRef} tabIndex={-1}>
           <Notice kind="done">
-            {notice.map((l) => (
+            {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+            {notice[0]}
+            {notice.slice(1).map((l) => (
               <p key={l}>{l}</p>
             ))}
             <Button className={styles.small} onClick={() => setNotice(null)}>
@@ -1096,7 +1105,9 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         {dueNotice !== null && (
           <div ref={dueDoneRef} tabIndex={-1}>
             <Notice kind="done">
-              {dueNotice.map((l) => (
+              {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+              {dueNotice[0]}
+              {dueNotice.slice(1).map((l) => (
                 <p key={l}>{l}</p>
               ))}
               <Button className={styles.small} onClick={() => setDueNotice(null)}>
