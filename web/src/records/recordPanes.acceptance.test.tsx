@@ -6,6 +6,7 @@
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PatientsEnvContext } from '../patients/env'
+import { RewritePanel } from './CorrectionParts'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import {
   acceptedAt, at, band, button, card, confirmDialog, doctor, draftOf, field, footer, headRow, isBefore, labels, names, numberOf, open, openConfirm, people, plainButtons, preinterview, press, problem, randomOf, reasonField, recordPane, recOf, reply, sendButton,
@@ -101,6 +102,24 @@ describe('#821 (3) 共通部品のボタン（VD-5-14）：記録の面・見出
     none('衝突', recordPane(), footer())
     await press(button('保存されている内容に切り替える'))
     none('切り替えの窓', screen.getByRole('dialog'))
+  })
+  it('取消した記録から書き直す面（写す先と写す元の患者は別の行に出たまま、選んだ記録の ID だけを1回渡す）', async () => {
+    const source = (id: string, name: string) => ({ recordId: id, patient: { patientNumber: '207', name, nameKana: 'カクウ', birthDate: '1961-02-03' }, clinicalAt: at('09:30'), voidedAt: at('10:20'), reason: '架空の取り違え', voidedAddendumCount: 0, hasQuotations: true })
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ encounterId: 'e-1', patientId: people['e-1'].patientId, items: [source('r-8', '架空 写一'), source('r-9', '架空 写二')] })))
+    const copied = vi.fn()
+    render(
+      <PatientsEnvContext value={{ onUnauthorized: () => undefined, onForbidden: () => undefined }}>
+        <RewritePanel encounterId="e-1" patient={people['e-1']} encounterLine="" serviceDate="2026/12/12" sending={false} onCopy={copied} onClose={() => undefined} />
+      </PatientsEnvContext>,
+    )
+    await settle()
+    fireEvent.click(screen.getAllByRole('radio')[1]!)
+    const panel = screen.getByRole('region', { name: /^取消した記録から書き直す/ })
+    expect(text(panel)).toContain(squeeze(`書き直す先（この受付）：患者ID ${numberOf('e-1')}`))
+    expect(text(panel)).toContain(squeeze('選んだ記録：患者ID 0000207 架空 写二'))
+    await press(button('この記録を写す', panel))
+    expect(copied.mock.calls).toEqual([['r-9']])
+    none('書き直しの面', panel)
   })
   it.each(kinds)('%sの確定の窓', async (_, __, make) => {
     await open(serve({ records: [make()] }))
