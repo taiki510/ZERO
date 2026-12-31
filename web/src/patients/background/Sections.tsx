@@ -65,11 +65,15 @@ const staffName = (s: { displayName: string | null }) => s.displayName ?? '（�
 
 const newRequestId = () => crypto.randomUUID()
 
+const inputKept = '入力は残してあります。'
+/** 札に出す失敗の文。件がなくなって入力を残せなかったとき（LostInputs が出ている間）は、「入力は残してあります」と言わない。 */
+const noticeText = (text: string, lost: readonly string[]) => (lost.length === 0 ? text : text.replace(inputKept, ''))
+
 /** 書き込みの結果を職員に見せる文にする（13.7節）。null は成功。 */
 function conflictText(type: string, status: number): string {
   switch (type) {
     case 'version-conflict':
-      return 'ほかの職員か別の画面で、先に記録が変わりました。最新の内容を読み直しました。入力は残してあります。確かめてからもう一度操作してください。'
+      return `ほかの職員か別の画面で、先に記録が変わりました。最新の内容を読み直しました。${inputKept}確かめてからもう一度操作してください。`
     case 'background-entries-exist':
       return 'この分類には記録があるので「なし（確認済み）」にできません。'
     case 'background-entry-retracted':
@@ -581,7 +585,7 @@ export function AllergySection({
         {blockedReason !== undefined && (canRecord || canFood) && view.phase !== 'off' && <p className={styles.text}>{blockedReason}</p>}
         {notice !== null && (
           <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
-            <Notice kind={notice.kind}>{notice.text}</Notice>
+            <Notice kind={notice.kind}>{noticeText(notice.text, lost)}</Notice>
           </div>
         )}
         <LostInputs lines={lost} headingId="allergy-title" onClose={() => setLost([])} />
@@ -1173,7 +1177,7 @@ export function MedicalSectionView({
         {blockedReason !== undefined && canRecord && view.phase !== 'off' && <p className={styles.text}>{blockedReason}</p>}
         {notice !== null && (
           <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
-            <Notice kind={notice.kind}>{notice.text}</Notice>
+            <Notice kind={notice.kind}>{noticeText(notice.text, lost)}</Notice>
           </div>
         )}
         <LostInputs lines={lost} headingId="medical-title" onClose={() => setLost([])} />
