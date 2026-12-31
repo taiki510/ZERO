@@ -3,7 +3,7 @@
 // 送り直しは同じ requestId・同じ中身（sending.ts）。窓を開いた後に内容が変わった 409 は、窓の中で知らせ、読み直した内容で確かめ直させる（13.8 の最後の項目・13.9）。
 import { useRef, useState, type ReactNode } from 'react'
 import type { ApiResult, PatientDetail } from '../patients/api'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, formatDate, formatDateTime, fromClinicInputValue, Notice, SelectField, TextArea, TextField, toClinicInputValue } from '../ui'
+import { Button, DateTimeField, Dialog, DialogActions, DialogBody, DialogContext, formatDate, formatDateTime, fromClinicInputValue, joinClinicInput, Notice, SelectField, splitClinicInput, TextArea } from '../ui'
 import { ackCorrection, ackUnlink, recordCompletion, recordRetraction, type FollowUpAction, type FollowUpDetail, type UnlinkAckedBy } from './api'
 import styles from './LabFollowUpDetail.module.css'
 import { isStale, refusalText } from './refusal'
@@ -135,9 +135,9 @@ const memoLine = (f: FollowUpDetail) => <p className={styles.text}>指示のメ�
 export function CompleteDialog({ host }: { host: DialogHost }) {
   const f = host.followUp
   const [method, setMethod] = useState('')
-  const [at, setAt] = useState(() => toClinicInputValue(new Date()) ?? '')
+  const [at, setAt] = useState(() => splitClinicInput(new Date()))
   const [note, setNote] = useState('')
-  const occurredAt = fromClinicInputValue(at)
+  const occurredAt = fromClinicInputValue(joinClinicInput(at.date, at.time) ?? '')
   const needsNote = method === 'other' && note.trim() === ''
   return (
     <Frame
@@ -157,7 +157,7 @@ export function CompleteDialog({ host }: { host: DialogHost }) {
       bodyLabel="対応済みにする内容"
       body={(locked) => (
         <>
-          <div className={styles.pair}>
+          <div className={styles.pairTop}>
             <SelectField label="伝えた方法" value={method} disabled={locked} onChange={(e) => setMethod(e.target.value)}>
               <option value="">選んでください</option>
               <option value="phone">電話</option>
@@ -165,14 +165,23 @@ export function CompleteDialog({ host }: { host: DialogHost }) {
               <option value="in_person">来院時に直接</option>
               <option value="other">その他</option>
             </SelectField>
-            <TextField label="伝えた日時" type="datetime-local" value={at} readOnly={locked} onChange={(e) => setAt(e.target.value)} />
+            <DateTimeField
+              labelsAbove
+              dateLabel="伝えた日"
+              timeLabel="時刻"
+              date={at.date}
+              time={at.time}
+              readOnly={locked}
+              onDateChange={(date) => setAt((now) => ({ ...now, date }))}
+              onTimeChange={(time) => setAt((now) => ({ ...now, time }))}
+            />
           </div>
           <TextArea label="メモ" value={note} readOnly={locked} onChange={(e) => setNote(e.target.value)} hint={`任意。「その他」を選んだときは必須。500字まで（いま ${note.length}字）`} maxLength={500} rows={2} />
           <p className={styles.text}>対応済みにします。伝え終えた記録として残り、対応待ちの一覧から消えます。間違えて記録したときは、誤記の印で戻せます。</p>
           {memoLine(f)}
         </>
       )}
-      cannot={method === '' ? '伝えた方法を選んでください。' : occurredAt === null ? '伝えた日時を入れてください。' : needsNote ? '「その他」を選んだときは、メモを入れてください。' : null}
+      cannot={method === '' ? '伝えた方法を選んでください。' : occurredAt === null ? '伝えた日と時刻を、欄の下の形で入れてください。' : needsNote ? '「その他」を選んだときは、メモを入れてください。' : null}
       input={occurredAt === null || method === '' ? null : { occurredAt, method, note }}
       post={(requestId, x) => recordCompletion(f.followUpId, host.patient.patientId, requestId, x.occurredAt, x.method, x.note)}
       onDone={() => host.onDone()}

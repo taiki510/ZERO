@@ -30,10 +30,10 @@ function usageMove(before: string | null | undefined, after: string | null | und
 }
 
 const unreadable = '画面に出せない値'
-/** 権限の設定で許した職種。もともとできる職種は並べない（できるようになったと読ませない）。 */
-function allowedRoles(key: string | null, value: unknown): string {
+/** 権限の設定で許した職種。もともとできる職種は並べない（できるようになったと読ませない）。画面の知らない形なら null。 */
+export function allowedRolesText(key: string | null, value: unknown): string | null {
   const roles = settingRoles(value)
-  if (roles === null) return unreadable
+  if (roles === null) return null
   const shown = roles.filter((r) => !alwaysAllowed(key).includes(r))
   return shown.length === 0 ? 'なし' : shown.map(roleLabel).join('・')
 }
@@ -42,6 +42,8 @@ export function noticeText(notice: NoticeItem, myUserId: string): NoticeText {
   const { performedBy, requestedBy, approvedBy, target, before, after } = notice
   const unknown = (value: string | null | undefined): NoticeText => ({ known: false, text: `この知らせの内容を、この画面では出せません（種類：${value ?? notice.kind}）。ブラウザで画面を読み直してください。` })
   const known = (text: string): NoticeText => ({ known: true, text })
+  /** 知らない設定か、値を読めない設定の変更。だれが変えたかは出すが、何がどう変わったかを出せないので、確かめたと記録させない（申請の承認と同じ扱い）。 */
+  const hidden = (text: string): NoticeText => ({ known: false, text })
   const name = (p: Person) => (p.userId === myUserId ? 'あなた' : who(p))
   const forMe = notice.audience === 'self'
   if (!forMe && notice.audience !== 'admins') return unknown(notice.kind)
@@ -101,9 +103,10 @@ export function noticeText(notice: NoticeItem, myUserId: string): NoticeText {
 
     case 'permission_setting_change': {
       const setting = settingName(notice.settingKey)
-      if (setting === null) return known(`${actor}が、不明な設定（${notice.settingKey ?? ''}）を変えました。`)
-      const [from, to] = [allowedRoles(notice.settingKey, before?.settingValue ?? null), allowedRoles(notice.settingKey, after?.settingValue ?? null)]
-      if (from === to && to !== unreadable) return known(`${actor}が、「${setting}」を許す職種を、同じ内容（${to}）で保存し${alone ? '、自分で承認しました' : 'ました'}。`)
+      if (setting === null) return hidden(`${actor}が、不明な設定（${notice.settingKey ?? ''}）を変えました。`)
+      const [from, to] = [allowedRolesText(notice.settingKey, before?.settingValue ?? null), allowedRolesText(notice.settingKey, after?.settingValue ?? null)]
+      if (from === null || to === null) return hidden(`${actor}が、「${setting}」を許す職種を変え${alone ? '、自分で承認しました' : 'ました'}：${from ?? unreadable} → ${to ?? unreadable}`)
+      if (from === to) return known(`${actor}が、「${setting}」を許す職種を、同じ内容（${to}）で保存し${alone ? '、自分で承認しました' : 'ました'}。`)
       return known(`${actor}が、「${setting}」を許す職種を変え${alone ? '、自分で承認しました' : 'ました'}：${from} → ${to}`)
     }
 
@@ -115,10 +118,11 @@ export function noticeText(notice: NoticeItem, myUserId: string): NoticeText {
 
     case 'auth_setting_change': {
       const setting = notice.settingKey !== null && Object.hasOwn(authSettings, notice.settingKey) ? authSettings[notice.settingKey] : null
-      if (setting === null) return known(`${actor}が、不明な設定（${notice.settingKey ?? ''}）を変えました。`)
-      const value = (v: unknown) => (typeof v === 'number' ? `${v}${setting.unit}` : unreadable)
+      if (setting === null) return hidden(`${actor}が、不明な設定（${notice.settingKey ?? ''}）を変えました。`)
+      const value = (v: unknown) => (typeof v === 'number' ? `${v}${setting.unit}` : null)
       const [from, to] = [value(before?.settingValue), value(after?.settingValue)]
-      return known(from === to && to !== unreadable ? `${actor}が、${setting.name}を、同じ値（${to}）で保存しました。` : `${actor}が、${setting.name}を変えました：${from} → ${to}`)
+      if (from === null || to === null) return hidden(`${actor}が、${setting.name}を変えました：${from ?? unreadable} → ${to ?? unreadable}`)
+      return known(from === to ? `${actor}が、${setting.name}を、同じ値（${to}）で保存しました。` : `${actor}が、${setting.name}を変えました：${from} → ${to}`)
     }
 
     case 'security_review':

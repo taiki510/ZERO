@@ -44,7 +44,7 @@ const readable = (day: NoticeDay, myUserId: string) => day.items.every((n) => no
 /** 1つの日の枠。button は、確かめていない日にだけ渡す。 */
 function DayBox({ id, day, myUserId, action }: { id: string; day: NoticeDay; myUserId: string; action?: (dateId: string) => React.ReactNode }) {
   return (
-    <section className={styles.day} aria-labelledby={id}>
+    <section className={styles.day} data-day={day.date} aria-labelledby={id}>
       <div className={styles.dayHead}>
         <h4 id={id} className={styles.date}>
           {day.date}
@@ -66,6 +66,18 @@ function DayBox({ id, day, myUserId, action }: { id: string; day: NoticeDay; myU
       </ul>
     </section>
   )
+}
+
+/**
+ * フォーカスが移った先のボタンの、その日の枠が見えるまで送る。ボタンだけが見える位置で止まると、知らせの文を読まないまま Enter で記録できる。
+ * 枠が見える範囲より高ければ、上の端に合わせる（日付と最初の知らせから読めるように）。
+ */
+function revealDay(target: HTMLElement) {
+  const day = target.closest<HTMLElement>('[data-day]')
+  if (day === null) return
+  let area = day.parentElement
+  while (area !== null && area.scrollHeight <= area.clientHeight) area = area.parentElement
+  if (area !== null) day.scrollIntoView({ block: day.offsetHeight > area.clientHeight ? 'start' : 'nearest' })
 }
 
 /** 2度押しの2回目を受けない間（20.9・UI-5-6）。記録した日の枠が消えて、次の日のボタンが押した場所に来るため。 */
@@ -108,6 +120,7 @@ export function AccountDialog({ session, readsAdmins, onChanged, onClose }: Prop
         },
       },
       cleared: [],
+      moved: revealDay,
     })
 
   /** 読む。画面が消えていれば 'gone'、読めなければ null。当てるのは呼び手（結果の文・フォーカスと同じ描画で出す）。 */

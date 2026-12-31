@@ -587,7 +587,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
-| `GET /api/reception/options` | `appointment.manage` | 有効な診療科の一覧と、担当医の候補（`ListActivePhysiciansAsync`）。患者情報を含まない |
+| `GET /api/reception/options` | `appointment.manage` | 有効な診療科の一覧と、担当医の候補（`ListActivePhysiciansAsync`。職員のID・表示名・利用者ID。利用者ID は同じ氏名の医師を見分けるため。`staff-administration.md` 21.8）。患者情報を含まない |
 | `POST /api/encounters` | `appointment.manage` | 受付を作る。本文：`requestId`、`patientId`、`departmentId`、`attendingPhysician`、`visitKind`、`sameDayReason?`、`identityLinkAcknowledged`。201 で `encounterId`・状態。409：`same-day-encounter-exists`（同じ日・同じ診療科の取消でない受付の受付ID・受付時刻を返す。理由を付けて送り直す）、`identity-link-acknowledgement-required`（有効な同一人物の疑いの印の相手の `patientId`・患者番号を返す。画面はこの患者のまま受け付けるか、相手の患者に切り替えるかを選ばせる）、`request-id-reused`。同じ `requestId` の送り直しで中身が同じなら 200（新しく作らない） |
 | `GET /api/encounters?serviceDate=` | `appointment.manage.view` | その日（既定は今日。M2.5 は今日だけを受け付ける）の受付の一覧。行ごとに：受付ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無（`hasSameKana`）・同一人物の疑いの印の有無（すべて `GetBannersAsync` の `PatientBanner` から。UI-3-10、NFR-027 の5）、受付時刻、診療科（ID・名前）、担当医（`StaffId`・表示名）、来院の種類、状態、連携の状態（4.2 の `BillingLinkStatusView`：`status`・`previousAttemptNotDelivered`・`rejectionCategory`・`needsInquiry`）。応答に `serverNow`（待ち時間を端末の時計で計らないため）。取消の受付も状態「取消」で出す |
 | `GET /api/encounters/{encounterId}` | `appointment.manage.view` | 1件の受付（診察画面・会計連携の画面が、開いた受付と患者の組を確かめ、見出しを出すため）。項目：受付ID、`patientId`、診療日、受付時刻、診療科（ID・符号・名前）、担当医（`StaffId`・表示名）、来院の種類、状態。患者の識別情報は返さない（画面は `GET /api/patients/{patientId}` で開く。閲覧の記録はそこで残る） |
@@ -1078,7 +1078,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 +--------------------------------------------------------------------------+
 ```
 
-- **欄**（REQ-103 の3。保険は M3）：診療科（`GET /api/reception/options` の有効な診療科を表示の順で。ラジオ）、担当医（同じ応答の医師の候補。選択の欄）、来院の種類（初診・再診。ラジオ）。受付時刻は入れさせない（サーバーの時刻。5.1）。
+- **欄**（REQ-103 の3。保険は M3）：診療科（`GET /api/reception/options` の有効な診療科を表示の順で。ラジオ）、担当医（同じ応答の医師の候補。選択の欄。同じ氏名の医師が2人以上いるときだけ利用者ID を添える。`staff-administration.md` 21.8）、来院の種類（初診・再診。ラジオ）。受付時刻は入れさせない（サーバーの時刻。5.1）。
 - **既定の値を入れない**：3つとも、最初はどれも選んでいない。診療科が1つだけの医療機関でも自動で選ばない【推測】。来院の種類はレセコンの算定に効き（ZERO は判断しない。5.1）、担当医は記録と送信に載るので、前の患者の値や既定の値のまま、見ずに送られることを防ぐ。手数は3つの選択の分だけ増える（14.11）。観察で手数が重いと分かれば、「この患者の前回の受付の値を初めから入れる」を `architect` と決める（前回の値を返す API が要る。14.13 の U1）。
 - 見出しに対象の患者（患者ID・氏名・カナ・生年月日）を出し（UI-3-7）、［受付する］の近くからも読めるようにする。
 - **確かめの重さ**：受付の作成は「軽い」とし、確かめのダイアログを出さない。受付は1日に何十回も作り（P-07）、記録のない間は取り消せ（6.4）、対象の患者は段の見出しと帯2に出ているため。誤りに気づく手がかりは、送った後の「受付しました」の残る知らせ（下）に患者ID・氏名・診療科・担当医を書くことで補う。

@@ -209,6 +209,13 @@ function expectSaved() {
 }
 const notBody = () => expect(document.activeElement === null || document.activeElement === document.body, 'フォーカスが body に落ちた').toBe(false)
 
+/** 診療の日時を、日付の欄と時刻の欄に入れる（'2026-12-12T09:50' の形で渡す）。 */
+function typeClinical(value: string) {
+  const [day = '', time = ''] = value.split('T')
+  fireEvent.change(screen.getByLabelText('診療の日'), { target: { value: day } })
+  fireEvent.change(screen.getByLabelText('時刻'), { target: { value: time } })
+}
+
 describe('#1361 受入条件1（UI-4-7）：保存が失敗した後、同じ記録の保存が成功したら、前の失敗の知らせが消える', () => {
   const ways: Record<string, () => Promise<void>> = {
     '［下書きを保存する］': pressSave,
@@ -347,7 +354,7 @@ describe('#1361 受入条件2：まだ保存できていない内容があるの
     const release = server.hold()
     await pressSave()
     if (what === '訂正の理由') fireEvent.change(document.getElementById('correction-reason')!, { target: { value: '直した理由' } })
-    else fireEvent.change(screen.getByLabelText('診療の日時（日本時間）'), { target: { value: '2026-12-12T09:50' } })
+    else typeClinical('2026-12-12T09:50')
     await release()
     expect(server.drafts['e-1']).toMatchObject({ soap: { objective: '直した所見' }, reason: '前の理由' })
     expectFailed()
@@ -365,13 +372,12 @@ describe('#1361 受入条件2：まだ保存できていない内容があるの
     type('objective', '架空の所見')
     await pressSave()
     fireEvent.click(screen.getByRole('button', { name: '直す' }))
-    const clinical = screen.getByLabelText<HTMLInputElement>('診療の日時（日本時間）')
-    fireEvent.change(clinical, { target: { value: '2099-01-01T09:00' } })
+    typeClinical('2099-01-01T09:00')
     await pressSave()
     expect(server.puts).toHaveLength(1)
     expect(pageText()).toContain('今より後の日時は入れられません')
     expectFailed()
-    fireEvent.change(clinical, { target: { value: '2026-12-12T09:50' } })
+    typeClinical('2026-12-12T09:50')
     await pressSave()
     expect(server.drafts['e-1']?.soap.objective).toBe('架空の所見')
     expect(pageText()).not.toContain('今より後の日時は入れられません')

@@ -4,7 +4,7 @@
 // - 値は打った文字のまま呼ぶ側が持つ。比べる・送るときは、呼ぶ側が parseDateInput・parseTimeInput で読む。打っている間は文字を動かさない。
 // - 形を直す（2026/1/5 → 2026/01/05）のは、欄を離れたとき。値は推し量らない。
 // - 誤りを出すのは、欄を離れたときと、送ろうとしたとき（呼ぶ側が submitted を1つ進める）。出す場所は初めから空けておき、出ても消えても、下や横の押せるものを動かさない。
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import styles from './DateField.module.css'
 import { formatDate, parseDateInput, parseTimeInput } from './format'
 import { TextField } from './TextField'
@@ -14,7 +14,8 @@ const timeExample = '09:55'
 
 const dateShape = (name: string) => `${name}は ${dateExample} の形で入れてください。`
 const timeShape = (name: string) => `${name}は 24時間制の ${timeExample} の形で入れてください。`
-const bothShape = (date: string, time: string) => `${date}は ${dateExample}、${time}は 24時間制の ${timeExample} の形で入れてください。`
+// 両方のときは「24時間制の」を省く。長いラベル（連絡した日・説明した日）でも1行に収め、下の押せるものを動かさない（VD-5-16、#777）
+const bothShape = (date: string, time: string) => `${date}は ${dateExample}、${time}は ${timeExample} の形で入れてください。`
 
 /** 欄を離れたときの直し。読めれば決まった形、読めなければ打ったまま。 */
 const tidyDate = (text: string) => {
@@ -62,10 +63,12 @@ type DateFieldProps = CommonProps & {
   readonly label: string
   readonly value: string
   readonly onChange: (value: string) => void
+  /** 欄の要素（サーバーの断りなどで、フォーカスを移す）。 */
+  readonly inputRef?: (element: HTMLInputElement | null) => void
 }
 
 /** 日付の欄1つ。 */
-export function DateField({ label, value, onChange, required = false, readOnly, submitted = 0 }: DateFieldProps) {
+export function DateField({ label, value, onChange, required = false, readOnly, submitted = 0, inputRef }: DateFieldProps) {
   const lineId = useId()
   const root = useRef<HTMLDivElement>(null)
   const [checked, setChecked] = useState(false)
@@ -79,6 +82,7 @@ export function DateField({ label, value, onChange, required = false, readOnly, 
   return (
     <div ref={root} className={styles.single}>
       <TextField
+        ref={inputRef}
         label={label}
         type="text"
         numeric
@@ -113,12 +117,18 @@ type DateTimeFieldProps = CommonProps & {
   readonly onTimeChange: (value: string) => void
   /** 組の外で分かった誤り（サーバーの断りなど。文は呼ぶ側が出す）。2つの欄を誤りの形にする。 */
   readonly invalid?: boolean
+  /** ラベルを欄の上に置く（ほかの欄のラベルが上にある書式の中。ふだんは左）。 */
+  readonly labelsAbove?: boolean
+  /** 2つの欄を使えなくする（確定の確かめの間など。読むだけと違い、フォーカスも外れる）。 */
+  readonly disabled?: boolean
   /** 日付の欄の要素（組の外で分かった誤りのときに、フォーカスを移す）。 */
   readonly dateRef?: (element: HTMLInputElement | null) => void
+  /** 2つの欄の右に並べる欄（狭い書式で段を増やさない。下の1行は組の幅のまま）。 */
+  readonly beside?: ReactNode
 }
 
 /** 日付と時刻の欄を横に並べた1組。誤りの文は2つの欄の下に1つだけ出し、枠を誤りの形にするのは違う欄だけ。 */
-export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, invalid = false, dateRef, submitted = 0 }: DateTimeFieldProps) {
+export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, onTimeChange, required = true, readOnly, disabled, invalid = false, dateRef, submitted = 0, labelsAbove = false, beside }: DateTimeFieldProps) {
   const lineId = useId()
   const dateHintId = `${lineId}-date`
   const timeHintId = `${lineId}-time`
@@ -134,17 +144,18 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
   const error = showDate && showTime ? bothShape(dateLabel, timeLabel) : showDate ? dateShape(dateLabel) : showTime ? timeShape(timeLabel) : null
   useFocusWrong(submitted, root)
   return (
-    <div ref={root} className={styles.pair}>
+    <div ref={root} className={beside === undefined ? styles.pair : `${styles.pair} ${styles.withBeside}`}>
       <TextField
         ref={dateRef}
         label={dateLabel}
-        labelBeside
+        labelBeside={!labelsAbove}
         type="text"
         numeric
         autoComplete="off"
         className={styles.date}
         value={date}
         readOnly={readOnly}
+        disabled={disabled}
         invalid={showDate || invalid}
         describedBy={error === null ? dateHintId : lineId}
         onChange={(e) => {
@@ -160,13 +171,14 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
       />
       <TextField
         label={timeLabel}
-        labelBeside
+        labelBeside={!labelsAbove}
         type="text"
         numeric
         autoComplete="off"
         className={styles.time}
         value={time}
         readOnly={readOnly}
+        disabled={disabled}
         invalid={showTime || invalid}
         describedBy={error === null ? timeHintId : lineId}
         onChange={(e) => {
@@ -180,14 +192,17 @@ export function DateTimeField({ dateLabel, timeLabel, date, time, onDateChange, 
           if (next !== time) onTimeChange(next)
         }}
       />
-      {/* ふだんは欄ごとの例、誤りのときは2欄の幅にまたがる1つの文。どちらも同じ場所に出す */}
+      {beside !== undefined && <div className={styles.beside}>{beside}</div>}
+      {/* ふだんは欄ごとの例、誤りのときは2欄の幅にまたがる1つの文。どちらも同じ場所に重ねる。
+          例は誤りの間も見えない形で残し、時刻の列の幅を変えない（右に並べた欄が横へ動かない。VD-5-16） */}
       <span className={styles.pairLine}>
-        {error === null ? (
-          <>
-            <span id={dateHintId}>例：{dateExample}</span>
-            <span id={timeHintId}>24時間制。例：{timeExample}</span>
-          </>
-        ) : (
+        <span id={dateHintId} className={error === null ? styles.dateHint : `${styles.dateHint} ${styles.hidden}`}>
+          例：{dateExample}
+        </span>
+        <span id={timeHintId} className={error === null ? styles.timeHint : `${styles.timeHint} ${styles.hidden}`}>
+          24時間制。例：{timeExample}
+        </span>
+        {error !== null && (
           <span id={lineId} className={`${styles.error} ${styles.spanning}`}>
             {error}
           </span>

@@ -368,7 +368,7 @@ public sealed class Issue535QuotationKindPermissionTests : Issue535QuotationTest
         public Task<IReadOnlyDictionary<StaffId, string>> GetDisplayNamesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
             inner.GetDisplayNamesAsync(staff, cancellationToken);
 
-        public Task<IReadOnlyList<StaffSummary>> ListActivePhysiciansAsync(CancellationToken cancellationToken) => inner.ListActivePhysiciansAsync(cancellationToken);
+        public Task<IReadOnlyList<PhysicianCandidate>> ListActivePhysiciansAsync(CancellationToken cancellationToken) => inner.ListActivePhysiciansAsync(cancellationToken);
 
         public Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken) => inner.IsActivePhysicianAsync(staff, cancellationToken);
 

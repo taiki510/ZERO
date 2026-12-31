@@ -116,7 +116,7 @@ internal static class ReceptionEndpoints
             .Select(d => new { id = d.Id, code = d.Code, name = d.Name }).ToListAsync(ct);
         var physicians = await staff.ListActivePhysiciansAsync(ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { departments, physicians = physicians.Select(p => new { staffId = p.StaffId.Value, displayName = p.DisplayName }).ToList() });
+        return Results.Ok(new { departments, physicians = physicians.Select(p => new { staffId = p.StaffId.Value, displayName = p.DisplayName, userId = p.UserId }).ToList() });
     }
 
     // ---- 受付を作る ----

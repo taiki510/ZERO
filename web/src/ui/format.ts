@@ -105,6 +105,19 @@ export function parseTimeInput(value: string): string | null {
   return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`
 }
 
+/** 日付の欄と時刻の欄に打った文字を、日本時間の「2026-12-12T09:55」にする（比べる・送るときに使う）。どちらかが読めなければ null。 */
+export function joinClinicInput(date: string, time: string): string | null {
+  const d = parseDateInput(date)
+  const t = parseTimeInput(time)
+  return d === null || t === null ? null : `${d}T${t}`
+}
+
+/** 時点を、日付の欄（YYYY/MM/DD）と時刻の欄（HH:MM）に入れる文字にする（日本時間）。読めなければどちらも空。 */
+export function splitClinicInput(at: string | number | Date): { readonly date: string; readonly time: string } {
+  const [date = '', time = ''] = (toClinicInputValue(at) ?? '').split('T')
+  return { date: formatDate(date), time }
+}
+
 /** datetime-local の欄に入れる値（日本時間の「2026-12-12T09:55」）。読めなければ null。 */
 export function toClinicInputValue(at: string | number | Date): string | null {
   const f = clinicFields(at)

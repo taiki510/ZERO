@@ -73,6 +73,24 @@ describe('#84 利用を停止する窓（20.6）', () => {
     has(locked, '今ログイン中です（画面ロック中）。保存していない入力は失われます。診察中でないかを確かめてください。', drafts, results)
   })
 
+  it.each(['一覧', '職員の画面'])('SM-V8（停止の窓。20.6）：%sを開いた後に医師がログインしていたら、窓は読み直した今の内容で「診察中でないかを確かめて」を出す', async (from) => {
+    const server = serve([...staffOfClinic(), person('dr-goro', '架空 五郎', ['physician'])])
+    await openList()
+    if (from === '一覧') {
+      fireEvent.click(filterButton('すべて'))
+      await select('dr-goro')
+      await waitFor(() => expect(textOf(band())).toContain('dr-goro'))
+    } else await openStaff('dr-goro', '架空 五郎')
+    server.now = jst('08:55')
+    server.people.find((p) => p.userId === 'dr-goro')!.session = { state: 'active', lastActivityAt: jst('08:54') }
+    press(from === '一覧' ? band() : await card('利用'), '利用を停止する')
+    const box = await dialog()
+    await waitFor(() => has(target(box), 'ログイン中（最後の操作 08:54。08:55 時点）'))
+    has(box, '今ログイン中です。保存していない入力は失われます。診察中でないかを確かめてください。')
+    hasNot(box, 'ログインしていない')
+    expect(writes(server)).toEqual([])
+  })
+
   it('理由：空・空白だけは押せず、理由を文で出す。501字以上は今の文字数を出して押せない。500字は送れる', async () => {
     const server = serve()
     await openList()

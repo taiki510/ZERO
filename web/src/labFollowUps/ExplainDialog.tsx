@@ -3,7 +3,7 @@
 // 日時の初期値は、窓を開いた時刻。空の間は送らない（黙って今の時刻を送らない。#950）。
 import { useRef, useState } from 'react'
 import type { PatientDetail } from '../patients/api'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, formatDate, formatDateTime, formatTime, fromClinicInputValue, Notice, TextArea, TextField, toClinicInputValue, ZeroLook } from '../ui'
+import { Button, DateTimeField, Dialog, DialogActions, DialogBody, DialogContext, formatDate, formatDateTime, formatTime, fromClinicInputValue, joinClinicInput, Notice, splitClinicInput, TextArea, ZeroLook } from '../ui'
 import { recordExplained, type ExplainInput, type FollowUpSummary } from './api'
 import { refusalText } from './refusal'
 import { heldHint, unknownText, useSender } from './sending'
@@ -29,11 +29,11 @@ export function ExplainDialog({
   onClose: (o: ExplainOutcome) => void
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const [at, setAt] = useState(() => toClinicInputValue(new Date()) ?? '')
+  const [at, setAt] = useState(() => splitClinicInput(new Date()))
   const [note, setNote] = useState('')
   const [problem, setProblem] = useState<{ text: string; stale: boolean } | null>(null)
   const { busy, unknown, send } = useSender<ExplainInput, null>((requestId, input) => recordExplained(followUp.followUpId, patient.patientId, requestId, input))
-  const occurredAt = fromClinicInputValue(at)
+  const occurredAt = fromClinicInputValue(joinClinicInput(at.date, at.time) ?? '')
 
   const submit = async () => {
     if (occurredAt === null) return
@@ -61,7 +61,17 @@ export function ExplainDialog({
         <DialogBody label="記録する内容">
           <div className={styles.form}>
             <p className={styles.text}>指示のメモ：{followUp.memo ?? '（メモなし）'}</p>
-            <TextField label="説明した日時" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} readOnly={busy || unknown} hint={unknown ? heldHint : undefined} />
+            <DateTimeField
+              labelsAbove
+              dateLabel="説明した日"
+              timeLabel="時刻"
+              date={at.date}
+              time={at.time}
+              readOnly={busy || unknown}
+              onDateChange={(date) => setAt((now) => ({ ...now, date }))}
+              onTimeChange={(time) => setAt((now) => ({ ...now, time }))}
+            />
+            {unknown && <p className={styles.text}>{heldHint}</p>}
             <TextArea label="記録のメモ" value={note} onChange={(e) => setNote(e.target.value)} readOnly={busy || unknown} hint={unknown ? undefined : `任意。500字まで（いま ${note.length}字）`} maxLength={500} rows={2} />
             <p className={styles.text}>この受付で説明したと記録し、対応済みにします。間違えて記録したときは、誤記の印で戻せます。</p>
             <p className={styles.text}>診察の記録（SOAP）への書き込みは、別に行います。</p>
@@ -75,7 +85,7 @@ export function ExplainDialog({
             </Button>
           }
           action={
-            <Button variant="heavy" busy={busy} busyText="記録しています…" disabled={occurredAt === null} disabledReason="説明した日時を入れてください。" onClick={() => void submit()}>
+            <Button variant="heavy" busy={busy} busyText="記録しています…" disabled={occurredAt === null} disabledReason="説明した日と時刻を、欄の下の形で入れてください。" onClick={() => void submit()}>
               {button}
             </Button>
           }

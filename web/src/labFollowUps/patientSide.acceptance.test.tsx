@@ -7,7 +7,7 @@
 // G1 対応の欄は、開いた報告（article「検査結果 採取 …」）の中の、「対応：」で始まる文。行の並べ方（要素の分け方）は問わず、文字で確かめる。
 // G2 X・LR の報告に後から出す［対応を指示する］は、対応の種類とメモの段を持つ窓を開く（窓の見出しは問わない）。送る reviewId は、報告の詳細（links[].reviews[].reviewId）の最後の確認。
 // G3 確認の窓の続きの段の「この受付（本日 09:55）で、いま説明した」は、名前に「この受付」を含むチェック。
-// G4 説明した日・時刻の欄は、分けても1つでもよい（型が date・time・datetime-local の欄を探す）。
+// G4 説明した日・時刻の欄は、日付と時刻の2つの文字の欄（#777。ラベルで探す）。
 // G5 確認し直す窓の見出しは、見本（訂正された検査結果を確認済みにする）と今の実装（検査結果を確認済みにする）のどちらでもよい。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -388,7 +388,7 @@ const dialogNow = () => screen.getByRole('dialog')
 const button = (root: HTMLElement, name: string | RegExp) => within(root).getByRole('button', { name }) as HTMLButtonElement
 const kindBox = (root: HTMLElement) => within(root).getByRole('combobox', { name: /対応の種類/ }) as HTMLSelectElement
 const memoBox = (root: HTMLElement) => within(root).getByRole('textbox', { name: /メモ/ }) as HTMLTextAreaElement
-const dateBoxes = (root: HTMLElement) => [...root.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="time"], input[type="datetime-local"]')]
+const dateBoxes = (root: HTMLElement) => within(root).queryAllByRole<HTMLInputElement>('textbox', { name: /^(説明した日|時刻)$/ })
 
 /** その採取日の報告を開く（もう開いていればそのまま）。 */
 async function openReport(collectedOn: string) {
@@ -641,7 +641,7 @@ describe('HZ-570・HZ-571 受診時に説明したと記録する窓（13.8。lf
     fireEvent.click(button(dialog, '説明したと記録する'))
     await settle()
     expect(posts(calls)).toEqual([])
-    expect(flat(dialog)).toMatch(/日.{0,6}入れてください/)
+    expect(flat(dialog)).toContain('説明した日と時刻を、欄の下の形で入れてください。')
   })
 
   it.each([

@@ -559,6 +559,32 @@ describe('確かめたと記録する（5）', () => {
     expect(server.calls.slice(before).map((c) => `${c.method} ${c.path}`)).toEqual([])
   })
 
+  it('Enter を押し続けても（キーの繰り返し）、フォーカスが移った先の次の日を、見ないまま記録しない。押し直せば記録できる', async () => {
+    const list = two()
+    const server = serveAccount(list)
+    await showAccount()
+    /** ブラウザと同じく、フォーカスのあるボタンは、keydown が止められなければ押される。 */
+    const enter = (repeat: boolean) => {
+      const at = document.activeElement as HTMLButtonElement
+      if (fireEvent.keyDown(at, { key: 'Enter', code: 'Enter', repeat }) && at.tagName === 'BUTTON' && !isDisabled(at)) fireEvent.click(at)
+    }
+    dayOf('self', d25).button!.focus()
+    enter(false)
+    await waitFor(() => expect(document.activeElement).toBe(dayOf('self', d24).button))
+    await afterDoublePress() // 2度押しを受けない間を過ぎても、キーはまだ押されたまま
+    for (let i = 0; i < 5; i++) {
+      enter(true)
+      await settle()
+    }
+    expect(acked(server), '押し続けただけで、次の日が記録された').toHaveLength(1)
+    expect(list[2]!.acknowledged).toBe(false)
+    fireEvent.keyUp(document.activeElement!, { key: 'Enter', code: 'Enter' })
+    dayOf('self', d24).button!.focus()
+    enter(false)
+    await says('完了', `${d24}の1件を確かめたと記録しました（08:53）。`)
+    expect(acked(server)).toHaveLength(2)
+  })
+
   it('待つ間に別の操作（パスワードの節を開く）へ移ったら、フォーカスを奪わない', async () => {
     const server = serveAccount(two())
     await showAccount()

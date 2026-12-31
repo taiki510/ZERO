@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, DateField, Dialog, formatDateOf, Notice, parseDateInput, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -166,20 +166,28 @@ function newRequestId(): string {
 
 function bodyOf(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>): Omit<LabSaveBody, 'patientId' | 'encounterId' | 'expectedRevision'> {
   // 選んでいない項目は送らない（4.4。既定を置かない）。「日付を決める」で日付が空のうちは、検査の日を送らない（サーバーは日付のない date を受けない）。
-  const dateMissing = card.timing === 'date' && card.scheduledOn === ''
+  const day = parseDateInput(card.scheduledOn)
+  const dateMissing = card.timing === 'date' && day === null
   return {
     ...(card.timing !== null && !dateMissing ? { timing: card.timing } : {}),
-    ...(card.timing === 'date' && card.scheduledOn !== '' ? { scheduledOn: card.scheduledOn } : {}),
+    ...(card.timing === 'date' && day !== null ? { scheduledOn: day } : {}),
     ...(card.destination !== null ? { destination: card.destination } : {}),
     items: card.rows.map((r, i) => ({ itemNo: i + 1, testReleaseId: r.releaseId, testCode: r.code })),
   }
 }
 
-const keyOf = (card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>) => JSON.stringify(bodyOf(card))
+/**
+ * 日付の欄に、日付として読めない字がある（#777）。この間は保存を送らない：日付のない中身を送ると、前に保存した日付が消えたうえに「保存しました」と出る。
+ * 空の欄は、今までどおり「日付を入れていない」として扱う。
+ */
+const unreadableDay = (card: Pick<Card, 'timing' | 'scheduledOn'>): boolean => card.timing === 'date' && card.scheduledOn.trim() !== '' && parseDateInput(card.scheduledOn) === null
+
+/** 保存していない変更を見分ける鍵。読めない日付は送る中身に出ないので、打った字も数える。 */
+const keyOf = (card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'destination'>) => JSON.stringify(unreadableDay(card) ? [bodyOf(card), card.scheduledOn] : bodyOf(card))
 
 function cardFromDraft(d: MyLabDraft): Card {
   const rows = [...d.items].sort((a, b) => a.itemNo - b.itemNo).map((i) => ({ key: newKey(), releaseId: i.releaseId, code: i.code, name: i.name, specimen: i.specimen, availability: i.availability }))
-  const base = { rows, timing: d.timing, scheduledOn: d.scheduledOn ?? '', destination: d.destination }
+  const base = { rows, timing: d.timing, scheduledOn: (d.scheduledOn ?? '').replaceAll('-', '/'), destination: d.destination }
   return {
     labOrderId: d.labOrderId,
     revision: d.revision,
@@ -198,7 +206,8 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
   const reasons: string[] = []
   if (card.rows.length === 0) reasons.push('検査が1つもありません')
   if (card.timing === null) reasons.push('検査の日を選んでいません')
-  else if (card.timing === 'date' && card.scheduledOn === '') reasons.push('日付を入れていません')
+  else if (unreadableDay(card)) reasons.push('検査の日付は 2026/12/15 の形で入れてください')
+  else if (card.timing === 'date' && card.scheduledOn.trim() === '') reasons.push('日付を入れていません')
   if (card.destination === null) reasons.push('外注か院内かを選んでいません')
   card.rows.forEach((r, i) => {
     if (r.availability === 'unavailable') reasons.push(`行 ${i + 1}：選び直しが要る（この検査は今の検査マスタで使えません）`)
@@ -523,6 +532,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       const run = previous.then(async (): Promise<Card | null> => {
         const card = cardsRef.current.find((c) => c.labOrderId === id)
         if (card === undefined || card.block !== null || stopped.current) return null
+        if (unreadableDay(card)) return null // 送らず、保存していない入力のまま残す（離れるときの確かめにも数わる）
         const key = keyOf(card)
         if (key === card.savedKey) return card
         updateCard(id, (c) => ({ ...c, save: { kind: 'saving' } }))
@@ -1248,9 +1258,11 @@ function DraftCard({
   const reasons = blockingReasons(card)
   const [pickNote, setPickNote] = useState<string | null>(null)
   const [setId, setSetId] = useState('')
+  /** 読めない日付のまま保存を頼んだ回数（欄の下に誤りを出して、欄へ移る）。 */
+  const [dayTries, setDayTries] = useState(0)
   const radioName = useId()
   const searchId = `lab-search-${card.labOrderId}`
-  const where = whereShownText(card.timing, serviceDate, card.scheduledOn === '' ? null : card.scheduledOn)
+  const where = whereShownText(card.timing, serviceDate, parseDateInput(card.scheduledOn))
 
   const addTest = (t: LabTest) => {
     const existing = card.rows.findIndex((r) => r.code === t.code)
@@ -1411,31 +1423,37 @@ function DraftCard({
               disabled={readOnly}
               onChange={() => {
                 onChange((c) => ({ ...c, timing: t, errors: { ...c.errors, scheduledOn: undefined } }))
-                if (t === 'date') window.setTimeout(() => document.getElementById(`${radioName}-date`)?.focus(), 0)
+                if (t === 'date') window.setTimeout(() => document.getElementById(`${radioName}-date`)?.querySelector('input')?.focus(), 0)
               }}
             />
             {timingLabels[t]}
           </label>
         ))}
         {card.timing === 'date' && (
-          <label>
-            <span className="visually-hidden">検査の日付</span>
-            <input
-              id={`${radioName}-date`}
-              type="date"
+          // 欄を離れたときと Enter で保存する（読めない日付は送らず、欄の下に直し方を出す）
+          <div
+            id={`${radioName}-date`}
+            className={styles.date}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) onSave()
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              if (unreadableDay(card)) setDayTries((n) => n + 1)
+              else onSave()
+            }}
+          >
+            <DateField
+              label="検査の日付"
+              required
+              submitted={dayTries}
               value={card.scheduledOn}
-              disabled={readOnly}
-              onChange={(e) => onChange((c) => ({ ...c, scheduledOn: e.target.value, errors: { ...c.errors, scheduledOn: undefined } }))}
-              onBlur={onSave}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  onSave()
-                }
-              }}
+              readOnly={readOnly}
+              onChange={(scheduledOn) => onChange((c) => ({ ...c, scheduledOn, errors: { ...c.errors, scheduledOn: undefined } }))}
             />
-            {card.scheduledOn !== '' && `　${formatServiceDate(card.scheduledOn)}`}
-          </label>
+            {parseDateInput(card.scheduledOn) !== null && <span className={styles.weekday}>{formatServiceDate(parseDateInput(card.scheduledOn) ?? '').slice(10)}</span>}
+          </div>
         )}
         {card.timing === 'date' && <p className="field-hint">指示の日（{serviceDate.replaceAll('-', '/')}）より後の日を入れてください（今日は「当日」を選びます）</p>}
         {card.errors.scheduledOn !== undefined && (
@@ -1471,7 +1489,7 @@ function DraftCard({
         </div>
       )}
       <div className="form-actions">
-        <button type="button" disabled={readOnly || !dirty} onClick={onSave}>
+        <button type="button" disabled={readOnly || !dirty} onClick={() => (unreadableDay(card) ? setDayTries((n) => n + 1) : onSave())}>
           下書きを保存する
         </button>
         <span role="status" className="save-state">

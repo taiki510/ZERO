@@ -10,7 +10,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, DateTimeField, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, joinClinicInput, Mark, Notice, PatientNumber, splitClinicInput, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
 import { dialogIsOpen, notProceeded, useWindowGate } from '../shell/leaving'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
@@ -341,6 +341,11 @@ function newRequestId(): string {
 
 /** フォーカスがどこにもない（あった要素が消えると、ブラウザは body に落とす）。 */
 const focusIsLost = (): boolean => document.activeElement === null || document.activeElement === document.body
+/** 診療の日時の2つの欄の文字。 */
+type ClinicalText = { readonly date: string; readonly time: string }
+/** 欄の文字を日本時間の「2026-12-12T09:55」にする。読めなければ null。 */
+const readClinical = (c: ClinicalText): string | null => joinClinicInput(c.date, c.time)
+
 /** フォーカスのあるボタン・欄（診療の日時）が使えなくなった（ブラウザは、この後の描画でフォーカスを外す）。 */
 const focusedIsOff = (): boolean => (document.activeElement instanceof HTMLButtonElement || document.activeElement instanceof HTMLInputElement) && document.activeElement.disabled
 
@@ -427,7 +432,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const rewriteRequestId = useRef(newRequestId())
   const [versionsOf, setVersionsOf] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
-  const [clinicalInput, setClinicalInput] = useState<string | null>(null)
+  /** 診療の日時を直している欄に打った文字のまま（null は欄を開いていない）。比べる・送るときは readClinical で読む。 */
+  const [clinicalInput, setClinicalInput] = useState<ClinicalText | null>(null)
   const [save, setSave] = useState<SaveState>({ kind: 'clean' })
   const [block, setBlock] = useState<Block | null>(null)
   const [paneMessage, setPaneMessage] = useState<PaneMessage | null>(null)
@@ -443,6 +449,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const setSaveFailure = useCallback((text: string) => setPaneMessage({ text, ofSave: true }), [])
   const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
+  /** 診療の日時が読めないまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
+  const [clinicalTries, setClinicalTries] = useState(0)
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [finalizedNotice, setFinalizedNotice] = useState<string | VoidedAfter | null>(null)
@@ -477,7 +485,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const saveStateRef = useRef<HTMLSpanElement>(null)
   /** 診療の日時の［直す］と、押すと替わる欄（保存できると、欄が閉じて［直す］に戻る）。 */
   const clinicalEditRef = useRef<HTMLButtonElement>(null)
-  const clinicalInputRef = useRef<HTMLInputElement>(null)
+  const clinicalBoxRef = useRef<HTMLDivElement>(null)
   /** 保存できた時点（描き直す前）にフォーカスがあった所。どこにもなければ null。 */
   const focusAtSaved = useRef<'clinical' | 'other' | null>(null)
   /** 別の画面での保存との衝突の後に選んだ内容（並べた表示とボタンが消えるので、描き直しの後にフォーカスを移す）。 */
@@ -849,14 +857,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     const d = draftRef.current
     if (d === null) return null
     if (clinicalRef.current === null) return d.clinicalAt
-    return fromClinicInputValue(clinicalRef.current)
+    return fromClinicInputValue(readClinical(clinicalRef.current) ?? '')
   }
 
   const dirty =
-    draft !== null && (hasPending(pending) || !sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || draft.clinicalUnsaved || (clinicalInput !== null && fromClinicInputValue(clinicalInput) !== null && clinicalInput !== toClinicInputValue(draft.clinicalAt)))
+    draft !== null && (hasPending(pending) || !sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || draft.clinicalUnsaved || (clinicalInput !== null && readClinical(clinicalInput) !== null && readClinical(clinicalInput) !== toClinicInputValue(draft.clinicalAt)))
 
   /** 保存していない内容があるか。日時として読めない診療の日時（空にしたなど）は送れないので dirty に入れていないが、保存できてはいない。 */
-  const unsaved = dirty || (clinicalInput !== null && fromClinicInputValue(clinicalInput) === null)
+  const unsaved = dirty || (clinicalInput !== null && readClinical(clinicalInput) === null)
   // 前の保存の失敗の知らせは、画面の文がすべて保存できたら、「保存しました」と出すのと同じ描き直しで消す（#1361、UI-4-7）。
   // 応答を待つ間に書いた続きが残るうちは消さない（消すと、続きも保存できたと読まれる）。
   if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) setPaneMessage(null)
@@ -917,7 +925,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     const quotes = pendingRef.current.adds.map((a) => valueText(a.values))
     if (quotes.length > 0) items.push({ label: 'O欄に引用しようとした値', text: quotes.join('、') })
     if (d.versionNumber > 1 && reasonRef.current !== d.savedReason) items.push({ label: '訂正の理由', text: reasonRef.current })
-    const clinicalAt = clinicalRef.current === null || clinicalRef.current === toClinicInputValue(d.clinicalAt) ? (d.clinicalUnsaved ? d.clinicalAt : null) : fromClinicInputValue(clinicalRef.current)
+    const typedAt = clinicalRef.current === null ? null : readClinical(clinicalRef.current)
+    const clinicalAt = typedAt === null || typedAt === toClinicInputValue(d.clinicalAt) ? (d.clinicalUnsaved ? d.clinicalAt : null) : fromClinicInputValue(typedAt)
     if (clinicalAt !== null) items.push({ label: '診療の日時', text: formatDateTime(clinicalAt) })
     if (items.length > 0 || !onlyIfLeft) setReplacedView({ focus: items.length > 0 })
     if (items.length === 0) return false
@@ -1198,10 +1207,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         }
         draftRef.current = next // 続けて確定の確かめを開くときに、描き直しを待たずに使う
         setDraft(next)
-        if (clinicalRef.current !== null && fromClinicInputValue(clinicalRef.current) === clinicalAt) setClinicalInput(null)
+        if (clinicalRef.current !== null && fromClinicInputValue(readClinical(clinicalRef.current) ?? '') === clinicalAt) setClinicalInput(null)
         setClinicalMessage(null)
         // 日時の欄・失敗の知らせなどは、この後の描き直しで消える。フォーカスがどこにあったかを、消える前に覚える（UI-7-6、#1361）
-        focusAtSaved.current = focusIsLost() ? null : document.activeElement === clinicalInputRef.current ? 'clinical' : 'other'
+        focusAtSaved.current = focusIsLost() ? null : clinicalBoxRef.current?.contains(document.activeElement) === true ? 'clinical' : 'other'
         setSave({ kind: 'saved', at: result.value.lastDraftedAt })
         return next
       } catch (error) {
@@ -1378,9 +1387,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     if (keptRef.current.length > 0) setReplacedView({ focus: true })
     return false
   }
+  /**
+   * 診療の日時が読めないまま送ろうとされたら、欄の下に誤りを出して違う欄へ移る（面も送られる。UI-6-9）。読めないなら true。
+   * 欄を離れたときの保存・自動の保存では移さない（書いている所からフォーカスを奪わない）。
+   */
+  const showWrongClinical = (): boolean => {
+    if (clinicalRef.current === null || fromClinicInputValue(readClinical(clinicalRef.current) ?? '') !== null) return false
+    setClinicalTries((n) => n + 1)
+    return true
+  }
   const pressFinalize = (clicks: number) => {
     if (toConfirmRef.current) return // もう進んでいる（窓は1つだけ開く）
-    if (takePress(clicks)) void openConfirm()
+    if (!takePress(clicks)) return
+    // 確定の準備を始めると欄が使えなくなりフォーカスを移せないので、読めない日時はここで止める
+    if (showWrongClinical()) {
+      setClinicalMessage('診療の日時を正しく入れてください')
+      return
+    }
+    void openConfirm()
   }
   const pressDiscard = (clicks: number) => {
     if (draft !== null && takePress(clicks)) setDiscardOpen({ target: draft, sending: false, error: null })
@@ -2583,22 +2607,37 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
                   </>
                 )}
               </span>
-              <span>
-                診療の日時：
-                {clinicalInput === null ? (
-                  <>
-                    {formatDateTime(draft.clinicalAt)}{' '}
-                    <button type="button" ref={clinicalEditRef} disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
-                      直す
-                    </button>
-                  </>
-                ) : (
-                  <label>
-                    <span className="visually-hidden">診療の日時（日本時間）</span>
-                    <input type="datetime-local" ref={clinicalInputRef} value={clinicalInput} disabled={readOnly} onChange={(e) => setClinicalInput(e.target.value)} onBlur={() => void saveNow()} />
-                  </label>
-                )}
-              </span>
+              {clinicalInput === null ? (
+                <span>
+                  診療の日時：{formatDateTime(draft.clinicalAt)}{' '}
+                  <button type="button" ref={clinicalEditRef} disabled={readOnly || !showEditor} onClick={() => setClinicalInput(splitClinicInput(draft.clinicalAt))}>
+                    直す
+                  </button>
+                </span>
+              ) : (
+                // 2つの欄で1つの値なので、欄を離れたときの保存は、フォーカスが1組の外へ出たときだけ（日付から時刻へ移った時点で保存すると、新しい日付と古い時刻の組が残る。#777）
+                <div
+                  ref={clinicalBoxRef}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) void saveNow()
+                  }}
+                  onMouseDown={(e) => {
+                    // ラベルや例の文を押しても、フォーカスを1組の外へ出さない
+                    if (!(e.target instanceof HTMLInputElement)) e.preventDefault()
+                  }}
+                >
+                  <DateTimeField
+                    dateLabel="診療の日"
+                    timeLabel="時刻"
+                    date={clinicalInput.date}
+                    time={clinicalInput.time}
+                    disabled={readOnly}
+                    submitted={clinicalTries}
+                    onDateChange={(date) => setClinicalInput((now) => (now === null ? now : { ...now, date }))}
+                    onTimeChange={(time) => setClinicalInput((now) => (now === null ? now : { ...now, time }))}
+                  />
+                </div>
+              )}
               {showEditor && (
                 <span className={styles.headActs}>
                   {templateUndo !== null && (
@@ -2711,7 +2750,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             {block?.kind === 'conflict' ? (
               <ConflictView
                 server={block.server}
-                mine={{ soap: form, clinicalAt: clinicalInput === null ? draft.clinicalAt : fromClinicInputValue(clinicalInput), reason: reasonInput, quotations: quotesOnScreen(draft.quotations, pending) }}
+                mine={{ soap: form, clinicalAt: clinicalInput === null ? draft.clinicalAt : fromClinicInputValue(readClinical(clinicalInput) ?? ''), reason: reasonInput, quotations: quotesOnScreen(draft.quotations, pending) }}
                 noticeRef={blockNoticeRef}
                 onUseMine={() => {
                   const server = block.server
@@ -2919,7 +2958,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         {showEditor && (
           <div className={styles.barActions}>
             <div className={styles.barSave}>
-              <button type="button" ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => void saveNow()}>
+              <button type="button" ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => { showWrongClinical(); void saveNow() }}>
                 下書きを保存する
               </button>
               <span role="status" ref={saveStateRef} tabIndex={-1} className="save-state">
