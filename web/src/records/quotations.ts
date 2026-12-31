@@ -355,15 +355,32 @@ export function sameSources(a: readonly SourceRef[], b: readonly SourceRef[]): b
   return keys.size === new Set(b.map(sourceKey)).size && b.every((v) => keys.has(sourceKey(v)))
 }
 
-/** 見比べに出す引用の文（1行に1つ。同じ値でも出所が違えば見分けられるよう、出所の札の文を添える）。 */
-export function quotesText(values: readonly (Quotation | QuotedValue)[]): string {
-  if (values.length === 0) return '（なし）'
-  const saved = values.filter((v): v is Quotation => 'quotationId' in v)
+/** 見比べに出す引用の1行。text は値と出所の札の文、marks は状態の印、withdrawnLab は取り消された検査結果（値の上の囲みで出す）。 */
+export type QuoteLine = { readonly text: string; readonly marks: readonly string[]; readonly withdrawnLab: boolean }
+
+/**
+ * 見比べに出す引用の並び（同じ値でも出所が違えば見分けられるよう、出所の札の文を添える）。
+ * latest は衝突で読み直したサーバーの引用。同じ出所の状態はこちらを使い、左右で同じ印にする（画面が前に読んだ状態は古いことがある。#1521、HZ-182）。
+ * 同じ出所が latest になければ、画面が持つ状態の印を出す。
+ */
+export function quoteLines(values: readonly (Quotation | QuotedValue)[], latest: readonly Quotation[]): readonly QuoteLine[] {
+  const now = new Map(latest.map((q) => [sourceKey(q), q]))
+  const line = (text: string, q: Quotation | undefined): QuoteLine => ({ text, marks: q === undefined ? [] : stateMarks(q), withdrawnLab: q?.sourceKind === 'lab_result' && q.sourceState === 'withdrawn' })
+  const saved = values
+    .filter((v): v is Quotation => 'quotationId' in v)
+    .map((q): Quotation => {
+      const read = now.get(sourceKey(q))
+      return read === undefined ? q : { ...q, sourceState: read.sourceState, blockedCorrection: read.blockedCorrection }
+    })
   const unsaved = values.filter((v) => !('quotationId' in v))
+  const stateOf = (v: QuotedValue) => {
+    const read = now.get(sourceKey(v))
+    return read === undefined ? '' : `${read.sourceState}:${read.blockedCorrection}`
+  }
   return [
-    ...groupQuotations(saved).map((g) => `${valueText(g)}（${sourceTag(g[0], 'draft').text}）`),
-    ...pairBloodPressure(unsaved, () => true).map((g) => `${valueText(g)}（まだ保存していない引用）`),
-  ].join('\n')
+    ...groupQuotations(saved).map((g) => line(`${valueText(g)}（${sourceTag(g[0], 'draft').text}）`, g[0])),
+    ...pairBloodPressure(unsaved, (a, b) => stateOf(a) === stateOf(b)).map((g) => line(`${valueText(g)}（まだ保存していない引用）`, now.get(sourceKey(g[0])))),
+  ]
 }
 
 /** この画面の引用を、サーバーの今の引用（server）からの足し引きに置き換える（次の保存で、この画面の引用がそのまま残る）。 */
