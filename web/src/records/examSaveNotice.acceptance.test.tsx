@@ -194,7 +194,9 @@ async function dropDisabledFocus() {
 }
 const pageText = () => document.body.textContent ?? ''
 /** 記録の面の、保存の失敗の知らせ（403 だけは「この操作の権限がありません。…」と出る）。 */
-const failureNotices = () => screen.queryAllByRole('alert').filter((n) => /保存できませんでした|この操作の権限がありません/.test(n.textContent ?? ''))
+const failureNotices = () => screen.queryAllByRole('alert').filter((n) => saveFailed.test(n.textContent ?? '') || (n.textContent ?? '').includes('この操作の権限がありません'))
+/** 保存の失敗の文。5xx は、#1508 で「保存できたか確かめられませんでした。…」に変わる（「消えた」ことは、どちらの文でも照らす）。 */
+const saveFailed = /保存できませんでした|保存できたか確かめられませんでした/
 function expectFailed() {
   expect(failureNotices(), '保存の失敗の知らせ').toHaveLength(1)
   expect(pageText()).not.toContain('保存しました')
@@ -202,7 +204,7 @@ function expectFailed() {
 /** 保存できた：「保存しました」と出て、失敗の文は画面のどこ（知らせ・確定の帯）にもない。 */
 function expectSaved() {
   expect(pageText()).toContain(savedText)
-  expect(pageText()).not.toContain('保存できませんでした')
+  expect(pageText()).not.toMatch(saveFailed)
   expect(failureNotices()).toHaveLength(0)
 }
 const notBody = () => expect(document.activeElement === null || document.activeElement === document.body, 'フォーカスが body に落ちた').toBe(false)
@@ -296,7 +298,7 @@ describe('#1361 受入条件1（UI-4-7）：保存が失敗した後、同じ記
     expect(server.drafts['e-1']).toMatchObject({ versionNumber: 2, reason: '前の理由', soap: { objective: '直した所見' } })
     expectSaved()
     type('objective', '直した所見の続き')
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(saveFailed)
     expect(pageText()).toContain('保存していない変更があります')
   })
 })
@@ -450,7 +452,7 @@ describe('#1361 受入条件3：別の患者・別の記録の、保存の失敗
     await pressSave()
     expectFailed()
     await toNext(view)
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(saveFailed)
   })
 
   it('保存の応答を待つ間に別の患者へ移った：前の患者の失敗は、移った先に出ない', async () => {
@@ -461,7 +463,7 @@ describe('#1361 受入条件3：別の患者・別の記録の、保存の失敗
     await pressSave()
     await toNext(view)
     await release()
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(saveFailed)
     expect(four()).toEqual({ ...blank, subjective: '次の患者の訴え' })
   })
 
@@ -497,7 +499,7 @@ describe('#1361 受入条件3：別の患者・別の記録の、保存の失敗
     fireEvent.click(within(dialog).getByRole('button', { name: '破棄する' }))
     await settle()
     expect([...server.discarded]).toEqual(['r-1'])
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(saveFailed)
     type('subjective', '次の記録の訴え')
     await pressSave()
     expect(server.drafts['e-1']).toMatchObject({ recordId: 'r-new-e-1', soap: { ...blank, subjective: '次の記録の訴え' } })
@@ -517,7 +519,7 @@ describe('#1361 受入条件3：別の患者・別の記録の、保存の失敗
     await waitFor(() => expect(field('subjective').value).toBe('別の画面で書いた訴え'))
     const why = 'この下書きは破棄されています（別の画面で破棄した可能性があります）。'
     expect(pageText()).toContain(why)
-    expect(pageText()).not.toContain('保存できませんでした')
+    expect(pageText()).not.toMatch(saveFailed)
     type('plan', '替わった先の計画')
     await pressSave()
     expect(server.drafts['e-1'].soap).toEqual({ ...blank, subjective: '別の画面で書いた訴え', plan: '替わった先の計画' })
@@ -648,7 +650,7 @@ describe('#1361 操作の順番を変えても成り立つこと（design-and-ve
         const allSaved = same(four(), server.drafts['e-1']!.soap)
         expect(failureNotices().length, where).toBe(failed ? 1 : 0)
         if (failed || !allSaved) expect(pageText(), where).not.toContain('保存しました')
-        if (!failed) expect(pageText(), where).not.toContain('保存できませんでした')
+        if (!failed) expect(pageText(), where).not.toMatch(saveFailed)
       }
       for (let step = 0; step < 30; step++) {
         const dice = next()

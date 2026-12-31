@@ -472,7 +472,7 @@ function VoidedAddendumCard({ addendum: a, versions, quotations }: { addendum: A
         <h5 className="voided-band">
           {addendumBand(a)}　書いた職員：{staffName(a.author)}
         </h5>
-        {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} quotations={quotations} />}
+        {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} quoted={a.quotationCount > 0} quotations={quotations} />}
         <QuotationCount addendum={a} />
         {button !== false && <div className="form-actions">{button}</div>}
       </article>
