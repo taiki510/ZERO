@@ -18,7 +18,7 @@ import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { leftRxAsk, leftRxUnread } from '../prescriptions/correctionText'
-import { PrescriptionPanel, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
+import { PrescriptionPanel, type CreateDoubt, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
 import { ReasonDeclinedError, useWithReason } from '../prescriptions/slipFlow'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { NutritionReferenceTab, type NutritionPick } from '../nutritionRecords/NutritionReferenceTab'
@@ -86,14 +86,18 @@ import {
   notRevertedForBoth,
   notRevertedForFinalize,
   notRevertedForRecord,
+  notRevertedForUnsaved,
   withoutPrescriptionUnknown,
   withoutRecordUnknown,
+  withoutSaveFailure,
   withoutUnsavedInput,
+  withSaveFailure,
   type AfterSaveUnknown,
   type ExamLeft,
   type RecordNow,
   type SaveUnknown,
 } from './leaveExam'
+import { RxNow } from './RxNow'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -515,8 +519,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   }, [])
   /** 頼んだ操作（破棄・［状態を戻す］）をしていない知らせ。衝突の知らせが同時に出ても、上にあるこちらから見せる（UI-6-9。#1521） */
   const tellNotDone = (text: string) => setPaneMessage({ text, ofSave: false, reveal: true })
-  const setSaveFailure = useCallback((text: string) => setPaneMessage({ text, ofSave: true }), [])
-  const clearSaveFailure = useCallback(() => setPaneMessage((now) => (now?.ofSave === true ? null : now)), [])
+  const setSaveFailure = useCallback((text: string) => setPaneMessage((now) => ({ text: withSaveFailure(now?.text ?? null, text), ofSave: true })), [])
+  const clearSaveFailure = useCallback(() => {
+    setPaneMessage((now) => {
+      if (now?.ofSave !== true) return now
+      const text = withoutSaveFailure(now.text)
+      return text === null ? null : { text, ofSave: false }
+    })
+  }, [])
+  /** 出したままの知らせから、済んだ理由だけを外す。残る文が保存の失敗なら、保存できたときに消す印（ofSave）も残す（#821 の PR #1571 のコードレビュー M1）。面は送らない（書いている欄を動かさない）。 */
+  const dropFromMessage = useCallback((without: (text: string) => string | null) => {
+    setPaneMessage((now) => {
+      if (now === null) return now
+      const text = without(now.text)
+      return text === null ? null : text === now.text ? now : { text, ofSave: now.ofSave }
+    })
+  }, [])
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
   /** 診療の日時が読めないまま送ろうとした回数（欄の下に誤りを出して、違う欄へ移る）。 */
   const [clinicalTries, setClinicalTries] = useState(0)
@@ -665,6 +683,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     rxUnknownRef.current = unknown
     setRxUnknown(unknown)
   }, [])
+  /** 記録の確定の窓の「この受付の処方」の行に使う、処方を作る・写す操作の今（離れる条件の rxUnknown とは別。#821）。 */
+  const [rxDoubt, setRxDoubt] = useState<CreateDoubt>('none')
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
@@ -976,7 +996,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   const unsaved = dirty || (clinicalInput !== null && readClinical(clinicalInput) === null)
   // 前の保存の失敗の知らせは、画面の文がすべて保存できたら、「保存しました」と出すのと同じ描き直しで消す（#1361、UI-4-7）。
   // 応答を待つ間に書いた続きが残るうちは消さない（消すと、続きも保存できたと読まれる）。
-  if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) setPaneMessage(null)
+  if (save.kind === 'saved' && !unsaved && paneMessage?.ofSave === true) clearSaveFailure()
   // 保存できて［下書きを保存する］が押せなくなるとき、フォーカスがそこにあれば、保存の状態の文へ移す（UI-7-9 の(2)）。書いている欄からは奪わない。
   // 保存できたことでフォーカスのあった所が消えたとき（診療の日時の欄、失敗の知らせなど）も移す（UI-7-6、#1361）。
   // 診療の日時は、欄のあった所に戻る［直す］へ。続きが残って消えなかったときは動かさない。
@@ -1423,14 +1443,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   // 既往歴などを記録した・やめたら、戻さなかった理由は事実と合わなくなるので捨てる（UI-4-7。#1386）
   if (notRevertedTexts.some((t) => t === message) && (backgroundInput === 'none' || message !== notRevertedFor(backgroundInput))) setMessage(null)
   // 処方を作れたかが分かったら、「分かっていません」の理由も捨てる（保存できなかった入力などの理由は残す。#1507）
-  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) setMessage(withoutPrescriptionUnknown(message))
+  if (message !== null && !rxUnknown && withoutPrescriptionUnknown(message) !== message) dropFromMessage(withoutPrescriptionUnknown)
   // 保存できなかった入力がどの面にもなくなったら、「保存できなかった入力があります」の理由も捨てる（この描き直しで「保存しました」が出る）。
   // 断られて書けなくなった入力（block・kept）は、保存できていないので残す
   const inputLeft = unsaved || block !== null || kept.length > 0 || rxInputLeft || labInputLeft || nrInputLeft
-  if (message !== null && !inputLeft && withoutUnsavedInput(message) !== message) setMessage(withoutUnsavedInput(message))
+  // 入力はないのに面が止まっていて保存を断った（一覧が別の患者のものだった、など）ときの理由も同じ文なので、残っていた入力がなくなったときにだけ捨てる
+  const [inputWasLeft, setInputWasLeft] = useState(inputLeft)
+  if (inputWasLeft !== inputLeft) setInputWasLeft(inputLeft)
+  const inputSettled = inputWasLeft && !inputLeft
+  if (message !== null && !inputLeft && (inputSettled || message !== notRevertedForUnsaved) && withoutUnsavedInput(message) !== message) dropFromMessage(withoutUnsavedInput)
   // 記録を保存できたか・確定できたかが分かったら、出したままの「分かりません」の理由も捨てる（#1521）
   const recordNow: RecordNow = { save: saveUnknown === null ? 'settled' : block?.kind === 'conflict' ? 'conflict' : 'open', finalizeUnknown: block?.kind === 'unknown-finalize' }
-  if (message !== null && withoutRecordUnknown(message, recordNow) !== message) setMessage(withoutRecordUnknown(message, recordNow))
+  if (message !== null && withoutRecordUnknown(message, recordNow) !== message) dropFromMessage((text) => withoutRecordUnknown(text, recordNow))
   /** 保存できたか分からないまま離れようとしたときの、記録の今（保存を待った後に読むので、写しから作る）。 */
   const afterSaveUnknown = (): AfterSaveUnknown => {
     const now = blockRef.current
@@ -2402,7 +2426,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       // （処方を作れたかが分からないことは、保存の失敗に隠さない。#1507）
       else if (rest.includes('prescription-unknown')) tellNotDone(notRevertedForBoth)
-      else setPaneMessage((now) => ({ ...(now ?? { text: `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`, ofSave: false }), reveal: true }))
+      else setPaneMessage((now) => ({ ...(now ?? { text: notRevertedForUnsaved, ofSave: false }), reveal: true }))
     } finally {
       setRevertSaving(false)
     }
@@ -2640,6 +2664,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               onInputLeftChange={setRxInputLeft}
               onUnpickedChange={reportRxUnpicked}
               onCreateUnknownChange={reportRxUnknown}
+              onCreateDoubtChange={setRxDoubt}
               registerFlush={registerRxFlush}
               revertable={revertable}
               onOpenSlips={onOpenSlips}
@@ -3242,11 +3267,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           ) : (
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
           )}
-          {canPrescribe && rxSummary !== null && (
-            <p>
-              この受付の処方：{rxSummary.finalized === 0 ? 'なし' : `確定 ${rxSummary.finalized} 件`}。記録を確定すると、この受付に処方を足せなくなります。
-            </p>
-          )}
+          {canPrescribe && <RxNow summary={rxSummary} doubt={rxDoubt} sent={confirm.phase !== 'confirm'} />}
           {canPrescribe && (
             <p>
               この受付の検査の指示：

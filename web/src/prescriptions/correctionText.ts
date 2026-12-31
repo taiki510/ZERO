@@ -48,6 +48,9 @@ export const whoWhen = (who: StaffRef, at: string): string => `${staffName(who)}
 /** 写した下書き・確定の窓・確定したカードに添える元の処方（4.5）。選んだときと同じ手がかりの、元の受診の日を先に出す（#1397）。 */
 export const copiedFromText = (c: CopiedFrom): string => `写し（元：${formatDate(c.serviceDate)} の受診。確定：${staffName(c.finalizedBy)} ${formatDateOf(c.finalizedAt)}）`
 
+/** 写した元の版が、写す元の一覧に今はないときの注意（下書きのカードと確定の窓。HZ-140）。 */
+export const copySourceGoneText = '写した元の処方は、写す元の一覧に今はありません（訂正・取消された可能性があります）。薬と量を確かめてください。'
+
 /** ［元を見る］を開いた所の見出し（4.5）。 */
 export const copySourceText = (c: CopiedFrom): string =>
   `元の処方：${formatDate(c.serviceDate)} の受診（${visitReceptionText(c)}）。確定：${staffName(c.finalizedBy)} ${formatDateOf(c.finalizedAt)}（第${c.versionNumber}版）。写した元の処方は変わりません。`
