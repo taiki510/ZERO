@@ -122,12 +122,98 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
     expect(w.rxs[0].draft!.lines.map((l) => (l.dose as Json).amount)).toEqual(['1', '2'])
   })
 
+  // ---- 単位（製剤量か成分量か）と投与総量 ----
+
+  type Unit = { code: string; label: string; substance: 'product' | 'ingredient'; decimals: number }
+  const tablet: Unit = { code: 'tablet', label: '錠', substance: 'product', decimals: 1 }
+  const mg: Unit = { code: 'mg', label: 'mg', substance: 'ingredient', decimals: 0 }
+  const shot: Unit = { code: 'unit', label: '単位', substance: 'product', decimals: 0 }
+  const kitOrBox = [{ code: 'kit', label: 'キット', decimals: 0 }, { code: 'box', label: '箱', decimals: 0 }]
+  const [drugV, drugW] = ['架空インスリン注V', '架空持効薬注W']
+  type Master = { code: string; name: string; units: Unit[]; totalUnits: typeof kitOrBox }
+  const master: Master[] = [
+    { code: 'ZX0001', name: drugX, units: [tablet, mg], totalUnits: [] }, { code: 'ZX0014', name: drugY, units: [tablet], totalUnits: [] }, { code: 'ZX0020', name: drugZ, units: [tablet, mg], totalUnits: [] },
+    { code: 'ZX0031', name: '架空胃薬W錠 20', units: [tablet], totalUnits: [] }, { code: 'ZX0101', name: drugV, units: [shot], totalUnits: kitOrBox },
+  ]
+  const drugs = master.map((m) => ({ ...masterDrug(m.code, m.name), units: m.units, productUnit: m.units[0].code, route: m.totalUnits.length > 0 ? 'injection' : 'oral', totalRequired: m.totalUnits.length > 0, totalUnits: m.totalUnits }))
+  const [TOTAL, TOTAL_UNIT] = ['投与総量（製剤量）', '投与総量の単位']
+  /** i 番目の薬を、候補から選び直す（単位を選べるのは、マスタから選んだ薬だけ）。 */
+  const choose = async (i: number, name: string) => {
+    change(drugBoxes(draftCard())[i], name.slice(0, 5))
+    fireEvent.click(await within(draftCard()).findByRole('option', { name: new RegExp(name.slice(0, 8)) }))
+    await waitFor(() => expect(drugBoxes(draftCard())[i].value).toBe(name))
+  }
+  /** i 番目の薬の単位として見えている文字（「mg（成分量）」）。 */
+  const unitShown = (i: number) => squeeze((part(draftCard(), i, 'combobox', '単位') as unknown as HTMLSelectElement).selectedOptions[0]?.textContent)
+  /** i 番目の薬の範囲に見えている投与総量の [数, 単位]。欄がなければ空。 */
+  const totalShown = (i: number) => [...partsOf(draftCard(), i, 'textbox', TOTAL), ...partsOf(draftCard(), i, 'combobox', TOTAL_UNIT)].map((e) => (e as HTMLInputElement).value)
+  /** 保存して、送った行を返す。 */
+  const saveLines = async (calls: Call[]): Promise<Json[]> => {
+    const count = calls.filter(isSave).length
+    press(buttonIn(draftCard(), SAVE))
+    await waitFor(() => expect(calls.filter(isSave)).toHaveLength(count + 1))
+    await seen('保存しました（')
+    await settle()
+    return calls.filter(isSave).at(-1)!.body.lines as Json[]
+  }
+
+  it.each([1, 2])('単位：%s行目の薬だけを「mg（成分量）」に変えると、その薬だけが成分量で見え、成分量で保存される。もう一方の行を消しても、残った薬の単位のまま', async (lineNo) => {
+    const calls = serve(world({ rxs: [mine()], drugs }))
+    show()
+    await openRx()
+    const names = [drugX, drugZ]
+    const amounts = ['3', '4']
+    for (const i of [0, 1]) {
+      await choose(i, names[i])
+      change(part(draftCard(), i, 'textbox', '量'), amounts[i])
+    }
+    expect([unitShown(0), unitShown(1)]).toEqual(['錠（製剤量）', '錠（製剤量）'])
+    const [at, other] = [lineNo - 1, 2 - lineNo]
+    change(part(draftCard(), at, 'combobox', '単位'), 'mg')
+    const doseOf = (i: number) => ({ mode: 'uniform', per: 'once', amount: amounts[i], ...(i === at ? { unit: 'mg', substance: 'ingredient' } : { unit: 'tablet', substance: 'product' }) })
+    const codes = ['ZX0001', 'ZX0020']
+    expect([unitShown(at), unitShown(other)]).toEqual(['mg（成分量）', '錠（製剤量）'])
+    expect((await saveLines(calls)).map((l) => [l.drugCode, l.dose])).toEqual([0, 1].map((i) => [codes[i], doseOf(i)]))
+    expect([unitShown(at), unitShown(other)]).toEqual(['mg（成分量）', '錠（製剤量）'])
+
+    fireEvent.click(part(draftCard(), other, 'button', '行を消す'))
+    expect(drugBoxes(draftCard()).map((b) => b.value)).toEqual([names[at]])
+    expect(unitShown(0)).toBe('mg（成分量）')
+    expect((await saveLines(calls)).map((l) => [l.drugCode, l.dose])).toEqual([[codes[at], doseOf(at)]])
+  })
+
+  it('投与総量：要る薬の範囲にだけ数と単位の欄があり、入れたとおりにその行の total だけに付く。上の行を消しても、別の薬の投与総量にならない', async () => {
+    const injection = (total: Json | null): Json => ({ dose: { mode: 'uniform', amount: '6', unit: 'unit', per: 'once', substance: 'product' }, unitLabel: '単位', total, totalRequired: true, totalUnits: kitOrBox })
+    const calls = serve(world({ rxs: [mine([line(1, 'ZX0001', drugX), line(2, 'ZX0101', drugV, '6', injection(null)), line(3, 'ZX0102', drugW, '6', injection({ amount: '5', unit: 'box', unitLabel: '箱' }))])] }))
+    show()
+    await openRx()
+    // 開いた時点：2行目は未入力、3行目は保存してある 5箱
+    expect([0, 1, 2].map(totalShown)).toEqual([[], ['', 'kit'], ['5', 'box']])
+    change(part(draftCard(), 1, 'textbox', TOTAL), '3')
+    expect([0, 1, 2].map(totalShown)).toEqual([[], ['3', 'kit'], ['5', 'box']])
+    const sent = async () => (await saveLines(calls)).map((l) => [l.drugCode, l.total])
+    expect(await sent()).toEqual([['ZX0001', undefined], ['ZX0101', { amount: '3', unit: 'kit' }], ['ZX0102', { amount: '5', unit: 'box' }]])
+    change(part(draftCard(), 2, 'textbox', TOTAL), '7')
+    change(part(draftCard(), 2, 'combobox', TOTAL_UNIT), 'kit')
+    change(part(draftCard(), 1, 'combobox', TOTAL_UNIT), 'box')
+    expect([0, 1, 2].map(totalShown)).toEqual([[], ['3', 'box'], ['7', 'kit']])
+
+    fireEvent.click(part(draftCard(), 0, 'button', '行を消す'))
+    expect(drugBoxes(draftCard()).map((b) => b.value)).toEqual([drugV, drugW])
+    expect([0, 1].map(totalShown)).toEqual([['3', 'box'], ['7', 'kit']])
+    expect(await sent()).toEqual([['ZX0101', { amount: '3', unit: 'box' }], ['ZX0102', { amount: '7', unit: 'kit' }]])
+    fireEvent.click(part(draftCard(), 0, 'button', '行を消す'))
+    expect(drugBoxes(draftCard()).map((b) => b.value)).toEqual([drugW])
+    expect(totalShown(0)).toEqual(['7', 'kit'])
+    expect(await sent()).toEqual([['ZX0102', { amount: '7', unit: 'kit' }]])
+  })
+
   // ---- 操作の順番を乱数で入れ替える（docs/process/design-and-verification.md 3.5） ----
 
-  type Row = { code: string; name: string; per: 'once' | 'daily'; amount: string; timedMode: boolean; timed: { morning: string; evening: string }; usage: boolean; days: string; note: string }
-  const kinds = ['amount', 'per', 'timing', 'timed', 'days', 'note', 'usage', 'drug', 'add', 'remove', 'save'] as const
+  /** units・totalUnits は、その行で選べる単位（開いた時点の行は、保存してある「錠」だけ）。 */
+  type Row = Master & { unit: string; total: string; totalUnit: string; per: 'once' | 'daily'; amount: string; timedMode: boolean; timed: { morning: string; evening: string }; usage: boolean; days: string; note: string }
+  const kinds = ['amount', 'per', 'timing', 'timed', 'days', 'note', 'usage', 'unit', 'total', 'drug', 'add', 'remove', 'save'] as const
   type Kind = (typeof kinds)[number]
-  const master = [['ZX0001', drugX], ['ZX0014', drugY], ['ZX0020', drugZ], ['ZX0031', '架空胃薬W錠 20']] as const
   const random = (seed: number) => {
     let s = seed
     return (n: number) => {
@@ -140,10 +226,12 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
   /** その行として保存されるべき本文。 */
   const bodyOf = (r: Row, i: number): Json => {
     const doses = (['morning', 'evening'] as const).filter((t) => r.timed[t] !== '').map((t) => ({ timing: t, amount: r.timed[t] }))
-    const dose = r.timedMode ? (doses.length === 0 ? null : { mode: 'per_timing', unit: 'tablet', substance: 'product', doses }) : r.amount === '' ? null : { mode: 'uniform', amount: r.amount, unit: 'tablet', per: r.per, substance: 'product' }
+    const { code: unit, substance } = r.units.find((u) => u.code === r.unit)!
+    const dose = r.timedMode ? (doses.length === 0 ? null : { mode: 'per_timing', unit, substance, doses }) : r.amount === '' ? null : { mode: 'uniform', amount: r.amount, unit, per: r.per, substance }
     return {
       lineNo: i + 1, drugReleaseId: 'r-1', drugCode: r.code, note: r.note, ...(dose === null ? {} : { dose }),
       ...(r.usage && r.days !== '' ? { usageReleaseId: 'u-1', usageCode: 'ZU0102', duration: { kind: 'days', value: r.days } } : {}),
+      ...(r.total !== '' ? { total: { amount: r.total, unit: r.totalUnit } } : {}),
     }
   }
   const expectShown = (rows: Row[], when: string) => {
@@ -152,37 +240,38 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
     rows.forEach((r, i) => {
       const value = (role: Role, name: string) => part(c, i, role, name).value
       const shown = {
-        usage: value('combobox', '用法'), days: value('textbox', '日数'), note: value('textbox', '補足'), timedMode: part(c, i, 'checkbox', '時点ごとに量を変える').checked,
+        usage: value('combobox', '用法'), days: value('textbox', '日数'), note: value('textbox', '補足'), timedMode: part(c, i, 'checkbox', '時点ごとに量を変える').checked, unit: unitShown(i), total: totalShown(i),
         dose: !r.timedMode ? [value('combobox', '量の基準'), value('textbox', '量')] : r.usage ? [value('textbox', '朝の量'), value('textbox', '夕の量')] : [],
       }
+      const u = r.units.find((x) => x.code === r.unit)!
       expect(shown, `${when}：${i + 1}行目`).toEqual({
         usage: r.usage ? 'ZU0102' : '', days: r.days, note: r.note, timedMode: r.timedMode,
+        unit: `${u.label}（${u.substance === 'product' ? '製剤量' : '成分量'}）`, total: r.totalUnits.length > 0 ? [r.total, r.totalUnit] : [],
         dose: !r.timedMode ? [r.per, r.amount] : r.usage ? [r.timed.morning, r.timed.evening] : [],
       })
     })
   }
 
-  it.each([821, 1529, 20261231])('どの順番で直しても、見えている薬・量・用法・日数・補足の組のまま、開いている患者の下書きに保存する（種 %s）', async (seed) => {
+  it.each([821, 1529, 20261231])('どの順番で直しても、見えている薬・量・単位・投与総量・用法・日数・補足の組のまま、開いている患者の下書きに保存する（種 %s）', async (seed) => {
     const pick = random(seed)
-    const w = world({ rxs: [mine()], drugs: master.map(([code, name]) => masterDrug(code, name)) })
+    const w = world({ rxs: [mine()], drugs })
     const calls = serve(w)
     show()
     await openRx()
-    const row = (code: string, name: string, over: Partial<Row> = {}): Row => ({ code, name, per: 'once', amount: '', timedMode: false, timed: { morning: '', evening: '' }, usage: false, days: '', note: '', ...over })
-    const rows: Row[] = [row('ZX0001', drugX, { amount: '1', usage: true, days: '28' }), row('ZX0014', drugY, { amount: '2', usage: true, days: '28' })]
+    const emptied = (m: Master) => ({ ...m, unit: m.units[0].code, total: '', totalUnit: m.totalUnits[0]?.code ?? '', per: 'once' as const, amount: '', timed: { morning: '', evening: '' } })
+    const row = (m: Master, over: Partial<Row> = {}): Row => ({ ...emptied(m), timedMode: false, usage: false, days: '', note: '', ...over })
+    const rows: Row[] = [row(master[0], { units: [tablet], amount: '1', usage: true, days: '28' }), row(master[1], { amount: '2', usage: true, days: '28' })]
     const done = new Map<Kind, number>(kinds.map((k) => [k, 0]))
     const log: string[] = []
     let n = 0
     const next = () => String(++n) // 欄ごとに違う値（別の行の値と取り違えたら分かる）
 
-    const choose = async (i: number, [code, name]: readonly [string, string]) => {
-      change(drugBoxes(draftCard())[i], `${name.slice(0, 5)}`)
-      fireEvent.click(await within(draftCard()).findByRole('option', { name: new RegExp(name.slice(0, 8)) }))
-      await waitFor(() => expect(drugBoxes(draftCard())[i].value).toBe(name))
-      rows[i] = { ...rows[i], code, name, per: 'once', amount: '', timed: { morning: '', evening: '' } }
+    const swap = async (i: number, m: Master) => {
+      await choose(i, m.name)
+      rows[i] = { ...rows[i], ...emptied(m) }
     }
     const run = async (k: Kind, at?: number): Promise<boolean> => {
-      const able = rows.flatMap((x, j) => ((k === 'timing' ? x.timedMode && x.usage : k === 'amount' || k === 'per' ? !x.timedMode : true) ? [j] : []))
+      const able = rows.flatMap((x, j) => ((k === 'unit' ? x.units.length > 1 : k === 'total' ? x.totalUnits.length > 0 : k === 'timing' ? x.timedMode && x.usage : k === 'amount' || k === 'per' ? !x.timedMode : true) ? [j] : []))
       if (at === undefined && able.length === 0) return false
       const i = at ?? able[pick(able.length)]
       const r = rows[i]
@@ -201,13 +290,17 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
       else if (k === 'usage') {
         change(part(c, i, 'combobox', '用法'), r.usage ? '' : 'ZU0102')
         r.usage = !r.usage
-      } else if (k === 'drug') await choose(i, master[pick(master.length)])
+      } else if (k === 'unit') change(part(c, i, 'combobox', '単位'), (r.unit = r.units.find((u) => u.code !== r.unit)!.code))
+      else if (k === 'total') {
+        change(part(c, i, 'textbox', TOTAL), (r.total = next()))
+        change(part(c, i, 'combobox', TOTAL_UNIT), (r.totalUnit = r.totalUnits[pick(r.totalUnits.length)].code))
+      } else if (k === 'drug') await swap(i, master[pick(master.length)])
       else if (k === 'add') {
         if (rows.length >= 4) return false
         fireEvent.click(buttonIn(c, '薬を足す'))
         const m = master[pick(master.length)]
-        rows.push(row(m[0], m[1]))
-        await choose(rows.length - 1, m)
+        rows.push(row(m))
+        await swap(rows.length - 1, m)
       } else if (k === 'remove') {
         if (rows.length <= 1) return false
         fireEvent.click(part(c, i, 'button', '行を消す'))
@@ -229,7 +322,7 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
       expectShown(rows, `種 ${seed}：${log.join(' ')}`)
     }
     // 種で並べた操作の列（6つごとに保存する）
-    for (let i = 1; i <= 36; i++) await step(i % 6 === 0 ? 'save' : kinds[pick(kinds.length)])
+    for (let i = 1; i <= 48; i++) await step(i % 6 === 0 ? 'save' : kinds[pick(kinds.length)])
     // 乱数で出にくい操作も、1行目で1回は行う：時点ごとの量を入れて保存し、ふつうの量に戻して保存する
     await step('note', 0)
     if (!rows[0].usage) await step('usage', 0)
@@ -238,6 +331,16 @@ describe('#821(1) HZ-104 欄と薬の組：並べ替えた後も、欄・印・�
     await step('save')
     await step('timed', 0)
     for (const k of ['amount', 'per', 'days', 'drug', 'usage', 'add', 'remove', 'note', 'save'] as const) await step(k, k === 'add' || k === 'save' ? undefined : 0)
+    // 単位と投与総量は、最後の行で1回は行う：単位を選べる薬、投与総量の要る薬に替えて、それぞれ保存する
+    if (rows.length === 1) await step('add')
+    for (const [m, k] of [[master[2], 'unit'], [master[4], 'total']] as const) {
+      const i = rows.length - 1
+      await swap(i, m)
+      if (rows[i].timedMode) await step('timed', i)
+      await step('amount', i)
+      await step(k, i)
+      await step('save')
+    }
     for (const [k, count] of done) expect(count, `操作 ${k} が一度も行われていない（種 ${seed}：${log.join(' ')}）`).toBeGreaterThan(0)
     expect(calls.filter(isSave).every((c) => c.path === '/api/prescriptions/rx-draft/draft' && c.body.patientId === 'p-1')).toBe(true)
     expect(calls.filter(isFinalize)).toEqual([])
@@ -562,8 +665,11 @@ describe('#821(1) PR #1529 の申し送り：確定の窓で、分からない�
     return screen.findByRole('dialog', { name: '記録を確定する' })
   }
 
-  it('記録の確定の窓：処方を作れたか分からない間は「なし」と言わず、確かめられていない処方があると書く', async () => {
-    const w = withRecord(copyScene())
+  it.each<[string, Rx[]]>([
+    ['ほかの処方は0件', []],
+    ['ほかに確定した処方が1件。「確定 1 件」とだけ書かない', [rx(p1, 'rx-fin', { versions: [ver('rx-fin', 1, { lines: [line(1, 'ZX0020', drugZ)] })] })]],
+  ])('記録の確定の窓：処方を作れたか分からない間は「なし」と言わず、確かめられていない処方があると書く（%s）', async (_, others) => {
+    const w = withRecord(copyScene(others))
     serve(w)
     show()
     await openCopy()
