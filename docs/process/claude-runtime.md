@@ -149,6 +149,7 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
 
 - 断られた記録は、作業 VM で `journalctl -u ssh --since today --grep MaxStartups` を実行すると読める。
 - `claude-transport.py` を変えたら、管理者が各実行 VM の `/usr/local/libexec/zero/` に入れ直す。取り込んだだけでは効かない。
+- `claude-git.sh`（Claude Code が内部で動かす Git の中継。プロファイルの `bin/git`）を変えたら、管理者が各実行 VM で `install-claude-profile.sh` を流し直す（「実行 VM」の3）。取り込んだだけでは効かない（#1534）。
 - 入っている版が新しいかは、管理者が実行 VM で、レビュー済みの作業コピーと比べる（何も出なければ同じ）。
 
   ```bash
