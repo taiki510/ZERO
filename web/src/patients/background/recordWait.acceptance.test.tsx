@@ -20,12 +20,23 @@ type Clinic = {
   server: Server
   /** ほかの職員が P1 のその件（原因・病名・薬の名前）を取り消した。 */
   retract: (name: string) => Promise<void>
+  /** ほかの職員が P1 のその件を先に訂正した（アレルギーは症状、既往は補足、薬は用法を value にする。版が進む）。 */
+  correct: (name: string, value: string) => Promise<void>
+  /** ほかの職員が継続管理の作業を閉じた。以後の書き込みは 409 task-closed（care-followup.md 8.5）。 */
+  closeTask: () => void
+  /** P1 の件と連絡の中身（ID・版・時刻を除く）。 */
+  contents: () => Promise<string[]>
   /** 患者の、いまサーバーにある記録の全部（取り消しの理由・終了の時期・「なし」の出どころを含む）。 */
   state: (patientId?: string) => Promise<string>
 }
 const offline = (): Response => {
   throw new TypeError('offline')
 }
+
+/** アレルギーと既往歴・他院の処方薬の読みの答えにある件（服用終了を除く）。 */
+const entriesOf = ([allergies, medical]: Json[]) =>
+  [...(allergies!.categories as Json[]).flatMap((x) => x.entries as Json[]), ...((medical!.medicalHistory as Json).entries as Json[]), ...((medical!.outsideMedications as Json).activeEntries as Json[])]
+const lists = ['allergies', 'medical-background']
 
 /** P1 に、薬・食物のアレルギー、既往2件、他院の薬2件がある。 */
 async function serveBackgrounds(): Promise<Clinic> {
@@ -61,7 +72,12 @@ async function serveBackgrounds(): Promise<Clinic> {
     }
   }
   const rest = server.first
+  let taskClosed = false
   server.first = (c) => {
+    if (c.path === '/api/care/staff-candidates') return reply({ items: [{ staffId: clinicNurse.staffId, displayName: '架空 看子', roles: ['nurse'], isCurrentUser: true }] })
+    if (taskClosed && c.path === '/api/care/tasks/t-3')
+      return Promise.resolve(rest(c)!).then(async (r) => reply({ ...((await r.json()) as Json), status: 'done', outcome: 'other', closedAt: jst('10:12'), closedBy: doctor, closeNote: null }))
+    if (taskClosed && c.method === 'POST' && c.path.startsWith('/api/care/tasks/t-3/')) return problem(409, 'task-closed')
     if (c.method === 'GET' && /^\/api\/patients\/p-[123]\/(allergies|medical-background)(\/refresh)?$/.test(c.path)) return Promise.resolve(rest(c)!).then(async (r) => reply(read(c, (await r.json()) as Json)))
     if (c.method !== 'POST') return rest(c)
     const entryId = /\/entries\/([^/]+)\//.exec(c.path)?.[1] ?? ''
@@ -79,12 +95,19 @@ async function serveBackgrounds(): Promise<Clinic> {
     const write = /^\/api\/patients\/(p-[123])\/.*\/(retraction|discontinuation|reconfirmation|none-confirmations)$/.exec(c.path)
     if (write === null) return rest(c)
     if (c.body.patientId !== write[1]) return problem(409, 'patient-mismatch')
-    reasons.push({ path: c.path, ...c.body })
-    if (write[2] === 'retraction') retracted.add(entryId)
-    if (write[2] === 'discontinuation') ended.set(entryId, (c.body.endedPeriod as string | null) ?? null)
-    if (write[2] === 'none-confirmations')
-      none[`${write[1]}:${/\/categories\/(\w+)\//.exec(c.path)?.[1] ?? ''}`] = { stateEventId: 's-none', confirmedAt: jst('10:12'), confirmedOn: '2026-12-17', confirmedBy: doctor, source: c.body.source, lastCheckedOn: null }
-    return reply({ versionId: 'w-1', stateEventId: 's-w', recordedBy: doctor }, 201)
+    const record = () => {
+      reasons.push({ path: c.path, ...c.body })
+      if (write[2] === 'retraction') retracted.add(entryId)
+      if (write[2] === 'discontinuation') ended.set(entryId, (c.body.endedPeriod as string | null) ?? null)
+      if (write[2] === 'none-confirmations')
+        none[`${write[1]}:${/\/categories\/(\w+)\//.exec(c.path)?.[1] ?? ''}`] = { stateEventId: 's-none', confirmedAt: jst('10:12'), confirmedOn: '2026-12-17', confirmedBy: doctor, source: c.body.source, lastCheckedOn: null }
+      return reply({ versionId: 'w-1', stateEventId: 's-w', recordedBy: doctor }, 201)
+    }
+    if (entryId === '') return record()
+    // 件への操作は、今の版を指していなければ断る（patient-background.md 5.2節）
+    return Promise.all(lists.map(async (p) => (await rest({ ...c, method: 'GET', path: `/api/patients/${write[1]}/${p}` })!).json() as Promise<Json>)).then((all) =>
+      entriesOf(all).find((e) => e.entryId === entryId)?.versionId === c.body.expectedVersionId ? record() : problem(409, 'version-conflict'),
+    )
   }
   const post = (path: string, body: Json) => fetch(`/api/patients/p-1/${path}`, { method: 'POST', body: JSON.stringify({ ...body, patientId: 'p-1' }) })
   await post('allergies/entries', { requestId: 'r-1', category: 'food', cause: '架空の果物', symptom: null })
@@ -92,14 +115,29 @@ async function serveBackgrounds(): Promise<Clinic> {
   for (const [i, drugName] of ['架空薬B', '架空薬C'].entries())
     await post('medical-background/outside-medications/entries', { requestId: `r-${i + 3}`, drugName, dosage: null, prescriber: { kind: 'otc_supplement' }, source: 'self_report' })
   server.calls.length = 0
+  const readAll = async () => entriesOf((await Promise.all(lists.map(async (p) => (await fetch(`/api/patients/p-1/${p}`)).json()))) as Json[])
+  const named = async (name: string) => {
+    const found = (await readAll()).find((e) => [e.cause, e.conditionName, e.drugName].includes(name))
+    if (found === undefined) throw new Error(`「${name}」の件がない`)
+    return found
+  }
   return {
     server,
     retract: async (name) => {
-      const lists = (await Promise.all(['allergies', 'medical-background'].map(async (p) => (await fetch(`/api/patients/p-1/${p}`)).json()))) as Json[]
-      const entries = [...(lists[0]!.categories as Json[]).flatMap((x) => x.entries as Json[]), ...((lists[1]!.medicalHistory as Json).entries as Json[]), ...((lists[1]!.outsideMedications as Json).activeEntries as Json[])]
-      const found = entries.find((e) => [e.cause, e.conditionName, e.drugName].includes(name))
-      if (found === undefined) throw new Error(`「${name}」の件がない`)
-      retracted.add(String(found.entryId))
+      retracted.add(String((await named(name)).entryId))
+    },
+    correct: async (name, value) => {
+      const { entryId, versionId, version: _version, ...content } = await named(name)
+      const [list, field] = 'cause' in content ? ['allergies', 'symptom'] : ['medical-background', 'conditionName' in content ? 'note' : 'dosage']
+      expect((await post(`${list}/entries/${String(entryId)}/versions`, { ...content, [field]: value, expectedVersionId: versionId })).status, 'ほかの職員の訂正が通らない').toBe(201)
+    },
+    closeTask: () => {
+      taskClosed = true
+    },
+    contents: async () => {
+      const contacts = ((await (await fetch('/api/care/tasks/t-3')).json()) as Json).contacts as Json[]
+      const ids = ['entryId', 'versionId', 'version', 'attemptId', 'recordedAt', 'recordedBy']
+      return [...(await readAll()), ...contacts].map((e) => JSON.stringify(Object.entries(e).filter(([k]) => !ids.includes(k)).sort(([x], [y]) => (x < y ? -1 : 1))))
     },
     state: async (patientId = 'p-1') => {
       const parts = await Promise.all([`/api/patients/${patientId}/allergies`, `/api/patients/${patientId}/medical-background`, '/api/care/tasks/t-3'].map(async (p) => (await fetch(p)).text()))
@@ -336,7 +374,7 @@ describe('#1492 受入条件1・2・3（HZ-110）：記録の応答を待つ間�
       ([
         ['400', refused(400, 'validation')],
         ['409（同じ鍵で別の中身）', refused(409, reusedType(name))],
-        ...(name === '継続管理の連絡' ? [] : [['403（権限がない）', refused(403, 'forbidden')]]),
+        ['403（権限がない）', refused(403, 'forbidden')],
       ] as [string, Outcome][]).map(([what, outcome]) => [name, what, outcome] as const),
     ),
   )('%s：断られた（%s）。送ったものも待つ間に書いたものも残り、また書けて、送り直せば直した中身で記録される', async (name, _what, outcome) => {
@@ -495,16 +533,16 @@ describe('#1492 受入条件1・2（HZ-110・UI-5-10）：訂正の応答を待�
 
 // ---- 確かめの窓の中の入力 ----
 
-type Window = { open: () => boolean; first: Field; more: Field; run: string; path: RegExp }
+type Window = { open: () => boolean; first: Field; more: Field; run: string; path: RegExp; /** 対象の件の名前（「なし」には件がない）。 */ old: string | null }
 const reasonWindow = (section: () => HTMLElement, old: string): Window => ({
-  open: () => press('取り消す', entryRow(section, old)), first: inBox(dialog, /理由/, '架空の取り違え'), more: inBox(dialog, /理由/, '架空の取り違え。正しくは別の人'), run: '取り消す', path: /\/retraction$/,
+  open: () => press('取り消す', entryRow(section, old)), first: inBox(dialog, /理由/, '架空の取り違え'), more: inBox(dialog, /理由/, '架空の取り違え。正しくは別の人'), run: '取り消す', path: /\/retraction$/, old,
 })
 const windows: Record<string, Window> = {
   'アレルギーの取り消しの理由': reasonWindow(allergy, '架空抗菌薬K'),
   '既往歴の取り消しの理由': reasonWindow(medical, '架空の胃潰瘍'),
   '他院の薬の取り消しの理由': reasonWindow(medical, '架空薬B'),
-  '服用終了の時期': { open: () => press('服用終了にする', entryRow(medical, '架空薬B')), first: inBox(dialog, /終了の時期/, '架空の11月'), more: inBox(dialog, /終了の時期/, '架空の11月の終わり'), run: '服用終了にする', path: /\/discontinuation$/ },
-  '「なし」の出どころ': { open: () => press('なし（確認済み）を記録する', allergy()), first: inSelect(dialog, 'self_report'), more: inSelect(dialog, 'family_report'), run: 'なし（確認済み）を記録する', path: /\/none-confirmations$/ },
+  '服用終了の時期': { open: () => press('服用終了にする', entryRow(medical, '架空薬B')), first: inBox(dialog, /終了の時期/, '架空の11月'), more: inBox(dialog, /終了の時期/, '架空の11月の終わり'), run: '服用終了にする', path: /\/discontinuation$/, old: '架空薬B' },
+  '「なし」の出どころ': { open: () => press('なし（確認済み）を記録する', quietly(() => within(allergy()).getByRole('row', { name: /^その他/ }))), first: inSelect(dialog, 'self_report'), more: inSelect(dialog, 'family_report'), run: 'なし（確認済み）を記録する', path: /\/none-confirmations$/, old: null },
 }
 
 describe('#1492 受入条件1〜3（同じ形の欄。HZ-110）：確かめの窓の中の入力も、応答を待つ間に書き足したものが知らせなしに消えない', () => {
@@ -559,6 +597,329 @@ describe('#1492 受入条件1〜3（同じ形の欄。HZ-110）：確かめの�
   })
 })
 
+// ---- 次の操作まで続けた場合（実装前の確かめで足りないとされた3点。残っているだけでなく、続けて記録できるか） ----
+
+/** 段を片付けた後に、同じ段を開き直す。 */
+const reopen = (scene: Scene) => (scene === scenes.継続管理の連絡 ? scene.another.begin() : scene.begin())
+/** 残っている段を送る。残った分を「記録した件の訂正」として送る作りでもよい。 */
+const sendLeft = async (section: () => HTMLElement): Promise<boolean> => {
+  const pressed = dialogOpen() || press(/^(記録する|.*確かめる)$/, quietly(section))
+  const sent = dialogOpen() ? press('訂正する', dialog()) : pressed
+  await settle()
+  return sent
+}
+/** 空のままの欄（ラジオは、同じ組のどれも選んでいない）。 */
+const blank = (f: Field): boolean => {
+  const el = f.el()
+  if (el === null) return false
+  return f.value === null ? document.querySelectorAll(`input[type="radio"][name="${el.name}"]:checked`).length === 0 : el.value === ''
+}
+const names = (fields: readonly Field[]) => fields.map((f) => f.name)
+const expectNoDuplicate = async (clinic: Clinic) => {
+  const contents = await clinic.contents()
+  expect(contents.filter((x, i) => contents.indexOf(x) !== i), '同じ中身の件が2件ある').toEqual([])
+}
+
+describe('#1492 受入条件1（HZ-110。次の操作まで）：記録された後に残った分を、続けて記録できる', () => {
+  it.each(sceneNames.flatMap((name) => [[name, '1つの欄だけ', 1] as const, [name, '全部の欄', 99] as const]))('%s：待つ間に%sを書き足し、201の後にもう一度送ると、書いた内容が記録に入る（残らない作りなら、開き直して入れると記録できる）', async (name, _what, n) => {
+    const scene = scenes[name]!
+    const { clinic, gate, entries } = await waiting(scene)
+    const more = scene.more.slice(0, n)
+    const typed = more.filter(write)
+    await gate.release(recorded)
+    await expectKept(typed, clinic, `${name}が記録された後`)
+    let wanted: readonly Field[] = typed.filter(has)
+    if (wanted.length === 0) {
+      expect(reopen(scene), '記録された後に、もう一度書き始められない').toBe(true)
+      await settle()
+      for (const f of [...scene.fill, ...more]) expect(write(f), f.name).toBe(true)
+      wanted = more
+    }
+    for (const f of scene.fill.filter(blank)) expect(write(f), f.name).toBe(true)
+    expect(await sendLeft(scene.section), '残った分を送る操作がない').toBe(true)
+    const state = await clinic.state()
+    expect(names(wanted.filter((f) => !state.includes(f.mark))), '残った分が、もう一度送っても記録に入らない').toEqual([])
+    expect([entries + 1, entries + 2]).toContain(scene.count(state))
+    await expectNoDuplicate(clinic)
+  })
+
+  it.each(Object.keys(corrections))('%s：待つ間に窓を閉じて書き足し、201の後にもう一度訂正すると、書いた内容が記録に入る（残らない作りなら、もう一度［直す］を押して入れると記録できる）', async (name) => {
+    const c = corrections[name]!
+    const clinic = await beginCorrection(c)
+    const entries = (await clinic.contents()).length
+    const gate = holdNext(clinic.server, versions)
+    sendCorrection(c)
+    await gate.sent()
+    press('やめる', dialog())
+    const typed = c.more.filter(write)
+    await gate.release(recorded)
+    await expectKept(typed, clinic, `${name}の後`)
+    let wanted: readonly Field[] = typed.filter(has)
+    if (wanted.length === 0) {
+      expect(press('直す', entryRow(c.section, c.old))).toBe(true)
+      expect(names(c.more.filter((f) => !write(f)))).toEqual([])
+      wanted = c.more
+    }
+    expect(await sendLeft(c.section), '残った分を送る操作がない').toBe(true)
+    const state = await clinic.state()
+    expect(names(wanted.filter((f) => !state.includes(f.mark))), '残った分が、もう一度送っても記録に入らない').toEqual([])
+    expect(await clinic.contents()).toHaveLength(entries)
+  })
+})
+
+describe('#1492 受入条件2（HZ-110。次の操作まで）：失敗や衝突が2回続いた後も、入力が残り、記録まで進める', () => {
+  /** どれも記録されていない失敗。certain：2回目が「記録していない」と分かる断り（また書けるはず）。 */
+  const twice: [string, (name: string) => readonly [Outcome, Outcome], boolean][] = [
+    ['500 → 500', () => [refused(500, 'internal-error'), refused(500, 'internal-error')], false],
+    ['切断 → 切断', () => [offline, offline], false],
+    ['500 → 400', () => [refused(500, 'internal-error'), refused(400, 'validation')], true],
+    ['400 → 400', () => [refused(400, 'validation'), refused(400, 'validation')], true],
+    ['403 → 403', () => [refused(403, 'forbidden'), refused(403, 'forbidden')], true],
+    ['409 → 409（同じ鍵で別の中身）', (name) => [refused(409, reusedType(name)), refused(409, reusedType(name))], true],
+  ]
+  it.each(sceneNames.flatMap((name) => twice.map(([what, outcomes, certain]) => [name, what, outcomes, certain] as const)))('%s：%s の後に送ると、書いた中身で1件だけ記録される', async (name, _what, outcomes, certain) => {
+    const scene = scenes[name]!
+    const [one, two] = outcomes(name)
+    const { clinic, gate, entries } = await waiting(scene)
+    const all = [...scene.fill, ...scene.more]
+    const early = scene.more.slice(0, 1).filter(write)
+    await gate.release(one)
+    expect(names((early.length > 0 ? early : scene.fill).filter((f) => !has(f))), '1回目の後に消えた').toEqual([])
+    scene.more.forEach(write)
+    const shown = all.filter(has)
+    const second = holdNext(clinic.server, scene.path)
+    expect(resend(scene), '1回目の後に、もう一度送る操作がない').toBe(true)
+    await second.sent()
+    await second.release(two)
+    expect(names(shown.filter((f) => !has(f))), '2回目の後に消えた').toEqual([])
+    if (certain) expect(names(scene.more.filter((f) => !has(f) && !write(f))), '断られた後も書けないまま').toEqual([])
+    const last = all.filter(has)
+    expect(last).not.toEqual([])
+    expect(resend(scene), '2回目の後に、もう一度送る操作がない').toBe(true)
+    await settle()
+    const state = await clinic.state()
+    expect(scene.count(state), '1件だけ記録されている').toBe(entries + 1)
+    expect(names(last.filter((f) => !state.includes(f.mark))), '送った中身が記録にない').toEqual([])
+  })
+
+  it.each(sceneNames)('%s：切断（実は記録済み）→ 切断 → 書き足さずにもう一度送っても、1件のまま', async (name) => {
+    const scene = scenes[name]!
+    const { clinic, gate, entries } = await waiting(scene)
+    await gate.release(lostAfter)
+    const second = holdNext(clinic.server, scene.path)
+    expect(resend(scene)).toBe(true)
+    await second.sent()
+    await second.release(lostAfter)
+    expect(resend(scene), '2回目の後に、もう一度送る操作がない').toBe(true)
+    await settle()
+    const state = await clinic.state()
+    expect(scene.count(state)).toBe(entries + 1)
+    expect(names(scene.fill.filter((f) => !state.includes(f.mark)))).toEqual([])
+  })
+
+  it.each(sceneNames)('%s：切断（実は記録済み）→ 書き足して送る → 409 → もう一度押すと、書き足した分も記録に入り、同じ中身の件は2件にならない（書き足せない作りなら1件のまま）', async (name) => {
+    const scene = scenes[name]!
+    const { clinic, gate, entries } = await waiting(scene)
+    await gate.release(lostAfter)
+    const later = scene.more.filter((f) => has(f) || write(f))
+    expect(resend(scene)).toBe(true)
+    await settle()
+    await expectKept(later, clinic, '書き足して送った後')
+    /** 記録に入っていない、書き足した分。消えたと知らせたものは除くが、画面に残ったまま送れないものは除かない。 */
+    const pending = async () => {
+      const state = await clinic.state()
+      return names(later.filter((f) => !state.includes(f.mark) && (has(f) || !told())))
+    }
+    for (let i = 0; i < 2 && (await pending()).length > 0; i++) await sendLeft(scene.section)
+    expect(await pending(), '何度押しても、書き足した分が記録に入らない').toEqual([])
+    const state = await clinic.state()
+    expect(names(scene.fill.filter((f) => !state.includes(f.mark))), '最初に送ったものが記録にない').toEqual([])
+    expect(scene.count(state)).toBeGreaterThan(entries)
+    if (later.length === 0) expect(scene.count(state)).toBe(entries + 1)
+    await expectNoDuplicate(clinic)
+  })
+
+  /** 訂正を送る。前の失敗で窓が開いたままなら、その窓から送る。 */
+  const correctAgain = async (c: Correction) => {
+    if (!dialogOpen()) expect(press('訂正を確かめる', c.section()), '［訂正を確かめる］を押せない').toBe(true)
+    expect(press('訂正する', dialog()), '［訂正する］を押せない').toBe(true)
+    await settle()
+  }
+  it.each(Object.keys(corrections))('%s：ほかの職員が2回続けて先に訂正した（409 → 409）。直した内容が毎回残り、最後は読み直した版で記録される', async (name) => {
+    const c = corrections[name]!
+    const clinic = await beginCorrection(c)
+    const entries = (await clinic.contents()).length
+    await clinic.correct(c.old, '架空の別の職員の訂正1')
+    await correctAgain(c)
+    expect(has(c.first), '1回目の409で消えた').toBe(true)
+    expect(await clinic.state(), '古い版で上書きした').toContain('架空の別の職員の訂正1')
+    expect(names(c.more.filter((f) => !write(f))), '409の後に書けない').toEqual([])
+    await clinic.correct(c.old, '架空の別の職員の訂正2')
+    await correctAgain(c)
+    expect(names(c.more.filter((f) => !has(f))), '2回目の409で消えた').toEqual([])
+    expect(await clinic.state(), '古い版で上書きした').toContain('架空の別の職員の訂正2')
+    await correctAgain(c)
+    const state = await clinic.state()
+    expect(names(c.more.filter((f) => !state.includes(f.mark))), '読み直した後に送っても、訂正が記録に入らない').toEqual([])
+    expect(await clinic.contents()).toHaveLength(entries)
+  })
+
+  it.each(
+    Object.keys(corrections).flatMap((name) =>
+      ([
+        ['500 → 500', refused(500, 'internal-error'), refused(500, 'internal-error')],
+        ['400 → 400', refused(400, 'validation'), refused(400, 'validation')],
+        ['403 → 403', refused(403, 'forbidden'), refused(403, 'forbidden')],
+        ['切断（実は記録済み）→ 切断', lostAfter, lostAfter],
+      ] as [string, Outcome, Outcome][]).map(([what, one, two]) => [name, what, one, two] as const),
+    ),
+  )('%s：%s の後にもう一度送ると、直した内容で記録される', async (name, _what, one, two) => {
+    const c = corrections[name]!
+    const clinic = await beginCorrection(c)
+    const entries = (await clinic.contents()).length
+    for (const outcome of [one, two]) {
+      const gate = holdNext(clinic.server, versions)
+      await correctAgain(c)
+      await gate.sent()
+      await gate.release(outcome)
+      expect(has(c.first), '直した内容が消えた').toBe(true)
+    }
+    await correctAgain(c)
+    expect(await clinic.state()).toContain(c.first.mark)
+    expect(await clinic.contents()).toHaveLength(entries)
+    expect(dialogOpen(), '訂正できたのに窓が開いたまま').toBe(false)
+  })
+
+  it.each(
+    Object.keys(windows).flatMap((name) =>
+      ([
+        ['409 → 409（先に変えられた）', null],
+        ['500 → 500', refused(500, 'internal-error')],
+        ['400 → 400', refused(400, 'validation')],
+        ['403 → 403', refused(403, 'forbidden')],
+      ] as [string, Outcome | null][]).map(([what, outcome]) => [name, what, outcome] as const),
+    ),
+  )('%s：%s の後も、最後に入れた内容が窓（閉じていれば、開き直した窓）に残り、送れば記録される', async (name, _what, outcome) => {
+    const w = windows[name]!
+    const clinic = await start(nurse)
+    expect(w.open()).toBe(true)
+    for (const [i, input] of [w.first, w.more].entries()) {
+      expect(write(input), `${i + 1}回目に書けない`).toBe(true)
+      // 409：ほかの職員が件を先に訂正した。件のない「なし」だけは、応答を差し替える
+      if (outcome === null && w.old !== null) await clinic.correct(w.old, `架空の別の職員の訂正${i + 1}`)
+      const gate = outcome === null && w.old !== null ? null : holdNext(clinic.server, w.path)
+      expect(press(w.run, dialog())).toBe(true)
+      await gate?.sent()
+      await gate?.release(outcome ?? refused(409, 'version-conflict'))
+      await settle()
+      expect(posts(clinic, w.path)).toBe(i + 1)
+      if (!dialogOpen()) expect(w.open(), '窓を開き直せない').toBe(true)
+      await settle()
+      expect(has(input), `${i + 1}回目の後に、入れた内容が窓に残っていない`).toBe(true)
+    }
+    expect(press(w.run, dialog())).toBe(true)
+    await settle()
+    expect(await clinic.state(), '読み直した後に送っても記録されない').toContain(w.more.mark)
+    expect(dialogOpen()).toBe(false)
+  })
+
+  // A の件が409で閉じた後に、別の件 B の操作をしてから、A の窓を開き直す
+  const otherEnd: Window = { ...windows['服用終了の時期']!, old: '架空薬C', open: () => press('服用終了にする', entryRow(medical, '架空薬C')), first: inBox(dialog, /終了の時期/, '架空の8月') }
+  const otherReason = (section: () => HTMLElement, old: string): Window => ({ ...reasonWindow(section, old), first: inBox(dialog, /理由/, '架空の別の件の理由') })
+  const addAllergy = async () => {
+    const scene = scenes.アレルギー!
+    expect(scene.begin()).toBe(true)
+    for (const f of scene.fill) expect(write(f)).toBe(true)
+    expect(press('記録する', allergy())).toBe(true)
+  }
+  const unchanged = async () => void expect(press('変わりない', entryRow(medical, '架空の骨折'))).toBe(true)
+  const pairs: Record<string, { other: Window; light: () => Promise<void> }> = {
+    'アレルギーの取り消しの理由': { other: otherReason(allergy, '架空の果物'), light: addAllergy },
+    '「なし」の出どころ': { other: otherReason(allergy, '架空の果物'), light: addAllergy },
+    '既往歴の取り消しの理由': { other: otherReason(medical, '架空薬C'), light: unchanged },
+    '他院の薬の取り消しの理由': { other: otherReason(medical, '架空の骨折'), light: unchanged },
+    '服用終了の時期': { other: otherEnd, light: unchanged },
+  }
+  it.each(Object.keys(pairs).flatMap((name) => (['別の件の窓の操作が記録された', '別の件の窓の操作も409', '窓のない操作（記録の段・変わりない）が記録された'] as const).map((what) => [name, what] as const)))('%s（A）が409で閉じた後に、%s。A の窓を開き直すと、入れた内容が残っている（または、消えたと知らせている）。残っていれば記録できる', async (name, what) => {
+    const a = windows[name]!
+    const { other, light } = pairs[name]!
+    const clinic = await start(nurse)
+    const conflict = async (w: Window, input: Field) => {
+      expect(w.open()).toBe(true)
+      expect(write(input)).toBe(true)
+      const gate = holdNext(clinic.server, w.path)
+      expect(press(w.run, dialog())).toBe(true)
+      await gate.sent()
+      await gate.release(refused(409, 'version-conflict'))
+      if (dialogOpen()) press('やめる', dialog())
+      await settle()
+    }
+    await conflict(a, a.more)
+    let said = false
+    if (what === '別の件の窓の操作も409') await conflict(other, other.first)
+    else if (what === '別の件の窓の操作が記録された') {
+      expect(other.open()).toBe(true)
+      expect(write(other.first)).toBe(true)
+      expect(press(other.run, dialog())).toBe(true)
+      await settle()
+      expect(await clinic.state()).toContain(other.first.mark)
+    } else await light()
+    await settle()
+    said = told()
+    expect(a.open(), 'A の窓を開き直せない').toBe(true)
+    await settle()
+    if (!said) await expectKept([a.more], clinic, 'A の窓を開き直した後')
+    if (!has(a.more)) expect(write(a.more)).toBe(true)
+    expect(press(a.run, dialog())).toBe(true)
+    await settle()
+    expect(await clinic.state(), 'A に入れた内容が記録にない').toContain(a.more.mark)
+    if (what !== '別の件の窓の操作も409') return
+    // A を記録した後も、B に入れた内容が残っている
+    said = said || told()
+    expect(other.open(), 'B の窓を開き直せない').toBe(true)
+    await settle()
+    if (!said) await expectKept([other.first], clinic, 'B の窓を開き直した後')
+  })
+})
+
+describe('#1492 受入条件2・3（HZ-110。同じ形の欄）：連絡を書いている間・送って待つ間に、ほかの職員が作業を閉じても、書いたものが知らせなしに消えない', () => {
+  const scene = scenes.継続管理の連絡!
+  /** 書式が消えても、書いたメモを読むだけの文で示していれば、画面に残っていると数える。 */
+  const seen = (f: Field) => has(f) || screenText().includes(f.value ?? f.name)
+  const afterClosed = async (clinic: Clinic, entries: number, fields: readonly Field[]) => {
+    // 閉じたと読み直した：開いている作業の操作の帯がなくなる
+    await waitFor(() => expect(screen.queryByRole('button', { name: '作業を閉じる' }), '閉じた作業として読み直していない').toBeNull())
+    expect(scene.count(await clinic.state()), '閉じた作業に連絡が入った').toBe(entries)
+    expect(told() ? [] : names(fields.filter((f) => !seen(f))), '書いたものが画面になく、消えたことも知らせていない').toEqual([])
+  }
+  it('書いている間に閉じられ、送って断られた（409 task-closed）', async () => {
+    const clinic = await start(scene)
+    const entries = scene.count(await clinic.state())
+    for (const f of scene.fill) expect(write(f)).toBe(true)
+    clinic.closeTask()
+    expect(press('記録する', contact())).toBe(true)
+    await settle()
+    expect(posts(clinic, scene.path)).toBe(1)
+    await afterClosed(clinic, entries, scene.fill)
+  })
+  it('送って待つ間に閉じられ、断られた（409 task-closed）。待つ間に書き足したものも', async () => {
+    const { clinic, gate, entries } = await waiting(scene)
+    const typed = scene.more.slice(0, 1).filter(write)
+    clinic.closeTask()
+    await gate.release(recorded)
+    await afterClosed(clinic, entries, [...typed, ...scene.fill.slice(0, typed.length > 0 ? 1 : 2)])
+  })
+  it('書いている間に閉じられ、連絡でない操作（自分に割り当てる）が断られて読み直した', async () => {
+    const clinic = await start(scene)
+    const entries = scene.count(await clinic.state())
+    for (const f of scene.fill) expect(write(f)).toBe(true)
+    clinic.closeTask()
+    expect(press('自分に割り当てる', document.body)).toBe(true)
+    await settle()
+    await afterClosed(clinic, entries, scene.fill)
+  })
+})
+
 describe('#1492 患者の識別（HZ-006・HZ-007・HZ-110）：待つ間に別の患者を開いて書き始めても、前の患者の応答で消えず、混ざらない', () => {
   it.each(
     ['アレルギー', '既往歴', '他院の処方薬'].flatMap((name) =>
@@ -591,6 +952,26 @@ describe('#1492 患者の識別（HZ-006・HZ-007・HZ-110）：待つ間に別�
     await settle()
     expect(await clinic.state('p-2')).toContain('架空の P2 の入力')
     expect(await clinic.state('p-1')).not.toContain('架空の P2 の入力')
+  })
+
+  it('P1 の「なし（確認済み）」の窓が409で閉じ、残した出どころが、P2 の同じ分類の窓に出ない', async () => {
+    const w = windows['「なし」の出どころ']!
+    const clinic = await start(nurse)
+    expect(w.open()).toBe(true)
+    expect(write(w.more)).toBe(true)
+    const gate = holdNext(clinic.server, w.path)
+    expect(press(w.run, dialog())).toBe(true)
+    await gate.sent()
+    await gate.release(refused(409, 'version-conflict'))
+    if (dialogOpen()) press('やめる', dialog())
+    await settle()
+    openLinkedPatient('e-2')
+    await settle()
+    if (dialogOpen()) discard()
+    await waitFor(() => expect(banner().textContent).toContain(visits['e-2'].number))
+    await waitFor(() => expect(w.open()).toBe(true))
+    expect(dialog().textContent).toContain('その他のアレルギー')
+    expect((w.more.el() as HTMLSelectElement).value, 'P1 で選んだ出どころが、P2 の窓に入っている').toBe('')
   })
 })
 
@@ -862,6 +1243,24 @@ describe('#1492 操作の順番を変えても成り立つこと（HZ-110）', (
       live = live.filter((v) => shown.includes(v))
     }
     expect(Object.entries(done).filter(([, k]) => k === 0).map(([o]) => o), '1回も通らなかった操作').toEqual([])
+    // 残っているだけでなく、記録まで進める：応答を届けて窓を閉じ、残っている段を（直す段から先に）送り終えると、書いたものが全部記録にある
+    for (const gate of gates.values()) await gate.release(recorded)
+    if (dialogOpen()) press('やめる', dialog())
+    await settle()
+    for (const card of cards)
+      for (const name of ['訂正を確かめる', '訂正を確かめる', '記録する', '記録する', '記録する']) {
+        const button = within(card.section()).queryByRole('button', { name })
+        if (button === null) continue
+        const form = formOf(button)
+        const required = quietly(() => within(form).getByRole<HTMLInputElement>('textbox', { name: /（必須）/ }))
+        if (required?.value === '') typeInto(required)
+        for (const f of [inSelect(() => form, 'self_report'), inRadio(() => form, '市販薬・サプリメント', '')]) if (f.el() !== null && !has(f)) write(f)
+        press(name, card.section())
+        if (dialogOpen()) press('訂正する', dialog())
+        await settle()
+      }
+    const state = await clinic.state()
+    expect(live.filter((v) => !state.includes(v)), `種 ${seed}：残った段を送っても記録に入らない。操作の列：${steps.join('→')}`).toEqual([])
   })
 })
 
@@ -879,5 +1278,12 @@ describe('試験の部品：偽のサーバーが、二重送信・取り消し�
     expect(await entries()).toBe(first)
     expect(await clinic.state('p-2')).not.toMatch(/架空の目印|架空の理由/)
     expect(careTaskPatient.name).not.toBe('架空　春子')
+    // ほかの職員が先に訂正した件は、古い版では取り消せない。閉じた作業には連絡を足せない
+    await clinic.correct('架空の胃潰瘍', '架空の別の職員の訂正')
+    expect(await send('medical-background/entries/mh-p-1/retraction', { expectedVersionId: 'mhv-p-1', reason: '架空の古い版' })).toBe(409)
+    expect(await clinic.state()).toContain('架空の別の職員の訂正')
+    clinic.closeTask()
+    expect((await fetch('/api/care/tasks/t-3/contacts', { method: 'POST', body: JSON.stringify({ clientRequestId: 'x-2', result: 'reached' }) })).status).toBe(409)
+    expect(await clinic.state()).not.toMatch(/架空の古い版|"reached"/)
   })
 })
