@@ -141,7 +141,7 @@ internal sealed partial class RecordsPortableSection
             }
 
             // 記録の種類によらず、刷れるのは医師だけ（7.4.1）。
-            staffUses.Add((row, "printedBy", new PortableStaffUse(row.Id<StaffId>("printedBy"), At(row.Timestamp("printedAt")), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "printedBy", new PortableStaffUse(row.Id<StaffId>("printedBy"), At(row.Timestamp("printedAt")), Operation.RecordVersionPrint)));
         }
 
         var quoted = reader.Rows(VersionQuotation).Where(q => q.Text("sourceKind") == QuotationCodes.LabResult)

@@ -130,12 +130,12 @@ export class Server {
     return json({ printId: crypto.randomUUID(), printedAt: '2026-12-26T01:31:00Z', paper: paperOf(r, n, this.pages) }, 201)
   }
 
-  private get physician() {
-    return this.session.permissions.includes('record.physician.write')
+  private get canPrint() {
+    return this.session.permissions.includes('record.version.print')
   }
 
   private quotes(v: Version, one: boolean) {
-    return v.quotations.map((q) => (one && this.physician ? q : Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'sameSpecimenUnlinkExists'))))
+    return v.quotations.map((q) => (one && this.canPrint ? q : Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'sameSpecimenUnlinkExists'))))
   }
 
   private row(r: Rec): Json {
@@ -174,7 +174,7 @@ export class Server {
     if (one !== null) {
       const v = r.versions[one - 1]!
       return json({
-        ...head, ...rowOf(one), lastDraftedAt: clinicalAt(r), patientDemographicsVersion: 1, ...v.soap, addendumOf, ...(this.physician ? { patientDemographicsChanged: v.demographicsChanged } : {}), ...nutrition,
+        ...head, ...rowOf(one), lastDraftedAt: clinicalAt(r), patientDemographicsVersion: 1, ...v.soap, addendumOf, ...(this.canPrint ? { patientDemographicsChanged: v.demographicsChanged } : {}), ...nutrition,
         ...(r.recordType === 'nutrition_guidance' ? { guidanceMinutes: 30, guidanceForm: 'individual' } : {}),
       })
     }
@@ -244,7 +244,7 @@ export class Server {
 const base = ['patient.basic.read', 'patient.basic.read.view']
 const history = ['record.history.read', 'record.history.read.view']
 const sessionOf = (role: string, permissions: string[]): Session => ({ userId: `dev-${role}`, displayName: doctor.displayName, roles: [role], permissions, idleTimeoutSeconds: 300 })
-export const physician = sessionOf('physician', [...base, ...history, 'record.physician.write', 'record.physician.write.view', 'lab_result.confirm', 'lab_result.confirm.view'])
+export const physician = sessionOf('physician', [...base, ...history, 'record.physician.write', 'record.physician.write.view', 'record.version.print', 'record.version.print.view', 'lab_result.confirm', 'lab_result.confirm.view'])
 export const nurse = sessionOf('nurse', [...base, ...history])
 export const dietitianSession = sessionOf('dietitian', [...base, ...history])
 export const clerk = sessionOf('clerk', base)

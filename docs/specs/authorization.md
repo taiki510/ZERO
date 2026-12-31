@@ -68,7 +68,7 @@
 
 ## 4. 医師だけの操作（REQ-701 の2）
 
-`PhysicianOnlyOperations`（コードの定数）：`order.confirm`（処方・検査・処置・病名の確定）、`order.nutrition_request.confirm`、`record.physician.write`、`verbal_order.confirm`、`document.write`（文書の作成・確定・訂正・取消・破棄。#550、`documents.md` 8節）。一覧の正本は、要求は REQ-701 の2、実装はコードの定数（`PermissionTable.cs`）で、この節はその写し。検査結果の確認（REQ-604）は REQ-701 の2の一覧にないので入れない（表のとおり医師以外は「×」。tenant-settings.md 11節の6）。
+`PhysicianOnlyOperations`（コードの定数）：`order.confirm`（処方・検査・処置・病名の確定）、`order.nutrition_request.confirm`、`record.physician.write`、`verbal_order.confirm`、`document.write`（文書の作成・確定・訂正・取消・破棄。#550、`documents.md` 8節）、`record.version.print`（確定した記録の版の印刷。#550、`documents.md` 7.4・8節）。一覧の正本は、要求は REQ-701 の2、実装はコードの定数（`PermissionTable.cs`）で、この節はその写し。検査結果の確認（REQ-604）は REQ-701 の2の一覧にないので入れない（表のとおり医師以外は「×」。tenant-settings.md 11節の6）。
 
 区分 Permission の設定の定義は、起動時に `PermissionSettings.EnsureSafe` が確かめ、違えば起動しない（T-F3）：操作が医師だけの操作でない、表の書く操作にある、候補の職種がその行の「△」の職種に限られる、キーが `staff.` で始まり重ならない、1つの操作を2つの定義が変えない。
 
