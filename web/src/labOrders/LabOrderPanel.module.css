@@ -69,13 +69,6 @@
   margin-inline-start: var(--zero-space-5);
 }
 
-/* 低い画面（1366×660）では、前の受付の指示が並ぶとタブが3段に折れ、面の見える高さが約90pxになる。知らせが頼むボタンの下の端まで見えるよう、上の余白を外す（PR #1528 の画面の確認 R2） */
-@media (max-height: 700px) {
-  .unsettled > :first-child {
-    margin-block-start: 0;
-  }
-}
-
 /* 面で使う小さいボタン（28px・14px） */
 .small {
   min-height: var(--zero-control-height-small);
