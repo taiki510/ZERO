@@ -152,12 +152,8 @@
 /* 量・時点ごとの量・投与総量の欄：いつもの幅は短い量に合わせ、長い値（6桁・小数3桁など）は、入れた文字の分だけ広げる。
    末尾の桁が切れると、100000 が 10000 のような別の数に見える（HZ-114）。--rx-chars は入れた文字の数（全角は2。TSX で入れる） */
 .quantity {
-  width: max(var(--rx-usual), calc((var(--rx-chars) + 0.5) * 1ch + 2 * (var(--zero-space-half) + var(--zero-border-width))));
+  width: max(3.5em, calc((var(--rx-chars) + 0.5) * 1ch + 2 * (var(--zero-space-half) + var(--zero-border-width))));
   max-width: 100%;
-}
-
-.amount .quantity {
-  --rx-usual: 3.5em;
 }
 
 .timing {
@@ -208,7 +204,7 @@
 }
 
 .total .quantity {
-  --rx-usual: 4em;
+  width: max(4em, calc((var(--rx-chars) + 0.5) * 1ch + 2 * (var(--zero-space-half) + var(--zero-border-width))));
   margin-inline-start: var(--zero-space-1);
 }
 
