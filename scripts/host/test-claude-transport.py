@@ -189,6 +189,34 @@ class TransportTest(unittest.TestCase):
         self.assertEqual((out.returncode, out.stdout), (2, b"x"))
         self.assertEqual(self.run_transport("shell", "true", cwd=self.root).returncode, 125)
 
+    def test_git_wrapper_keeps_a_temporary_index_apart_from_the_real_one(self):
+        # A caller that stages into a scratch index must never touch the real one (#1534).
+        prefix = self.root / "claude-shell.sh"
+        prefix.write_text(f'#!/bin/bash\nexec "{sys.executable}" "{TRANSPORT}" shell "$@"\n')
+        prefix.chmod(0o700)
+        text = TRANSPORT.with_name("claude-git.sh").read_text(encoding="utf-8")
+        installed = "/usr/local/libexec/zero/claude-shell.sh"
+        self.assertEqual(text.count(installed), 1)
+        wrapper = self.root / "claude-git"
+        wrapper.write_text(text.replace(installed, str(prefix)), encoding="utf-8")
+        wrapper.chmod(0o700)
+
+        def git(*args, **variables):
+            env = {name: value for name, value in self.env.items() if not name.startswith("GIT_")}
+            out = subprocess.run([wrapper, *args], cwd=self.work, env={**env, **variables},
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout.decode()
+
+        git("init", "-q")
+        (self.work / "a.txt").write_text("a\n")
+        scratch = str(self.root / "scratch 'index")
+        git("add", "a.txt", GIT_INDEX_FILE=scratch)
+        self.assertEqual(git("ls-files"), "")
+        self.assertEqual(git("ls-files", GIT_INDEX_FILE=scratch), "a.txt\n")
+        git("add", "a.txt")
+        self.assertEqual(git("ls-files"), "a.txt\n")
+
     def test_shell_can_finish_with_caller_stdin_still_open(self):
         with subprocess.Popen(
             [sys.executable, TRANSPORT, "shell", 'printf "ready\n"'],
