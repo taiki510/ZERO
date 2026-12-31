@@ -272,8 +272,10 @@
     grid-column: 2;
   }
 
+  /* 欄の名前と欄の間を、用法・日数とそろえる（量の欄どうしの間を足さない） */
   .main > .dose::before {
     flex: 1 0 100%;
+    margin-bottom: calc(-1 * var(--zero-space-1));
   }
 
   .main > .usage {
