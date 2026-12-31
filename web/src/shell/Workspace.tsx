@@ -278,6 +278,8 @@ function compareStageOf(reg: RegState | null): CompareStage | null {
 
 /** 帯2の、患者を切り替えた知らせの初め（UI-3-6）。 */
 const SWITCHED = '患者を切り替えました'
+/** この画面の訂正が受け付けられた後だけの、帯2の文の頭（#1351）。 */
+const CORRECTED = '基本情報を訂正しました'
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
 
@@ -945,6 +947,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
     // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
     if (opened === null || openedToken.current !== opened.token) return
+    // 前の「訂正しました」は、断られた後（ほかの操作の後も）には残さない。断られた訂正の完了と読むため（#1391）
+    if (cause === 'others') setBannerNotice((cur) => (cur !== null && cur.startsWith(CORRECTED) ? null : cur))
     const mine = generation.current
     const seq = ++reloadSeq.current
     const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
@@ -952,7 +956,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
     if (r.kind === 'ok') {
       if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
-        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : '基本情報を訂正しました'}：${r.detail.name}`)
+        setBannerNotice(`${cause === 'others' ? '基本情報が変わっていました' : CORRECTED}：${r.detail.name}`)
       }
       // 待つ間に段を終えていることがあるので、今の値の中身だけを替える
       setOpened((cur) => (cur !== null && cur.token === opened.token ? { ...cur, detail: r.detail } : cur))
@@ -2995,6 +2999,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onOpenHistory={can(PERM.history) ? () => go('history') : undefined}
                 detail={opened.detail}
                 reload={reload}
+                myStaffId={session.staffId}
                 notices={notices}
                 compare={compareRequest}
                 onOpenOther={openFromList}

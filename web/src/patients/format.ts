@@ -61,6 +61,16 @@ export function storedKana(value: string): string {
   return normalizeKana(value).value.replaceAll(' ', '　')
 }
 
+/** 郵便番号をサーバーの保存の形にそろえる（DemographicsInput.NormalizePostalCode：NFKC の後、空白とハイフンを除く。空なら null）。 */
+export function storedPostalCode(value: string): string | null {
+  return value.trim() === '' ? null : value.normalize('NFKC').replace(/[ 　-]/g, '')
+}
+
+/** 電話番号をサーバーの保存の形にそろえる（DemographicsInput.NormalizePhone：NFKC の後、空白・ハイフン・丸括弧を除く。空なら null）。 */
+export function storedPhone(value: string): string | null {
+  return value.trim() === '' ? null : value.normalize('NFKC').replace(/[ 　\-()]/g, '')
+}
+
 /** 地域（日本）の今日の日付（入力の確かめのためだけに使う。4.1節）。 */
 export function todayInJapan(now: Date = new Date()): { y: number; m: number; d: number } {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })
