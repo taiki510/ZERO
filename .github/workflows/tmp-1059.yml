@@ -1,0 +1,73 @@
+# 一時的な確かめ（#1059）：cleanup が、取り消し・publish の失敗のときも動くか。確かめたら消す
+name: tmp-1059
+on:
+  push:
+    branches: [infra/1059-artifact-storage]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-1059
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo x >part.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-album-part-${{ matrix.part }}
+          path: part.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: other-${{ matrix.part }}
+          path: part.txt
+          retention-days: 1
+      - name: 名前が不正で必ず失敗するアップロード（continue-on-error でジョブが落ちないこと）
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "bad:name"
+          path: part.txt
+      - run: sleep 120
+  publish:
+    needs: [build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: exit 1
+  cleanup:
+    name: 受け渡しの成果物を消す（この実行の screen-album-part-* だけ）
+    needs: [build, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # この実行の成果物を消すためだけに使う。リポジトリの中身は読まない（チェックアウトしない）
+      actions: write
+    steps:
+      - name: この実行の screen-album-part-* を消し、残っていないことを確かめる
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          for pause in 0 5 15 30; do
+            sleep "$pause"
+            ids="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name | startswith("screen-album-part-")) | .id')" || continue
+            if [ -z "$ids" ]; then echo "残っている screen-album-part-* はありません"; exit 0; fi
+            for id in $ids; do
+              echo "消す：$id"
+              gh api -X DELETE "repos/$REPOSITORY/actions/artifacts/$id" || true
+            done
+          done
+          echo "::error::screen-album-part-* を消しきれたことを確かめられません（1日たてば期限で消える）"
+          exit 1
