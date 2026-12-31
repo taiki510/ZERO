@@ -429,6 +429,8 @@ test('#823・UI-7-2（画面の設計4節）：Tab は、一覧を読み直す �
   await page.setViewportSize({ width: 1366, height: 768 })
   await serveDays(page)
   await openAppointments(page)
+  // 担当医の欄は一覧とは別の読み出し（/api/reception/options）が届いてから出る。出る前に Tab を始めると止まりから抜ける（#1589）
+  await expect(main(page).getByLabel('担当医')).toBeVisible()
   await button(page, '一覧を読み直す').focus()
   const stops: string[] = []
   for (let i = 0; i < 16; i++) {
