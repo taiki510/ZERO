@@ -839,12 +839,17 @@ describe('#1510 コメントの3（HZ-005・HZ-007・患者の識別）：候補
     expect(server.writes).toEqual([])
   })
 
-  it('対照（止めすぎない）：確かめの窓で［この画面に残る］を選んだ後に届けば、段が出る。続けて別の候補を押したら、後から押した候補の段だけが出る', async () => {
+  // 行き先を押した時点で読み込みをやめ、残っても戻さない（#1539 の【画面の設計】(5)。#1510 のときは、残った後に届けば段が出る前提だった）
+  it('対照（止めすぎない）：確かめの窓で［この画面に残る］を選んだ後に届いても、候補の一覧のまま（行き先を押した時点で、読み込みをやめている）。もう一度押せば段が出る。続けて別の候補を押したら、後から押した候補の段だけが出る', async () => {
     const { server, held, seen } = await pendingOpen()
     press(within(await navList()).getByRole('button', { name: /患者を探す/ }))
     press(button('この画面に残る', leaveDialog()!))
     await held.deliver()
-    await expectStage('p-1', '残った後に届いた')
+    await settle()
+    await atCandidates()
+    expect(main().textContent, '残った後に届いて、段が出た').not.toContain('登録の途中です')
+    press(button(openButton('p-1')))
+    await expectStage('p-1', '残って、もう一度押した')
     press(button(DIFFERENT))
     await atCandidates()
 
@@ -914,11 +919,11 @@ function mulberry32(seed: number): () => number {
   }
 }
 
-const opNames = ['別の人', '同じ人', '捨てて移って基本情報', '相手を開けない', '相手を開く', 'ロックして解く', '読み込み中に捨てて移る', '読み込み中にロックして解く', '探して開く', '記録する'] as const
+const opNames = ['別の人', '同じ人', '捨てて移って基本情報', '相手を開けない', '相手を開く', 'ロックして解く', '読み込み中に捨てて移る', '読み込み中にロックして解く', '探して開く', '記録する', '相手を待つ間に同じ人'] as const
 
 describe('#1510 受入条件2・3（患者の識別。順番を変えても成り立つ）', () => {
   // どの操作も1回以上通るよう、初めの1巡は順だけを乱数で決め、残りを乱数で選ぶ。操作の前に要る画面（候補の一覧・段）へは、そのつど進む
-  it.each([1510, 5, 20261231])('種 %i：照らし合わせ・ロックと解除・移れない移動・読み込み中の操作・記録をどの順でしても、決めていない候補の患者は段なしで開かず、記録は決めた（探して開いた）患者にだけ入る', async (seed) => {
+  it.each([1510, 5, 20261231])('種 %i：照らし合わせ・ロックと解除・移れない移動・読み込み中の操作・相手を待つ間の［同じ人だった］・記録をどの順でしても、決めていない候補の患者は段なしで開かず、決めた患者から替わらず、記録は決めた（探して開いた）患者にだけ入る', async (seed) => {
     const rand = mulberry32(seed)
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!
     const order = [...opNames].map((op) => [rand(), op] as const).sort((a, b) => a[0] - b[0]).map(([, op]) => op)
@@ -929,7 +934,13 @@ describe('#1510 受入条件2・3（患者の識別。順番を変えても成�
     let waiting: Candidate | null = null
     /** 決めた・探して開いた患者で、まだ記録していないもの（続けての記録の押しは1秒受けないので、開いた回ごとに1件だけ）。 */
     let open: Key | null = null
+    /** 相手を待つ間に［同じ人だった］と決めた患者。遅れた相手の応答が届き終わるまで、途中の一瞬も、ほかの患者に替わらない（PR #1537 の必須。HZ-007）。 */
+    let decided: Key | null = null
     const seen = watch(() => waiting)
+    const swapped = watchFor(() => {
+      const other = decided === null ? undefined : (Object.keys(patients) as Key[]).find((x) => x !== decided && shown(x))
+      return other === undefined ? null : `${decided} と決めた後に、${other} が開いた`
+    })
     const bringCandidates = async () => {
       if (screen.queryByRole('button', { name: openButton('p-1') }) === null) await toCandidates()
       open = null
@@ -945,7 +956,7 @@ describe('#1510 受入条件2・3（患者の識別。順番を変えても成�
     }
     for (let i = 0; i < 16; i++) {
       const op = i < order.length ? order[i]! : pick(opNames)
-      const k = op === '相手を開けない' || op === '相手を開く' ? 'p-1' : pick(candidates)
+      const k = op === '相手を開けない' || op === '相手を開く' || op === '相手を待つ間に同じ人' ? 'p-1' : pick(candidates)
       ops.push(`${op}(${k})`)
       const where = `種${seed}：${ops.join('→')}`
       switch (op) {
@@ -1020,6 +1031,26 @@ describe('#1510 受入条件2・3（患者の識別。順番を変えても成�
           recordedTo.push(open)
           open = null
           break
+        case '相手を待つ間に同じ人': {
+          await bringStage('p-1')
+          const held = server.hold('p-3')
+          await openLinkedAndDiscard()
+          await held.asked()
+          await expectStage('p-1', where)
+          waiting = null
+          decided = 'p-1'
+          press(button(SAME))
+          await expectWritable('p-1', where)
+          await held.deliver(pick([() => json(detailOf('p-3')), () => problem(403, 'access-reason-required'), () => problem(500, 'internal-error')]))
+          swapped.expectNone(where)
+          await expectWritable('p-1', `${where}→相手の応答が届いた`)
+          expect(banner().textContent, `${where}：帯2の患者`).toContain(num7('p-1'))
+          expect(screen.queryByRole('dialog'), `${where}：相手を開く理由の窓が出た`).toBeNull()
+          expect(main().textContent, where).not.toContain('患者の基本情報を読み込めませんでした')
+          decided = null
+          open = 'p-1'
+          break
+        }
       }
       seen.expectNone(where)
       if (waiting !== null && shown(waiting) && comparing() !== null) await expectStage(waiting, where)
@@ -1028,6 +1059,7 @@ describe('#1510 受入条件2・3（患者の識別。順番を変えても成�
       expect(server.writes.map((c) => [c.url, c.body.patientId]), where).toEqual(recordedTo.map((p) => [`/api/patients/${p}/allergies/entries`, p]))
     }
     seen.stop()
+    swapped.stop()
     expect(new Set(ops.map((o) => o.split('(')[0]))).toEqual(new Set(opNames))
     expect(recordedTo.length).toBeGreaterThanOrEqual(1)
   })

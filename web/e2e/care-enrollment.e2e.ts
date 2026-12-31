@@ -40,7 +40,8 @@ async function logout(page: Page): Promise<void> {
   await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
 }
 
-const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
+// 「ナ」「ハ」は使わない：症例の固定の読み（カクウ ナツオ・カクウ ハルコ）に先頭一致すると、後で流れる CASE-01・02 が落ちる（#1567）
+const letters = 'アイウエオカキクケコサシスセソタチツテトニヌネノヒフヘホマミムメモヤユヨラリルレロワ'
 function uniqueKana(): string {
   let given = ''
   for (let i = 0; i < 6; i++) given += letters[Math.floor(Math.random() * letters.length)]

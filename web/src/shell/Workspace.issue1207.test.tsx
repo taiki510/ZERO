@@ -405,6 +405,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// #1539 の画面の設計 (5)。［処方箋］は共通の口（go）を通らずに、いま出ている画面の押し直しで終わる
+describe.each(entries)('#1539 画面の設計 (5)（HZ-007・患者の識別）：P1 の「$name」を出したまま P2 を読み込んでいる間に、左の列の同じ行き先をもう一度押す', (entry) => {
+  it('押した時点で読み込みをやめ、P2 の応答が後から届いても P1 のまま替わらない', async () => {
+    const server = fakeServer()
+    await entry.open()
+    await settle()
+    server.hold = () => true
+    pressLinkTo(p2)
+    await waitFor(() => expect(server.held).toHaveLength(1))
+    expect(screenText()).toContain('患者の基本情報を読み込んでいます')
+    fireEvent.click(within(navigation()).getByRole('button', { name: entry.name === '処方箋の画面' ? '処方箋' : entry.name }))
+    await settle()
+    expect(screenText()).not.toContain('患者の基本情報を読み込んでいます')
+    await release(server, 'detail', p2)
+    expectBanner(p1)
+    expect(screenText()).toContain(squeeze(entry.content))
+    expect(dialogs()).toHaveLength(0)
+  })
+})
+
 describe.each(entries)('REQ-204 #1207 開く理由の窓を、後から届いた別の患者の求めで替えない（HZ-006・HZ-562。P1 の読みは「$name」。偽の API）', (entry) => {
   it('受入条件1・3・4（チケットの再現の手順）：P2 の窓が出ている間に P1 の読みが理由を求めても、窓は P2 のままで、選びかけた理由も残り、［開く］で P2 が開いて「患者を切り替えました：P2」と出る', async () => {
     const server = await reproduce(entry)
