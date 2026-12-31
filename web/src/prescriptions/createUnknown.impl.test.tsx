@@ -543,7 +543,7 @@ describe('HZ-104・UI-6-2 #1507 確かめ直しの答えごとの表示', () => 
     press(button(REREAD))
     await waitFor(() => button(NEW))
     if (when === '下書きがある') await focusIsIn(() => head('rx-before'))
-    else await waitFor(() => expectIn(focused(), 'この受付の確定した処方（0件）'))
+    else await focusIsIn(() => within(panel()).queryByRole('heading', { name: 'この受付の確定した処方（0件）' }))
   })
 
   it('403：権限がないことも知らせに出し、知らせとボタンを残す。行が増えるので、薬の名前は省く', async () => {
@@ -728,16 +728,44 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
   const ONLY_RX = `${LEFT}状態を戻していません。処方のタブで、作れたかを確かめてください。`
   const BOTH = `${ONLY_RX}保存できなかった入力もあります。保存するか破棄してから、もう一度［状態を戻す］を押してください。`
   const UNSAVED = '状態を戻していません。保存できなかった入力があります。保存するか破棄してから、もう一度［状態を戻す］を押してください。'
-  type Unsaved = '記録' | '処方'
+  type Unsaved = '記録' | '処方' | '検査' | '依頼'
+  const unsavedKinds: Unsaved[] = ['記録', '処方', '検査', '依頼']
   const isRecordCreate = (c: Call) => c.method === 'POST' && c.path === '/api/encounters/e-p-1/records'
   const isRecordSave = (c: Call) => c.method === 'PUT' && c.path === '/api/records/rec-new/draft'
-  /** 記録か処方の下書きの保存が 500 で失敗したまま、［状態を戻す］を押した所まで進める。save は、同じ下書きをもう一度保存する。 */
+  const showTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name}`) }))
+  const tabPanel = (name: string) => screen.getByRole('tabpanel', { name: new RegExp(`^${name}`) })
+  const isLabSave = (c: Call) => c.method === 'PUT' && c.path === '/api/lab-orders/lab-1/draft'
+  const isRequestSave = (c: Call) => c.method === 'PUT' && c.path === '/api/nutrition-requests/nr-1/draft'
+  /** 検査・依頼の面の読み（偽のサーバーが持たないもの）。自分の下書きが1件ずつある。 */
+  function serveOrders(w: World) {
+    const always = (path: string, body: object) => {
+      const hook: World['hooks'][number] = { when: (c) => c.method === 'GET' && c.path === path, reply: () => { w.hooks.push(hook); return json(body) } }
+      w.hooks.push(hook)
+    }
+    const empty = { encounterId: 'e-p-1', patientId: 'p-1', finalized: [], cancelled: [], otherDrafts: [] }
+    const lab = { itemNo: 1, releaseId: 'rel-1', code: 'ZL1', name: '架空の検査', source: null, version: null, specimen: 'blood', availability: 'ok' }
+    always('/api/encounters/e-p-1/lab-orders', { ...empty, due: [], myDrafts: [{ labOrderId: 'lab-1', revision: 1, lastDraftedAt: NOW.toISOString(), complete: true, timing: 'same_day', scheduledOn: null, destination: 'outside', items: [lab] }] })
+    always('/api/encounters/e-p-1/nutrition-requests', { ...empty, serverNow: NOW.toISOString(), earlierOpen: [], earlierOpenTruncated: false, myDrafts: [{ nutritionRequestId: 'nr-1', revision: 1, lastDraftedAt: NOW.toISOString(), purpose: '架空の目的', requestedGuidance: '', cautions: '' }] })
+  }
+  /** 記録か、処方・検査・依頼の下書きの保存が 500 で失敗したまま、［状態を戻す］を押した所まで進める。save は、同じ下書きをもう一度保存する。 */
   async function pressRevertWith(unsaved: Unsaved | null) {
     const w = scene({ visits: [visit(p1, { revert: { to: 'accepted', operation: 'record.physician.write', blockedBy: null } }), visit(p1, { encounterId: 'e-old-a', serviceDate: YESTERDAY, status: 'settled' })] })
     w.rxs.push(before('写す'))
-    await start(w)
+    serveOrders(w)
+    serve(w)
+    show({ ...physician, permissions: [...physician.permissions, 'order.nutrition_request.confirm', 'order.nutrition_request.confirm.view'] } as typeof physician)
+    await openRx()
+    await openSources()
     await doubt(w, '写す')
-    if (unsaved === '処方') {
+    if (unsaved === '検査') {
+      w.hooks.push({ when: isLabSave, reply: () => problem(500, 'x') })
+      showTab('検査')
+      fireEvent.click(await within(tabPanel('検査')).findByRole('radio', { name: /次回/ }))
+    } else if (unsaved === '依頼') {
+      w.hooks.push({ when: isRequestSave, reply: () => problem(500, 'x') })
+      showTab('依頼')
+      fireEvent.change(await within(tabPanel('依頼')).findByDisplayValue('架空の目的'), { target: { value: '架空の目的の続き' } })
+    } else if (unsaved === '処方') {
       w.hooks.push({ when: isSave, reply: lost })
       fireEvent.change(within(panel()).getByRole('textbox', { name: '日数' }), { target: { value: '14' } })
     } else if (unsaved === '記録') {
@@ -747,11 +775,22 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
     fireEvent.click(screen.getByRole('button', { name: '状態を戻す' }))
     await seen(unsaved === null ? ONLY_RX : BOTH)
     expect(screen.queryByRole('dialog')).toBeNull()
+    showTab('処方')
     const save = async () => {
+      if (unsaved === '検査' || unsaved === '依頼') {
+        const saves = vi.fn(() => json({ revision: 2, lastDraftedAt: new Date().toISOString(), complete: true }))
+        w.hooks.push({ when: unsaved === '検査' ? isLabSave : isRequestSave, reply: saves })
+        showTab(unsaved)
+        press(buttonIn(tabPanel(unsaved), '下書きを保存する'))
+        await waitFor(() => expect(saves).toHaveBeenCalledTimes(1))
+        await settle()
+        showTab('処方')
+        return
+      }
       if (unsaved === '記録') {
         w.hooks.push({ when: isRecordSave, reply: () => json({ revision: 2, lastDraftedAt: new Date().toISOString(), clinicalAtOutsideServiceDate: false }) })
         press(screen.getAllByRole('button', { name: '下書きを保存する' }).find((b) => !panel().contains(b))!)
-        await waitFor(() => expect(w.hooks).toHaveLength(0))
+        await waitFor(() => expect(w.hooks.some((h) => h.when({ method: 'PUT', path: '/api/records/rec-new/draft' } as Call))).toBe(false))
       } else press(buttonIn(panel().querySelector<HTMLElement>('[data-rx-card="rx-before"]')!, '下書きを保存する'))
       await seen('保存しました（')
       await settle()
@@ -771,7 +810,7 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
     expect(screenText()).not.toContain('状態を戻していません')
   })
 
-  it.each<Unsaved>(['記録', '処方'])('［状態を戻す］（%sの下書きも保存できなかった）：作れたと分かったら、保存できなかった入力の理由だけが残る。保存できたら、それも消える（「保存しました」と一緒に出さない。UI-4-7）', async (unsaved) => {
+  it.each(unsavedKinds)('［状態を戻す］（%sの下書きも保存できなかった）：作れたと分かったら、保存できなかった入力の理由だけが残る。保存できたら、それも消える（「保存しました」と一緒に出さない。UI-4-7）', async (unsaved) => {
     const { save } = await pressRevertWith(unsaved)
     await check()
     await seen(UNSAVED)
@@ -780,7 +819,7 @@ describe('UI-3-8・HZ-006 #1507 離れる前に知らせる', () => {
     expect(screenText()).not.toContain('状態を戻していません')
   })
 
-  it.each<Unsaved>(['記録', '処方'])('［状態を戻す］（%sの下書きも保存できなかった）：先に保存できたら、作れたかを確かめる案内だけが残る', async (unsaved) => {
+  it.each(unsavedKinds)('［状態を戻す］（%sの下書きも保存できなかった）：先に保存できたら、作れたかを確かめる案内だけが残る', async (unsaved) => {
     const { save } = await pressRevertWith(unsaved)
     await save()
     await seen(ONLY_RX)
