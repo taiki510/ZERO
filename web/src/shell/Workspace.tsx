@@ -1209,6 +1209,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             ? []
             : input === 'unclear'
               ? [`${whose}${section}は、送った内容を記録できたか分からないまま、入力が失われました。開き直して、記録されているかを確かめてください。`]
+              : input === 'lost'
+                ? [`${whose}${section}に出ていた、書いていた内容の知らせは失われました。開き直して、今の記録を確かめてください。`]
               : [`${whose}${section}に入れていた、記録していない内容は失われました。`],
         ),
         ...(unsavedNow.current.has('insurance') ? [`${whose}保険・資格確認に入れていた、記録していない内容は失われました。`] : []),
@@ -1268,6 +1270,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           .map(([section, input]) =>
             input === 'unclear'
               ? `${name}さんの${section}を記録できたか分かっていません。${leave}、入れた内容は失われます。先に、もう一度同じ操作をして確かめてください（二重には記録されません）。`
+              : input === 'lost'
+                ? // もう記録できない内容なので、「戻れば記録できる」と読ませない
+                  `${name}さんの${section}に、書いていた内容の知らせが残っています（今の記録には入っていないことがあります）。${leave}、その内容は読めなくなります。先に、${section}の知らせを確かめてください。`
               : `${name}さんの${section}に、記録していない入力があります（自動では記録されません）。${leave}、入れた内容は失われます。`,
           )
         const others = now.has('patient') || now.has('insurance')
@@ -3127,7 +3132,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       }
                     : undefined
                 }
-                backgroundInput={medicalInput !== 'none'}
+                backgroundInput={medicalInput}
                 background={
                   <MedicalSectionView
                     who={backgroundWho(opened)}

@@ -156,9 +156,20 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
 
 export function RetractDialog({ detail, attempt, visitConditions, send, onCancel, onDone }: { detail: TaskDetail; attempt: ContactEntry; visitConditions: VisitConditions; send: Send; onCancel: () => void; onDone: Done }) {
   const [reason, setReason] = useState('')
-  const [requestId] = useState(() => crypto.randomUUID())
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const reasonRef = useRef<HTMLTextAreaElement>(null)
   const { sending, error, run } = useSubmit(send, onDone, '理由')
+  const retract = async () => {
+    const failure = await run(
+      () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
+      '誤記の印を付ける',
+      detail.patient,
+      '誤記の印を付けました。',
+      detail.kind,
+    )
+    // 同じ番号のままだと、案内のとおりにもう一度押しても断られ続ける（連絡の書式と同じ。#1492）
+    if (failure?.newRequest === true) setRequestId(crypto.randomUUID())
+  }
   const missing = reason.trim() === ''
   const after = detail.kind === LAB_KIND ? afterRetractText(detail) : visitRetractText(detail, visitConditions)
   return (
@@ -199,15 +210,7 @@ export function RetractDialog({ detail, attempt, visitConditions, send, onCancel
               disabled={missing}
               busy={sending}
               busyText="送っています…"
-              onClick={() =>
-                void run(
-                  () => retractContact(detail.taskId, attempt.attemptId, { patientKey: detail.patient.patientKey, clientRequestId: requestId, reason: reason.trim() }),
-                  '誤記の印を付ける',
-                  detail.patient,
-                  '誤記の印を付けました。',
-                  detail.kind,
-                )
-              }
+              onClick={() => void retract()}
             >
               誤記の印を付ける
             </Button>

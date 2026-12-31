@@ -2,7 +2,7 @@
 // 状態は文字のラベルで出し、「未確認」には「（記録がありません）」を添える。見える範囲の外の分類は「この職種では表示しない」とだけ出す。
 // 読み込み中・読み込めなかった・3分を超えて読み直せていないときは、分類の行・件・「なし」・操作を出さない（13.9）。
 // 操作の出し分けは表示の補助で、許可はサーバーが決める。書き込みの応答（2xx・409）の後は R3 で読み直す。409 のときは入力を残す（13.7）。
-// 送って応答を待つ間は、送った段・窓の入力を変えられない（待つ間に書いたものが、記録された後に知らせなしに消えないように。UI-5-10 の(3)、#1492、HZ-110）。
+// 送って応答を待つ間と、記録できたか分からない間は、送った段・窓の入力を変えられない（書いたものが、記録された後に知らせなしに消えないように。UI-5-10 の(3)、#1492、HZ-110）。
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../../auth/permissions'
 import { UnauthorizedError } from '../../auth/session'
@@ -108,7 +108,12 @@ export type DialogInputs = { readonly reason: string; readonly ended: string; re
 const noInputs: DialogInputs = { reason: '', ended: '', source: '' }
 
 /** ダイアログから送った入力。409 で閉じたら、同じ操作の対象（件・分類）のダイアログを開き直したときに戻す。 */
-type Kept<D> = { readonly dialog: D; readonly inputs: DialogInputs }
+type Asked<D> = { readonly dialog: D; readonly inputs: DialogInputs }
+/**
+ * unclear：記録できたか分からない。サーバーは、同じ職員の2回目の取り消し・服用終了に、理由・時期を比べずに 200 を返す（6.3・6.6節）ので、
+ * 書き直して送ると、書き直した分が「取り消しました」と一緒に黙って消える。分かるまで、開き直しても同じ版・同じ内容で送る（#1492、HZ-110）。
+ */
+type Kept<D> = Asked<D> & { readonly unclear: boolean }
 
 /** 節の段：新しく記録する段（adding）と、1件を直す段（editing）。 */
 type FormKind = 'adding' | 'editing'
@@ -248,12 +253,13 @@ async function send(run: () => Promise<ApiResult<WriteMeta>>, onUnauthorized: ()
 }
 
 /** 送った場所：段（訂正は、その段の確かめのダイアログから送る）・ダイアログ。renew：同じ鍵で別の中身を送ったと断られたとき、鍵を作り直す。 */
-type SentFrom<D> = { readonly form?: FormKind; readonly dialog?: Kept<D>; readonly renew?: () => void }
+type SentFrom<D> = { readonly form?: FormKind; readonly dialog?: Asked<D>; readonly renew?: () => void }
 
 /** 節の書き込みの共通の流れ（節K1・K2 で同じ。13.7節）。送っている場所、段の状態、結果の知らせ、409 で閉じたダイアログの入力を持つ。 */
 function useRecording<D extends { readonly kind: string }>({
   open,
   input,
+  losing,
   dialog,
   setDialog,
   keyOf,
@@ -265,6 +271,8 @@ function useRecording<D extends { readonly kind: string }>({
   /** 段が開いているか・段に記録していない入力があるか。 */
   open: Readonly<Record<FormKind, boolean>>
   input: Readonly<Record<FormKind, boolean>>
+  /** 残せなかった入力の知らせがある（LostInputs）。職員が閉じるまで、離れる前に確かめる。 */
+  losing: boolean
   dialog: D | null
   setDialog: (d: D | null) => void
   keyOf: (d: D) => string
@@ -281,18 +289,25 @@ function useRecording<D extends { readonly kind: string }>({
   const [errors, setErrors] = useState<Record<string, string>>({})
   /** 件・分類ごとに残す。1つだけだと、別の件の操作で消える（#1492）。 */
   const [kept, setKept] = useState<ReadonlyMap<string, Kept<D>>>(new Map())
-  const dropKept = (keys: readonly string[]) => setKept((k) => (keys.some((x) => k.has(x)) ? new Map([...k].filter(([x]) => !keys.includes(x))) : k))
+  const dropKept = (keys: readonly string[]) => {
+    setKept((k) => (keys.some((x) => k.has(x)) ? new Map([...k].filter(([x]) => !keys.includes(x))) : k))
+    // 「もう一度同じ操作をしてください」は、その操作がもうできないので消す
+    setMessage((m) => (m?.inDialog !== undefined && keys.includes(m.inDialog) ? null : m))
+  }
 
   const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, { form, dialog: asked, renew }: SentFrom<D> = {}) => {
     if (sending !== null) return
     if (asked === undefined) markOrigin()
     setSending({ form: form ?? null, dialog: asked !== undefined })
     setMessage(null)
-    const before = form === undefined ? notSent : sent[form]
+    /** 窓の中の入力を送った（訂正の入力は、窓でなく段が持つ）。 */
+    const askedKey = form === undefined && asked !== undefined ? keyOf(asked.dialog) : null
+    const before = form !== undefined ? sent[form] : { unclear: false, frozen: askedKey !== null && kept.get(askedKey)?.unclear === true }
     if (form !== undefined) markSent(form, { unclear: true, frozen: before.frozen })
     const r = await send(op, onUnauthorized)
     const frozen = !r.ok && !r.settled && (r.unclear || before.frozen)
     if (form !== undefined) markSent(form, r.ok || r.conflict ? notSent : { unclear: r.unclear || before.unclear, frozen })
+    if (askedKey !== null && asked !== undefined && !r.ok && (frozen || before.frozen)) setKept((k) => new Map(k).set(askedKey, { ...asked, unclear: frozen }))
     markResult()
     setSending(null)
     onWritten()
@@ -311,11 +326,11 @@ function useRecording<D extends { readonly kind: string }>({
       // ダイアログは開いたときの版を持つので、開いたままにすると同じ古い版で送り直して必ず 409 になり、知らせもダイアログの裏に隠れる。
       // 閉じて、読み直した最新の内容の上に知らせを出し、入力は開き直したときに戻す。訂正の入力（編集の段）は閉じずに残す。
       setDialog(null)
-      if (form === undefined) setKept((k) => new Map(k).set(keyOf(asked.dialog), asked))
+      if (askedKey !== null) setKept((k) => new Map(k).set(askedKey, { ...asked, unclear: false }))
       setMessage({ kind: 'error', text: r.message, focus: true })
       return
     }
-    const text = form !== undefined && frozen && !r.unclear ? `${r.message}前に送った分を記録できたかどうかは、まだ分かっていません。` : r.message
+    const text = frozen && !r.unclear ? `${r.message}前に送った分を記録できたかどうかは、まだ分かっていません。` : r.message
     setMessage({ kind: 'error', text, inDialog: asked === undefined ? undefined : keyOf(asked.dialog) })
   }
 
@@ -330,9 +345,13 @@ function useRecording<D extends { readonly kind: string }>({
   }
   const openDialog = (d: D) => {
     markOrigin()
-    setDialog(d)
+    const before = kept.get(keyOf(d))
+    // 分からない間は、読み直した版でなく、前に送った版で送り直す
+    setDialog(before?.unclear === true ? before.dialog : d)
   }
   const dialogKey = dialog === null ? null : keyOf(dialog)
+  const mark = inputOf(input)
+  const inputMark: BackgroundInput = mark === 'unclear' || [...kept.values()].some((k) => k.unclear) ? 'unclear' : mark === 'none' && losing ? 'lost' : mark
   const inDialog = message !== null && message.inDialog !== undefined && message.inDialog === dialogKey
   return {
     busy: sending !== null,
@@ -340,7 +359,9 @@ function useRecording<D extends { readonly kind: string }>({
     lockOf: (kind: FormKind): FormLock => (sending?.form === kind ? 'sending' : sent[kind].frozen ? 'unclear' : null),
     /** 出ているダイアログから送って、応答を待っている。 */
     dialogSending: sending?.dialog === true,
-    inputMark: inputOf(input),
+    /** 出ているダイアログの操作を、記録できたか分からない。 */
+    dialogUnclear: dialogKey !== null && kept.get(dialogKey)?.unclear === true,
+    inputMark,
     /** 札に出す知らせと、出ているダイアログの中に出す失敗。 */
     notice: inDialog ? null : message,
     dialogProblem: inDialog ? message.text : null,
@@ -398,6 +419,10 @@ function LostInputs({ lines, headingId, onClose }: { lines: readonly string[]; h
     </div>
   )
 }
+/** 窓から送って記録できたか分からないまま、その操作ができなくなった。自分の操作が記録されたのか、ほかの職員が先に記録したのかは、履歴でしか分からない。 */
+const lostUnclear = (name: string, what: string, sentAs: string) =>
+  `「${name}」の${what}を送りましたが、その内容で記録できたかどうかは分かっていません（ほかの職員か、別の画面で先に記録されたのかもしれません）。履歴で確かめてください。送った内容：${sentAs}`
+const lostNone = (group: string) => `${group}「なし（確認済み）」を送りましたが、記録できたかどうかは分かっていません。今は、この分類に記録があります。`
 /** 直している途中で、件がなくなった。送った結果が分からないままのこともあるので、「記録していない」と言い切らない。 */
 const lostCorrection = (name: string, content: string) => `「${name}」を直している間に、この記録が取り消されました（ほかの職員か、別の画面）。直していた内容は、今の記録に残っていません：${content}`
 
@@ -542,9 +567,10 @@ export function AllergySection({
   /** 直している件が、読み直した内容にもうない（ほかの職員が取り消した）。段が出ず、書きかけに戻る道がないので、書きかけに数えない。 */
   const editingGone = editing !== null && view.phase === 'ok' && !view.data.categories.some((c) => c.entries.some((e) => e.entryId === editing.entry.entryId))
   const editingInput = editingChanged && !editingGone
-  const { busy, lockOf, dialogSending, inputMark, notice, dialogProblem, initialInputs, noticeRef, errors, kept, dropKept, run, openForm, openDialog } = useRecording<AllergyDialog>({
+  const { busy, lockOf, dialogSending, dialogUnclear, inputMark, notice, dialogProblem, initialInputs, noticeRef, errors, kept, dropKept, run, openForm, openDialog } = useRecording<AllergyDialog>({
     open: { adding: adding !== null, editing: editing !== null },
     input: { adding: addingInput, editing: editingInput },
+    losing: lost.length > 0 || (editingGone && editingChanged),
     dialog,
     setDialog,
     keyOf: allergyDialogKey,
@@ -562,7 +588,10 @@ export function AllergySection({
     if (editingGone || dead.length > 0) {
       const lines = [
         ...(editingGone && editingChanged && editing !== null ? [lostCorrection(editing.entry.cause, `原因 ${editing.cause}　症状 ${editing.symptom.trim() === '' ? '記録なし' : editing.symptom}`)] : []),
-        ...dead.flatMap(({ dialog: d, inputs }) => (d.kind === 'retract' ? [`「${d.entry.cause}」の取り消しの理由に入れた内容は、記録していません：${inputs.reason}`] : [])),
+        ...dead.flatMap(({ dialog: d, inputs, unclear }) => {
+          if (d.kind === 'none') return unclear ? [lostNone(`${categoryLabels[d.category]}のアレルギー`)] : []
+          return [unclear ? lostUnclear(d.entry.cause, '取り消し', `理由 ${inputs.reason}`) : `「${d.entry.cause}」の取り消しの理由に入れた内容は、記録していません：${inputs.reason}`]
+        }),
       ]
       if (lines.length > 0) setLost([...lost, ...lines])
       if (editingGone) setEditing(null)
@@ -721,6 +750,7 @@ export function AllergySection({
             initial={initialInputs}
             busy={busy}
             sending={dialogSending}
+            unclear={dialogUnclear}
             problem={dialogProblem}
             onCancel={() => setDialog(null)}
             onRun={(op, done, inputs) => {
@@ -749,6 +779,7 @@ function AllergyDialogView({
   initial,
   busy,
   sending,
+  unclear,
   problem,
   onCancel: cancelDialog,
   onRun: runWith,
@@ -759,13 +790,22 @@ function AllergyDialogView({
   busy: boolean
   /** このダイアログから送って、応答を待っている。入力を変えられず、閉じられない（待つ間に書いたものが消えないように。#1492）。 */
   sending: boolean
+  /** 記録できたか分からない。閉じられるが、入力は変えられず、同じ内容で送り直す。 */
+  unclear: boolean
   /** 送ったが、記録できなかった・記録できたか分からない知らせ。 */
   problem: string | null
   onCancel: () => void
   onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string, inputs: DialogInputs) => void
 }) {
   const onCancel = sending ? undefined : cancelDialog
-  const problemNotice = problem !== null && <Notice kind="error">{problem}</Notice>
+  const locked = sending || unclear
+  /** 失敗の知らせと、入力を止めているわけ。button：送り直すボタンの名前。 */
+  const notes = (button: string) => (
+    <>
+      {problem !== null && <Notice kind="error">{problem}</Notice>}
+      <FormLockText lock={unclear ? 'unclear' : null} button={button} />
+    </>
+  )
   const [reason, setReason] = useState(initial.reason)
   const [source, setSource] = useState(initial.source)
   const onRun = (op: () => Promise<ApiResult<WriteMeta>>, done: string) => runWith(op, done, { reason, ended: '', source })
@@ -789,7 +829,7 @@ function AllergyDialogView({
             後：{dialog.cause}　症状：{dialog.symptom.trim() === '' ? '記録なし' : dialog.symptom}
           </p>
         </DialogBody>
-        {problemNotice}
+        {notes('訂正する')}
         <DialogActions
           cancel={cancel}
           action={
@@ -820,9 +860,9 @@ function AllergyDialogView({
           <p>
             {dialog.entry.cause}　症状：{dialog.entry.symptom ?? '記録なし'}
           </p>
-          <TextArea label="取り消す理由（必須）" fill value={reason} readOnly={sending} onChange={(e) => setReason(e.target.value)} />
+          <TextArea label="取り消す理由（必須）" fill value={reason} readOnly={locked} onChange={(e) => setReason(e.target.value)} />
         </DialogBody>
-        {problemNotice}
+        {notes('取り消す')}
         <DialogActions
           cancel={cancel}
           action={
@@ -839,9 +879,9 @@ function AllergyDialogView({
       <WhoFrame who={who} />
       <DialogBody label="確かめることと出どころ">
         <p>{label}のアレルギーがないことを確かめたときだけ記録してください。</p>
-        <SourceSelect value={source} onChange={setSource} sources={allergySources} locked={sending} />
+        <SourceSelect value={source} onChange={setSource} sources={allergySources} locked={locked} />
       </DialogBody>
-      {problemNotice}
+      {notes('なし（確認済み）を記録する')}
       <DialogActions
         cancel={cancel}
         action={
@@ -1001,9 +1041,10 @@ export function MedicalSectionView({
   const editingChanged = editing !== null && !sameForm(editing.form, formOf(editing.entry))
   const editingGone = editing !== null && view.phase === 'ok' && !allEntries(view.data).some((e) => e.entryId === editing.entry.entryId)
   const editingInput = editingChanged && !editingGone
-  const { busy, lockOf, dialogSending, inputMark, notice, dialogProblem, initialInputs, noticeRef, kept, dropKept, run, openForm, openDialog } = useRecording<MedDialog>({
+  const { busy, lockOf, dialogSending, dialogUnclear, inputMark, notice, dialogProblem, initialInputs, noticeRef, kept, dropKept, run, openForm, openDialog } = useRecording<MedDialog>({
     open: { adding: adding !== null, editing: editing !== null },
     input: { adding: addingInput, editing: editingInput },
+    losing: lost.length > 0 || (editingGone && editingChanged),
     dialog,
     setDialog,
     keyOf: medDialogKey,
@@ -1021,7 +1062,9 @@ export function MedicalSectionView({
     if (editingGone || dead.length > 0) {
       const lines = [
         ...(editingGone && editingChanged && editing !== null ? [lostCorrection(entryName(editing.entry), `${bodyText(editing.section, editing.form)}　出どころ：${sourceLabels[editing.form.source] ?? '選んでいません'}`)] : []),
-        ...dead.flatMap(({ dialog: d, inputs }) => {
+        ...dead.flatMap(({ dialog: d, inputs, unclear }) => {
+          if (d.kind === 'none') return unclear ? [lostNone(sectionLabels[d.section])] : []
+          if (unclear) return [d.kind === 'retract' ? lostUnclear(entryName(d.entry), '取り消し', `理由 ${inputs.reason}`) : lostUnclear(entryName(d.entry), '服用終了', `終了の時期 ${inputs.ended.trim() === '' ? '記録なし' : inputs.ended}`)]
           if (d.kind === 'retract') return [`「${entryName(d.entry)}」の取り消しの理由に入れた内容は、記録していません：${inputs.reason}`]
           return d.kind === 'discontinue' && inputs.ended.trim() !== '' ? [`「${entryName(d.entry)}」の服用終了の時期に入れた内容は、記録していません：${inputs.ended}`] : []
         }),
@@ -1217,6 +1260,7 @@ export function MedicalSectionView({
             initial={initialInputs}
             busy={busy}
             sending={dialogSending}
+            unclear={dialogUnclear}
             problem={dialogProblem}
             onCancel={() => setDialog(null)}
             onRun={(op, done, inputs) => {
@@ -1245,6 +1289,7 @@ function MedDialogView({
   initial,
   busy,
   sending,
+  unclear,
   problem,
   onCancel: cancelDialog,
   onRun: runWith,
@@ -1255,13 +1300,22 @@ function MedDialogView({
   busy: boolean
   /** このダイアログから送って、応答を待っている。入力を変えられず、閉じられない（待つ間に書いたものが消えないように。#1492）。 */
   sending: boolean
+  /** 記録できたか分からない。閉じられるが、入力は変えられず、同じ内容で送り直す。 */
+  unclear: boolean
   /** 送ったが、記録できなかった・記録できたか分からない知らせ。 */
   problem: string | null
   onCancel: () => void
   onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string, inputs: DialogInputs) => void
 }) {
   const onCancel = sending ? undefined : cancelDialog
-  const problemNotice = problem !== null && <Notice kind="error">{problem}</Notice>
+  const locked = sending || unclear
+  /** 失敗の知らせと、入力を止めているわけ。button：送り直すボタンの名前。 */
+  const notes = (button: string) => (
+    <>
+      {problem !== null && <Notice kind="error">{problem}</Notice>}
+      <FormLockText lock={unclear ? 'unclear' : null} button={button} />
+    </>
+  )
   const [reason, setReason] = useState(initial.reason)
   const [ended, setEnded] = useState(initial.ended)
   const [source, setSource] = useState(initial.source)
@@ -1269,7 +1323,7 @@ function MedDialogView({
   const target = `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   const actions = (label: string, disabled: boolean, op: () => Promise<ApiResult<WriteMeta>>, done: string, danger = false) => (
     <>
-      {problemNotice}
+      {notes(label)}
       <DialogActions
         cancel={
           <Button disabled={sending} onClick={onCancel}>
@@ -1302,7 +1356,7 @@ function MedDialogView({
           <WhoFrame who={who} />
           <DialogBody label="取り消す記録と理由">
             <p>{entryText(dialog.section, dialog.entry)}</p>
-            <TextArea label="取り消す理由（必須）" fill value={reason} readOnly={sending} onChange={(e) => setReason(e.target.value)} />
+            <TextArea label="取り消す理由（必須）" fill value={reason} readOnly={locked} onChange={(e) => setReason(e.target.value)} />
           </DialogBody>
           {actions('取り消す', reason.trim() === '', () => retractEntry(who.patientId, false, dialog.entry.entryId, dialog.entry.versionId, reason), '取り消しました。', true)}
         </Dialog>
@@ -1314,7 +1368,7 @@ function MedDialogView({
           <DialogBody label="終了にする薬と時期">
             <p>{entryText('outside_medication', dialog.entry)}</p>
             <p>服用終了にすると、服用中に戻せません。誤ったときは取り消して、服用中の薬として記録し直してください。</p>
-            <TextField label="服用終了の時期（任意。例：2026年11月）" value={ended} readOnly={sending} onChange={(e) => setEnded(e.target.value)} />
+            <TextField label="服用終了の時期（任意。例：2026年11月）" value={ended} readOnly={locked} onChange={(e) => setEnded(e.target.value)} />
           </DialogBody>
           {actions('服用終了にする', false, () => discontinueEntry(who.patientId, dialog.entry.entryId, dialog.entry.versionId, opt(ended)), '服用終了にしました。')}
         </Dialog>
@@ -1325,7 +1379,7 @@ function MedDialogView({
           <WhoFrame who={who} />
           <DialogBody label="確かめることと出どころ">
             <p>{dialog.section === 'medical_history' ? '既往歴がないこと' : '他院で処方された薬・市販薬を服用していないこと'}を確かめたときだけ記録してください。</p>
-            <SourceSelect value={source} onChange={setSource} sources={medicalSources} locked={sending} />
+            <SourceSelect value={source} onChange={setSource} sources={medicalSources} locked={locked} />
           </DialogBody>
           {actions('なし（確認済み）を記録する', source === '', () => confirmNone(who.patientId, { section: dialog.section }, dialog.stateEventId, source), '「なし（確認済み）」を記録しました。')}
         </Dialog>
