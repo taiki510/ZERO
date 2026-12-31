@@ -500,17 +500,17 @@ describe('#821 (3) 診察を始める前の文（画面の設計5節の1行目�
 
 const rowsOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('article[data-preinterview-id]')]
 const referencePane = () => screen.getByRole('region', { name: '参照' })
-/** 測った順：聞き取りだけ（長い）→ 血圧 → 聞き取りだけ → 血圧と体重 → 聞き取りだけ。 */
+/** 測った順：聞き取りだけ（長い）→ 血圧 → 聞き取りだけ → 血圧と体重 → 聞き取りだけ。10:03 の血圧だけは、10:15 の測り直しより後（10:22）に記録した（測った順と記録した順が逆の組）。 */
 const mixed = (): Json[] => [
   preinterview('pi-1', '09:58', {}, `${'架空の長い聞き取り。'.repeat(40)}終わり`),
-  preinterview('pi-2', '10:03', { systolic_bp: '138', diastolic_bp: '82' }),
+  preinterview('pi-2', '10:03', { systolic_bp: '138', diastolic_bp: '82' }, null, { recordedAt: at('10:22') }),
   preinterview('pi-3', '10:08', {}, '後からの聞き取り'),
   preinterview('pi-4', '10:15', { systolic_bp: '126', diastolic_bp: '74', body_weight: '63.8' }, '測り直し'),
   preinterview('pi-5', '10:20', {}, '最後の聞き取り'),
 ]
 
 describe('#821 (3) 参照の面の予診（画面の設計4節。HZ-006・HZ-131）', () => {
-  it('予診が5件：測定値のある予診が先、同じ組の中は新しい順に並び、どの予診にもその測った日時と値が出る。隠れる予診はない', async () => {
+  it('予診が5件：測定値のある予診が先、同じ組の中は測った日時の新しい順に並び（後から記録した古い血圧は、新しい測り直しより下）、どの予診にもその測った日時と値が出る。隠れる予診はない', async () => {
     await open(serve({ records: [drafting()], preinterviews: { 'e-1': mixed() } }))
     await waitFor(() => expect(rowsOf(referencePane())).toHaveLength(5))
     const rows = rowsOf(referencePane())
