@@ -419,7 +419,12 @@ test(`#821・UI-5-6（PR #1571 の画面の確認 E1）：［行を消す］の2
   await expect(removes).toHaveCount(5)
   const box = (await removes.first().boundingBox())!
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
-  await page.mouse.dblclick(x, y, { delay: 60 })
+  // 1回目の後の画面に描き替わってから、同じ所をもう一度押す（人の2度押しの間）
+  await page.mouse.click(x, y)
+  await expect(removes).toHaveCount(4)
+  await page.waitForTimeout(100)
+  await page.mouse.click(x, y, { clickCount: 2 })
+  await layoutSettled(page)
   await expect(removes).toHaveCount(4)
   await expect(removes.first()).toBeFocused()
   // 2度押しの長さを過ぎた、続けての押しも受けない
@@ -432,8 +437,10 @@ test(`#821・UI-5-6（PR #1571 の画面の確認 E1）：［行を消す］の2
   await page.waitForTimeout(1200)
   await removes.first().focus()
   await page.keyboard.press('Enter')
+  await expect(removes).toHaveCount(2)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Space')
+  await layoutSettled(page)
   await expect(removes).toHaveCount(2)
   await expect(removes.first()).toBeFocused()
 })
