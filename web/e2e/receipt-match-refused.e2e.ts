@@ -77,6 +77,8 @@ async function openMatch(page: Page): Promise<Match> {
   await main(page).getByRole('checkbox', { name: /同じ人であることを、上の表で確かめました/ }).check()
   await main(page).getByLabel('担当医*').selectOption({ label: '架空 医師' })
   await main(page).getByRole('radio', { name: '再診' }).check()
+  // 本日の予約を読み終える前に押すと、画面は「どの予約で受け付けるかを選んでください」と出して何も送らない（作るボタンは読み込み中も押せる。#1580）
+  await expect(main(page).getByText('本日の予約を読み込んでいます…')).toBeHidden()
   await expect(createButton(page)).toBeEnabled()
   return m
 }
