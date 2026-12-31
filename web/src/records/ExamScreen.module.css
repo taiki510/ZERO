@@ -23,7 +23,8 @@
   flex-wrap: wrap;
   align-items: center;
   /* 1366 の幅で、普通の長さの氏名・「糖尿病内科」・［状態を戻す］までを1段に収める。2段になると指示の面が低くなり、処方の2行目が見えない（V-03。#821） */
-  gap: var(--zero-space-1) var(--zero-space-3);
+  /* 氏名が長くて2段に折れるときは、［状態を戻す］が1段目に残って段が高くなるので、段の間を取らない（1366×660 で SOAP の4欄が V-02 の3行を割る） */
+  gap: 0 var(--zero-space-3);
   padding: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
