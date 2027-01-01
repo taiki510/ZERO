@@ -8,7 +8,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, DateField, Dialog, DialogActions, DialogBody, DialogContext, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogContext, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, TextField, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -677,7 +677,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       // 押したボタンは知らせごと消えて段が詰まる。フォーカスは病名の欄に置き、2度押しの2回目はほかの欄・ボタンに渡さない（UI-7-6）
       holdRepress(press)
       flushSync(() => setForm(kept))
-      document.getElementById(`${formHeadingId}-name`)?.focus()
+      document.getElementById(`${formHeadingId}-name`)?.querySelector('input')?.focus()
       return
     }
     setForm(next)
@@ -1484,18 +1484,15 @@ function FormSection({
 
       {editName ? (
         <div>
-          <label>
-            病名
-            <NamePicker
-              inputId={`${headingId}-name`}
-              value={f.name}
-              typed={f.typed}
-              readOnly={readOnly}
-              masterNotLoaded={masterNotLoaded}
-              onType={(typed) => onChange({ ...f, typed })}
-              onPick={(n) => onChange({ ...f, name: n, typed: null, errors: {} })}
-            />
-          </label>
+          <NamePicker
+            areaId={`${headingId}-name`}
+            value={f.name}
+            typed={f.typed}
+            readOnly={readOnly}
+            masterNotLoaded={masterNotLoaded}
+            onType={(typed) => onChange({ ...f, typed })}
+            onPick={(n) => onChange({ ...f, name: n, typed: null, errors: {} })}
+          />
           {changeMark('name')}
           {f.name?.kind === 'uncoded' && (
             <>
@@ -1624,7 +1621,7 @@ type NameSearch = { readonly q: string; readonly items: readonly MasterDisease[]
  * 打った文字（typed）は段D2 の入力が持つ：候補から選んでいない文字が残る間、確定へ進む操作を止めるため（#1475）。
  */
 function NamePicker({
-  inputId,
+  areaId,
   value,
   typed,
   readOnly,
@@ -1632,7 +1629,8 @@ function NamePicker({
   onType,
   onPick,
 }: {
-  inputId: string
+  /** 欄と候補を囲む枠の id（段を開いたときに、中の欄へフォーカスを置くため）。 */
+  areaId: string
   value: PickedName | null
   typed: string | null
   readOnly: boolean
@@ -1698,17 +1696,17 @@ function NamePicker({
     inputRef.current?.focus()
   }
   return (
-    <span className="drug-picker">
-      <input
-        id={inputId}
+    <div id={areaId} className={styles.picker}>
+      <TextField
+        label="病名"
+        fill
         ref={inputRef}
         role="combobox"
-        aria-label="病名"
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={open && active >= 0 ? `${listId}-opt-${active}` : undefined}
-        aria-describedby={unpicked ? noticeId : undefined}
+        describedBy={unpicked ? noticeId : undefined}
         value={text}
         readOnly={readOnly}
         className={value?.kind === 'uncoded' && typed === null ? `${styles.pickField} ${styles.uncoded}` : styles.pickField}
@@ -1737,7 +1735,7 @@ function NamePicker({
         }}
       />
       {shown !== null && (
-        <PickOptions id={listId} className="drug-options">
+        <PickOptions id={listId}>
           {shown.items.length === 0 && <li>{shown.failed ? '病名を探せませんでした。もう一度打ち直してください' : '該当する病名はありません'}</li>}
           {shown.items.map((d, i) => (
             <li key={`${d.releaseId}:${d.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
@@ -1762,7 +1760,7 @@ function NamePicker({
           onAction={restore}
         />
       )}
-    </span>
+    </div>
   )
 }
 
@@ -1817,7 +1815,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
   return (
     <div>
       <span>修飾語：{mods.length === 0 && 'なし'}</span>
-      <ol ref={listRef}>
+      <ol ref={listRef} className={styles.modifiers}>
         {mods.map((m, i) => {
           const err = form.modifierErrors.find((e) => e.key === modifierKey(m, i))
           return (
@@ -1837,11 +1835,13 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
           )
         })}
       </ol>
-      <span className="drug-picker">
-        <input
+      <div className={styles.picker}>
+        <TextField
+          label="修飾語を探す"
+          labelBeside
+          className={styles.searchField}
           ref={inputRef}
           role="combobox"
-          aria-label="修飾語を探す"
           aria-expanded={shown !== null}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -1865,16 +1865,16 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
           }}
         />
         {shown !== null && (
-          <ul role="listbox" id={listId} className="drug-options">
+          <PickOptions id={listId} full>
             {shown.items.length === 0 && <li>該当する修飾語はありません</li>}
             {shown.items.map((m, i) => (
               <li key={`${m.releaseId}:${m.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => add(m)}>
                 {m.name}（{m.position === 'prefix' ? '接頭語' : '接尾語'}）　{m.claimCode}
               </li>
             ))}
-          </ul>
+          </PickOptions>
         )}
-      </span>
+      </div>
     </div>
   )
 }
@@ -1953,7 +1953,7 @@ function ConfirmDialog({
       <DialogContext>{encounterLine}</DialogContext>
       <p>確定すると書き換えられません。直すときは訂正（理由が要る）になります。この受付の会計連携で送られます。</p>
       <DialogBody label="確定する病名の内容">
-        <table className={`compare-table ${styles.confirmTable}`}>
+        <table className={styles.confirmTable}>
           <thead>
             <tr>
               <th scope="col">項目</th>

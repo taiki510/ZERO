@@ -106,8 +106,22 @@
   border: var(--zero-border-width) solid var(--zero-color-border-strong);
 }
 
-/* 確定の窓：項目の名前（「訂正の理由」など）は折らない。長い理由があると、幅を取られて1字ずつ縦に並ぶ。病名と理由は、ますの中で折る */
-.confirmTable th[scope='row'] {
+/* 確定の窓：今の版と確定する内容を並べる表。線と余白は、取消の窓の表（CancelDialog.module.css）と同じ */
+.confirmTable {
+  margin: 0;
+  border-collapse: collapse;
+}
+
+.confirmTable th,
+.confirmTable td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  text-align: left;
+}
+
+/* 項目の名前（「訂正の理由」など）は折らない。長い理由があると、幅を取られて1字ずつ縦に並ぶ。病名と理由は、ますの中で折る */
+.confirmTable th[scope='row'],
+.confirmTable th:first-child {
   white-space: nowrap;
 }
 
@@ -224,9 +238,34 @@
   margin: 0;
 }
 
+/* 病名・修飾語を探す欄と、そのすぐ下の候補・印 */
+.picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zero-space-1);
+  margin-block: var(--zero-space-1);
+}
+
+/* 付けた修飾語の並び（1つもなければ、空きを作らない） */
+.modifiers {
+  margin: var(--zero-space-1) 0;
+  padding-inline-start: var(--zero-space-5);
+}
+
+.modifiers:empty {
+  margin: 0;
+}
+
 /* 薬・病名を打つ欄。面を欄まで送ったときに、フォーカスの枠が面の端で切れない分をあける（#1475） */
 .pickField {
+  width: 100%;
   scroll-margin-block: var(--zero-space-2);
+}
+
+/* 修飾語を探す欄（ラベルは左） */
+.searchField {
+  width: 20em;
+  max-width: 100%;
 }
 
 /* 開始日・転帰日の行（#777）。日付の欄はラベルが上、下に例の1行があるので、隣の文字は欄の高さにそろえる */

@@ -163,6 +163,8 @@ it('#1475 病名：候補の一覧は欄のすぐ下、印はその下（間に�
   fireEvent.click(add)
   type('架空')
   const list = await screen.findByRole('listbox')
-  expect(box().nextElementSibling).toBe(list)
+  // 欄は共通の入力欄（TextField）の枠の中にあり、枠の中では欄が最後（#821）。枠のすぐ次が候補の一覧
+  expect(box().nextElementSibling).toBeNull()
+  expect(list.previousElementSibling?.contains(box())).toBe(true)
   expect(list.nextElementSibling?.textContent).toContain('候補から選んでいません。病名はまだ空です。')
 })

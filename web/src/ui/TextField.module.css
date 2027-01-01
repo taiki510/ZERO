@@ -62,6 +62,7 @@
 /* ラベルを欄の左に置く（1行。縦の余りがない所。#777） */
 .beside {
   grid-auto-flow: column;
+  justify-content: start; /* 広い枠に置いても、欄をラベルのすぐ右に置く */
   align-items: center;
   column-gap: var(--zero-space-2);
 }

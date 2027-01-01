@@ -183,8 +183,9 @@
   line-height: var(--zero-line-height-dense);
 }
 
-.rest :global(.field-hint) {
-  margin: 0;
+/* 桁の案内・半角に直した知らせなど（間は並びの間隔で取る） */
+.hint {
+  color: var(--zero-color-text-muted);
 }
 
 .rest label {

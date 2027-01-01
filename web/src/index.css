@@ -40,8 +40,7 @@ button {
   font-size: 1rem;
 }
 
-.patient-number,
-.id-input {
+.patient-number {
   font-family: ui-monospace, "BIZ UDGothic", monospace;
 }
 
@@ -111,20 +110,6 @@ button {
   min-width: 14rem;
 }
 
-input.wide {
-  min-width: 24rem;
-}
-
-.choice {
-  margin-right: 1rem;
-}
-
-fieldset.plain {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
 .form-actions,
 .dialog-actions {
   display: flex;
@@ -167,21 +152,6 @@ button.danger {
   text-align: left;
 }
 
-.selectable-row:focus {
-  background: #e8f0fe;
-}
-
-.table-scroll {
-  max-height: 50vh;
-  overflow: auto;
-}
-
-.panel {
-  margin: 1rem 0;
-  padding: 0.5rem 1rem;
-  border: 1px solid #888888;
-}
-
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -217,10 +187,6 @@ fieldset.form-row > legend.label {
   padding: 0;
 }
 
-.nowrap {
-  white-space: nowrap;
-}
-
 .dialog-identity {
   margin: 0;
   font-size: 1.15rem;
@@ -237,7 +203,8 @@ fieldset.form-row > legend.label {
 }
 
 /*
- * 記録・予診・追記・版の面と、記録の確定の窓は #821 で共通部品と records/*.module.css に移した。病名・検査の指示の窓も同じ。
+ * 診察画面の中の面（予診・本日の検査・記録・追記・版・処方・病名・検査）と、その窓は #821 で共通部品と、画面ごとの .module.css に移した。
+ * 薬・病名・修飾語・検査の候補の一覧は ui/PickOptions.tsx にある。
  * 下の .confirm-content は、まだ載せ替えていない保険の窓だけが使う（見た目の決まりの窓（ZeroLook の中）では、この区画は縮まない）。
  */
 
@@ -277,64 +244,6 @@ fieldset.form-row > legend.label {
 .dialog-fit > .confirm-content {
   flex: 0 1 auto;
   min-height: 5rem;
-}
-
-/* 受付一覧の「要対応：記録はすべて取消」（注意の枠。赤は使わない。UI-8-4）。 */
-.attention-mark {
-  display: block;
-  margin-top: 0.125rem;
-  width: fit-content;
-  padding: 0 0.25rem;
-  border: 2px solid #8a6d00;
-  font-size: 0.875rem;
-}
-
-/* 候補の一覧：↑↓ で選んでいる行を、背景・枠・「▶」の印で示す（色だけにしない。UI-8-3） */
-.drug-options {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.drug-options [role='option'] {
-  padding: 0.25rem 0.5rem 0.25rem 1.5rem;
-  border: 2px solid transparent;
-  position: relative;
-  cursor: pointer;
-}
-.drug-options [role='option'][aria-selected='true'] {
-  background: #e6f0ff;
-  border-color: #1a56db;
-  font-weight: bold;
-}
-/* 印は見た目だけ。代替テキストを空にして、候補の読み上げの名前（accessible name）に「▶」を混ぜない */
-.drug-options [role='option'][aria-selected='true']::before {
-  content: '▶';
-  content: '▶' / '';
-  position: absolute;
-  left: 0.4rem;
-}
-
-/* ---- 検査の指示（看護師の段L5「本日の検査」と、過去の記録の行。docs/specs/lab-orders-ui.md 9・10節） ---- */
-.lab-card {
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #1a1a1a;
-  list-style: none;
-}
-
-.lab-due-list {
-  margin: 0;
-  padding: 0;
-}
-
-.lab-items {
-  margin: 0.125rem 0 0.125rem 1.5rem;
-}
-
-.lab-due-stage {
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 2px solid #1a1a1a;
 }
 
 /* 受付の保険の対話（#530）：保険の候補は1件を1行に出す（番号・期間まで出すと長くなり、丸と名前が別の行に分かれるため。#657 の画面の確認の推奨2）。 */
