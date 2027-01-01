@@ -43,7 +43,7 @@ test('#821 HZ-115（1366×660。最も長い氏名）：確定の窓の内容を
 })
 
 // 1度も保存していない記録の最初の入力では、今は失われる（記録を作る応答を待つ間にサーバーがロックし、続く保存が断られる）。main から変わっていない。
-// 直すのは別のチケット（docs/requirements/hazards.md の HZ-110 の残る危険）。
+// 直すのは #312（docs/requirements/hazards.md の HZ-110 の残る危険）。
 test('#821 HZ-110（1度は保存した下書きがある記録）：O に打った約200ミリ秒後に［ロック］を押すと、ロックの知らせより先に保存を送り、打った文が下書きに残って、再認証して開き直すと欄に出る', async ({ browser, page: timer }) => {
   await sameDay(timer, 120_000)
   const clerk = await staffPage(browser, 'dev-clerk')
