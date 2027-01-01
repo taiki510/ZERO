@@ -116,7 +116,10 @@
   align-items: center;
 }
 
+/* 左右は、端の欄のフォーカスの印（3px＋1px）が切れないように、送る区画を外へ広げて同じ分を内側に空ける（中身の幅は変わらない） */
 .dialog > .body {
+  margin-inline: calc(-1 * var(--zero-space-1));
+  padding-inline: var(--zero-space-1);
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;

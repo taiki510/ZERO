@@ -41,6 +41,11 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 文や表の中のボタン：ボタンの高さで行が広がらないように、上下の分は行の高さに数えない（開いた直後に送らずに見える範囲。V-52） */
+.textButton {
+  margin-block: calc(-1 * var(--zero-space-1));
+}
+
 .fields {
   display: flex;
   flex-wrap: wrap;
