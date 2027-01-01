@@ -326,8 +326,12 @@ def claude_args(args, probe, audit):
             raise ValueError("invalid usage probe")
         return args
     if audit:
-        if (len(args) < 10 or args[1].startswith("-") or args[2:9] != AUDIT_OPTIONS
-                or not BUDGET.fullmatch(args[9]) or args[10:] != AUDIT_TOOLS):
+        # Only the model may vary, and only in this place; the tool policy stays exact.
+        policy = args[2:]
+        if len(policy) > 1 and policy[0] == "--model" and MODEL.fullmatch(policy[1]):
+            policy = policy[2:]
+        if (len(policy) < 8 or args[1].startswith("-") or policy[:7] != AUDIT_OPTIONS
+                or not BUDGET.fullmatch(policy[7]) or policy[8:] != AUDIT_TOOLS):
             raise ValueError("invalid audit invocation")
         return args
     options = iter(args[2:] if len(args) > 1 and not args[1].startswith("-") else args[1:])

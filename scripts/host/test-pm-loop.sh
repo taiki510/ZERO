@@ -782,6 +782,7 @@ rm -f "$HOME/zero-link"
 run_audit
 check "初回は監視を1回動かし、成功を記録する" '[[ $AUDIT_RC == 0 && $(count pm) == 1 && -s "$st/audit-last-success" ]] && grep -q "監視が終わりました" "$F/loop.log"'
 check "設定を読み込まず、許可の一覧にないものは聞かずに拒否する" 'grep -q -- "--setting-sources  --permission-mode dontAsk --permission-prompts none" "$F/calls.log"'
+check "監視役は上位のモデル（opus）を指定して起動する（#138）" 'grep -qE -- "(^| )--model opus --setting-sources " "$F/calls.log" && [[ $(grep -c -- "--model opus" "$F/calls.log") == 1 ]]'
 check "許すのは作業コピーの中の読み取りと audit-gh.sh だけ（git も gh の直接の呼び出しも許さない）" 'grep -q -- "--allowedTools Read(./\*\*) Grep(./\*\*) Glob(./\*\*) Bash(scripts/host/audit-gh.sh \*) --disallowedTools" "$F/calls.log" && ! grep -qE "Bash\(git |Bash\(gh " "$F/calls.log"'
 check "編集と、認証情報の置き場所・PMの作業コピー・.git の読み取りは拒否する" 'grep -q -- "--disallowedTools Edit Write NotebookEdit Read(~/.config/\*\*)" "$F/calls.log" && grep -q "Read(~/ZERO/\*\*)" "$F/calls.log" && grep -q "Read(./.git/\*\*)" "$F/calls.log"'
 # audit-gh.sh：監視役が使ってよい gh の操作だけを、引数の並びで確かめて通す
@@ -923,6 +924,26 @@ check "使用量が上限（5時間枠90%）を超えていれば動かない" '
 probe 0.85 0.20; pm false "監視の報告"
 run_audit ZERO_AUDIT_INTERVAL_SEC=0
 check "監視役の上限（5時間枠90%）の手前なら動き、成功したら知らせを閉じる" '[[ $AUDIT_RC == 0 && $(count pm) == 1 ]] && [[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]]'
+# 実行 VM の中継プログラムが古く、モデルの指定を断る（#138）。1回目の起動だけを断る偽物
+cat >"$F/pm.hook" <<'EOF'
+F="$ZT_FAKE_DIR"
+if [[ $(grep -c " pm args=" "$F/calls.log") == 1 ]]; then
+  cat "$F/refusal" >&2; echo 125 >"$F/pm.rc"
+else
+  echo 0 >"$F/pm.rc"
+fi
+EOF
+# 断った場所は #1232 からの版だけが出す。それより前の版は場所のない行になる
+for refusal in " in receive-launch at claude_args:331" ""; do
+echo "Claude transport failed (ValueError)${refusal}." >"$F/refusal"
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "中継プログラムが古くモデルの指定を断ったら（場所の表示：${refusal:-なし}）、指定なしで1回だけやり直し、材料とログに残す" '[[ $AUDIT_RC == 0 && $(count pm) == 2 && $(grep -c -- "--model opus" "$F/calls.log") == 1 ]] && grep -q "モデルの指定なしでやり直します" "$F/loop.log" && grep -q "モデルの指定なしで動いている" "$A/.audit-facts/facts.md"'
+done
+check "中継プログラムのエラーの出力は、監視役が読める作業コピーの中に残さない" '[[ -f "$st/audit-stderr.txt" ]] && ! grep -rq "Claude transport failed" "$A/.audit-facts"'
+echo "Claude transport failed (ValueError) in receive-launch at workspace:239." >"$F/refusal"
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "ほかの理由の失敗では、モデルの指定を外してやり直さない" '[[ $AUDIT_RC == 1 && $(count pm) == 1 ]] && ! grep -q "モデルの指定なしで動いている" "$A/.audit-facts/facts.md"'
+rm -f "$F/pm.hook" "$F/refusal"; echo 0 >"$F/pm.rc"
 
 echo "== 17. 運転設定の「停止」を、使用量の記録の送信と重なっても確実に読む（#169） =="
 reset_alert

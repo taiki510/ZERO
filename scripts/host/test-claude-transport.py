@@ -294,6 +294,23 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.run_transport(*command, *flags, cwd=audit).returncode, 0)
         self.assertEqual(self.run_transport(*command, *flags[2:], cwd=audit).returncode, 125)
         self.assertEqual(self.run_transport(*command, *flags[:-1], cwd=audit).returncode, 125)
+        # The launcher names the model (#138). Nothing else may ride along with it.
+        model = ("--model", "opus")
+        self.assertEqual(self.run_transport(*command, *model, *flags, cwd=audit).returncode, 0)
+        for bad in (("--model",), ("--model", "--verbose"), (*model, *model), (*model, "--verbose"),
+                    ("--settings", "{}"), (*model, "--settings", "{}")):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_transport(*command, *bad, *flags, cwd=audit).returncode, 125)
+        self.assertEqual(self.run_transport(*command, *model, *flags[2:], cwd=audit).returncode, 125)
+        self.assertEqual(self.run_transport(*command, *model, *flags[:-1], cwd=audit).returncode, 125)
+        self.assertEqual(self.run_transport(*command, *flags, *model, cwd=audit).returncode, 125)
+        # audit-cycle.sh retries without the model on exactly this line. The stub receiver hides it.
+        (self.root / "ssh").write_text(
+            f'#!/bin/bash\nexec "{sys.executable}" "{TRANSPORT}" receive-launch "{self.config}"\n')
+        refused = self.run_transport(*command, "--model", "--verbose", *flags, cwd=audit)
+        self.assertEqual(refused.returncode, 125)
+        self.assertRegex(refused.stderr, rb"(?m)^Claude transport failed \(ValueError\) "
+                                         rb"in receive-launch at claude_args:[0-9]+\.$")
 
     def test_usage_routing_prefers_available_runtime_and_keeps_reset(self):
         config = self.root / ".config/zero"

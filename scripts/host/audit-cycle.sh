@@ -193,18 +193,41 @@ if [[ -z "$prompt" ]]; then
   alert_if_stalled
   exit 1
 fi
+# 上位のモデルで動かす（#138）。設定を読み込まないので、指定しないと既定のモデルになり、初回の監視は浅かった
+model_args=(--model opus)
+# 接続先などが出うるので、監視役が読める作業コピーの中には置かない
+err="$state_dir/audit-stderr.txt"
+run_claude() {
+  # ロックのファイル記述子（9）は Claude に渡さない（scripts/pm-cycle.sh と同じ理由）
+  (cd "$repo" && zero_claude timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
+    claude -p "$prompt" "${model_args[@]}" \
+      --setting-sources "" \
+      --permission-mode dontAsk \
+      --permission-prompts none \
+      --max-budget-usd "$budget" \
+      --output-format json \
+      --allowedTools "${allow[@]}" \
+      --disallowedTools "${deny[@]}" </dev/null >"$out" 2>"$err" 9>&-)
+  status=$?
+  cat "$err" >&2
+}
 log "監視を始めます。"
-status=0
-# ロックのファイル記述子（9）は Claude に渡さない（scripts/pm-cycle.sh と同じ理由）
-(cd "$repo" && zero_claude timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
-  claude -p "$prompt" \
-    --setting-sources "" \
-    --permission-mode dontAsk \
-    --permission-prompts none \
-    --max-budget-usd "$budget" \
-    --output-format json \
-    --allowedTools "${allow[@]}" \
-    --disallowedTools "${deny[@]}" </dev/null >"$out" 9>&-) || status=$?
+run_claude
+# 実行 VM の中継プログラム（claude-transport.py）は管理者が入れ直すまで古いままで、古い版は監視役の --model を断る。
+# 監視を止めないよう、引数の照合で断られたとき（Claude は起動していない）だけ、モデルの指定なしで1回やり直す。
+# #1232 より前の版は、断った場所を出さない。送る側（この作業コピーの版）は必ず場所を出すので、場所のない行は古い受け側のもの
+# で、その版の ValueError はどれも Claude の起動より前に出る。別の理由なら、2回目も断られて失敗になる
+if (( status == 125 )) \
+  && grep -qE '^Claude transport failed \(ValueError\)( in receive-launch at claude_args:[0-9]+)?\.$' "$err"; then
+  log "実行 VM の中継プログラムが監視役のモデルの指定を断りました（版が古い）。モデルの指定なしでやり直します。"
+  {
+    echo
+    echo "## 監視役のモデル"
+    echo "モデルの指定なしで動いている（実行 VM の claude-transport.py が古い。管理者が入れ直すと opus で動く。#138）"
+  } >>"$facts_dir/facts.md"
+  model_args=()
+  run_claude
+fi
 
 # 監視役が緊急停止（audit-stop）や判断待ちの Issue を作っていれば、すぐにオーナーに知らせる（#176）。連続運転と同じ
 # 仕組み（scripts/host/owner-notify.sh）と同じ送った記録を使うので、重ねて送らない。PR の判定は連続運転に任せる
