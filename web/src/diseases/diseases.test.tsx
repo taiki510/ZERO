@@ -212,7 +212,7 @@ describe('受入条件1：マスタから病名を選び、修飾語・開始日
     expect(screen.getByText('表示名の見込み：急性2型糖尿病術後')).toBeTruthy()
     confirmOpen()
     const d = dialog()
-    expect(within(d).getByText(/架空\s太郎（カクウ\sタロウ）/)).toBeTruthy()
+    expect(d.querySelector('[data-part="dialog-patient"]')!.textContent).toMatch(/^対象の患者\s*架空\s太郎（カクウ\sタロウ）\s*患者ID 0012340\s*1980\/01\/01（満46歳）\s*男$/)
     expect(within(d).getByText(/本日 09:02 受付/)).toBeTruthy()
     expect(within(d).getByRole('region', { name: '確定する病名の内容' }).tabIndex).toBe(0) // UI-7-1：スクロールする中身に Tab で入れる
     expect(within(d).getByText('急性2型糖尿病術後')).toBeTruthy()
