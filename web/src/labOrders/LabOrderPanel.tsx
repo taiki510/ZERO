@@ -2,6 +2,7 @@
 // その受付の患者 patientId だけを要求に入れる（LU-1。例外は前の受付の指示の取消で、encounterId に照らした応答の orderEncounterId を入れる）。
 // 読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（LU-3）。
 // 検査の推奨・既定の日・既定の外注か院内か・重なりの判定・印は持たない（ADR-0007、検査メモ 4.4）。出し分けは表示の補助で、許可の判断はサーバーが行う。
+import { ReopenText } from '../records/ReopenText'
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -1134,7 +1135,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       {unsettledNotes}
       {(panelBlock !== null || message !== null) && (
         <div key="answer" ref={answerRef} tabIndex={-1}>
-          {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
+          {panelBlock !== null && <Notice kind="error"><ReopenText>{panelBlock}</ReopenText></Notice>}
           {message !== null && <Notice kind="error">{message}</Notice>}
         </div>
       )}

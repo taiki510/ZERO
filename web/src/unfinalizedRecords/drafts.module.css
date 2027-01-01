@@ -1,0 +1,103 @@
+/* 記録の下書きの一覧（docs/specs/unfinalized-records.md 12節。見本 design/mocks/rd.css）。器は一覧の型：見出しの行 → 一覧（この区画だけ送る）→ 選んだ行の帯。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.foot {
+  flex-wrap: nowrap;
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.foot > button {
+  flex: none;
+}
+
+.footText {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--zero-space-half);
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.strong {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 文と知らせは一覧の上に置き、区画の中で一緒に流れる */
+.body {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  gap: var(--zero-space-1);
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--zero-space-1) var(--zero-space-4) var(--zero-space-2);
+  overflow: auto;
+  /* 上に留めた見出しの分。↑で戻った行が見出しに隠れない */
+  scroll-padding-block-start: calc(var(--zero-control-height) + var(--zero-space-2));
+}
+
+.body p {
+  margin: 0;
+}
+
+.row2 {
+  display: block;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* 氏名・カナは語の切れ目で折り、長い氏名も省かない（VD-6-2） */
+.name {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+}

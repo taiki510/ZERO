@@ -1,6 +1,7 @@
 // 取消の前の確かめの窓D5（docs/specs/diseases-ui.md 14.3・14.10。REQ-406 の19。重い操作）。見本 design/mocks/dc-confirm*.html。
 // 状態（取消の前の読みの応答・入力・送信の段）は面D1（DiseasePanel）が持ち、この部品は出すだけにする（送り直し・閉じた後の扱いを面D1 が受け持つため）。
 // 窓の内容は取消の前の読みの値だけで書き、一覧の行の値で書き換えない（DU-9）。患者の枠は帯2と同じ値（DU-5）。
+import { ReopenText } from '../records/ReopenText'
 import { useId, type ReactNode } from 'react'
 import type { PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -112,7 +113,7 @@ export function CancelDialog({ state, patient, department, physician, statusLabe
             {preview.phase === 'loading' && <p role="status">取消の前の確認を読み込んでいます…</p>}
             {preview.phase === 'failed' && (
               <>
-                <Notice kind="error">{preview.text}</Notice>
+                <Notice kind="error"><ReopenText>{preview.text}</ReopenText></Notice>
                 {preview.canReread && (
                   <p>
                     <Button onClick={onReread}>読み直す</Button>
