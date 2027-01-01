@@ -48,7 +48,7 @@ test('REQ-208・UI-6-7（#1351）：2人が同じ患者の氏名を訂正する�
     await page.getByRole('button', { name: '登録する', exact: true }).click()
     const registered = page.getByText(/登録しました。患者ID/)
     await expect(registered).toBeVisible()
-    const number = (await registered.locator('.patient-number').innerText()).trim()
+    const number = (await registered.locator('[data-part="registered-number"]').innerText()).trim()
 
     // 後の人（page）が訂正を書いている間に、先の人（first）が同じ患者の氏名を訂正する。
     await page.getByRole('button', { name: '氏名・生年月日・性別を訂正する' }).click()

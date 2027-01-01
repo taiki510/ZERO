@@ -386,7 +386,8 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
 
     const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
-    expect(dialog.textContent).toContain('患者ID 0012357　架空　太朗（カクウ　タロウ）　1975/05/05（満46歳）　男')
+    // 共通の患者の枠（DialogPatient。VD-5-7）。順は氏名が先（#1596）
+    expect(dialog.querySelector('[data-part="dialog-patient"]')?.textContent).toBe('対象の患者架空　太朗（カクウ　タロウ）患者ID 00123571975/05/05（満46歳）男')
     expect(dialog.textContent).toContain('本日 09:02 受付　内科　担当 架空 一郎　再診　状態：受付済み')
     const reason = within(dialog).getByLabelText(/取り消す理由/)
     expect(document.activeElement).toBe(reason)
@@ -456,6 +457,21 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
     expect(await within(dialog).findByText(text)).toBeTruthy()
     expect(within(dialog).queryByRole('button', { name: '取消にする' })).toBeNull()
+  })
+
+  it('#1596 VD-5-17：取消の送信に失敗した知らせは、送る区画の外（操作の列のすぐ上）に留める', async () => {
+    fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(500, 'internal-error')] })
+    renderWorkspace()
+    await openReceptionAndPick()
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+
+    const notice = (await within(dialog).findByText(/取り消せたかどうか確かめられませんでした/)).closest('[data-kind]')
+    expect(within(dialog).getByRole('region', { name: '取り消しの内容' }).contains(notice)).toBe(false)
+    // 知らせのすぐ下が操作の列
+    expect(notice?.nextElementSibling?.contains(within(dialog).getByRole('button', { name: '取消にする' }))).toBe(true)
   })
 
   it('既に取り消された受付への取消（別の職員・別の理由）は「既に取り消されています」と出す', async () => {

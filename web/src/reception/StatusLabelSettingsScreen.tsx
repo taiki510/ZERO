@@ -248,8 +248,9 @@ export function StatusLabelSettingsScreen({ canUpdate, onDirtyChange }: { canUpd
               変える理由：<span className={styles.reasonText}>{trimmedReason}</span>
             </p>
             <p>保存すると、すべての職員の画面の名前が変わります（開いている受付一覧は15秒ほどで変わります）。</p>
-            {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
           </DialogBody>
+          {/* 失敗の知らせは送る区画の外に留める（理由が長いと区画の末尾は見えない。UI-6-9・VD-5-17。#1596） */}
+          {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
           <DialogActions
             cancel={
               <Button ref={cancelRef} disabled={sending} onClick={() => setConfirming(false)}>

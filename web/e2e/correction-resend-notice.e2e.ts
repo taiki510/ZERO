@@ -26,7 +26,7 @@ test('REQ-208・UI-5-6・UI-6-9・UI-7-9（#1391。1366×660）：住所の変�
     await page.getByRole('button', { name: '登録する', exact: true }).click()
     const registered = page.getByText(/登録しました。患者ID/)
     await expect(registered).toBeVisible()
-    const number = (await registered.locator('.patient-number').innerText()).trim()
+    const number = (await registered.locator('[data-part="registered-number"]').innerText()).trim()
 
     await page.getByRole('button', { name: '住所・電話番号を変更する' }).click()
     const address = page.getByLabel('住所', { exact: true })
@@ -105,7 +105,7 @@ test('REQ-208・UI-6-7・UI-6-9（#1391。1366×768）：印を付けた後の�
     await page.getByRole('button', { name: '登録する', exact: true }).click()
     const registered = page.getByText(/登録しました。患者ID/)
     await expect(registered).toBeVisible()
-    return (await registered.locator('.patient-number').innerText()).trim()
+    return (await registered.locator('[data-part="registered-number"]').innerText()).trim()
   }
   const otherNumber = await register()
   const number = await register()

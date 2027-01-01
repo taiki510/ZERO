@@ -1,5 +1,5 @@
 // 見た目の値を CSS に直接書いていないかの検査（#664。visual-design.md の VD-7-1・VD-2-3）。
-// npm run test（npm run check と CI の「画面」）で流れる。見た目の値のファイル（ui/tokens.css）と、載せ替えが済むまでの web/src/index.css は対象から外す。
+// npm run test（npm run check と CI の「画面」）で流れる。見た目の値のファイル（ui/tokens.css）は対象から外す。
 //
 // CSS は、試験の中では ?raw の import でも中身が空になる（vitest は CSS を空のモジュールにする）。そのため node:fs で読む。
 // web の tsconfig.app.json は node: の型を持たないので、名前を変数にして読み込む（型は下の Fs だけを使う）。
@@ -29,14 +29,14 @@ const sheets: Record<string, string> = Object.fromEntries(
 const tokens = read('ui/tokens.css')
 const mockTokensB = read('../../design/mocks/visual/tokens-b.css')
 
-/** 対象から外すファイル：見た目の値のファイルと、載せ替え（T6a・段2）が済むまでの index.css。 */
-const excluded = new Set(['/src/ui/tokens.css', '/src/index.css'])
+/** 対象から外すファイル：見た目の値のファイル。 */
+const excluded = new Set(['/src/ui/tokens.css'])
 
 describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', () => {
-  it('VD-7-1：web/src の CSS（見た目の値のファイルと index.css を除く）に、色・文字の大きさ・余白などの直接の値がない', () => {
+  it('VD-7-1：web/src の CSS（見た目の値のファイルを除く）に、色・文字の大きさ・余白などの直接の値がない', () => {
     const targets = Object.keys(sheets).filter((path) => !excluded.has(path))
     // 調べる対象が空になって、何も見ずに通ることがないように（部品の CSS は少なくともこれだけある）。
-    for (const known of ['/src/ui/Button.module.css', '/src/ui/Dialog.module.css', '/src/ui/StateLabel.module.css', '/src/ui/book/UiBook.module.css']) {
+    for (const known of ['/src/index.css', '/src/ui/Button.module.css', '/src/ui/Dialog.module.css', '/src/ui/StateLabel.module.css', '/src/ui/book/UiBook.module.css']) {
       expect(targets).toContain(known)
     }
     const found = targets.flatMap((path) => findCssValueViolations(sheets[path] ?? '').map((v) => `${path}:${v.line} ${v.property}: ${v.value} … ${v.reason}`))

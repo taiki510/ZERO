@@ -84,17 +84,19 @@ describe('UI-4-1：状態のラベルは文字で出す（色・形だけにし�
 })
 
 describe('知らせ（UI-6-9）', () => {
-  it('UI-6-9：今の画面の見た目（既定）は、移す前と同じ形（.notice・role・「エラー：」の見出し）', () => {
-    const { container } = render(
+  it('UI-6-9：ZeroLook で囲まなくても、見た目の決まりの形で出る（古い見た目の切り替えはない。#1596）。live を渡したお知らせは status', () => {
+    render(
       <>
         <Notice kind="error">保存できませんでした。</Notice>
         <Notice kind="info">お知らせの文。</Notice>
+        <Notice kind="info" live>
+          後から出るお知らせの文。
+        </Notice>
       </>,
     )
-    expect(container.innerHTML).toBe(
-      '<div class="notice notice-error" role="alert"><strong class="notice-label">エラー：</strong>保存できませんでした。</div>' +
-        '<div class="notice notice-info" role="status"><strong class="notice-label">お知らせ：</strong>お知らせの文。</div>',
-    )
+    expect(screen.getByRole('alert').textContent).toBe('エラー保存できませんでした。')
+    expect(screen.getByText('お知らせの文。').closest('[data-kind]')?.getAttribute('role')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('お知らせ後から出るお知らせの文。')
   })
 
   it('UI-6-9：見た目の決まりの形では、見出しの文字を HTML に置き、誤りは alert・注意と完了は status・お知らせは役割なし', () => {
@@ -115,9 +117,9 @@ describe('知らせ（UI-6-9）', () => {
 })
 
 describe('患者IDの表示（UI-3-9・UI-8-5）', () => {
-  it('今の画面の見た目（既定）は .patient-number のまま、7桁にそろえる', () => {
+  it('ZeroLook で囲まなくても、7桁にそろえる', () => {
     const { container } = render(<PatientNumber value="101" />)
-    expect(container.innerHTML).toBe('<span class="patient-number">0000101</span>')
+    expect(container.textContent).toBe('0000101')
   })
 })
 

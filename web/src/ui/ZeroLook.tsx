@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
-import { LookContext } from './lookContext'
 
-/** 中の部品を、見た目の決まり（docs/specs/visual-design.md）の形で出す（lookContext.ts）。 */
+/**
+ * 中の部品をそのまま出す。古い見た目との切り替え（#664）は #1596 でなくなり、共通部品はいつも見た目の決まり
+ * （docs/specs/visual-design.md）の形で出る。呼んでいる画面から外すのは、別の整理で行う。
+ */
 export function ZeroLook({ children }: { children: ReactNode }) {
-  return <LookContext.Provider value="zero">{children}</LookContext.Provider>
+  return <>{children}</>
 }
