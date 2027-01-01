@@ -933,9 +933,13 @@ else
   echo 0 >"$F/pm.rc"
 fi
 EOF
-echo "Claude transport failed (ValueError) in receive-launch at claude_args:331." >"$F/refusal"
+# 断った場所は #1232 からの版だけが出す。それより前の版は場所のない行になる
+for refusal in " in receive-launch at claude_args:331" ""; do
+echo "Claude transport failed (ValueError)${refusal}." >"$F/refusal"
 run_audit ZERO_AUDIT_INTERVAL_SEC=0
-check "中継プログラムが古くモデルの指定を断ったら、指定なしで1回だけやり直し、材料とログに残す" '[[ $AUDIT_RC == 0 && $(count pm) == 2 && $(grep -c -- "--model opus" "$F/calls.log") == 1 ]] && grep -q "モデルの指定なしでやり直します" "$F/loop.log" && grep -q "モデルの指定なしで動いている" "$A/.audit-facts/facts.md"'
+check "中継プログラムが古くモデルの指定を断ったら（場所の表示：${refusal:-なし}）、指定なしで1回だけやり直し、材料とログに残す" '[[ $AUDIT_RC == 0 && $(count pm) == 2 && $(grep -c -- "--model opus" "$F/calls.log") == 1 ]] && grep -q "モデルの指定なしでやり直します" "$F/loop.log" && grep -q "モデルの指定なしで動いている" "$A/.audit-facts/facts.md"'
+done
+check "中継プログラムのエラーの出力は、監視役が読める作業コピーの中に残さない" '[[ -f "$st/audit-stderr.txt" ]] && ! grep -rq "Claude transport failed" "$A/.audit-facts"'
 echo "Claude transport failed (ValueError) in receive-launch at workspace:239." >"$F/refusal"
 run_audit ZERO_AUDIT_INTERVAL_SEC=0
 check "ほかの理由の失敗では、モデルの指定を外してやり直さない" '[[ $AUDIT_RC == 1 && $(count pm) == 1 ]] && ! grep -q "モデルの指定なしで動いている" "$A/.audit-facts/facts.md"'

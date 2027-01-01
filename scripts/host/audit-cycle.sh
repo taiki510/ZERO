@@ -195,7 +195,8 @@ if [[ -z "$prompt" ]]; then
 fi
 # 上位のモデルで動かす（#138）。設定を読み込まないので、指定しないと既定のモデルになり、初回の監視は浅かった
 model_args=(--model opus)
-err="$facts_dir/stderr.txt"
+# 接続先などが出うるので、監視役が読める作業コピーの中には置かない
+err="$state_dir/audit-stderr.txt"
 run_claude() {
   # ロックのファイル記述子（9）は Claude に渡さない（scripts/pm-cycle.sh と同じ理由）
   (cd "$repo" && zero_claude timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
@@ -213,9 +214,11 @@ run_claude() {
 log "監視を始めます。"
 run_claude
 # 実行 VM の中継プログラム（claude-transport.py）は管理者が入れ直すまで古いままで、古い版は監視役の --model を断る。
-# 監視を止めないよう、引数の照合で断られたとき（Claude は起動していない）だけ、モデルの指定なしで1回やり直す
+# 監視を止めないよう、引数の照合で断られたとき（Claude は起動していない）だけ、モデルの指定なしで1回やり直す。
+# #1232 より前の版は、断った場所を出さない。送る側（この作業コピーの版）は必ず場所を出すので、場所のない行は古い受け側のもの
+# で、その版の ValueError はどれも Claude の起動より前に出る。別の理由なら、2回目も断られて失敗になる
 if (( status == 125 )) \
-  && grep -qE '^Claude transport failed \(ValueError\) in receive-launch at claude_args:[0-9]+\.$' "$err"; then
+  && grep -qE '^Claude transport failed \(ValueError\)( in receive-launch at claude_args:[0-9]+)?\.$' "$err"; then
   log "実行 VM の中継プログラムが監視役のモデルの指定を断りました（版が古い）。モデルの指定なしでやり直します。"
   {
     echo
