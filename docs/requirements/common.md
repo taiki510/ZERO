@@ -58,6 +58,7 @@
 | 継続管理の台帳に登録する・主担当を変える・登録を終える（REQ-801・802。`care.enrollment.manage`） | ○ | ○ | × | × |
 | 継続管理の指標の集計を見る（REQ-811） | ○ | ○ | ○ | ○ |
 | 職員の利用停止・停止の解除・無効化と、その履歴を見る（NFR-007。#84 で足した。操作 `staff.manage`・`staff.read`。`docs/specs/staff-administration.md` 6.1） | × | × | × | ×（どの職種も×。医療機関の管理者だけ） |
+| 全職員の確定していない記録の一覧を見る（REQ-325 の2。#1599 で足した。操作 `record.unfinalized.read_all`。中身は出さず、患者の氏名などは、患者の基本情報を読める職種を兼ねる管理者にだけ出す。`docs/specs/unfinalized-records.md` 3.3・3.4） | × | × | × | ×（どの職種も×。医療機関の管理者だけ） |
 | 職種の変更・管理者の無効化・無効からの戻し・兼務の申請を承認する・却下する（NFR-009。#84 で足した。操作 `staff.approve`。申請した管理者とは別の管理者が行う。`docs/specs/staff-administration.md` 4.4・6.1） | × | × | × | ×（どの職種も×。医療機関の管理者だけ） |
 | 安全設定と職種の「前回確かめた時点との差」を確かめたと記録する（NFR-013 の2。#84 で足した。操作 `security_review.confirm`。`docs/specs/staff-administration.md` 11章） | × | × | × | ×（どの職種も×。医療機関の管理者だけ） |
 
