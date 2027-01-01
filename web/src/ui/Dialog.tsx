@@ -1,7 +1,6 @@
 // 重なる画面（ダイアログ）と、確かめのダイアログの組み立て（UI-5-1・5-3・5-4・5-7・7-6、visual-design.md 5.9節）。
-// Dialog は web/src/patients/ui.tsx から移したもの（#664）。フォーカスの扱いはそのまま。見た目は ZeroLook の中でだけ見た目の決まりの形になる。
+// Dialog は web/src/patients/ui.tsx から移したもの（#664）。フォーカスの扱いはそのまま。
 import { useEffect, useId, useRef, type ReactNode, type Ref, type RefObject } from 'react'
-import { useZeroLook } from './lookContext'
 import styles from './Dialog.module.css'
 
 type DialogProps = {
@@ -17,16 +16,13 @@ type DialogProps = {
    * docs/specs/lab-result-followups.md 13.7 の2）。
    */
   focusTitleOnChange?: boolean
-  /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。今の見た目だけ：ZeroLook の中では DialogBody を使う（fit は効かない）。 */
-  fit?: boolean
   /** 2つの面を並べて見比べる窓だけ、幅を 960px までにする（visual-design.md 5.9節の幅の例外。#546 の結び付ける窓・移す窓・［問診票を見る］の窓）。 */
   wide?: boolean
   children: ReactNode
 }
 
 /** 重なる画面（UI-7-6）：Esc で閉じ、開いている間フォーカスを外に出さず、閉じたら開く前の場所に戻す。 */
-export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOnChange = false, fit, wide = false, children }: DialogProps) {
-  const zero = useZeroLook()
+export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOnChange = false, wide = false, children }: DialogProps) {
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -65,7 +61,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
   })
   return (
     <div
-      className={zero ? styles.backdrop : 'dialog-backdrop'}
+      className={styles.backdrop}
       // 窓の外（背景）を押しても、フォーカスを動かさない（窓を開くボタンの2度押しの2回目もここに当たる）。背景は後ろの画面の枠
       // （タブの中身など、フォーカスを受ける要素）の中にあり、止めないとフォーカスがその枠へ移って、後ろの操作へ Tab で移れる（#821、HZ-006・HZ-104）。
       onMouseDown={(e) => {
@@ -78,8 +74,8 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
-        // 見た目の決まりの形では、いつも見出しから操作の列までを1画面に収め、DialogBody だけをスクロールさせる（5.9節）。
-        className={zero ? `${styles.dialog} ${wide ? styles.wide : ''}` : fit === true ? 'dialog dialog-fit' : 'dialog'}
+        // いつも見出しから操作の列までを1画面に収め、DialogBody だけをスクロールさせる（5.9節）。長くなる内容は DialogBody に入れる。
+        className={`${styles.dialog} ${wide ? styles.wide : ''}`}
         onBlur={() => {
           // 押せなくなったボタンからフォーカスが外れたとき（focusout の先がない）。外れた後の状態を見てから戻す。
           window.setTimeout(() => {
@@ -109,7 +105,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
           items[e.shiftKey ? items.length - 1 : 0].focus()
         }}
       >
-        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true || focusTitleOnChange ? -1 : undefined} className={zero ? styles.title : undefined}>
+        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true || focusTitleOnChange ? -1 : undefined} className={styles.title}>
           {title}
         </h2>
         {children}

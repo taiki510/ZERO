@@ -301,7 +301,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             </Notice>
           ))}
         </div>
-        <div className="form-actions">
+        <div className={styles.row}>
           <Button onClick={onBack}>
             レセコンの受付に戻る
           </Button>
@@ -317,7 +317,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
   if (zp === null) {
     return frame(
       <>
-        <p>レセコンの患者番号 <span className="patient-number">{row.externalPatientNumber}</span> は、ZERO の患者に対応づけられていません。</p>
+        <p>レセコンの患者番号 <span className={styles.number}>{row.externalPatientNumber}</span> は、ZERO の患者に対応づけられていません。</p>
         <p>
           レセコンの患者：{row.receiptIdentity.nameKana ?? '（カナなし）'} {row.receiptIdentity.birthDate === null ? '（生年月日なし）' : formatDate(row.receiptIdentity.birthDate)}
         </p>
@@ -326,7 +326,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
           <li>開いた患者の会計連携の画面で、レセコンの患者番号 {row.externalPatientNumber} を対応づけます（重い操作で、付け替えは管理者）。</li>
           <li>レセコンの受付に戻り、一覧を読み直して、この行から照らし合わせ直します。</li>
         </ol>
-        <div className="form-actions">
+        <div className={styles.row}>
           <Button variant="primary" onClick={onSearchPatient}>
             ZERO の患者を探す
           </Button>
@@ -363,7 +363,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
 
   return frame(
     <>
-      <table className={`patient-table compare-table ${styles.compare}`}>
+      <table className={styles.compare}>
         <caption className="visually-hidden">レセコンの受付の患者と、開いている ZERO の患者を並べた表</caption>
         <thead>
           <tr>
@@ -375,7 +375,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
         <tbody>
           {compareRow(
             '患者番号／患者ID',
-            <span className="patient-number">{row.externalPatientNumber}</span>,
+            <span className={styles.number}>{row.externalPatientNumber}</span>,
             <>
               <PatientNumber value={patient.patientNumber} />（レセコンの患者番号 {row.externalPatientNumber} に対応づけ済み）
             </>,
@@ -435,7 +435,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
               レセコンの受付の患者と、開いている患者（{patient.name} {formatPatientNumber(patient.patientNumber)}）が同じ人であることを、上の表で確かめました*
             </label>
           </div>
-          {!confirmed && <p className="field-hint">確かめの欄を入れると、下のボタンを押せます</p>}
+          {!confirmed && <p className={styles.hint}>確かめの欄を入れると、下のボタンを押せます</p>}
 
           {sameDay !== null ? (
             sameDay.linked ? (
@@ -452,11 +452,11 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                     <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
                   </Notice>
                 </div>
-                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                <div ref={actionsRef} className={`${styles.row} ${styles.actions}`}>
                   <Button onClick={guarded(onBack)}>
                     やめる
                   </Button>
-                  <span className="spacer" />
+                  <span className={styles.spacer} />
                   <Button variant="primary" onClick={guarded(onOpenPatientScreen)}>
                     患者の画面で受付を作る
                   </Button>
@@ -481,11 +481,11 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                     <Notice kind="error">{error}</Notice>
                   </div>
                 )}
-                <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+                <div ref={actionsRef} className={`${styles.row} ${styles.actions}`}>
                   <Button onClick={guarded(onBack)} disabled={busy}>
                     やめる
                   </Button>
-                  <span className="spacer" />
+                  <span className={styles.spacer} />
                   <Button variant="primary" disabled={busy || !confirmed} onClick={guarded(() => void send({ kind: 'link', encounterId: sameDay.encounterId }))}>
                     {busy
                       ? '結び付けています…'
@@ -503,7 +503,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             <fieldset className={styles.group}>
               <legend>この患者には、{date === today ? '本日' : formatServiceDate(date)}このレセコンの受付と同じ診療科の ZERO の受付があります。その受付に結び付けてください</legend>
               {candidates.map((c) => (
-                <div className="form-row" key={c.encounterId}>
+                <div className={styles.formRow} key={c.encounterId}>
                   <input
                     type="radio"
                     id={`candidate-${c.encounterId}`}
@@ -532,11 +532,11 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                   <Notice kind="error">{error}</Notice>
                 </div>
               )}
-              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+              <div ref={actionsRef} className={`${styles.row} ${styles.actions}`}>
                 <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
-                <span className="spacer" />
+                <span className={styles.spacer} />
                 <Button
                   variant="primary"
                   disabled={busy || !confirmed || chosen === null}
@@ -566,7 +566,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 <div role="radiogroup" aria-label="どの予約で受け付けるか">
                   <p>この患者には本日の予約があります。どれで受け付けますか*</p>
                   {appointments.map((a) => (
-                    <div className="form-row" key={a.appointmentId}>
+                    <div className={styles.formRow} key={a.appointmentId}>
                       <input
                         type="radio"
                         id={`appt-${a.appointmentId}`}
@@ -583,7 +583,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                       </label>
                     </div>
                   ))}
-                  <div className="form-row">
+                  <div className={styles.formRow}>
                     <input
                       type="radio"
                       id="appt-none"
@@ -631,7 +631,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 )}
               </div>
               {options === 'failed' && <Notice kind="error">担当医の一覧を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}
-              <div role="radiogroup" aria-label="来院の種類" className="form-row">
+              <div role="radiogroup" aria-label="来院の種類" className={styles.formRow}>
                 <span>来院の種類*</span>
                 {(['first', 'return'] as const).map((k) => (
                   <label key={k}>
@@ -641,24 +641,24 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                 ))}
               </div>
               {zp.hasActiveIdentityLink && (
-                <div className="form-row">
+                <div className={styles.formRow}>
                   <input id="receipt-match-ack" type="checkbox" checked={acknowledged} disabled={locked} onChange={(e) => setAcknowledged(e.target.checked)} onKeyDown={blockEnter} />
                   <label htmlFor="receipt-match-ack">
                     この患者には同一人物の疑いの印があります。この患者（患者ID {formatPatientNumber(patient.patientNumber)}）で受け付けます*
                   </label>
                 </div>
               )}
-              {missing !== null && <span className="field-error">{missing}</span>}
+              {missing !== null && <span className={styles.fieldError}>{missing}</span>}
               {error !== null && (
                 <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
                   <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>
                 </div>
               )}
-              <div ref={actionsRef} className={`form-actions ${styles.actions}`}>
+              <div ref={actionsRef} className={`${styles.row} ${styles.actions}`}>
                 <Button onClick={guarded(onBack)} disabled={busy}>
                   やめる
                 </Button>
-                <span className="spacer" />
+                <span className={styles.spacer} />
                 <Button
                   variant="primary"
                   disabled={busy || !confirmed}

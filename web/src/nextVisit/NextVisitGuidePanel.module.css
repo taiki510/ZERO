@@ -114,6 +114,14 @@
   white-space: nowrap;
 }
 
+/*
+ * 保存の行を区画の中へ自動で送るとき、下に少し余らせる。送る量は整数に丸まるので、端ちょうどに合わせると、
+ * 行の高さの端数でボタンの下端が 1px 未満切れる（#1596）。
+ */
+.saveRow {
+  scroll-margin-block-end: var(--zero-space-1);
+}
+
 .fields > .memoField {
   flex: 1 1 14em;
   min-width: 0;

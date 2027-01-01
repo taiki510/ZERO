@@ -15,7 +15,7 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, TextArea, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
 import { ENCOUNTER_SCREEN_PERM, encounterScreenLabels, encounterScreens, type EncounterScreen } from './openActions'
@@ -997,7 +997,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           </section>
         )}
       </ZeroLook>
-      {/* 確かめの窓（R3）と保険と資格確認の窓は、中身を変えない（今の見た目のまま） */}
+      {/* 確かめの窓（R3）と保険と資格確認の窓は、内容・文言を変えない（見た目は共通部品。#1596） */}
       {insuranceTarget !== null && (
         <InsuranceDialog
           row={insuranceTarget}
@@ -1118,63 +1118,63 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
 
   return (
     <Dialog title="受付を取り消す" onCancel={() => onClose(final?.reloadList ?? false)} initialFocus={reasonRef}>
-      <p className="dialog-identity">
-        患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
-      </p>
-      <p>
+      <DialogPatient
+        name={row.name}
+        nameKana={row.nameKana}
+        patientNumber={<PatientNumber value={row.patientNumber} />}
+        birth={formatBirth(row.birthDate, row.age)}
+        sex={sexLabels[row.sex]}
+      />
+      <DialogContext>
         本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{labels[row.status]}
-      </p>
-      {row.recordsAllVoided && <p>この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。</p>}
-      {final !== null ? (
-        <>
+      </DialogContext>
+      <DialogBody label="取り消しの内容">
+        {row.recordsAllVoided && <p>この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。</p>}
+        {final !== null ? (
           <Notice kind="error">{final.text}</Notice>
-          <div className="dialog-actions">
-            <span className="spacer" />
-            <button type="button" onClick={() => onClose(final.reloadList)}>
-              閉じる
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="form-row">
-            <label htmlFor="cancel-reason">取り消す理由*（{REASON_MAX}文字まで）</label>
-            <textarea
-              id="cancel-reason"
+        ) : (
+          <>
+            <TextArea
+              label={`取り消す理由*（${REASON_MAX}文字まで）`}
+              hint={trimmed === '' ? '理由を入れると［取消にする］を押せます' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
+              error={fieldError}
+              fill
               ref={reasonRef}
               rows={2}
-              cols={40}
               value={reason}
               disabled={sending}
-              aria-describedby="cancel-reason-hint"
               onChange={(e) => setReason(e.target.value)}
               onKeyDown={(e) => {
                 // 理由の欄の Enter では送らない（UI-5-4）。改行も入れない（理由は1行）。
                 if (e.key === 'Enter') e.preventDefault()
               }}
             />
-          </div>
-          <p id="cancel-reason-hint" className="field-hint">
-            {trimmed === '' ? '理由を入れると［取消にする］を押せます' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
-          </p>
-          {fieldError !== null && <span className="field-error">{fieldError}</span>}
-          {row.appointmentId !== null && (
-            <p>
-              この受付は予約から作りました。取り消すと、予約は『予約済み』に戻ります（予約は取り消されません）。予約の患者が誤っていたときは、予約一覧で予約を『登録の誤り』で取り消してください。
-            </p>
-          )}
-          <p>取り消した受付は元に戻せません。受付一覧には「取消」として残ります。</p>
-          {error !== null && <Notice kind="error">{error}</Notice>}
-          <div className="dialog-actions">
-            <button type="button" onClick={() => onClose(false)} disabled={sending}>
+            {row.appointmentId !== null && (
+              <p>
+                この受付は予約から作りました。取り消すと、予約は『予約済み』に戻ります（予約は取り消されません）。予約の患者が誤っていたときは、予約一覧で予約を『登録の誤り』で取り消してください。
+              </p>
+            )}
+            <p>取り消した受付は元に戻せません。受付一覧には「取消」として残ります。</p>
+          </>
+        )}
+      </DialogBody>
+      {/* 送った結果の知らせは、送る区画の外（操作の列のすぐ上）に留める。低い画面でも隠れない（VD-5-17） */}
+      {final === null && error !== null && <Notice kind="error">{error}</Notice>}
+      {final !== null ? (
+        <DialogActions cancel={null} action={<Button onClick={() => onClose(final.reloadList)}>閉じる</Button>} />
+      ) : (
+        <DialogActions
+          cancel={
+            <Button onClick={() => onClose(false)} disabled={sending}>
               やめる
-            </button>
-            <span className="spacer" />
-            <button type="button" className="danger" disabled={sending || trimmed === '' || tooLong} onClick={() => void submit()}>
+            </Button>
+          }
+          action={
+            <Button variant="heavy" disabled={sending || trimmed === '' || tooLong} onClick={() => void submit()}>
               {sending ? '取り消しています…' : '取消にする'}
-            </button>
-          </div>
-        </>
+            </Button>
+          }
+        />
       )}
     </Dialog>
   )

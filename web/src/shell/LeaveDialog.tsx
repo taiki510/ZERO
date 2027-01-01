@@ -2,7 +2,7 @@
 // 確かめが続けて出るときは、枠が key を替えて窓を作り直す。最初のフォーカスは確かめごとに［この画面に残る］へ戻る。
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { takesPress } from '../patients/pressGuard'
-import { Dialog } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody } from '../ui'
 
 type Props = {
   readonly action: 'move' | 'logout'
@@ -37,20 +37,27 @@ export function LeaveDialog({ action, lines, empty, follows, mayRemain, onStay, 
   const go = logout ? 'ログアウトする' : '移る'
   return (
     <Dialog title={logout ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={onStay} initialFocus={stayRef}>
-      {/* 出ている間に追記の保存が終わると文が変わるので、読み上げにも届ける */}
-      <div aria-live="polite">
-        {lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </div>
-      <div className="dialog-actions" onKeyDown={holdKeys}>
-        <button type="button" ref={stayRef} className="primary" onClick={onStay}>
-          この画面に残る
-        </button>
-        <span className="spacer" />
-        <button type="button" className={empty ? undefined : 'danger'} onClick={leave}>
-          {empty ? go : `${mayRemain ? 'このまま' : '入力を捨てて'}${go}`}
-        </button>
+      <DialogBody label="確かめること">
+        {/* 出ている間に追記の保存が終わると文が変わるので、読み上げにも届ける */}
+        <div aria-live="polite">
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      </DialogBody>
+      <div onKeyDown={holdKeys}>
+        <DialogActions
+          cancel={
+            <Button variant="primary" ref={stayRef} onClick={onStay}>
+              この画面に残る
+            </Button>
+          }
+          action={
+            <Button variant={empty ? 'normal' : 'heavy'} onClick={leave}>
+              {empty ? go : `${mayRemain ? 'このまま' : '入力を捨てて'}${go}`}
+            </Button>
+          }
+        />
       </div>
     </Dialog>
   )

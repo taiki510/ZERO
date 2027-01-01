@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
+import { Button, Mark } from '../ui'
 import styles from './PatientBanner.module.css'
 
 export type { Sex, PatientId }
@@ -68,7 +69,7 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
         <dl className={styles.fields}>
           <div className={styles.pair}>
             <dt>患者ID</dt>
-            <dd className={`${styles.number} patient-number`}>{formatPatientNumber(patient.patientNumber)}</dd>
+            <dd className={`${styles.number}`}>{formatPatientNumber(patient.patientNumber)}</dd>
           </div>
           <div className={styles.pair}>
             <dt>カナ</dt>
@@ -93,20 +94,20 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
           // 印の行。順は 同姓同名、アレルギー、同一人物の疑い（patients-ui.md 3節、patient-background.md 13.3節）。
           // 印の行は1行に収める（experience-design.md 3.1。アレルギーを別の行にすると帯2が高くなり、UI-2-7 の目安を超える）。
           <div className={styles.marks}>
-            {patient.hasSameKana && <span className="tag">同じ読みの患者あり</span>}
+            {patient.hasSameKana && <Mark kind="identity">同じ読みの患者あり</Mark>}
             {allergy}
             {linked.slice(0, 2).map((l) => (
-              <span key={l.patientId} className="tag">
+              <span key={l.patientId} className={styles.linked}>
                 同一人物の疑い：
-                <button type="button" className="link-button" onClick={() => onOpenLinked?.(l.patientId, l.patientNumber)}>
+                <Button variant="quiet" onClick={() => onOpenLinked?.(l.patientId, l.patientNumber)}>
                   患者ID {formatPatientNumber(l.patientNumber)}
-                </button>
+                </Button>
               </span>
             ))}
             {linked.length > 2 && (
-              <button type="button" className="link-button" onClick={onShowLinks}>
+              <Button variant="quiet" onClick={onShowLinks}>
                 ほか {linked.length - 2} 人
-              </button>
+              </Button>
             )}
           </div>
         )}

@@ -41,6 +41,24 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/*
+ * 文や表の中の押せる数：ボタンの形でなくリンクの形（care-metrics.md 14.3。見本 cm-metrics.html の .link）。
+ * 枠と内側の余白がないので行の高さを広げず、隣の行の件数と重ならない（VD-4-3。V-52）。
+ */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--zero-color-accent);
+  font-family: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.break .link {
+  font-size: var(--zero-font-size-sub);
+}
+
 .fields {
   display: flex;
   flex-wrap: wrap;

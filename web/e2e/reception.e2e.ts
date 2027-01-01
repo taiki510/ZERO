@@ -23,7 +23,7 @@ async function register(page: Page, kana: string): Promise<string> {
   await page.getByRole('button', { name: '登録する', exact: true }).click()
   const notice = page.getByText(/登録しました。患者ID/)
   await expect(notice).toBeVisible()
-  return (await notice.locator('.patient-number').innerText()).trim()
+  return (await notice.locator('[data-part="registered-number"]').innerText()).trim()
 }
 
 /** 段の中の「本日の受付が…あります」の知らせが出た直後の1秒は、送信の押しも Enter も受けない（#1302。patient-today-encounters.md 9.5）。人が読む間に当たる分を待つ。 */

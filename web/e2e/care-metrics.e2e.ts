@@ -257,6 +257,19 @@ for (const size of [tall, low]) {
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
     expect(await left(page).evaluate((el) => el.scrollTop)).toBe(0)
     expect(await right(page).evaluate((el) => el.scrollTop)).toBe(0)
+
+    // VD-4-3（#1596）：押せる数は、隣の段の数と重ならない（重なると、下の端を押して別の内訳の一覧が開く）。
+    const overlaps = await page.locator('button[data-key]').evaluateAll((buttons) => {
+      const boxes = buttons.map((b) => ({ key: b.getAttribute('data-key'), r: b.getBoundingClientRect() }))
+      return boxes.flatMap((a, i) =>
+        boxes
+          .slice(i + 1)
+          .filter((b) => a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom)
+          .map((b) => `${a.key} と ${b.key}`),
+      )
+    })
+    expect(await page.locator('button[data-key]').count()).toBeGreaterThan(5)
+    expect(overlaps).toEqual([])
   })
 }
 

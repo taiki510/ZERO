@@ -35,24 +35,5 @@
 }
 
 .reason {
-  display: flex;
-  flex-direction: column;
-  gap: var(--zero-space-half);
   margin-top: var(--zero-space-3);
-}
-
-.reason textarea {
-  font: inherit;
-  width: 100%;
-}
-
-.hint {
-  color: var(--zero-color-text-muted);
-  font-size: var(--zero-font-size-sub);
-  margin: 0;
-}
-
-.fieldError {
-  color: var(--zero-color-safety);
-  margin: 0;
 }

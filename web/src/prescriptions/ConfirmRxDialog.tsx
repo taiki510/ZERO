@@ -60,7 +60,7 @@ export function ConfirmRxDialog({ confirm, patient, encounter, statusLabels, tod
   }, [sourceGone])
   return (
     <ZeroLook>
-      <Dialog title={correction ? '処方の訂正を確定する' : '処方を確定する'} onCancel={sending ? undefined : onCancel} focusTitle fit>
+      <Dialog title={correction ? '処方の訂正を確定する' : '処方を確定する'} onCancel={sending ? undefined : onCancel} focusTitle>
         <DialogPatient
           label="対象の患者："
           name={patient.name}

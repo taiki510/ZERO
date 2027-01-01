@@ -179,6 +179,20 @@ describe('REQ-105-4 #545 14.9：受付の状態の名前の設定（HZ-164）', 
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
   })
 
+  it('#1596 U3・R2・VD-5-17：名前の保存に失敗した知らせは、送る区画の外（操作の列のすぐ上）に留める', async () => {
+    settingsServer({ put: () => json({ title: 'x', status: 500 }, 500) })
+    await screen.findByLabelText('予診済みの新しい名前')
+    fireEvent.change(field('予診済み'), { target: { value: '測定済み' } })
+    fireEvent.change(screen.getByLabelText(/変える理由/), { target: { value: '院内の呼び方に合わせる' } })
+    fireEvent.click(saveButton())
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態の名前を保存する' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
+
+    const notice = (await within(dialog).findByText(/保存できたかどうか確かめられませんでした/)).closest('[data-kind]')
+    expect(within(dialog).getByRole('region', { name: '保存する内容' }).contains(notice)).toBe(false)
+    expect(notice?.nextElementSibling?.contains(within(dialog).getByRole('button', { name: '保存する' }))).toBe(true)
+  })
+
   it('別の管理者が先に変えた（409）：入力を残して注意を出し、今の名前を読み直す', async () => {
     const calls = settingsServer({ put: () => json({ title: 'x', status: 409, revision: 3 }, 409) })
     await screen.findByLabelText('予診済みの新しい名前')
@@ -388,6 +402,23 @@ describe('REQ-105-2 #545 14.8：診察画面の見出しの［状態を戻す］
     expect(posted).toHaveLength(1)
     expect(posted[0].body).toMatchObject({ patientId: taro.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: 4, reason: '確定の後にもう一度診る' })
     await waitFor(() => expect(screen.getByText(/受付の状態：/).textContent).toBe('受付の状態：診察中'))
+  })
+
+  it.each([
+    ['500', 500, {}, /戻せたかどうか確かめられませんでした/, '状態を戻す'],
+    ['409', 409, { type: 'urn:zero:problem:revert-not-today' }, /前の日の受付は戻せません/, '閉じる'],
+  ])('#1596 U3・VD-5-17：戻す送信に %s が返った知らせは、送る区画の外（操作の列のすぐ上）に留める', async (_, status, extra, text, action) => {
+    server([() => json(detailOf({}))], () => json({ title: 'x', status, ...extra }, status))
+    const header = await openExam()
+    fireEvent.click(await within(header).findByRole('button', { name: '状態を戻す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    await within(dialog).findByRole('table')
+    fireEvent.change(within(dialog).getByLabelText(/戻す理由/), { target: { value: '確定の後にもう一度診る' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '状態を戻す' }))
+
+    const notice = (await within(dialog).findByText(text)).closest('[data-kind]')
+    expect(within(dialog).getByRole('region', { name: '戻す内容' }).contains(notice)).toBe(false)
+    expect(notice?.nextElementSibling?.contains(within(dialog).getByRole('button', { name: action }))).toBe(true)
   })
 
   // ---- PR #924 の最初のレビューの直し ----

@@ -71,7 +71,7 @@ async function dropNextResponse(page: Page, url: string): Promise<void> {
 async function registeredNumber(page: Page): Promise<string> {
   const notice = page.getByText(/登録しました。患者ID/)
   await expect(notice).toBeVisible()
-  return (await notice.locator('.patient-number').innerText()).trim()
+  return (await notice.locator('[data-part="registered-number"]').innerText()).trim()
 }
 
 test('REQ-201・202・208・209：登録・重複の疑いの確かめ・連絡先の変更・同一人物の疑いの印', async ({ page }) => {

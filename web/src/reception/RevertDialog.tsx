@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { NetworkError } from '../patients/api'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Notice, PatientNumber, TextArea } from '../ui'
 import { fetchEncounter, revertEncounterStatus, type EncounterRow, type EncounterStatus, type OpenWorkItem, type StatusLabels } from './api'
 import { formatTime, visitKindLabels } from './format'
 import styles from './RevertDialog.module.css'
@@ -221,29 +221,27 @@ export function RevertDialog({ row, labels, onClose, onDone }: Props) {
         )}
         {final === null && (
           <div className={styles.reason}>
-            <label htmlFor="revert-reason">戻す理由*（{REASON_MAX}文字まで）</label>
-            <textarea
-              id="revert-reason"
+            <TextArea
               ref={reasonRef}
+              label={`戻す理由*（${REASON_MAX}文字まで）`}
+              fill
               rows={2}
               value={reason}
               disabled={sending}
-              aria-describedby="revert-reason-hint"
+              hint={trimmed === '' ? '例：別の患者の受付で［診察を始める］を押した' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
+              error={fieldError}
               onChange={(e) => setReason(e.target.value)}
               onKeyDown={(e) => {
                 // 理由の欄の Enter では送らない（UI-5-4。日本語入力の確定の Enter も。UI-7-8）
                 if (e.key === 'Enter') e.preventDefault()
               }}
             />
-            <p id="revert-reason-hint" className={styles.hint}>
-              {trimmed === '' ? '例：別の患者の受付で［診察を始める］を押した' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
-            </p>
-            {fieldError !== null && <p className={styles.fieldError}>{fieldError}</p>}
           </div>
         )}
-        {final !== null && <Notice kind={final.kind}>{final.text}</Notice>}
-        {error !== null && <Notice kind="error">{error}</Notice>}
       </DialogBody>
+      {/* 応答の知らせは送る区画の外に留める。区画の末尾では、低い画面で見えない下に出る（UI-6-9・VD-5-17。#1596） */}
+      {final !== null && <Notice kind={final.kind}>{final.text}</Notice>}
+      {error !== null && <Notice kind="error">{error}</Notice>}
       {cannot !== null && <DialogCannot>{cannot}</DialogCannot>}
       {final !== null ? (
         <DialogActions cancel={null} action={<Button onClick={() => onClose(true)}>閉じる</Button>} />
