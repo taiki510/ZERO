@@ -367,6 +367,9 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const deptRef = useRef<HTMLInputElement>(null)
   const kindRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  /** ポインタを押している間（その間に送ると、押した物が指の下から動いて、押しが失われる）。 */
+  const pointerDown = useRef(false)
   const failureText = useFailureText()
   const reads = useGuideSource(source)
   const guide = setGuideOf(reads.guide)
@@ -440,9 +443,34 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     const first = needsBirth ? heardRef.current : dateRef.current
     first?.focus({ preventScroll: true })
     titleRef.current?.scrollIntoView?.({ block: 'start' })
-    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る（CSS の scroll-margin が行の高さを見込む）。
-    first?.scrollIntoView?.({ block: 'nearest' })
+    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る。
+    reveal(first)
   }, [ready, needsBirth])
+
+  /**
+   * 下に留めた操作の行に、欄とその下の文（誤り・補足）が隠れない所まで送る（UI-7-3・UI-6-4。#1600）。
+   * 行は知らせの分だけ伸びるので、送るたびに実際の高さを測る。
+   */
+  const reveal = (el: Element | null) => {
+    const row = sendAreaRef.current
+    if (row === null || !(el instanceof HTMLElement) || row.contains(el) || panelRef.current?.contains(el) !== true) return
+    const own = el.getBoundingClientRect().bottom
+    const texts = (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id))
+    const bottom = Math.max(own, ...[el.closest('fieldset'), ...texts].map((part) => part?.getBoundingClientRect().bottom ?? own))
+    el.style.scrollMarginBlockEnd = `${row.offsetHeight + bottom - own}px`
+    el.scrollIntoView?.({ block: 'nearest' })
+  }
+  // 欄の下の文や知らせが出て、欄の位置や行の高さが変わったとき。
+  const mismatch = needsBirth && checkBirth(heard, detail.birthDate) === 'mismatch'
+  useLayoutEffect(() => {
+    reveal(document.activeElement)
+  }, [mismatch, errors, formError, phase, sameDay, options])
+  // 目安から開いた直後の送りより後に、目安の枠の中身が届いて伸び、欄が下へ押される。職員が別の欄へ移っていたら送らない。
+  const guideSettled = reads.guide.kind !== 'loading' && reads.encounter.kind !== 'loading'
+  useLayoutEffect(() => {
+    const first = needsBirth ? heardRef.current : dateRef.current
+    if (ready && guideSettled && document.activeElement === first) reveal(first)
+  }, [ready, guideSettled, needsBirth])
 
   const empty = options !== null && options.departments.length === 0
 
@@ -606,7 +634,27 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const titleId = useId()
 
   return (
-    <section aria-labelledby={titleId} className={styles.create} onKeyDown={locked ? undefined : onEnter}>
+    <section
+      ref={panelRef}
+      aria-labelledby={titleId}
+      className={styles.create}
+      onKeyDown={locked ? undefined : onEnter}
+      onKeyDownCapture={() => {
+        pointerDown.current = false
+      }}
+      onPointerDownCapture={() => {
+        pointerDown.current = true
+      }}
+      onPointerUpCapture={() => {
+        pointerDown.current = false
+      }}
+      onPointerCancelCapture={() => {
+        pointerDown.current = false
+      }}
+      onFocus={(e) => {
+        if (!pointerDown.current) reveal(e.target)
+      }}
+    >
       <h3 id={titleId} ref={titleRef} className={styles.createTitle}>
         予約を作る　対象：患者ID <PatientNumber value={detail.patientNumber} />　{detail.name}（{detail.nameKana}）{formatBirth(detail.birthDate, detail.age)}　{sexLabels[detail.sex]}
       </h3>
