@@ -266,3 +266,9 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+/* 新しい患者を登録した後に知らせる患者ID（大きく、数字を見分けやすい字体で。UI-8-5） */
+.registeredNumber {
+  font-family: var(--zero-font-mono);
+  font-size: var(--zero-font-size-patient-name);
+}

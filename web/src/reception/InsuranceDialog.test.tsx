@@ -221,7 +221,7 @@ describe('M1：対話に対象の患者を見分ける行を出す（UI-3-7、HZ
     fakeServer([], { encounter: freshEncounter })
     render(<InsuranceDialog row={{ ...row, hasSameKana: true }} onClose={() => undefined} />)
     const dialog = await screen.findByRole('dialog', { name: '保険と資格確認' })
-    const identity = dialog.querySelector('.dialog-identity')
+    const identity = dialog.querySelector('[data-part="dialog-identity"]')
     expect(identity?.textContent).toContain('0012340')
     expect(identity?.textContent).toContain('架空　太郎（カクウ　タロウ）')
     expect(identity?.textContent).toContain('1980/01/01（満46歳）')
@@ -233,10 +233,10 @@ describe('M1：対話に対象の患者を見分ける行を出す（UI-3-7、HZ
     fakeServer([], { encounter: freshEncounter })
     const other = { ...row, patientNumber: '12358', birthDate: '1975-05-05', age: 51 } as EncounterRow
     const first = render(<InsuranceDialog row={row} onClose={() => undefined} />)
-    const a = (await first.findByRole('dialog')).querySelector('.dialog-identity')?.textContent
+    const a = (await first.findByRole('dialog')).querySelector('[data-part="dialog-identity"]')?.textContent
     first.unmount()
     const second = render(<InsuranceDialog row={other} onClose={() => undefined} />)
-    const b = (await second.findByRole('dialog')).querySelector('.dialog-identity')?.textContent
+    const b = (await second.findByRole('dialog')).querySelector('[data-part="dialog-identity"]')?.textContent
     expect(a).not.toBe(b)
     expect(b).toContain('0012358')
     expect(b).toContain('1975/05/05（満51歳）')
@@ -247,13 +247,13 @@ describe('M1：対話に対象の患者を見分ける行を出す（UI-3-7、HZ
     render(<InsuranceDialog row={row} onClose={() => undefined} />)
     const dialog = await screen.findByRole('dialog', { name: '保険と資格確認' })
     const record = await screen.findByRole('button', { name: '資格確認を記録する' })
-    const frame = dialog.querySelector('.confirm-content')
+    const frame = dialog.querySelector('[aria-label="保険の選択と資格確認"]')
     expect(frame).not.toBeNull()
     expect(frame?.getAttribute('tabindex')).toBe('0')
     expect(frame?.getAttribute('aria-label')).toBe('保険の選択と資格確認')
     expect(frame?.contains(record)).toBe(true)
     expect(frame?.contains(screen.getByRole('button', { name: 'この保険で受け付ける' }))).toBe(true)
-    expect(frame?.contains(dialog.querySelector('.dialog-identity'))).toBe(false)
+    expect(frame?.contains(dialog.querySelector('[data-part="dialog-identity"]'))).toBe(false)
     expect(frame?.contains(screen.getByText(/本日 .* 受付/))).toBe(false)
     expect(frame?.contains(screen.getByText(/診療日 2026\/12\/04/))).toBe(false)
     expect(frame?.contains(screen.getByRole('button', { name: '閉じる' }))).toBe(false)
@@ -264,8 +264,8 @@ describe('M1：対話に対象の患者を見分ける行を出す（UI-3-7、HZ
     render(<InsuranceDialog row={row} onClose={() => undefined} />)
     const dialog = await screen.findByRole('dialog', { name: '保険と資格確認' })
     expect(screen.getByText('読み込んでいます…')).toBeTruthy()
-    expect(dialog.querySelector('.confirm-content')).toBeNull()
-    expect(dialog.querySelector('.dialog-identity')).not.toBeNull()
+    expect(dialog.querySelector('[aria-label="保険の選択と資格確認"]')).toBeNull()
+    expect(dialog.querySelector('[data-part="dialog-identity"]')).not.toBeNull()
   })
 })
 

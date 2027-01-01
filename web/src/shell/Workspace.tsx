@@ -2223,7 +2223,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const ok = await openPatient(registered.patientId, `患者ID ${number}`, {
       notices: [
         <span key="r">
-          登録しました。患者ID <strong className="patient-number big-number">{number}</strong>
+          登録しました。患者ID <strong className={styles.registeredNumber} data-part="registered-number">{number}</strong>
         </span>,
         ...(afterUnknown ? ['入力を直したいときは、登録された内容を見てから［氏名・生年月日・性別を訂正する］で訂正してください。'] : []),
       ],
@@ -2757,7 +2757,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 )}
                 {/* 離れた後の、登録の結果（#1539）。同じ登録の知らせは、待っている知らせと同じ場所で替わる */}
                 {lateRegistrations.map((late) => (
-                  <Notice key={late.requestId} kind={lateRegistrationKind(late)}>
+                  <Notice key={late.requestId} kind={lateRegistrationKind(late)} live>
                     {lateRegistrationText(late, opened?.ref.patientId ?? null, view === 'search')}{' '}
                     {late.result.kind !== 'waiting' && (
                       <Button onClick={() => closeLate(() => setLateRegistrations((all) => all.filter((l) => l.requestId !== late.requestId)))}>この知らせを閉じる</Button>

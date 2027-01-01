@@ -49,6 +49,48 @@
 .compare {
   width: 100%;
   table-layout: fixed;
+  margin: var(--zero-space-2) 0;
+  border-collapse: collapse;
+}
+
+.compare th,
+.compare td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  text-align: left;
+}
+
+.number {
+  font-family: var(--zero-font-mono);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin-top: var(--zero-space-3);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.formRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin-bottom: var(--zero-space-2);
+}
+
+.hint {
+  font-size: var(--zero-font-size-sub);
+}
+
+.fieldError {
+  display: block;
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
 }
 
 .compare th:first-child {

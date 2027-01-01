@@ -87,7 +87,7 @@ export function CancelDialog({ state, patient, department, physician, statusLabe
 
   return (
     <ZeroLook>
-      <Dialog title="病名を取消にする" onCancel={sending ? undefined : onCancel} focusTitle fit>
+      <Dialog title="病名を取消にする" onCancel={sending ? undefined : onCancel} focusTitle>
         <DialogPatient
           label="対象の患者："
           name={patient.name}

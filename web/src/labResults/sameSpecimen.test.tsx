@@ -212,7 +212,7 @@ describe('HZ-528・LI-V24：取消の囲みの文（LX・LR・LC）', () => {
     const report = await showLX({ ...x, marked: true, previousUnlinks: [undone(1, { nowLinkedToThisPatient: true, reason: long })] })
     const b = box(report, ELSEWHERE)
     const relinked = '受付番号 SPC-4101 の報告は、その後、この患者に結び付け直されています。'
-    expect(shown(b)).toBe(squeeze(`注意：${ELSEWHERE}この患者の検体かを確かめてください。${relinked}取消の理由と、次にすることを読む`))
+    expect(shown(b)).toBe(squeeze(`注意${ELSEWHERE}この患者の検体かを確かめてください。${relinked}取消の理由と、次にすることを読む`))
     expect(within(b).getByText(relinked).tagName).toBe('STRONG')
     const inside = b.querySelector('details')!
     expect(within(inside).getByText((_, el) => el?.textContent === long)).toBeTruthy()

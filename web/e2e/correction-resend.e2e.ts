@@ -44,7 +44,7 @@ async function twoStaff(page: Page, browser: Browser) {
   await page.getByRole('button', { name: '登録する', exact: true }).click()
   const registered = page.getByText(/登録しました。患者ID/)
   await expect(registered).toBeVisible()
-  const number = (await registered.locator('.patient-number').innerText()).trim()
+  const number = (await registered.locator('[data-part="registered-number"]').innerText()).trim()
   return { context, first, number }
 }
 

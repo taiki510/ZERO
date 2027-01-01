@@ -3,6 +3,7 @@
 // 読み込み中・読み込めなかった・3分を超えて読み直せていないときは、前の内容・「未確認」・空を出さない（REQ-205 の10）。
 import type { PatientId } from '../api'
 import { formatPatientNumber } from '../format'
+import { Button } from '../../ui'
 import { type Allergies } from './api'
 import { names, summaryText } from './text'
 import { hhmm, type ReadView } from './useBackgroundRead'
@@ -40,9 +41,9 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
         <span className={allergyMarkClass('error')}>
           {view.phase === 'stale' ? `アレルギー：読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）` : 'アレルギー：読み込めなかった（記録がないのではない）'}
         </span>
-        <button type="button" onClick={onReread}>
+        <Button variant="quiet" onClick={onReread}>
           読み直す
-        </button>
+        </Button>
         {linkedFromDetail.map((l) => (
           <span key={l.patientId} className={`${styles.sub} ${styles.error}`}>
             相手（患者ID {formatPatientNumber(l.patientNumber)}）のアレルギーを読み込めなかった
@@ -79,9 +80,9 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
       {changedAt !== null && (
         <span role="status" className={styles.changed}>
           アレルギーの記録が変わりました（{changedAt}）
-          <button type="button" className="link-button" onClick={onDismissChanged}>
+          <Button variant="quiet" onClick={onDismissChanged}>
             閉じる
-          </button>
+          </Button>
         </span>
       )}
     </div>

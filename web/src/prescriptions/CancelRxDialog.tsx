@@ -86,7 +86,7 @@ export function CancelRxDialog({ state, patient, statusLabels, today, onChange, 
 
   return (
     <ZeroLook>
-      <Dialog title="処方を取消にする" onCancel={sending ? undefined : onCancel} focusTitle fit>
+      <Dialog title="処方を取消にする" onCancel={sending ? undefined : onCancel} focusTitle>
         <DialogPatient
           label="対象の患者："
           name={patient.name}

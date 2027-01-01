@@ -198,24 +198,24 @@ afterEach(() => {
 
 // ───────── (3) 結果の文（移り終えた後に届く） ─────────
 
-const WAITING = `お知らせ：${TIME} に送った前の登録の結果を待っています。分かったら、ここに出します。`
-const REGISTERED = `完了：${TIME} に送った前の登録は、登録できました。患者ID 0012399。開くときは、［患者を探す］でこの患者IDを入れてください。`
-const REUSED = `注意：${TIME} に送った前の登録の画面から、既に患者が登録されています（患者ID 0012399）。最後に送った内容とは違います。［患者を探す］でこの患者IDを入れて開き、登録された内容を確かめてください。`
+const WAITING = `お知らせ${TIME} に送った前の登録の結果を待っています。分かったら、ここに出します。`
+const REGISTERED = `完了${TIME} に送った前の登録は、登録できました。患者ID 0012399。開くときは、［患者を探す］でこの患者IDを入れてください。`
+const REUSED = `注意${TIME} に送った前の登録の画面から、既に患者が登録されています（患者ID 0012399）。最後に送った内容とは違います。［患者を探す］でこの患者IDを入れて開き、登録された内容を確かめてください。`
 const OTHER = 'いま開いている患者とは別の人です。'
 const CUE_HERE = '（カナ「シケン　ハナコ」、生年月日 1990/02/02）'
 const CUE_THERE = 'カナと生年月日は、［患者を探す］の画面に出ます。'
-const UNCLEAR = `注意：${TIME} に送った前の登録は、できたかどうか分かっていません。入れ直す前に、［患者を探す］で、登録されているかを確かめてください。`
-const CANDIDATES = `注意：${TIME} に送った前の登録は、まだ登録していません。同じカナ・生年月日の患者がいて、同じ人かどうかの確かめが要ります。入力は残っていません。［新しい患者を登録する］からもう一度入れて、確かめてください。`
+const UNCLEAR = `注意${TIME} に送った前の登録は、できたかどうか分かっていません。入れ直す前に、［患者を探す］で、登録されているかを確かめてください。`
+const CANDIDATES = `注意${TIME} に送った前の登録は、まだ登録していません。同じカナ・生年月日の患者がいて、同じ人かどうかの確かめが要ります。入力は残っていません。［新しい患者を登録する］からもう一度入れて、確かめてください。`
 
 /** (3) の表の行。cue：［患者を探す］で手がかりが出る。other：別の患者を開いているときに「別の人」と書く。 */
 const rows: Record<string, { answer: () => Answer; text: string; cue?: true; other?: true }> = {
   '登録できた（201）': { answer: () => created('hanako'), text: REGISTERED, other: true },
   '重複の候補（409 duplicate-candidates）': { answer: () => problem(409, 'duplicate-candidates', { candidates: [{ ...patients.taro, hasActiveIdentityLink: false, lastVisitDate: null }], truncated: false, visitInfoAvailable: false }), text: CANDIDATES },
-  '登録できなかった（400）': { answer: () => problem(400, 'validation', { errors: { address: ['住所が長すぎます'] } }), text: `エラー：${TIME} に送った前の登録は、できませんでした。入力は残っていません。［新しい患者を登録する］からもう一度入れてください。` },
-  '登録できなかった（ほかの 4xx）': { answer: () => problem(415, ''), text: `エラー：${TIME} に送った前の登録は、できませんでした。入力は残っていません。［新しい患者を登録する］からもう一度入れてください。` },
-  '権限がない（403）': { answer: () => problem(403, 'forbidden'), text: `エラー：${TIME} に送った前の登録は、登録する権限がないため、できませんでした。入力は残っていません。必要なら管理者に頼んでください。` },
+  '登録できなかった（400）': { answer: () => problem(400, 'validation', { errors: { address: ['住所が長すぎます'] } }), text: `エラー${TIME} に送った前の登録は、できませんでした。入力は残っていません。［新しい患者を登録する］からもう一度入れてください。` },
+  '登録できなかった（ほかの 4xx）': { answer: () => problem(415, ''), text: `エラー${TIME} に送った前の登録は、できませんでした。入力は残っていません。［新しい患者を登録する］からもう一度入れてください。` },
+  '権限がない（403）': { answer: () => problem(403, 'forbidden'), text: `エラー${TIME} に送った前の登録は、登録する権限がないため、できませんでした。入力は残っていません。必要なら管理者に頼んでください。` },
   '既に登録（409 request-id-reused。患者IDあり）': { answer: () => problem(409, 'request-id-reused', { registeredPatient: { patientId: 'p-9', patientNumber: '12399' } }), text: REUSED, other: true },
-  '既に登録（409 request-id-reused。患者IDなし）': { answer: () => problem(409, 'request-id-reused'), text: `注意：${TIME} に送った前の登録の画面から、既に患者が登録されています。入れ直さずに、［患者を探す］で探して、登録された内容を確かめてください。`, cue: true },
+  '既に登録（409 request-id-reused。患者IDなし）': { answer: () => problem(409, 'request-id-reused'), text: `注意${TIME} に送った前の登録の画面から、既に患者が登録されています。入れ直さずに、［患者を探す］で探して、登録された内容を確かめてください。`, cue: true },
   '分からない（503）': { answer: () => problem(503, 'commit-outcome-unknown'), text: UNCLEAR, cue: true },
   '分からない（切断）': { answer: () => Promise.reject(new TypeError('offline')), text: UNCLEAR, cue: true },
   '分からない（201 の本文を読めない）': { answer: () => json({}, 201), text: UNCLEAR, cue: true },

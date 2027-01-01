@@ -399,3 +399,9 @@
     min-height: var(--zero-control-height-small);
   }
 }
+
+/* 受付を取り消す窓（画面R3）の対象の患者の行。取り違えを止める行なので、本文より大きい太字にする。 */
+.dialogIdentity {
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+}

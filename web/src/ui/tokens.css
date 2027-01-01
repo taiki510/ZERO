@@ -4,7 +4,7 @@
  * 別の案を選んだら、このファイルの値だけを、その案（design/mocks/visual/tokens-a.css・tokens-c.css）の値に差し替える（名前は変えない）。
  * 名前を足すときは visual-design.md 7節と design/mocks/visual/tokens-*.css にも同時に足す（VD-7-2）。
  *
- * このファイルと web/src/index.css（載せ替えが済むまで）のほかに、色・文字の大きさ・余白の値を直接書かない。
+ * このファイルのほかに、色・文字の大きさ・余白の値を直接書かない。
  * web/src/ui/cssValues.test.ts が、ほかの CSS に直接の値があれば落とす（#664）。
  * 赤系の値は --zero-color-safety と --zero-color-safety-subtle の2つだけ（VD-2-3。同じ試験が確かめる）。
  */

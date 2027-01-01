@@ -1,23 +1,27 @@
+/*
+ * 要素の全体の決まりと、読み上げだけの文字の決まり。値は見た目の値（ui/tokens.css）の名前で書く（VD-7-1。cssValues.test.ts が確かめる）。
+ * 画面ごと・部品ごとの形は、ここに足さず、部品・画面の .module.css に置く。
+ */
 :root {
-  font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
-  line-height: 1.6;
-  color: #1a1a1a;
-  background: #ffffff;
+  font-family: var(--zero-font-sans);
+  line-height: var(--zero-line-height-body);
+  color: var(--zero-color-text);
+  background: var(--zero-color-surface);
 }
 
 main {
   max-width: 48rem;
-  margin: 2rem auto;
-  padding: 0 1rem;
+  margin: var(--zero-space-6) auto;
+  padding: 0 var(--zero-space-4);
 }
 
 dt {
-  font-weight: 600;
+  font-weight: var(--zero-font-weight-bold);
 }
 
 dd {
-  margin: 0 0 0.75rem;
-  font-family: ui-monospace, monospace;
+  margin: 0 0 var(--zero-space-3);
+  font-family: var(--zero-font-mono);
 }
 
 /* 帯と本体を画面の端からそろえる（UI-2-7、#185）。ブラウザの既定の余白（8px）で、上に留めた帯が画面の上端から離れないように。 */
@@ -25,172 +29,19 @@ body {
   margin: 0;
 }
 
-/* フォーカスの印（UI-7-3）。 */
+/* フォーカスの印（UI-7-3、VD-2-2）。 */
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid #0b57d0;
-  outline-offset: 2px;
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
 }
 
 input,
 textarea,
 button {
-  font-size: 1rem;
-}
-
-.patient-number {
-  font-family: ui-monospace, "BIZ UDGothic", monospace;
-}
-
-.big-number {
-  font-size: 1.5rem;
-}
-
-.tag {
-  display: inline-block;
-  margin: 0 0.25rem;
-  padding: 0 0.4rem;
-  border: 1px solid #1a1a1a;
-  font-size: 0.875rem;
-}
-
-.link-button {
-  border: none;
-  background: none;
-  padding: 0;
-  color: #0b57d0;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.notice {
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 2px solid #555555;
-}
-
-.notice-error {
-  border-color: #b3261e;
-  background: #fdecea;
-}
-
-.notice-warning {
-  border-style: dashed;
-  background: #fff8e1;
-}
-
-.notice-done {
-  border-color: #1e6b34;
-  background: #eef7f0;
-}
-
-.field-error {
-  display: block;
-  color: #b3261e;
-  font-weight: 600;
-}
-
-.field-hint {
-  font-size: 0.875rem;
-  margin-left: 0.5rem;
-}
-
-.form-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  margin-bottom: 0.5rem;
-}
-
-.form-row > label:first-child,
-.form-row > .label {
-  min-width: 14rem;
-}
-
-.form-actions,
-.dialog-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.spacer {
-  flex: 1;
-}
-
-button.primary {
-  font-weight: 700;
-}
-
-/* 取り返しのつかない操作は形を変える（UI-2-6）。 */
-button.danger {
-  font-weight: 700;
-  border: 3px double #1a1a1a;
-  padding: 0.25rem 1rem;
-}
-
-.patient-table,
-.compare-table {
-  border-collapse: collapse;
-  margin: 0.5rem 0;
-}
-
-.patient-table th,
-.patient-table td,
-.compare-table th,
-.compare-table td {
-  border: 1px solid #888888;
-  padding: 0.25rem 0.5rem;
-  text-align: left;
-}
-
-.patient-table caption {
-  text-align: left;
-}
-
-.dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgb(0 0 0 / 40%);
-}
-
-.dialog {
-  max-width: 56rem;
-  max-height: 90vh;
-  overflow: auto;
-  padding: 1rem 1.5rem;
-  border: 2px solid #1a1a1a;
-  background: #ffffff;
-}
-
-/*
- * ---- 受付一覧の形（画面R1 から始まった一覧の形）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ----
- * 受付一覧（R1）そのものは #819 で器に載せ替え、reception/ReceptionListScreen.module.css と共通部品に移した。
- * 予約一覧（AP1）も #823 で載せ替え、appointments/AppointmentListScreen.module.css に移した。
- * 患者を探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑いの一覧と、受付の段（R2）・患者の予約（AP2・AP3）も #820 で載せ替えた。
- * 継続管理（K1・K2・K10）は #825 で載せ替え、care/CareFrame.module.css・care/CareTask.module.css に移した。
- * レセコンの受付・照らし合わせ・会計連携（画面B）・会計連携の設定は #822 で載せ替え、billing/ の各 .module.css に移した。
- */
-
-/* 受付の段の選択の欄（fieldset）も、ほかの行と同じく見出しを左に並べる。 */
-fieldset.form-row > legend.label {
-  float: left;
-  min-width: 14rem;
-  padding: 0;
-}
-
-.dialog-identity {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 700;
+  font-size: var(--zero-font-size-body);
 }
 
 .visually-hidden {
@@ -200,54 +51,4 @@ fieldset.form-row > legend.label {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/*
- * 診察画面の中の面（予診・本日の検査・記録・追記・版・処方・病名・検査）と、その窓は #821 で共通部品と、画面ごとの .module.css に移した。
- * 薬・病名・修飾語・検査の候補の一覧は ui/PickOptions.tsx にある。
- * 下の .confirm-content は、まだ載せ替えていない保険の窓だけが使う（見た目の決まりの窓（ZeroLook の中）では、この区画は縮まない）。
- */
-
-/* 確かめのダイアログ：4欄が長いときは中身だけがスクロールし、患者・受付の行とボタンは見えたままにする（14.7節）。 */
-.confirm-content {
-  max-height: 45vh;
-  overflow-y: auto;
-  border: 1px solid #888;
-  padding: 0 0.5rem;
-}
-
-/* 画面C1・D1：見出し・対象の患者から［やめる］［実行］までを1画面に収める。足りない分は中身の枠だけを縮め、枠の中でスクロールさせる（#422 の画面の確認）。 */
-.dialog-fit {
-  display: flex;
-  flex-direction: column;
-}
-
-.dialog-fit > * {
-  flex-shrink: 0;
-}
-
-/*
- * 縦の flex では段落の上下の余白が重ならず、行の間が2倍に開く。半分にして元の間隔に戻す。戻さないと、1366×660 で
- * 確定の結果が分からない間に、操作のボタンが窓の外に出る（V-07）。段落に付けたクラスの余白（.dialog-identity など）には勝たせない。
- */
-:where(.dialog-fit > p) {
-  margin: 0.5rem 0;
-}
-
-/* 高さの低い画面では、氏名や検査の指示の行が2行に折れてもボタンが窓に収まるように、さらに半分にする。 */
-@media (max-height: 700px) {
-  :where(.dialog-fit > p) {
-    margin: 0.25rem 0;
-  }
-}
-
-.dialog-fit > .confirm-content {
-  flex: 0 1 auto;
-  min-height: 5rem;
-}
-
-/* 受付の保険の対話（#530）：保険の候補は1件を1行に出す（番号・期間まで出すと長くなり、丸と名前が別の行に分かれるため。#657 の画面の確認の推奨2）。 */
-.insurance-choices label {
-  display: block;
-  margin: 0.25rem 0;
 }

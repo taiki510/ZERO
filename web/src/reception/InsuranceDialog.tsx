@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ForbiddenError, NetworkError, type AccessReason } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, formatDateOf, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
@@ -33,6 +33,7 @@ import {
   type Validity,
   type VerificationMethod,
 } from './insuranceApi'
+import styles from './InsuranceDialog.module.css'
 
 const MAX_PUBLIC = 4
 
@@ -323,8 +324,8 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
   const viewOnly = loaded !== null && loaded.encounter.checks === null
 
   return (
-    <Dialog title="保険と資格確認" onCancel={() => onClose(changed)} fit>
-      <p className="dialog-identity">
+    <Dialog title="保険と資格確認" onCancel={() => onClose(changed)}>
+      <p className={styles.identity} data-part="dialog-identity">
         患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
         {marks !== '―' && <>　{marks}</>}
       </p>
@@ -352,20 +353,21 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
           <p>
             {loaded.encounter.eligibility !== null ? eligibilityLabels[loaded.encounter.eligibility] : '資格確認：（読めません）'}　診療日 {formatDate(serviceDate)}
           </p>
-          {viewOnly && <p className="field-hint">保険の記録を見る権限がないため、選んだ保険と資格確認の記録は出していません。</p>}
+          {viewOnly && <p className={styles.hint}>保険の記録を見る権限がないため、選んだ保険と資格確認の記録は出していません。</p>}
           {!viewOnly && (
-            <div className="confirm-content" tabIndex={0} aria-label="保険の選択と資格確認">
+            <DialogBody label="保険の選択と資格確認">
+              <div className={styles.content}>
               <section aria-label="今の選択">
                 <h3>この受付で使う保険（今の選択）</h3>
                 {loaded.encounter.selection === null ? (
                   <>
                     <p>保険はまだ選ばれていません。</p>
-                    <div className="form-actions">
+                    <div className={styles.row}>
                       <Button onClick={() => void submitSelection('none')} disabled={busy || !nothingChosen} aria-describedby={nothingChosen ? undefined : 'insurance-none-hint'}>
                         保険なしで受け付ける
                       </Button>
                       {!nothingChosen && (
-                        <span id="insurance-none-hint" className="field-hint">
+                        <span id="insurance-none-hint" className={styles.hint}>
                           下で保険を選んでいる間は押せません。
                         </span>
                       )}
@@ -393,7 +395,7 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                   </ul>
                 )}
                 {hasSelection && (
-                  <div className="form-actions">
+                  <div className={styles.row}>
                     <Button onClick={() => void submitSelection('clear')} disabled={busy}>
                       保険の選択を外す
                     </Button>
@@ -405,12 +407,12 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
               <section aria-label="保険を選ぶ">
                 <h3>保険を選ぶ</h3>
                 {dropped > 0 && (
-                  <p className="field-hint" role="note">
+                  <p className={styles.hint} role="note">
                     今の選択のうち、取り消された保険・選んだ後に直された保険（{dropped} 件）は、選ぶ欄に入れていません。内容を確かめて選び直し、「この保険で受け付ける」を押してください。
                   </p>
                 )}
                 {loaded.candidates.length === 0 && <p>この患者の保険は記録されていません。保険は患者の画面で記録します。</p>}
-                <fieldset className="insurance-choices">
+                <fieldset className={styles.choices}>
                   <legend>主保険（1つまで）</legend>
                   <label>
                     <input type="radio" name="medical" checked={medical === null} onChange={() => setMedical(null)} disabled={busy} /> 選ばない
@@ -422,9 +424,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                     </label>
                   ))}
                 </fieldset>
-                <fieldset className="insurance-choices">
+                <fieldset className={styles.choices}>
                   <legend>公費（{MAX_PUBLIC}つまで。選んだ順に並びます）</legend>
-                  {publicCandidates.length === 0 && <p className="field-hint">公費は記録されていません。</p>}
+                  {publicCandidates.length === 0 && <p className={styles.hint}>公費は記録されていません。</p>}
                   {publicCandidates.map((c) => {
                     const on = publics.includes(c.versionId)
                     return (
@@ -441,12 +443,12 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                     )
                   })}
                 </fieldset>
-                <div className="form-actions">
+                <div className={styles.row}>
                   <Button onClick={() => void submitSelection('select')} disabled={busy || nothingChosen} aria-describedby={nothingChosen ? 'insurance-choose-hint' : undefined}>
                     この保険で受け付ける
                   </Button>
                   {nothingChosen && (
-                    <span id="insurance-choose-hint" className="field-hint">
+                    <span id="insurance-choose-hint" className={styles.hint}>
                       主保険か公費を1つ以上選ぶと押せます。{hasSelection ? '今の選択を外すときは［保険の選択を外す］を押してください。' : ''}
                     </span>
                   )}
@@ -480,7 +482,7 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                     </label>
                   ))}
                 </fieldset>
-                <fieldset className="insurance-choices">
+                <fieldset className={styles.choices}>
                   <legend>どの保険について</legend>
                   {loaded.candidates.map((c) => (
                     <label key={c.insuranceId}>
@@ -520,8 +522,8 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                     </>
                   )}
                 </fieldset>
-                {outcome === 'verified' && target?.kind === 'none' && <p className="field-hint">確認できたときは、確かめた保険を選んでください。</p>}
-                <div className="form-actions">
+                {outcome === 'verified' && target?.kind === 'none' && <p className={styles.hint}>確認できたときは、確かめた保険を選んでください。</p>}
+                <div className={styles.row}>
                   <Button onClick={() => void submitCheck()} disabled={busy || !checkReady}>
                     資格確認を記録する
                   </Button>
@@ -544,15 +546,19 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                   </ul>
                 </section>
               )}
-            </div>
+              </div>
+            </DialogBody>
           )}
         </>
       )}
-      <div className="form-actions">
-        <Button onClick={() => onClose(changed)} disabled={busy}>
-          閉じる
-        </Button>
-      </div>
+      <DialogActions
+        cancel={
+          <Button onClick={() => onClose(changed)} disabled={busy}>
+            閉じる
+          </Button>
+        }
+        action={null}
+      />
     </Dialog>
   )
 }

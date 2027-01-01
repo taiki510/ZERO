@@ -41,7 +41,7 @@ export function RemoveGuideDialog({ state, patient, encounterLine, guide, prior,
   const locked = state.phase !== 'input'
   return (
     <ZeroLook>
-      <Dialog title="次回の目安を取り除く" onCancel={state.phase === 'sending' ? undefined : onCancel} focusTitle fit>
+      <Dialog title="次回の目安を取り除く" onCancel={state.phase === 'sending' ? undefined : onCancel} focusTitle>
         <DialogPatient
           label="対象の患者："
           name={patient.name}

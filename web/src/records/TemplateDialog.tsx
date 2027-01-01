@@ -251,7 +251,7 @@ export function TemplateDialog(props: Props) {
 
   return (
     <ZeroLook>
-      <Dialog title={word.title} onCancel={discard !== null ? backToAnswers : () => ask('close')} initialFocus={pickRef} fit>
+      <Dialog title={word.title} onCancel={discard !== null ? backToAnswers : () => ask('close')} initialFocus={pickRef}>
         <DialogPatient
           label="対象の患者："
           name={patient.name}
