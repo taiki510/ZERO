@@ -1,4 +1,5 @@
 // 診察画面の指示の面の「文書」（docs/specs/documents.md 20.3・26節）：文書を作る、直前の交付、この受付の文書の行。
+import { ReopenText } from '../records/ReopenText'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
@@ -243,7 +244,7 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
       {note !== null && (
         <div ref={noteRef} tabIndex={-1} className={styles.notice}>
           <Notice kind="warning">
-            {note.text}
+            <ReopenText>{note.text}</ReopenText>
             {note.openDraft !== null && (
               <>
                 {' '}

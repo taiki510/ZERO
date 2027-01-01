@@ -40,6 +40,10 @@ type Props = {
   accessReason: string | null
   myName: string
   onBack: () => void
+  /** 見出しの行の戻るボタンを、ほかの一覧へ戻る形に替える（［記録の下書き］の一覧から開いたとき。unfinalized-records.md 12.6）。 */
+  back?: { readonly label: string; readonly run: () => void } | null
+  /** 受付の記録を読み直した（作成・確定・破棄の後。左の列の下書きの件数を読み直す）。 */
+  onDraftsChanged?: () => void
   onOpenLabResults: () => void
   /** ［過去の栄養指導をすべて見る］。 */
   onOpenHistory: () => void
@@ -54,7 +58,7 @@ type Message = { readonly kind: NoticeKind; readonly text: string; readonly open
 const notSavedText = '今の書きかけを保存できていないため、開いていません。［書きかけ］のタブで直してください。'
 const conflictText = 'この下書きは、あなたが別の画面で先に保存しています。'
 
-export function NutritionRecordScreen({ patient, entry, accessReason, myName, onBack, onOpenLabResults, onOpenHistory, registerFlush, onDirtyChange }: Props) {
+export function NutritionRecordScreen({ patient, entry, accessReason, myName, onBack, back = null, onDraftsChanged, onOpenLabResults, onOpenHistory, registerFlush, onDirtyChange }: Props) {
   const env = useContext(PatientsEnvContext)
   const statusLabels = useStatusLabels()
   const patientId = patient.patientId
@@ -580,6 +584,9 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+  useEffect(() => {
+    if (records !== null) onDraftsChanged?.()
+  }, [records, onDraftsChanged])
 
   // ---- 描画 ----
 
@@ -673,7 +680,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
             </>
           )}
           <span className={styles.spacer} />
-          <Button onClick={onBack}>栄養指導の一覧に戻る</Button>
+          <Button onClick={back?.run ?? onBack}>{back?.label ?? '栄養指導の一覧に戻る'}</Button>
         </div>
         <div className={styles.grid}>
           <ReferencePane patient={patient} accessReason={accessReason} requests={requestIds} reads={reads} encounter={headEncounter} onOpenLabResults={onOpenLabResults} onOpenHistory={onOpenHistory} />

@@ -88,7 +88,7 @@ const tokyo = new Intl.DateTimeFormat('ja-JP', {
   minute: '2-digit',
 })
 
-type FlowTest = { title: string; status?: string; shots: { seq: number; name: string; files: string[] }[] }
+type FlowTest = { title: string; status?: string; shots: { seq: number; name: string; files: string[]; blank: boolean }[] }
 
 function groupFlows(records: FlowRecord[]): Map<string, FlowTest[]> {
   const bySpec = new Map<string, FlowTest[]>()
@@ -101,12 +101,14 @@ function groupFlows(records: FlowRecord[]): Map<string, FlowTest[]> {
       t = { title: r.test, shots: [] }
       tests.push(t)
     }
-    if (r.kind === 'shot') t.shots.push({ seq: r.seq, name: r.name, files: r.files })
+    if (r.kind === 'shot') t.shots.push({ seq: r.seq, name: r.name, files: r.files, blank: r.blank === true })
     else t.status = r.status
   }
   for (const tests of bySpec.values()) for (const t of tests) t.shots.sort((a, b) => a.seq - b.seq)
   return bySpec
 }
+
+const shotName = (name: string): string => (name === 'last' ? '最後の画面' : escapeMarkdown(name))
 
 const notPassed = (t: FlowTest): boolean => t.status !== undefined && t.status !== 'passed'
 
@@ -128,6 +130,13 @@ export function renderAlbum(meta: AlbumMeta, mocks: MockShot[], records: FlowRec
   if (meta.omittedLast !== undefined && meta.omittedLast > 0) {
     head.push('', `> 撮影集の大きさの上限に収めるため、試験の最後の画面を ${meta.omittedLast}枚省きました（.claude/skills/browser/SKILL.md の「撮影集」）。`)
   }
+  // 空白の画像は撮れたことにせず、どの試験のどの場面かを入口に出す（#1602）
+  const blanks = specs.flatMap((spec) =>
+    (flows.get(spec) ?? []).flatMap((t) =>
+      t.shots.filter((s) => s.blank).map((s) => `> - [${spec}](flows-${spec}.md)：${escapeMarkdown(t.title)}（${shotName(s.name)}）`),
+    ),
+  )
+  if (blanks.length > 0) head.push('', `> 空白（全部が同じ色）の画面が ${blanks.length}件撮れました。失敗として扱い、画像は載せていません。`, '>', ...blanks)
   head.push('', '## 見本（design/mocks）', '')
   head.push(mocks.length === 0 ? '見本はまだありません。' : `- [見本の一覧](mocks.md)（${mocks.length}件）`)
   head.push('', '## アプリの主な流れ（ブラウザの通し試験 web/e2e）', '')
@@ -154,7 +163,10 @@ export function renderAlbum(meta: AlbumMeta, mocks: MockShot[], records: FlowRec
       body.push(`## ${escapeMarkdown(t.title)}${notPassed(t) ? `（通らなかった：${escapeMarkdown(t.status ?? '')}）` : ''}`, '')
       if (t.shots.length === 0) body.push('撮れた場面はありません。', '')
       for (const s of t.shots) {
-        body.push(`### ${s.seq}. ${s.name === 'last' ? '最後の画面' : escapeMarkdown(s.name)}`, '', ...(s.files.length === 0 ? ['大きさの上限に収めるため省きました。', ''] : images(s.files, s.name)))
+        body.push(`### ${s.seq}. ${shotName(s.name)}`, '')
+        if (s.blank) body.push('空白（全部が同じ色）の画面が撮れました。失敗として扱い、その画像は載せていません。', '')
+        else if (s.files.length === 0) body.push('大きさの上限に収めるため省きました。', '')
+        body.push(...images(s.files, s.name))
       }
     }
     pages.set(`flows-${spec}.md`, `${body.join('\n')}\n`)

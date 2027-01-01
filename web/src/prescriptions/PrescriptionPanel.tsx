@@ -2,6 +2,7 @@
 // その受付の患者 patientId だけを要求に入れる（PU-1）。読みの応答は、頼んだときの「回」と、応答の先頭の encounterId・patientId を
 // 開いた受付と照らし、合わなければ表示に使わず「読み込めませんでした」にする（PU-3）。量の換算は画面でしない（サーバーの review を出す）。
 // 量の上限・相互作用・禁忌・重複の判定・印は持たない（REQ-402 の7）。出し分けは表示の補助で、許可の判断はサーバーが行う。
+import { ReopenText } from '../records/ReopenText'
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -1840,7 +1841,7 @@ export function PrescriptionPanel({
       <div className={cardStyles.notices} ref={noticeRef} data-rx-notices="">
         {panelBlock !== null && (
           <div tabIndex={-1}>
-            <Notice kind="error">{panelBlock}</Notice>
+            <Notice kind="error"><ReopenText>{panelBlock}</ReopenText></Notice>
           </div>
         )}
         {madeUnread && (
@@ -1871,7 +1872,7 @@ export function PrescriptionPanel({
           <div tabIndex={-1} data-rx-create-unknown="">
             <Notice kind="warning">
               {createOp.phase === 'untellable' ? (
-                <p className={cardStyles.text}>{createUntellable}</p>
+                <p className={cardStyles.text}><ReopenText>{createUntellable}</ReopenText></p>
               ) : (
                 // 文とボタンを1つの段に続ける。分けると、1366×660 の面（高さ 121px）に入らず、文かボタンのどちらかが切れる
                 <p className={cardStyles.text}>

@@ -56,7 +56,7 @@
 
 ### 3.1 操作の定義（`Operation`）
 
-`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`・`staff.approve`・`security_review.confirm`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
+`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`・`staff.approve`・`security_review.confirm`、#1599 で足した `record.unfinalized.read_all`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
 
 見る操作（`.view`）は「その行の書く操作の対象を見る」ことだけを表す。許すのはその行で「○」か「閲」の職種で、「×」「―」の欄は拒み、「△」の欄は設定で書く操作を広げたときだけ許す。たとえば看護師は既定では `patient.register.view` を通らない。患者の基本情報を見るといった、行の書く操作と切り離した参照は、`patient.register.view` を流用せず、参照だけの操作と表の行を別に足す。患者の検索・基本情報の閲覧は `patient.basic.read`（医師・看護師・管理栄養士・医事職員が「○」、管理者は「×」。`Operation.cs`・`PermissionTable.cs`、#87、`patients.md` 5節）として定義済み。ほかの参照が要るときも同じ形で足す（臨床安全レビューの申し送り2「見えない項目を『なし』と表示しない」と合わせて扱う）。
 
@@ -64,7 +64,7 @@
 
 ### 3.2 管理者
 
-管理者は REQ-701 の表の列にない職種で、診療の操作は持たない（確認事項 Q-17 に合わせた推測）。医師で管理者のように複数の職種を持てば、それぞれの範囲の和になる。
+管理者は REQ-701 の表の列にない職種で、診療の操作は持たない（確認事項 Q-17 に合わせた推測）。医師で管理者のように複数の職種を持てば、それぞれの範囲の和になる。全職員の確定していない記録の一覧（`record.unfinalized.read_all`。#1599）は、患者に関わる行を返す唯一の管理の操作だが、管理者の職種だけの職員には患者番号だけを返し、氏名・カナ・生年月日・性別は `patient.basic.read` も持つ職員にだけ返す。記録の中身はどの管理者にも返さない（`unfinalized-records.md` 3.4）。
 
 ## 4. 医師だけの操作（REQ-701 の2）
 
@@ -83,6 +83,7 @@
 | `GET /api/admin/staff-changes`・`…/{id}`・`POST …/{id}/approve`・`…/reject`・`…/withdraw`・`GET`・`PUT /api/admin/approval-policy` | `staff.read`・`staff.approve`・`staff.manage`（管理者） | 権限の変更の申請・承認・却下・取り下げと、兼務（#84 の実装B） | `staff-administration.md` 4.3・4.4・6節・21.2 |
 | `POST /api/admin/staff` | `staff.manage`（管理者） | `{ userId, displayName, roles, reason, requestId }`。職員の登録（#84 の実装C）。職種は、別の管理者の承認で付く | `staff-administration.md` 6.2〜6.4・21.3・21.4 |
 | `POST /api/admin/staff/{staffId}/usage`・`GET …/usage/history` | `staff.manage`・`staff.read`（管理者） | 利用停止・解除・無効化と履歴（#84） | `staff-administration.md` 6.2〜6.4・21.1 |
+| `GET /api/admin/unfinalized-records` | `record.unfinalized.read_all`（管理者） | なし | 全職員の確定していない記録の一覧（#1599）。自分の分 `GET /api/unfinalized-records` と件数 `…/count` は、書く権限のどちらか（`record.physician.write`・`record.nutrition.write`）で通す。`unfinalized-records.md` 6節 |
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision。ほかのモジュールの設定と `auth.*`（範囲の `min`・`max` つき）も並べる |
 | `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。権限の設定は申請になり、別の管理者が承認するまで変わらない（202 と申請の ID。兼務を許した医療機関だけは、すぐ適用して 200。#84 の実装F、`staff-administration.md` 5.9・11.3）。同時の変更は職員の操作の勧告ロックで1つずつにし、後の要求は 409。`auth.*` は1人で変えられ（200）、前後と理由が `access.auth_setting_change` に残る |
 | `GET /api/settings/security-review/diff` | `settings.read` と `staff.read`（管理者） | なし | 安全設定と職種の、前回確かめた時点との差（#84 の実装F）。`staff-administration.md` 11.2・21.7 |
