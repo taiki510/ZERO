@@ -1,10 +1,11 @@
 // 確定していない記録の一覧（記録の下書き）の通し試験（#1599、REQ-325。docs/specs/unfinalized-records.md 12.10）。本物のブラウザと手元で起動したアプリで確かめる。
 //   RD-1・K-38：前の日の訂正を一覧から開いて確定し、戻ると行が消え、件数が減る。続けてもう1件も。
 //   RD-2・HZ-104：同じ受付に2件。選んだ下書きが出て、ほかの画面・［状態を戻す］の後も替わらず、保存の宛先も同じ。
+//   RD-12・HZ-104：確定・破棄の後の読み直しを待つ間に離れて戻っても、別の下書きに替わったことを知らせる。
 //   RD-15：ほかにも下書きがあることの知らせの全文と、4欄に届くこと（1366×768 と 1366×660）。
 //   V-63・V-64・K-39：一覧の見え方（最も長い値。1366×768 と 1366×660）。V-65：左の列の件数。
 // 「前の日の受付」は、ブラウザの時計を翌日にして作る（サーバーの今日の受付が、画面にとって前の日の受付になる。prescription-corrections.e2e.ts と同じ）。
-//   サーバーにとっては今日の受付なので、開く理由は求められない（本物の前の日の受付と理由は、API の試験 Issue1599* と、画面の試験が受け持つ）。
+//   サーバーにとっては今日の受付なので、開く理由は求められない（本物の前の日の受付と理由は、API の試験 Issue1599* と、画面の試験 draftsOpening.impl の「開く理由を求める設定で…」が受け持つ）。
 // 一覧は利用者ごとに1つで、ほかの試験の書きかけも並ぶ。件数は差で、行は自分の患者番号で照らす。V-63・V-64 の一覧の中身（10件・上限・止めた職員）は応答を差し替える
 //   （項目名と符号は API の試験 UnfinalizedRecordsImplementationTests の応答から写した）。
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e unfinalized-records
@@ -162,6 +163,57 @@ test('RD-2・HZ-104・HZ-187：同じ受付の2件（新しい記録と訂正）
   await doctor.close()
 })
 
+test('RD-12・HZ-104・UI-6-12：同じ受付の2件のうち訂正を確定・破棄した後、読み直しの応答が届く前に受付一覧へ移り、届いてから［診察］で戻ると、別の下書きに替わったことを1回だけ知らせる', async ({ browser, page: clock }) => {
+  await sameDay(clock, 240_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const page = doctor.page
+  const told = '今は別の下書きを開いています。内容を確かめてください。'
+  for (const way of ['確定', '破棄'] as const) {
+    const v = await prepareVisit(clerk.page, '架空 夏美', '1971-09-02', uniqueKana())
+    await physicianRecord(page, v, soap('第1版'))
+    await physicianDraft(page, v, soap('新しい記録'))
+    await correctionOf(page, v, '訂正')
+    await openList(page)
+    await correctionRow(page, v).click()
+    await openPicked(page).click()
+    await expect(field(page, 'S')).toHaveValue('訂正の訴え')
+
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const records = new RegExp(`/api/encounters/${v.encounterId}/records`)
+    let asked = 0
+    await page.route(records, async (route) => {
+      asked += 1
+      await gate
+      await route.continue()
+    })
+    await button(main(page), way === '確定' ? '内容を確かめて訂正を確定する' : '下書きを破棄する').click()
+    const dialog = page.getByRole('dialog')
+    if (way === '破棄') await dialog.getByRole('textbox').fill('架空の理由')
+    await dialog.getByRole('button', { name: way === '確定' ? '訂正を確定する' : /破棄する$/ }).click()
+    await expect(main(page).getByText(way === '確定' ? /訂正を確定しました/ : /訂正の下書きを破棄しました/).first()).toBeVisible()
+    await expect.poll(() => asked, { message: `${way}：読み直しが始まっている` }).toBeGreaterThan(0)
+    await button(nav(page), '受付一覧').click()
+    await expect(examHeading(page, v)).toHaveCount(0)
+    const arrived = page.waitForResponse(records)
+    release()
+    await (await arrived).finished()
+    await page.unroute(records)
+
+    await button(nav(page), '診察').click()
+    await expect(field(page, 'S'), way).toHaveValue('新しい記録の訴え')
+    await expect(main(page).getByText(told), way).toBeVisible()
+    await expect(main(page)).not.toContainText('もう残っていません')
+    await button(nav(page), '受付一覧').click()
+    await button(nav(page), '診察').click()
+    await expect(field(page, 'S')).toHaveValue('新しい記録の訴え')
+    await expect(main(page), `${way}：2回目は出さない`).not.toContainText(told)
+  }
+  await clerk.close()
+  await doctor.close()
+})
+
 test('RD-2(a)（追記の下書き）：選んだ追記の下書きの見出しが見えるところまで送り、そこにフォーカスを置く（1366×660）', async ({ browser, page: clock }) => {
   await sameDay(clock, 240_000)
   const clerk = await staffPage(browser, 'dev-clerk')
@@ -254,7 +306,8 @@ const bodyRows = (page: Page) => main(page).locator('tbody tr')
 test('V-63・HZ-001：記録の下書きの一覧で、件数・列の見出し・行（1366×768 で5行以上、1366×660 で4行以上）・「ここに出ないもの」・選んだ行の患者の識別とボタンが送らずに見え、どの列も隣に重ならない', async ({ browser }) => {
   const doctor = await staffPage(browser, 'dev-doctor')
   const page = doctor.page
-  const items = longList()
+  // 2行目は、今の職種では開けない訂正（状態のますが、いちばん高くなる形）
+  const items = longList().map((r, i) => (i === 1 ? { ...r, recordType: 'nutrition_guidance', versionNumber: 2 } : r))
   await page.route('**/api/unfinalized-records', (route) => route.fulfill({ json: { items, total: items.length, truncated: false } }))
   for (const [size, least] of [[STANDARD, 5], [SMALL, 4]] as const) {
     await resizeAndSettle(page, size)
@@ -264,7 +317,8 @@ test('V-63・HZ-001：記録の下書きの一覧で、件数・列の見出し�
     const at = `${size.width}×${size.height}`
     await test.step(at, async () => {
       await expectSeen([
-        ['件数', main(page).getByText('10件（うち訂正の下書き 2件）')],
+        ['件数', main(page).getByText('10件（うち訂正の下書き 3件、うち今の職種では開けない 1件）')],
+        ['開けない行の印', bodyRows(page).nth(1).locator('[data-mark="caution"]').filter({ hasText: '今の職種では開けない' })],
         ['ここに出ないもの', main(page).getByText('ここに出ないもの：まだ書き始めていない記録、保存できていない入力、処方・文書などの下書き。')],
         ['開くボタン', openPicked(page)],
       ])
