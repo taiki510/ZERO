@@ -48,13 +48,6 @@ const words = {
   },
 } as const
 
-/** 確定の窓に出す注意（種類ごとに1つ。残っていなければ空）。 */
-export function keptCautions(inputs: readonly KeptInput[]): readonly string[] {
-  const of = (kind: KeptInput['kind']) => [...new Set(inputs.filter((k) => k.kind === kind).map((k) => k.from))].join('・')
-  const rest = 'が残っています。写した文のほかは、この内容に入っていません。'
-  return [...(of('input') === '' ? [] : [`保存できなかった入力（${of('input')}に書いたもの）${rest}`]), ...(of('choice') === '' ? [] : [`選ばなかった文（${of('choice')}）${rest}`])]
-}
-
 export function KeptInputs({ inputs, boxRef, onRemove }: { inputs: readonly KeptInput[]; boxRef: RefObject<HTMLDivElement | null>; onRemove: (id: number) => void }) {
   const [removing, setRemoving] = useState<KeptInput | null>(null)
   if (inputs.length === 0) return null

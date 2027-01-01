@@ -9,7 +9,8 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { keptCautions, KeptInputs } from '../records/KeptInputs'
+import { keptCautions } from '../records/keptCautions'
+import { KeptInputs } from '../records/KeptInputs'
 import { isEncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { useWindowGate } from '../shell/leaving'
@@ -482,8 +483,10 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   // 選ぶ欄が出ると、書いていた欄が消える。フォーカスが body に落ちたら、知らせへ移す（UI-7-6）
   const choosingSet = editor.editing?.choosing?.set
   useEffect(() => {
-    if (choosingSet !== undefined) focusIfStill('conflict')
-  }, [choosingSet, focusIfStill])
+    const active = document.activeElement
+    if (choosingSet === undefined || document.querySelector('[role="dialog"]') !== null || (active !== null && active !== document.body)) return
+    screenRef.current?.querySelector<HTMLElement>('[data-focus="conflict"]')?.focus()
+  }, [choosingSet])
   const reread = async () => {
     await editor.refresh()
     const e = peek()
