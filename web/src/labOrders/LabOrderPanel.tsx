@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, PickOptions, StateLabel, Table, TextArea, TextField } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, PickOptions, StateLabel, Table, TextArea, TextField, useShowPick } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -1654,9 +1654,11 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
   /** 前の候補を消して次を待つ間、一覧の場所を同じ高さで残す（下の操作の位置を動かさない）。待っていなければ null。 */
   const [heldHeight, setHeldHeight] = useState<number | null>(null)
   const list = useRef<HTMLUListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
   const listId = useId()
   const q = typed.trim()
+  useShowPick(inputRef, options, active, false)
   const change = (value: string) => {
     setTyped(value)
     // 前後の空白だけの違いは、同じ文字とみなす
@@ -1701,6 +1703,7 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
         label="検査を足す"
         labelBeside
         className={styles.searchField}
+        ref={inputRef}
         role="combobox"
         aria-expanded={options !== null}
         aria-controls={listId}

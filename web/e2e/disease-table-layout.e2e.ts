@@ -78,7 +78,7 @@ const wider = (pane: Locator) =>
 for (const size of sizes) {
   const at = `${size.width}×${size.height}`
 
-  test(`#821(2)：${at} で、200文字の病名と3つの印がある病名の表は横にはみ出さず、病名の列が最も広い。印と病名の文字は列の幅で切れず、［取消にする］は同じ段の隣のボタンから24px以上離れている`, async ({ page }) => {
+  test(`#821(2)：${at} で、200文字の病名と3つの印がある病名の表は横にはみ出さず、病名の列が最も広い。印と病名の文字は列の幅で切れず、［取消にする］は同じ段の隣のボタンからも、折れたときの上の段のボタンからも24px以上離れている`, async ({ page }) => {
     const pane = await openDiseases(page, size)
     expect.soft(await wider(pane), '横のはみ出し').toEqual([])
     for (const [name, table] of [['継続中', openTable(pane)], ['転帰済み', closedTable(pane)]] as const) {
@@ -90,6 +90,12 @@ for (const size of sizes) {
     }
     const long = row(pane, LONG)
     for (const mark of ['主病', '疑い', 'マスタにない病名']) await expect.soft(long, mark).toContainText(mark)
+    // マスタにない病名は、病名の文字にも破線の下線を引く（HZ-128）
+    const underline = await long.getByText(LONG, { exact: true }).evaluate((el) => {
+      const style = getComputedStyle(el)
+      return `${style.textDecorationLine} ${style.textDecorationStyle}`
+    })
+    expect.soft(underline, 'マスタにない病名の下線').toBe('underline dashed')
     // 印と病名の文字が、列の幅で切れていない（省略・隠れがない）
     const cut = await long.evaluate((tr) => [...tr.querySelectorAll<HTMLElement>('td, td *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible').map((el) => (el.textContent ?? '').slice(0, 12)))
     expect.soft(cut, '列の幅で切れている文字').toEqual([])
@@ -107,6 +113,13 @@ for (const size of sizes) {
           .filter(({ gap }) => gap < 24)
       })
       expect.soft(near, `「${name.slice(0, 12)}」の行で［取消にする］に近すぎるボタン`).toEqual([])
+      // 1920 の細い器では、操作が2段に折れる。上の段のボタン（［訂正する］など）との間（HZ-152）
+      const above = await row(pane, name).evaluate((tr) => {
+        const buttons = [...tr.querySelectorAll('button')]
+        const c = buttons.find((b) => b.textContent?.trim() === '取消にする')!.getBoundingClientRect()
+        return buttons.map((b) => ({ name: b.textContent?.trim(), gap: Math.round(c.top - b.getBoundingClientRect().bottom) })).filter(({ gap }) => gap > -1 && gap < 24)
+      })
+      expect.soft(above, `「${name.slice(0, 12)}」の行で［取消にする］の上の段の近すぎるボタン`).toEqual([])
     }
   })
 

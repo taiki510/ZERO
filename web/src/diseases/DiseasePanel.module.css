@@ -40,6 +40,17 @@
   overflow-wrap: anywhere;
 }
 
+/* 版の履歴の「状態」「変わり方」「確定」：内容の列に押されて、1字ずつ縦に並んだり、日付が途中で折れたりしない幅を残す（#1585 の R2） */
+.shortCell,
+.dateCell {
+  display: inline-block;
+  min-width: 4em;
+}
+
+.dateCell {
+  min-width: 6em;
+}
+
 /* 1つの病名の中（病名・補足・操作）は詰め、次の病名との間（ますの余白と線）より狭くする */
 .row {
   display: grid;

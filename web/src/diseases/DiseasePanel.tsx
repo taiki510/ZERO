@@ -1393,10 +1393,10 @@ function HistorySection({ history, onClose }: { history: HistoryView; onClose: (
             captionHidden
             columns={[
               { key: 'number', header: '版', noWrap: true, cell: ({ v }) => `第${v.versionNumber}版` },
-              { key: 'state', header: '状態', cell: ({ i }) => versionStateText(view.data.versions, i, view.data.cancellation) },
-              { key: 'change', header: '変わり方', cell: ({ v }) => `${changeKindLabels[v.changeKind]}${v.changeKind === 'corrected' ? ` 理由：「${v.correctionReason ?? ''}」` : ''}` },
+              { key: 'state', header: '状態', cell: ({ i }) => <span className={styles.shortCell}>{versionStateText(view.data.versions, i, view.data.cancellation)}</span> },
+              { key: 'change', header: '変わり方', cell: ({ v }) => <span className={styles.shortCell}>{`${changeKindLabels[v.changeKind]}${v.changeKind === 'corrected' ? ` 理由：「${v.correctionReason ?? ''}」` : ''}`}</span> },
               { key: 'content', header: '内容（変わった項目に「変更」）', cell: ({ v, i }) => contentText(v, view.data.versions[i - 1]) },
-              { key: 'finalized', header: '確定', cell: ({ v }) => `${staffName(v.finalizedBy)} ${formatAt(v.finalizedAt)}` },
+              { key: 'finalized', header: '確定', cell: ({ v }) => <span className={styles.dateCell}>{`${staffName(v.finalizedBy)} ${formatAt(v.finalizedAt)}`}</span> },
             ]}
             rows={view.data.versions.map((v, i) => ({ v, i })).reverse()}
             rowKey={({ v }) => v.versionId}
@@ -1797,6 +1797,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
   }
   const listRef = useRef<HTMLOListElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  useShowPick(inputRef, shown, active, false)
   const remove = (i: number, press: React.MouseEvent) => {
     // 次の修飾語がこの行の場所へ上がってくる。続けての押しで、その修飾語まで外さない（検査の［行を消す］と同じ。HZ-104。#821）
     if (press.detail === 0) holdRepressKey()
