@@ -5,7 +5,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { unlockByScreen } from './support/devApp.ts'
 import { betweenPressesMs, choiceOf, choose, resumeOf, sideOf, stopHolding, writeHeld } from './support/draftMerge.ts'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
-import { acceptedRequest, apiOk, button, correctionDraft, draftRecord, field, finalizedRecord, finishAndRevert, openByNav, openExam, orders, own, physicianDraft, physicianRecord, prepareLongPatient, prepareVisit, sameDay, short, soap, staffPage, startExamination, uniqueKana, type Json, type Soap, type Visit } from './support/nutrition.ts'
+import { acceptedRequest, apiOk, button, correctionDraft, draftRecord, field, finalizedRecord, openByNav, openExam, orders, own, physicianDraft, physicianRecord, prepareLongPatient, prepareVisit, sameDay, short, soap, staffPage, startExamination, uniqueKana, type Json, type Soap, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { hiddenBecause, unseen } from './support/visible.ts'
 
@@ -44,15 +44,15 @@ async function collide(page: Page, v: Visit, kind: 'records' | 'nutrition-record
   await stopHolding(page)
   await layoutSettled(page)
 }
-async function examReady(browser: Browser, timer: Page, size: Size, prepare: (doctor: Page, v: Visit) => Promise<void> = async (d, v) => void (await physicianDraft(d, v, soap('前')))): Promise<{ page: Page; visit: Visit; close: () => Promise<void> }> {
+async function examReady(browser: Browser, timer: Page, size: Size, prepare: (doctor: Page, v: Visit, clerk: Page) => Promise<void> = async (d, v) => void (await physicianDraft(d, v, soap('前')))): Promise<{ page: Page; visit: Visit; close: () => Promise<void> }> {
   await sameDay(timer, 180_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const visit = await prepareLongPatient(clerk.page)
-  await clerk.close()
   const { page, close } = await staffPage(browser, 'dev-doctor')
   await page.setViewportSize(size)
   await startExamination(page, visit)
-  await prepare(page, visit)
+  await prepare(page, visit, clerk.page)
+  await clerk.close()
   await openExam(page, visit)
   await expect(field(page, 'S')).toHaveValue('前の訴え')
   return { page, visit, close }
@@ -101,11 +101,12 @@ async function lastFieldInTwoPresses(page: Page, name: string, before: readonly 
   expect(await choose(page, P, 'mine', 1), '間を置いた次の押しで選べる').toBe(1)
   await expect(resumeOf(page)).toBeEnabled()
 }
-for (const size of [small, laptop]) {
-  test(`CF-V3（${at(size)}・最も長い氏名。診察の記録の S・A・P、どれも1行）：いちばん下の P は、1回目の押しで知らせと文の先頭まで送られ、2回目で選べる。続けての2回目の押しは選ばない`, async ({ browser, page: timer }) => {
+// P の文だけがまだ見えていない場面にする：660 は A・P の2つ。768 では2つまでなら開いた時点で全部見えるので、S を足す
+for (const [size, letters, before] of [[small, ['A', 'P'], [A]], [laptop, ['S', 'A', 'P'], [S, A]]] as const) {
+  test(`CF-V3（${at(size)}・最も長い氏名。診察の記録の ${letters.join('・')}、どれも1行）：いちばん下の P は、1回目の押しで知らせと文の先頭まで送られ、2回目で選べる。続けての2回目の押しは選ばない`, async ({ browser, page: timer }) => {
     const { page, visit, close } = await examReady(browser, timer, size)
-    await collide(page, visit, 'records', ['S', 'A', 'P']) // 768 では、2つまでなら開いた時点で全部見える
-    await lastFieldInTwoPresses(page, `exam-last-${size.height}`, [S, A])
+    await collide(page, visit, 'records', letters)
+    await lastFieldInTwoPresses(page, `exam-last-${size.height}`, before)
     await close()
   })
 }
@@ -159,12 +160,14 @@ async function headFits(page: Page, rest: string): Promise<void> {
   const [a, b] = [(await note.boundingBox())!, (await resumeOf(page).boundingBox())!]
   expect.soft(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)), 'ボタンと同じ段').toBeLessThanOrEqual(4)
 }
-const rewrite = async (page: Page, v: Visit) => {
-  await finishAndRevert(page, v)
-  const done = ((await apiOk(page, 'GET', `/api/encounters/${v.encounterId}/records`)).finalizedVersions as Json[])[0]!
-  await apiOk(page, 'POST', `/api/records/${String(done.recordId)}/void`, { requestId: crypto.randomUUID(), ...own(v), versionId: done.versionId, reason: '架空の取消の理由' })
-  const made = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap', rewriteOfRecordId: done.recordId })
-  await apiOk(page, 'PUT', `/api/records/${String(made.recordId)}/draft`, { ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: made.revision, clinicalAt: done.clinicalAt, ...soap('前') })
+/** 別の患者の、取消した記録を写して書き直した下書き。 */
+const rewrite = async (page: Page, v: Visit, clerk: Page) => {
+  const wrong = await prepareVisit(clerk, '架空 花', '1960-05-06', uniqueKana())
+  await startExamination(page, wrong)
+  await physicianRecord(page, wrong, soap('前'))
+  const done = ((await apiOk(page, 'GET', `/api/encounters/${wrong.encounterId}/records`)).finalizedVersions as Json[])[0]!
+  await apiOk(page, 'POST', `/api/records/${String(done.recordId)}/void`, { requestId: crypto.randomUUID(), ...own(wrong), versionId: done.versionId, reason: '架空の取消の理由' })
+  await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap', rewriteOfRecordId: done.recordId })
 }
 const correct = async (page: Page, v: Visit) => {
   await physicianRecord(page, v, soap('前'))
@@ -200,7 +203,7 @@ for (const [kind, prepare] of [['初版', undefined], ['書き直し', rewrite],
   })
 }
 for (const correction of [false, true]) {
-  test(`CF-V4（栄養指導の記録の${correction ? '訂正' : '初版'}・${at(small)}・最も長い氏名。欄が1つだけ残るとき）：「O」だけでも、見出しの行が1段で、［選んだ内容で書き続ける］の全体が見える`, async ({ browser, page: timer }) => {
+  test(`CF-V4（栄養指導の記録の${correction ? '訂正' : '初版'}・1366×660・1920×1080・最も長い氏名。欄が1つだけ残るとき）：「O」だけでも、見出しの行が1段で、［選んだ内容で書き続ける］の全体が見える`, async ({ browser, page: timer }) => {
     const { page, visit, close } = await nutritionReady(browser, timer, small, correction)
     for (const size of [small, wide]) {
       await page.setViewportSize(size)
@@ -218,7 +221,7 @@ const place = async (target: Locator) => {
   return [b.y, b.height].map(Math.round)
 }
 for (const size of [small, laptop]) {
-  test(`CF-V18・HZ-901（${at(size)}・最も長い氏名。処方の薬の欄で打っている間に重なる）：指示の面も候補も動かず、記録の面へ移ってから広がる。選んだ後に処方へ戻っても、操作している間は戻らない`, async ({ browser, page: timer }) => {
+  test(`CF-V18・HZ-901（${at(size)}・最も長い氏名。処方の薬の欄で打っている間に重なる）：指示の面も候補も動かず、記録の面へ移ってから縮み、選び終えるともとの高さに戻る`, async ({ browser, page: timer }) => {
     const { page, visit, close } = await examReady(browser, timer, size)
     await orders(page).getByRole('tab', { name: /^処方/ }).click()
     await button(orders(page), '新しい処方を書く').click()
