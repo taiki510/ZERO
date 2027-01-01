@@ -28,7 +28,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1920, height: 1080 }]
     await page.goto('/')
     await sameDay(page, 240000)
     await loginByScreen(page, 'dev-clerk')
-    const v = await prepareVisit(page, '試験 桃子', '1959-09-09', uniqueKana(6))
+    const v = await prepareVisit(page, '試験 長名前桃子左衛門尉子', '1959-09-09', uniqueKana(6))
     await logout(page)
     await loginByScreen(page, 'dev-doctor')
     await startExamination(page, v)
@@ -58,7 +58,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1920, height: 1080 }]
       if (fill) expect.soft(m.room, `${name}の右の空き`).toBeLessThanOrEqual(1)
     }
 
-    /** 候補から選ぶ欄：大きさと見えるラベル。打った直後（試験の側から面を送らない）に、欄と Enter で選ばれる候補が見えている。 */
+    /** 候補から選ぶ欄：大きさと見えるラベル。欄を面の下の端に置いて打った直後（打った後は試験の側から面を送らない）に、欄と Enter で選ばれる候補が見えている。 */
     const expectPick = async (name: string, scope: Locator, text: string) => {
       const field = scope.getByRole('combobox', { name, exact: true })
       await expectField(name, field, pane(page))
@@ -68,6 +68,9 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1920, height: 1080 }]
       })
       expect.soft(label.text, `${name}のラベル`).toBe(name)
       expect.soft(label.width, `${name}のラベルが見える`).toBeGreaterThan(20)
+      // 欄が面の下の端にある、候補が最も隠れやすい位置から打つ（上の測りで面の真ん中に置かれたままだと、候補を送る処理がなくても見える）
+      await field.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+      await layoutSettled(page)
       await field.click()
       await page.keyboard.press('ControlOrMeta+A')
       await page.keyboard.type(text)
