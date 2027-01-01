@@ -299,7 +299,7 @@ describe('REQ-325 RD-8：開けない行は、どの操作でも開かず、理�
     const server = await start(new Server([row], user))
     await openDrafts()
     const line = rows()[0]!
-    expect(line.textContent).toContain('今の職種では開けない')
+    expect(line.querySelector('[data-mark="caution"]')?.textContent, '淡い文字でなく、注意の印で出す（ui-guidelines.md 4節）').toBe('今の職種では開けない')
     if (row.recordType === 'nursing_note') expect(line.textContent).toContain('不明な種類（nursing_note）')
     fireEvent.click(line)
     expect(main().textContent).toContain(reason)

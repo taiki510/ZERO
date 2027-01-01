@@ -4,6 +4,8 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetBoundUser } from '../auth/http'
+import { createUntellable } from '../prescriptions/correctionText'
+import { reopenText } from '../records/draftMark'
 import { draft, FIX_ROW, go, held, json, main, moreDraftsNotice, nav, NEW_ROW, notices, now, openDrafts, openRow, patients, press, problem, reauthenticate, rows, S, Server, session, settle, start, text, twoDrafts } from './draftsTestkit.test'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -67,6 +69,40 @@ describe('REQ-325 RD-2・HZ-104：選んだ下書きが出て、ほかの画面�
     await exam()
     expect((await S()).value).toBe('離れる直前の文')
     expect(server.saves().map((c) => c.url)).toEqual(['/api/records/r-fix/draft'])
+  })
+})
+
+describe('REQ-325 RD-2・HZ-104：開く理由を求める設定で、前の日の受付を一覧から開く', () => {
+  const askingReason = async () => {
+    const server = new Server(twoDrafts())
+    server.over = (m, url) => (m === 'GET' && /^\/api\/(patients\/p-1|encounters\/e-1)/.test(url) && !url.includes('accessReason=') ? problem(403, 'access-reason-required') : undefined)
+    await start(server)
+    await openDrafts()
+    fireEvent.click(within(main()).getByRole('row', { name: FIX_ROW }))
+    await press('患者を開いて続きを書く')
+    return { server, dialog: await screen.findByRole('dialog', { name: /^この患者を開く理由を選んでください/ }) }
+  }
+  it('理由を選ぶと、選んだ下書きが出て、別の画面から戻っても替わらず、理由を聞き直さない。保存も同じ記録に送る', async () => {
+    const { server, dialog } = await askingReason()
+    expect(dialog.textContent).toContain('架空　太郎')
+    fireEvent.click(within(dialog).getByRole('radio', { name: '文書の作成' }))
+    await press('開く', dialog)
+    expect((await S()).value).toBe('訂正の書きかけ')
+    await go('受付一覧')
+    await exam()
+    expect((await S()).value).toBe('訂正の書きかけ')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await write('書き足した文')
+    expect(server.saves().map((c) => c.url)).toEqual(['/api/records/r-fix/draft'])
+    expectNoGone()
+  })
+  it('［やめる］なら一覧のまま。行は選ばれたままで、患者も下書きも開かない', async () => {
+    const { server, dialog } = await askingReason()
+    await press('やめる', dialog)
+    expect(screen.getByRole('heading', { name: '記録の下書き' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toBe('患者を開いていません')
+    expect(rows().filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringMatching(FIX_ROW)])
+    expect(server.calls.some((c) => c.url.startsWith('/api/encounters/e-1'))).toBe(false)
   })
 })
 
@@ -192,6 +228,93 @@ describe('REQ-325 RD-12：自分で片付けた後に「もう残っていませ
     await S()
     expect(text()).not.toContain(nowNew)
   })
+
+  /** 受付の記録の読みを、受け取ってから届けるまで止める（skip 回目までは止めない）。中身は、届けるときのサーバーの今の記録。 */
+  const holdRecords = (server: Server, skip = 0) => {
+    const answer = held()
+    let n = 0
+    server.holdRead = (url) => (url.startsWith('/api/encounters/e-1/records') && n++ >= skip ? answer.reply() : undefined)
+    return {
+      asked: () => answer.asked(),
+      deliver: async () => {
+        server.holdRead = () => undefined
+        await answer.deliver(json(await (await fetch('/api/encounters/e-1/records')).json()))
+      },
+    }
+  }
+  /** 離れた後に応答が届き、それから戻る。知らせは1回だけで、書いた文は画面に出ている記録へ送る。 */
+  const leaveDeliverReturn = async (server: Server, deliver: () => Promise<void>, told: string) => {
+    await go('受付一覧')
+    await deliver()
+    await exam()
+    expect((await S()).value).toBe('新しい記録の書きかけ')
+    expect(notices().filter((t) => t.includes(nowNew)).map((t) => t.slice(t.indexOf(told))), notices().join('\n')).toEqual([told])
+    await go('受付一覧')
+    await exam()
+    await S()
+    expect(text()).not.toContain(nowNew)
+    expectNoGone()
+    const before = server.saves().length
+    await write('書き足した文')
+    expect(server.saves().slice(before).map((c) => c.url)).toEqual(['/api/records/r-new/draft'])
+  }
+
+  it.each(ways)('HZ-104・UI-6-12：%sの後、読み直しを待つ間に離れ、応答が届いてから戻った：替わったことだけを1回知らせる', async (_name, act, done) => {
+    const server = new Server(twoDrafts())
+    await openFromDrafts(server, FIX_ROW)
+    const reading = holdRecords(server)
+    await act(server)
+    await reading.asked()
+    expect(notices().some((t) => done.test(t) || t.includes('確定は終わっていました')), notices().join('\n')).toBe(true)
+    expect(text()).not.toContain(nowNew)
+    await leaveDeliverReturn(server, async () => {
+      await reading.deliver()
+      expectNoGone()
+    }, nowNew)
+  })
+
+  it.each([['確定', '/finalize', finish], ['破棄', '/discard', discard]] as const)('HZ-104・UI-6-12：%sの答えを待つ間に離れ、応答が届いてから戻った：片付いたことと、替わったことを1回知らせる', async (_name, path, act) => {
+    const server = new Server(twoDrafts())
+    await openFromDrafts(server, FIX_ROW)
+    const answer = held()
+    server.over = (_m, url) => (url.endsWith(path) ? answer.reply() : undefined)
+    await act()
+    await answer.asked()
+    await leaveDeliverReturn(server, async () => {
+      server.over = () => undefined
+      if (path === '/finalize') server.finalize('r-fix')
+      else server.discard('r-fix')
+      await answer.deliver(path === '/finalize' ? json({ versionId: 'r-fix-v2', versionNumber: 2, finalizedAt: now, encounterStatus: 'examination_finished' }) : json({ discardedAt: now }))
+    }, `${SHOWN_GONE}${nowNew}`)
+  })
+
+  // 保存が断られた後の読み直しは、書きかけがあるので離れる操作が待たされ、この順番にならない
+  const refusals: [string, number, (s: Server) => Promise<void>][] = [
+    ['確定が断られ（別の画面で確定されていた）', 0, async (server) => {
+      server.finalize('r-fix')
+      await finish()
+    }],
+    ['確定が断られ（版の食い違い。別の画面で破棄されていた）', 0, async (server) => {
+      server.discard('r-fix')
+      server.over = (_m, url) => (url.endsWith('/finalize') ? problem(409, 'draft-revision-conflict') : undefined)
+      await finish()
+      server.over = () => undefined
+    }],
+    ['破棄の結果が分からず、確定されていたと分かり', 1, async (server) => {
+      server.finalize('r-fix')
+      server.over = (_m, url) => (url.endsWith('/discard') ? Promise.reject(new TypeError('network')) : undefined)
+      await discard()
+      server.over = () => undefined
+    }],
+  ]
+  it.each(refusals)('HZ-104・UI-6-12：%s、読み直しを待つ間に離れ、応答が届いてから戻った：片付いたことと、替わったことを1回知らせる', async (_name, skip, act) => {
+    const server = new Server(twoDrafts())
+    await openFromDrafts(server, FIX_ROW)
+    const reading = holdRecords(server, skip)
+    await act(server)
+    await reading.asked()
+    await leaveDeliverReturn(server, reading.deliver, `${SHOWN_GONE}${nowNew}`)
+  })
 })
 
 describe('REQ-325 RD-13：離れている間に別の画面で片付いていたら、1回だけ知らせる', () => {
@@ -208,6 +331,33 @@ describe('REQ-325 RD-13：離れている間に別の画面で片付いていた
     await exam()
     expect((await S()).value).toBe('新しい記録の書きかけ')
     expectNoGone()
+  })
+
+  it.each([['通っていた', true], ['通っていなかった', false]])('確定の結果が分からないまま離れて戻った。確定は%s', async (_name, landed) => {
+    const server = new Server(twoDrafts())
+    await openFix(server)
+    server.over = (_m, url) => {
+      if (!url.endsWith('/finalize')) return undefined
+      if (landed) server.finalize('r-fix')
+      return Promise.reject(new TypeError('network'))
+    }
+    await press('内容を確かめて訂正を確定する')
+    await press('訂正を確定する')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '確定されたか確かめる' })).toBeTruthy()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await settle()
+    server.over = () => undefined
+    await go('受付一覧')
+    await exam()
+    expect((await S()).value).toBe(landed ? '新しい記録の書きかけ' : '訂正の書きかけ')
+    if (landed) expect(notices().filter((t) => t.endsWith(`${SHOWN_GONE}${nowNew}`)), notices().join('\n')).toHaveLength(1)
+    else expectNoGone()
+    await go('受付一覧')
+    await exam()
+    expect((await S()).value).toBe(landed ? '新しい記録の書きかけ' : '訂正の書きかけ')
+    expectNoGone()
+    expect(text()).not.toContain(nowNew)
   })
 
   it('読み直しが失敗したときは「残っていません」と出さず、次に読めたら同じ下書きが出る', async () => {
@@ -367,8 +517,8 @@ describe('REQ-325 RD-17：開き直しを頼む文が、行き止まりになら
     expect(main().textContent).not.toContain('受付一覧から')
   })
 
-  it('確定の確かめ直しの後に読み直せない：確定した行は一覧にないので、［過去の記録］へ案内する', async () => {
-    const server = new Server([twoDrafts()[1]!])
+  it.each([['残らない', false], ['残る', true]])('確定の確かめ直しの後に読み直せない（自分の別の下書きが%s）：確定した行は一覧にないので、［過去の記録］へ案内する。残る下書きは、記録の下書きの一覧から開き直す', async (_name, another) => {
+    const server = new Server(another ? twoDrafts() : [twoDrafts()[1]!])
     await openFromDrafts(server, FIX_ROW)
     server.over = (_m, url) => (url.endsWith('/finalize') ? Promise.reject(new TypeError('network')) : undefined)
     await press('内容を確かめて訂正を確定する')
@@ -380,6 +530,14 @@ describe('REQ-325 RD-17：開き直しを頼む文が、行き止まりになら
     await press('確定されたか確かめる')
     await waitFor(() => expect(text()).toContain('その後に取消・訂正されていないかは、確かめられていません。左の列の［過去の記録］で確かめてください。'))
     expect(main().textContent).not.toContain('受付一覧')
+    expect(main().textContent.includes('記録の下書きの一覧から開き直してください')).toBe(another)
+  })
+
+  it('処方を作れたか確かめられない：作りかけの処方が出ない［過去の記録］へは案内せず、診察画面に戻って確かめる', () => {
+    const head = '処方を作れたか確かめられませんでした。この画面では確かめられません。'
+    expect(reopenText(createUntellable, 'history')).toBe(`${head}ほかの画面へ移ってから左の列の［診察］で戻り、処方の下書きがあるかを確かめてください。`)
+    expect(reopenText(createUntellable, 'drafts')).toBe(`${head}記録の下書きの一覧から開き直して、処方の下書きがあるかを確かめてください。`)
+    expect(reopenText(createUntellable, 'reception')).toBe(createUntellable)
   })
 
   it('受付一覧から開いたときは、今の文のまま', async () => {

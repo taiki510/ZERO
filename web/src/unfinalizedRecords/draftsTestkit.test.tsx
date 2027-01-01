@@ -80,6 +80,9 @@ export class Server {
   /** 場面ごとに差し替える答え。undefined なら、ふつうに答える。 */
   over: (method: string, url: string, body: Json) => Answer | undefined = () => undefined
 
+  /** 読みの答えを止める（over と別に置く。操作の答えを差し替えながら、続く読み直しだけを遅らせる）。 */
+  holdRead: (url: string) => Answer | undefined = () => undefined
+
   constructor(drafts: FakeDraft[] = [], user: Session = session()) {
     this.drafts = drafts
     this.user = user
@@ -89,7 +92,7 @@ export class Server {
       const method = init?.method ?? 'GET'
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {}
       this.calls.push({ method, url, body })
-      return (await this.over(method, url, body)) ?? this.answer(method, url, body)
+      return (await (method === 'GET' ? this.holdRead(url) : undefined)) ?? (await this.over(method, url, body)) ?? this.answer(method, url, body)
     }))
   }
 

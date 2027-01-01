@@ -532,15 +532,28 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const [records, setRecords] = useState<EncounterRecords | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  /** 画面が消えた後（患者・受付を切り替えた後）は、断られた引用の送り直しをせず（QS-2）、枠が持つ下書きの印も変えない（HZ-104）。 */
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const ownMemo = useRef<DraftMemo>(emptyMemo)
+  /**
+   * 下書きの印（draftMark.ts）。消えた画面に遅れて届いた応答では書き換えない。書き換えると、職員に見せていない下書きが「前に出していた下書き」になり、
+   * 戻ったときに、替わったことを知らせられない。読み直しを待つ所ごとに確かめず、ここでまとめて止める。
+   */
   const memory = useMemo<DraftMemory>(
-    () =>
-      draftMemory ?? {
-        get: () => ownMemo.current,
-        set: (next) => {
-          ownMemo.current = next
-        },
+    () => ({
+      get: () => (draftMemory === undefined ? ownMemo.current : draftMemory.get()),
+      set: (next) => {
+        if (!alive.current) return
+        if (draftMemory === undefined) ownMemo.current = next
+        else draftMemory.set(next)
       },
+    }),
     [draftMemory],
   )
   const draftsChanged = useRef(onDraftsChanged)
@@ -851,14 +864,6 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const [quoteStatus, setQuoteStatus] = useState('')
   const [quoteReload, setQuoteReload] = useState(0)
   const objectiveBoxRef = useRef<HTMLDivElement>(null)
-  /** 画面が消えた後（患者・受付を切り替えた後）は、断られた引用の送り直しをしない（QS-2）。 */
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   const quoteNoticeText = quoteNotice?.text ?? null
   useEffect(() => {
     if (quoteNoticeText !== null) quoteNoticeRef.current?.scrollIntoView?.({ block: 'nearest' })

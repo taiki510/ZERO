@@ -58,6 +58,8 @@ export function reopenText(text: string, place: ReopenPlace): string {
   return place === 'drafts'
     ? landed.replaceAll('受付一覧から開き直して', '記録の下書きの一覧から開き直して').replaceAll('受付一覧を読み直して', '記録の下書きの一覧を読み直して')
     : landed
+        // ［過去の記録］に出る処方は確定したものだけで、作りかけの下書きは出ない（「下書きはない」と読んで、もう一度作らせない）
+        .replaceAll('受付一覧から開き直して、処方の下書きが', 'ほかの画面へ移ってから左の列の［診察］で戻り、処方の下書きが')
         .replaceAll(/受付一覧(から開き直して|を読み直して)(ください|、もう一度試してください)/g, inHistory)
         .replaceAll('受付一覧から開き直して、', '左の列の［過去の記録］で、')
 }

@@ -7,7 +7,7 @@ import { formatBirth, sexLabels } from '../patients/format'
 import { useList } from '../prescriptions/useList'
 import { clinicToday } from '../patients/insurance/text'
 import { formatServiceDate } from '../reception/format'
-import { Button, formatPatientNumber, ListArea, PatientNumber, StateLabel, Table, type Column } from '../ui'
+import { Button, formatPatientNumber, ListArea, Mark, PatientNumber, StateLabel, Table, type Column } from '../ui'
 import { fetchMyDrafts, type MyDraftRow } from './api'
 import { DraftState, LastSaved, PatientBirth, PatientName } from './cells'
 import { clinicalAtColumn, serviceDateColumn, typeColumn } from './columns'
@@ -79,7 +79,7 @@ export function MyDraftsScreen({ permissions, start, onOpen, onCount }: Props) {
     {
       key: 'state',
       header: '状態',
-      cell: (r) => <DraftState row={r}>{reasonOf(r) !== null && <span className={`${styles.row2} ${styles.strong}`}>今の職種では開けない</span>}</DraftState>,
+      cell: (r) => <DraftState row={r}>{reasonOf(r) !== null && <div><Mark kind="caution">今の職種では開けない</Mark></div>}</DraftState>,
     },
     { key: 'saved', header: '最後に保存', noWrap: true, cell: (r) => <LastSaved at={r.lastDraftedAt} /> },
   ]
