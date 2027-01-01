@@ -316,7 +316,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
 
   const panel = (
     <section aria-label="予診" className="preinterview-panel">
-      <h2>予診</h2>
+      {/* 予診の画面（frame を渡す）では、画面の名前が「予診」なので面の見出しを繰り返さない（visual-design.md の VD-6-3。#1601）。診察画面の参照の面では出す */}
+      {frame === undefined && <h2>予診</h2>}
       {loaded.kind === 'loading' && <p role="status">予診を読み込んでいます…</p>}
       {loaded.kind === 'failed' && loaded.message !== '' && <Notice kind="error">{loaded.message}</Notice>}
       {operations !== undefined && editing.notice}

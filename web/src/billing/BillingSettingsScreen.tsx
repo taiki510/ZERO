@@ -120,7 +120,7 @@ export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate:
           </p>
           <p className={styles.text}>{ownerGuidance[settings.receiptVisitOwner]}</p>
           <p className={styles.text}>
-            設定を変えても、既に送信か結び付けのある受付は、その時の形のまま進みます（ADR-0035 決定7）。変える日は、その日の受付をどちらで作ったかを医事職員と確かめてください。
+            設定を変えても、既に送信か結び付けのある受付は、その時の形のまま進みます。変える日は、その日の受付をどちらで作ったかを医事職員と確かめてください。
           </p>
           {canUpdate && (
             <>

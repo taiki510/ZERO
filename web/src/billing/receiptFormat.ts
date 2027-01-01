@@ -171,8 +171,8 @@ export function preselectedAppointment(rows: readonly AppointmentRow[], departme
 
 /** 持ち主の設定の表示（会計連携の設定の画面）。 */
 export const ownerLabels: Record<ReceiptVisitOwner, string> = {
-  zero: 'ZERO で受付を作り、来院を ZERO からレセコンへ送る（zero）',
-  receipt_system: 'レセコンの受付画面で受付を作り、ZERO の受付を結び付ける（receipt_system）',
+  zero: 'ZERO で受付を作り、来院を ZERO からレセコンへ送る',
+  receipt_system: 'レセコンの受付画面で受付を作り、ZERO の受付を結び付ける',
 }
 
 /** 持ち主ごとの運用の案内（受入条件1。ADR-0035 決定1）。 */

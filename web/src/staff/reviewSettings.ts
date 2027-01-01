@@ -25,9 +25,6 @@ const flag = (yes: string, no: string) => (v: unknown) => (typeof v === 'boolean
 const choice = (table: Readonly<Record<string, string>>) => (v: unknown) => lookUp(table, v)
 
 const visitClasses: Readonly<Record<string, string>> = { AMB: '外来', VR: '電話', HH: '訪問' }
-/** 設定の画面では符号をかっこで添える。ここでは符号を出さない。 */
-const owners = Object.fromEntries(Object.entries(ownerLabels).map(([key, label]) => [key, label.replace(`（${key}）`, '')]))
-
 const settings: Readonly<Record<string, Wording>> = {
   ...Object.fromEntries(Object.entries(authSettings).map(([key, s]) => [key, { name: s.name, value: quantity(s.unit) }])),
   'audit.access_reason_required': { name: '受付のない患者を開くときに理由を選ばせる', value: flag('選ばせる', '選ばせない') },
@@ -46,7 +43,7 @@ const settings: Readonly<Record<string, Wording>> = {
       return isRec(v) && isNumber(v.minutes) && isNumber(v.patients) ? `${v.minutes}分の間に${v.patients}人以上` : null
     },
   },
-  'billing_link.receipt_visit_owner': { name: 'レセコンの受付の持ち主', value: choice(owners) },
+  'billing_link.receipt_visit_owner': { name: 'レセコンの受付の持ち主', value: choice(ownerLabels) },
   'billing_link.send_trigger': { name: '会計へ送るきっかけ', value: choice({ staff_operation: '医事職員の操作で送る', on_physician_finalize: '医師の確定と同時に送る' }) },
   'billing_link.terminal_busy_resend_max': { name: 'レセコンが他端末で使用中のときに、自動で送り直す回数', value: (v) => (v === 0 ? '0回（自動で送り直さない）' : quantity('回')(v)) },
   'billing_link.terminal_busy_resend_interval': { name: 'レセコンが他端末で使用中のときに、自動で送り直すまでの間隔', value: quantity('秒') },

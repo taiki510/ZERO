@@ -16,11 +16,27 @@
   overflow-wrap: anywhere;
 }
 
+/* 0件と読み込み中：1行の細い枠（VD-6-5。#1601） */
+.compact {
+  padding-block: var(--zero-space-1);
+  border-width: var(--zero-border-width);
+}
+
+/* ［読み直す］は右の上の端に置く。文が折り返しても、押した位置から動かさない */
 .head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--zero-space-3);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-3);
+  min-width: 0;
+  min-height: var(--zero-control-height);
 }
 
 .title {

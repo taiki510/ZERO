@@ -52,14 +52,21 @@ export function LabDueStage({ encounterId, patient, onRead }: { encounterId: str
   // 「指示の日 本日（…）」の今日は、読んだ時刻の日（日本時間）。
   // 日本時間の「YYYY-MM-DD」。日時の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
   const today = view.phase === 'ok' ? (toClinicInputValue(view.at)?.slice(0, 10) ?? null) : null
+  // 0件と読み込み中は1行に縮める（入力の欄を押し下げない。visual-design.md の VD-6-5。#1601）。読めないときは縮めない（UI-6-10）。
+  const count = view.phase === 'ok' ? view.items.length : null
+  const compact = view.phase === 'loading' || count === 0
   return (
     <ZeroLook>
-      <section aria-labelledby="lab-due-stage-title" className={styles.stage}>
+      <section aria-labelledby="lab-due-stage-title" className={compact ? `${styles.stage} ${styles.compact}` : styles.stage}>
         <div className={styles.head}>
-          <h3 id="lab-due-stage-title" className={styles.title}>
-            本日の検査{view.phase === 'ok' && `（この受付に当たる検査の指示 ${view.items.length}件）`}　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
-            {view.phase === 'ok' && `　${formatTime(view.at)} 時点`}
-          </h3>
+          <div className={styles.summary}>
+            <h3 id="lab-due-stage-title" className={styles.title}>
+              本日の検査{count !== null && count > 0 && `（この受付に当たる検査の指示 ${count}件）`}　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+              {view.phase === 'ok' && `　${formatTime(view.at)} 時点`}
+            </h3>
+            {view.phase === 'loading' && <p role="status">本日の検査を読み込んでいます…</p>}
+            {count === 0 && <p>この受付に当たる検査の指示はありません</p>}
+          </div>
           <Button
             className={styles.reread}
             onClick={() => {
@@ -70,13 +77,11 @@ export function LabDueStage({ encounterId, patient, onRead }: { encounterId: str
             読み直す
           </Button>
         </div>
-        {view.phase === 'loading' && <p role="status">本日の検査を読み込んでいます…</p>}
         {view.phase === 'failed' && (
           <Notice kind="error">
             本日の検査を読み込めませんでした（検査がないという意味ではありません）。［読み直す］を押してください。{view.message !== '' && view.message}
           </Notice>
         )}
-        {view.phase === 'ok' && view.items.length === 0 && <p>この受付に当たる検査の指示はありません</p>}
         {view.phase === 'ok' && view.items.length > 0 && (
           <ul className={styles.list}>
             {view.items.map((d) => (

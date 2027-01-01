@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { UnauthorizedError } from '../../auth/session'
 import { ForbiddenError } from '../../patients/api'
 import { PatientsEnvContext } from '../../patients/env'
-import { Button, Mark, Notice, TextField } from '../../ui'
+import { Button, Mark, Notice, ScreenHead, ScreenSub, TextField } from '../../ui'
 import { kindLabel, LAB_KIND, VISIT_KIND } from '../labFollowUp'
 import { cancelReasonLabel, outcomeLabel, slashDate, tokyoDateTime, tokyoParts } from '../text'
 import { endReasonLabel } from '../enrollment/enrollmentText'
@@ -204,8 +204,16 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
 
   return (
     <section ref={root} className={styles.screen} aria-labelledby="care-metrics-title">
-      <div className={styles.head}>
-        <h1 id="care-metrics-title">継続管理の集計</h1>
+      <ScreenHead
+        id="care-metrics-title"
+        title="継続管理の集計"
+        actions={
+          <>
+            {data !== null && leftShown && <ScreenSub>{tokyoDateTime(data.computedAt)} に数えた</ScreenSub>}
+            <Button onClick={() => load(heading, data !== null && leftShown)}>数え直す</Button>
+          </>
+        }
+      >
         <div className={styles.period} role="group" aria-label="集計の期間">
           <Button ref={previousButton} disabled={previous === null} onClick={() => previous !== null && move(previous, -1)}>
             前の月
@@ -224,61 +232,60 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
             期間を指定する
           </Button>
         </div>
-        <span className={styles.spacer} />
-        {data !== null && leftShown && <span className={styles.sub}>{tokyoDateTime(data.computedAt)} に数えた</span>}
-        <Button onClick={() => load(heading, data !== null && leftShown)}>数え直す</Button>
-      </div>
-      {form !== null && (
-        <form
-          className={styles.fields}
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault()
-            submit()
-          }}
-        >
-          <TextField ref={fromInput} label="始まりの日" hint="例：2026/11/01" error={form.errors.from} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
-          <TextField ref={toInput} label="終わりの日" hint="例：2026/11/30" error={form.errors.to} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
-          <Button type="submit">この期間で集計する</Button>
-          <Button
-            variant="quiet"
-            onClick={() => {
-              setForm(null)
-              periodButton.current?.focus()
+      </ScreenHead>
+      <div className={styles.content}>
+        {form !== null && (
+          <form
+            className={styles.fields}
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit()
             }}
           >
-            やめる
-          </Button>
-        </form>
-      )}
-      {status !== null && <p role="status">{status}</p>}
-      {failure !== null && <Notice kind="error">{failure.text}</Notice>}
-      {forbidden && <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>}
-      {!forbidden && (
-        <div className={styles.top}>
-          <p>
-            院内の手順の見直しに使う数です。個々の患者の判断や、職員の評価には使いません。どの数も<b>件数で、人数ではありません</b>（同じ患者を2回拾えば2件）。
-          </p>
-          <p>
-            <b>抽出の条件を使っていても、拾えない患者・指示があります</b>（台帳に登録していない患者、院内の検査、別の用件の予約がある患者など）。
-            {data !== null && (
-              <button type="button" className={styles.link} data-key="limits" onClick={() => onOpenList('limits', snapshot('limits'))}>
-                いまの条件での説明を見る
-              </button>
-            )}
-          </p>
-        </div>
-      )}
-      {data !== null && (
-        <div className={styles.grid}>
-          <section ref={left} className={styles.pane} aria-label="選んだ期間の数" tabIndex={0}>
-            {leftShown && <PeriodNumbers m={data} onDrill={(d, key) => onDrill(d, snapshot(key))} />}
-          </section>
-          <section ref={right} className={`${styles.pane} ${styles.now}`} aria-label="いまの数" tabIndex={0}>
-            <NowNumbers m={data} onDrill={(d, key) => onDrill(d, snapshot(key))} onOpenList={(s, key) => onOpenList(s, snapshot(key))} />
-          </section>
-        </div>
-      )}
+            <TextField ref={fromInput} label="始まりの日" hint="例：2026/11/01" error={form.errors.from} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
+            <TextField ref={toInput} label="終わりの日" hint="例：2026/11/30" error={form.errors.to} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
+            <Button type="submit">この期間で集計する</Button>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setForm(null)
+                periodButton.current?.focus()
+              }}
+            >
+              やめる
+            </Button>
+          </form>
+        )}
+        {status !== null && <p role="status">{status}</p>}
+        {failure !== null && <Notice kind="error">{failure.text}</Notice>}
+        {forbidden && <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>}
+        {!forbidden && (
+          <div className={styles.top}>
+            <p>
+              院内の手順の見直しに使う数です。個々の患者の判断や、職員の評価には使いません。どの数も<b>件数で、人数ではありません</b>（同じ患者を2回拾えば2件）。
+            </p>
+            <p>
+              <b>抽出の条件を使っていても、拾えない患者・指示があります</b>（台帳に登録していない患者、院内の検査、別の用件の予約がある患者など）。
+              {data !== null && (
+                <button type="button" className={styles.link} data-key="limits" onClick={() => onOpenList('limits', snapshot('limits'))}>
+                  いまの条件での説明を見る
+                </button>
+              )}
+            </p>
+          </div>
+        )}
+        {data !== null && (
+          <div className={styles.grid}>
+            <section ref={left} className={styles.pane} aria-label="選んだ期間の数" tabIndex={0}>
+              {leftShown && <PeriodNumbers m={data} onDrill={(d, key) => onDrill(d, snapshot(key))} />}
+            </section>
+            <section ref={right} className={`${styles.pane} ${styles.now}`} aria-label="いまの数" tabIndex={0}>
+              <NowNumbers m={data} onDrill={(d, key) => onDrill(d, snapshot(key))} onOpenList={(s, key) => onOpenList(s, snapshot(key))} />
+            </section>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

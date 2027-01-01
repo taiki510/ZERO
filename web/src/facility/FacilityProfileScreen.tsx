@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useFailureText } from '../patients/env'
 import { useReportUnsaved } from '../shell/unsaved'
-import { Button, formatDateTime, formatTime, Mark, Notice, Panel, TextField, ZeroLook } from '../ui'
+import { Button, formatDateTime, formatTime, Mark, Notice, Panel, ScreenHead, TextField, ZeroLook } from '../ui'
 import { facilityKeys, getFacilityProfile, saveFacilityProfile, type FacilityKey, type FacilityProfile, type FacilityValues } from './api'
 import styles from './FacilityProfileScreen.module.css'
 
@@ -109,72 +109,74 @@ export function FacilityProfileScreen({ canUpdate, onDirtyChange }: { canUpdate:
   return (
     <section aria-labelledby="facility-profile-title" className={styles.screen}>
       <ZeroLook>
-        <h1 id="facility-profile-title" className={styles.title}>
-          設定：医療機関の情報
-        </h1>
-        {load.kind === 'loading' && <p role="status">医療機関の情報を読み込んでいます…</p>}
-        {load.kind === 'failed' && (
-          <Notice kind="error">
-            {FAILED}{' '}
-            <Button
-              onClick={() => {
-                setLoad({ kind: 'loading' })
-                reread()
-              }}
-            >
-              読み直す
-            </Button>
-          </Notice>
-        )}
-        {load.kind === 'ok' && values !== null && (
-          <Panel title="医療機関の届け出た情報（処方箋・文書に刷る）">
-            <div className={styles.body}>
-              {profile === null ? (
-                <Notice kind="warning">まだ登録されていません。登録するまで処方箋を印刷できません。</Notice>
-              ) : (
-                <p className={styles.sub}>
-                  第{profile.version}版　記録 {formatDateTime(profile.recordedAt)} {profile.recordedBy ?? '不明な職員'}
-                </p>
-              )}
-              {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
-              {fields.map((f) => (
-                <div key={f.key} className={styles.field}>
-                  <TextField
-                    label={f.label}
-                    hint={f.hint}
-                    numeric={f.numeric}
-                    size={f.numeric ? undefined : 56}
-                    value={values[f.key]}
-                    readOnly={!canUpdate}
-                    disabled={saving}
-                    error={errors[f.key]}
-                    onChange={(e) => {
-                      const { value } = e.target
-                      setValues((v) => (v === null ? v : { ...v, [f.key]: value }))
-                    }}
-                  />
-                  {changed(f.key) && (
-                    <span className={styles.changed}>
-                      <Mark kind="neutral">変更あり</Mark>
-                      {profile !== null && <span className={styles.sub}>今の内容：{saved[f.key] === '' ? '（なし）' : saved[f.key]}</span>}
-                    </span>
+        <ScreenHead id="facility-profile-title" title="医療機関の情報の設定" />
+        <div className={styles.scroll}>
+          <div className={styles.column}>
+            {load.kind === 'loading' && <p role="status">医療機関の情報を読み込んでいます…</p>}
+            {load.kind === 'failed' && (
+              <Notice kind="error">
+                {FAILED}{' '}
+                <Button
+                  onClick={() => {
+                    setLoad({ kind: 'loading' })
+                    reread()
+                  }}
+                >
+                  読み直す
+                </Button>
+              </Notice>
+            )}
+            {load.kind === 'ok' && values !== null && (
+              <Panel title="医療機関の届け出た情報（処方箋・文書に刷る）">
+                <div className={styles.body}>
+                  {profile === null ? (
+                    <Notice kind="warning">まだ登録されていません。登録するまで処方箋を印刷できません。</Notice>
+                  ) : (
+                    <p className={styles.sub}>
+                      第{profile.version}版　記録 {formatDateTime(profile.recordedAt)} {profile.recordedBy ?? '不明な職員'}
+                    </p>
+                  )}
+                  {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+                  {fields.map((f) => (
+                    <div key={f.key} className={styles.field}>
+                      <TextField
+                        label={f.label}
+                        hint={f.hint}
+                        numeric={f.numeric}
+                        size={f.numeric ? undefined : 56}
+                        value={values[f.key]}
+                        readOnly={!canUpdate}
+                        disabled={saving}
+                        error={errors[f.key]}
+                        onChange={(e) => {
+                          const { value } = e.target
+                          setValues((v) => (v === null ? v : { ...v, [f.key]: value }))
+                        }}
+                      />
+                      {changed(f.key) && (
+                        <span className={styles.changed}>
+                          <Mark kind="neutral">変更あり</Mark>
+                          {profile !== null && <span className={styles.sub}>今の内容：{saved[f.key] === '' ? '（なし）' : saved[f.key]}</span>}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  <p className={styles.fixed}>点数表番号：1（医科）</p>
+                  {canUpdate ? (
+                    <div className={styles.actions}>
+                      <Button variant="primary" busy={saving} busyText="保存しています…" disabled={cannot !== null} disabledReason={cannot === null ? undefined : `保存できない理由：${cannot}`} onClick={() => void save()}>
+                        医療機関の情報を保存する
+                      </Button>
+                      <span className={styles.sub}>保存すると第{next}版になります。刷った処方箋は変わりません。</span>
+                    </div>
+                  ) : (
+                    <p className={styles.sub}>見るだけの権限です。変えるときは、設定を変える権限を持つ管理者に頼んでください。</p>
                   )}
                 </div>
-              ))}
-              <p className={styles.fixed}>点数表番号：1（医科）</p>
-              {canUpdate ? (
-                <div className={styles.actions}>
-                  <Button variant="primary" busy={saving} busyText="保存しています…" disabled={cannot !== null} disabledReason={cannot === null ? undefined : `保存できない理由：${cannot}`} onClick={() => void save()}>
-                    医療機関の情報を保存する
-                  </Button>
-                  <span className={styles.sub}>保存すると第{next}版になります。刷った処方箋は変わりません。</span>
-                </div>
-              ) : (
-                <p className={styles.sub}>見るだけの権限です。変えるときは、設定を変える権限を持つ管理者に頼んでください。</p>
-              )}
-            </div>
-          </Panel>
-        )}
+              </Panel>
+            )}
+          </div>
+        </div>
       </ZeroLook>
     </section>
   )

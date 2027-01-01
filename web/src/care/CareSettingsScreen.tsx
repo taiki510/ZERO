@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useFailureText } from '../patients/env'
 import { ForbiddenError } from '../patients/api'
 import { UnauthorizedError } from '../auth/session'
-import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, Panel, TextArea, TextField } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, Panel, ScreenHead, TextArea, TextField } from '../ui'
 import { careDayTitles, fetchCareDaySettings, labOverdueKey, nextVisitOverdueKey, putCareDaySetting, repickKey, type CareDayKey, type CareDaySetting, type CareDaySettings } from './settingsApi'
 import styles from './CareSettingsScreen.module.css'
 
@@ -85,39 +85,37 @@ export function CareSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
 
   return (
     <section aria-labelledby="care-settings-title" className={styles.screen}>
-      <div className={styles.head}>
-        <h1 id="care-settings-title" ref={titleRef} tabIndex={-1}>
-          設定：継続管理
-        </h1>
-      </div>
+      <ScreenHead id="care-settings-title" titleRef={titleRef} title="継続管理の設定" />
       <div className={styles.body}>
-        {load.kind === 'loading' && <p role="status">継続管理の設定を読み込んでいます…</p>}
-        {load.kind === 'failed' && (
-          <div className={styles.failed}>
-            <Notice kind="error">{LOAD_FAILED}</Notice>
-            <Button
-              onClick={() => {
-                // 押した［読み直す］は消えるので、画面の見出しへ（UI-7-6）。
-                titleRef.current?.focus()
-                setLoad({ kind: 'loading' })
-                setReadRequest((n) => n + 1)
-              }}
-            >
-              読み直す
-            </Button>
-          </div>
-        )}
-        {load.kind === 'ok' && (
-          <>
-            <p className={styles.lead}>日数の設定は、次の抽出から効きます。使わない設定では、その条件で患者を拾いません。</p>
-            <div className={styles.cards}>
-              <DayCard settingKey={nextVisitOverdueKey} initial={load.settings[nextVisitOverdueKey]} canUpdate={canUpdate} />
-              <DayCard settingKey={labOverdueKey} initial={load.settings[labOverdueKey]} canUpdate={canUpdate} />
-              <DayCard settingKey={repickKey} initial={load.settings[repickKey]} canUpdate={canUpdate} />
+        <div className={styles.column}>
+          {load.kind === 'loading' && <p role="status">継続管理の設定を読み込んでいます…</p>}
+          {load.kind === 'failed' && (
+            <div className={styles.failed}>
+              <Notice kind="error">{LOAD_FAILED}</Notice>
+              <Button
+                onClick={() => {
+                  // 押した［読み直す］は消えるので、画面の見出しへ（UI-7-6）。
+                  titleRef.current?.focus()
+                  setLoad({ kind: 'loading' })
+                  setReadRequest((n) => n + 1)
+                }}
+              >
+                読み直す
+              </Button>
             </div>
-            <p className={styles.lead}>受診中断を拾うほかの日数（予定の超過、最終受診からの期間）は、この画面ではまだ変えられません。</p>
-          </>
-        )}
+          )}
+          {load.kind === 'ok' && (
+            <>
+              <p className={styles.lead}>日数の設定は、次の抽出から効きます。使わない設定では、その条件で患者を拾いません。</p>
+              <div className={styles.cards}>
+                <DayCard settingKey={nextVisitOverdueKey} initial={load.settings[nextVisitOverdueKey]} canUpdate={canUpdate} />
+                <DayCard settingKey={labOverdueKey} initial={load.settings[labOverdueKey]} canUpdate={canUpdate} />
+                <DayCard settingKey={repickKey} initial={load.settings[repickKey]} canUpdate={canUpdate} />
+              </div>
+              <p className={styles.lead}>受診中断を拾うほかの日数（予定の超過、最終受診からの期間）は、この画面ではまだ変えられません。</p>
+            </>
+          )}
+        </div>
       </div>
     </section>
   )

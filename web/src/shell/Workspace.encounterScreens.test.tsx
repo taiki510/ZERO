@@ -123,7 +123,9 @@ describe('左の列の「この受付」には、1つの受付の画面だけを
     expect(within(nav()).getByRole('button', { name: '診察' })).toBeTruthy()
 
     await openFromReception(/14:00/, '予診を開く')
-    await screen.findByRole('heading', { name: /予診　対象：患者ID/ })
+    await screen.findByRole('heading', { level: 1, name: /予診　対象：患者ID/ })
+    // #1601 VD-6-3：画面の名前「予診」を面の見出しで繰り返さない
+    expect(screen.queryByRole('heading', { name: '予診' })).toBeNull()
     expect(within(nav()).getByRole('button', { name: '予診' })).toBeTruthy()
     // E1 の診察画面へ戻る口が「この受付」の下に残っていない（残っていると、E2 のつもりで E1 に書ける）
     expect(within(nav()).queryByRole('button', { name: '診察' })).toBeNull()
