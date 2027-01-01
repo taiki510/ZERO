@@ -109,7 +109,7 @@ export function unchosenOf(choices: readonly Choice[], picks: Picks): { readonly
 
 /** 重なったことで止めた操作。 */
 export type Stopped = 'finalize' | 'discard' | 'revert'
-const stoppedHead: Record<Stopped, string> = { finalize: 'まだ確定へ進んでいません。', discard: '何も破棄していません。', revert: '状態を戻していません。' }
+export const stoppedHead: Record<Stopped, string> = { finalize: 'まだ確定へ進んでいません。', discard: '何も破棄していません。', revert: '状態を戻していません。' }
 const stoppedTail = (button: string) => `内容を確かめて、もう一度［${button}］を押してください。`
 const checkReason = '訂正の理由が、直したところの全部に合っているか、確かめてください。'
 

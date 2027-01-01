@@ -30,12 +30,12 @@ function useFrame({ hint, error }: FrameProps, outside: { describedBy?: string; 
   return { id, hintId, errorId, describedBy, invalid: errorId !== undefined || outside.invalid === true }
 }
 
-function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps & { labelNote?: string }; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
+function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps & { labelNote?: ReactNode }; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
   return (
     <div className={[styles.field, frame.invalid ? styles.invalid : '', props.fill === true ? styles.fill : '', props.labelBeside === true ? styles.beside : ''].filter(Boolean).join(' ')}>
       <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
-        {props.labelNote !== undefined && <span className={styles.note}>{props.labelNote}</span>}
+        {props.labelNote !== undefined && props.labelNote !== null && <span className={styles.note}>{props.labelNote}</span>}
       </label>
       <span className={wide ? `${styles.control} ${styles.wide}` : styles.control}>
         {children}
@@ -57,6 +57,8 @@ function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typ
 
 type TextFieldProps = FrameProps &
   Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
+    /** ラベルの後ろの補足（別の画面の内容に替えた印など）。 */
+    labelNote?: ReactNode
     /** 数値・ID の欄：等幅の字体と数字（UI-8-5）。 */
     numeric?: boolean
     /** 欄の外に置いた説明（値の出どころなど）の id。誤りと条件の後に読み上げる。 */
@@ -68,8 +70,8 @@ type TextFieldProps = FrameProps &
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
-export function TextField({ label, hint, error, unit, labelHidden, labelBeside, fill, numeric = false, describedBy, invalid, className, ...rest }: TextFieldProps) {
-  const props = { label, hint, error, unit, labelHidden, labelBeside, fill }
+export function TextField({ label, labelNote, hint, error, unit, labelHidden, labelBeside, fill, numeric = false, describedBy, invalid, className, ...rest }: TextFieldProps) {
+  const props = { label, labelNote, hint, error, unit, labelHidden, labelBeside, fill }
   const frame = useFrame(props, { describedBy, invalid })
   return (
     <Frame frame={frame} props={props}>
@@ -86,7 +88,7 @@ export function TextField({ label, hint, error, unit, labelHidden, labelBeside, 
 
 type TextAreaProps = FrameProps & {
   /** ラベルの後ろの補足（テンプレートで足した行数「＋1行」など）。 */
-  labelNote?: string
+  labelNote?: ReactNode
   /** 欄の要素（始めた直後や誤りのときにフォーカスを移すなど）。 */
   ref?: Ref<HTMLTextAreaElement>
 } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>

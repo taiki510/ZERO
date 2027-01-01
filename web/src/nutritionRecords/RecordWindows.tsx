@@ -16,7 +16,7 @@ import { encounterText, formText, isUnclear, minutesText, requestText, staffName
 import type { Read } from './useReads'
 
 export type RecordWindow =
-  | { readonly kind: 'finalize'; readonly editing: Editing; readonly current: FinalizedRecord | null }
+  | { readonly kind: 'finalize'; readonly editing: Editing; readonly current: FinalizedRecord | null; /** 選ばなかった文が残っていることの注意（#1598）。 */ readonly cautions: readonly string[] }
   | { readonly kind: 'void'; readonly record: FinalizedRecord }
   | { readonly kind: 'discard'; readonly editing: Editing }
 
@@ -194,6 +194,11 @@ function FinalizeBody({ window: w, request, now }: { window: RecordWindow & { ki
       <p>{e.versionNumber > 1 ? `次のとおり訂正します。第${e.versionNumber - 1}版は「訂正済み」として残ります。` : '次の内容を確定します。確定した後に直すときは、理由を書いて訂正します。'}</p>
       <When at={s.clinicalAt} minutes={s.guidanceMinutes} form={s.guidanceForm} caution={isStartTime(e, formatTime(s.clinicalAt))} />
       <DialogBody label="確定する内容">
+        {w.cautions.map((text) => (
+          <Notice key={text} kind="warning">
+            {text}
+          </Notice>
+        ))}
         <RequestPurpose link={e.nutritionRequest} request={request} now={now} />
         {e.versionNumber > 1 && <p>訂正の理由：{s.reason}</p>}
         {w.current === null ? <SoapList soap={s} /> : <Differences before={w.current} after={e} />}

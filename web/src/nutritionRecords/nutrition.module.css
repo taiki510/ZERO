@@ -450,6 +450,35 @@
   min-width: 0;
 }
 
+/* 両方の画面で変わった欄を選ぶ間（#1598）：見出しの行（［選んだ内容で書き続ける］）は上に留め、知らせと選ぶ欄だけを送る */
+.write.choosing {
+  --layout-write-head-height: 2.5rem;
+  --layout-merge-head-top: var(--layout-write-head-height);
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  padding-top: 0;
+  /* 見出しの行と、欄の名前・2つの見出しの行の下まで送る（フォーカスを移したボタン・区画が隠れない） */
+  scroll-padding-top: calc(var(--layout-write-head-height) + 2 * var(--zero-control-height));
+}
+
+.choosing > .writeHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  height: var(--layout-write-head-height);
+  background: var(--zero-color-draft-subtle);
+  white-space: nowrap;
+}
+
+.choosing > .writeHead button {
+  min-height: var(--zero-control-height-small);
+}
+
+.unpicked {
+  text-align: right;
+}
+
 /* ［入れる前に戻す］と［テンプレート］は1組で動かす。［入れる前に戻す］は左に出入りし、［テンプレート］の位置を変えない（15.2） */
 .templateActs {
   display: flex;

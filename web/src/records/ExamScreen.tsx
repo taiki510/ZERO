@@ -327,7 +327,7 @@ const notFinalizedTypes: ReadonlySet<string> = new Set([
 
 /** 記録の面の知らせ。ofSave：下書きの保存の失敗の知らせ（画面の文がすべて保存できたら消す。ほかの操作の知らせは残す。UI-4-7、#1361）。 */
 /** held：確定の窓を開かずに終わった知らせ（HZ-191。誤りではなく注意の形で出す）。reveal：窓を閉じて出すので、知らせまで面を送る（UI-6-9）。 */
-type PaneMessage = { readonly text: string; readonly ofSave: boolean; readonly held?: true; readonly reveal?: true }
+type PaneMessage = { readonly text: string; readonly ofSave: boolean; readonly held?: true; readonly reveal?: true; readonly caution?: boolean }
 
 /** 引用し直した1件（O の文を確かめる知らせに、件ごとに残す。その引用を外す・引用し直すと消える。#1508）。 */
 type Requoted = { readonly sourceIds: readonly string[]; readonly at: string; readonly text: string }
@@ -597,7 +597,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     })
   }, [])
   /** 頼んだ操作（破棄・［状態を戻す］）をしていない知らせ。衝突の知らせが同時に出ても、上にあるこちらから見せる（UI-6-9。#1521） */
-  const tellNotDone = (text: string) => setPaneMessage({ text, ofSave: false, reveal: true })
+  const tellNotDone = (text: string, caution = false) => setPaneMessage({ text, ofSave: false, reveal: true, caution })
   const setSaveFailure = useCallback((text: string) => setPaneMessage((now) => ({ text: withSaveFailure(now?.text ?? null, text), ofSave: true })), [])
   const clearSaveFailure = useCallback(() => {
     setPaneMessage((now) => {
@@ -2847,7 +2847,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         'addendum-input': `追記を保存するか入力を消してから${again}`,
       }
       const rest = saved.filter((x) => x !== 'unsaved' && x !== 'record-unknown' && x !== 'orders-unsaved')
-      if (rest.length === 1 && rest[0] === 'kept-choice' && saved.length === 1) tellNotDone(`${examLeftHeads['kept-choice']}状態は戻していません。${how['kept-choice']}`)
+      if (rest.length === 1 && rest[0] === 'kept-choice' && saved.length === 1) tellNotDone(`${examLeftHeads['kept-choice']}状態は戻していません。${how['kept-choice']}`, true)
       else if (rest.includes('kept-input') && rest.includes('kept-choice') && rest.length === 2 && saved.length === 2)
         tellNotDone(`${examLeftHeads['kept-input']}${examLeftHeads['kept-choice']}${notReverted}要る文を写して［保存できなかった入力を消す］と［選ばなかった文を消す］を押してから${again}`)
       else if (rest.length === saved.length)
@@ -3376,7 +3376,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && (
               <div ref={messageRef} tabIndex={-1}>
-                <Notice kind={paneMessage?.held === true ? 'warning' : 'error'}>{reword(message)}</Notice>
+                <Notice kind={paneMessage?.held === true || paneMessage?.caution === true ? 'warning' : 'error'}>{reword(message)}</Notice>
               </div>
             )}
             {mergeText !== '' && (

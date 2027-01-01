@@ -104,7 +104,7 @@ import { DocumentWriteScreen } from '../documents/DocumentWriteScreen'
 import type { LateWrite } from '../documents/draftSession'
 import { addDocumentLate, type DocumentLate } from '../documents/lateNotices'
 import { LATE_SAVE_FAILED } from '../documents/text'
-import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
+import { NutritionRecordScreen, type NutritionEntry, type NutritionFlushResult } from '../nutritionRecords/NutritionRecordScreen'
 import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRecords/NutritionUnreadScreen'
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
 import { QuestionnaireItemsScreen } from '../questionnaires/QuestionnaireItemsScreen'
@@ -564,8 +564,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 医師が読んでいる栄養指導の記録（NV。15.9）。 */
   const [nutritionReading, setNutritionReading] = useState<{ token: number; recordId: string; n: number } | null>(null)
   const [nutritionDirty, setNutritionDirty] = useState(false)
-  const nutritionFlush = useRef<(() => Promise<boolean>) | null>(null)
-  const registerNutritionFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+  const nutritionFlush = useRef<(() => Promise<NutritionFlushResult>) | null>(null)
+  const registerNutritionFlush = useCallback((flush: (() => Promise<NutritionFlushResult>) | null) => {
     nutritionFlush.current = flush
   }, [])
   /** 書いている文書（DW。documents.md 20.4）。token は患者を開いた回の印で、別の回には当てない。n は開いた回（開くたびに作り直す）。 */
@@ -1549,11 +1549,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 栄養指導の記録（N）も、診察画面と同じく先に保存し、終わってから移る。保存できなければ確かめる（nutrition-records.md 15.2・15.5。HZ-110）。
       if (unsaved.has('nutrition') && nutritionFlush.current !== null) {
         const flushed = leaving.begin()
-        void nutritionFlush.current().finally(flushed).then((saved) => {
-          if (saved) return askRest(askAfterWait, proceed)
+        void nutritionFlush.current().finally(flushed).then(({ saved, kept }) => {
+          if (saved && !kept) return askRest(askAfterWait, proceed)
           askAfterWait({
             action,
-            message: `${opened === null ? '' : `${opened.detail.name}さんの`}栄養指導の書きかけに、保存できていない入力があります。${action === 'logout' ? 'ログアウトすると' : '離れると'}、その入力は失われます。`,
+            message: `${opened === null ? '' : `${opened.detail.name}さんの`}栄養指導の${saved ? '記録：' : '書きかけに、保存できていない入力があります。'}${kept ? '選ばなかった文が、記録の面に残っています。' : ''}${action === 'logout' ? 'ログアウトすると' : '離れると'}、${saved ? 'その文' : kept ? 'その入力と文' : 'その入力'}は失われます。`,
             proceed: onward,
           })
         })
