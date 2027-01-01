@@ -75,12 +75,19 @@ const type = (el: HTMLElement, value: string) => {
   expect((el as HTMLTextAreaElement).readOnly).toBe(false)
   fireEvent.change(el, { target: { value } })
 }
-async function findPatient(who: Who, held?: () => Promise<void>) {
+/** F2。保存していない入力・選ばなかった文があれば、検索へ移る前に確かめが出る（web-shell.md 2.2）。 */
+async function pressSearch() {
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F2' })
   await settle()
+}
+async function findPatient(who: Who, held?: () => Promise<void>) {
+  await pressSearch()
   // 離れる前の保存の結果を待って止まる作りなら、止めた答えを先に返す
   if (held !== undefined && screen.queryByLabelText('患者ID') === null && dialogs().length === 0) await held()
   if (held !== undefined && screen.queryByLabelText('患者ID') === null && dialogs().length > 0) await goAnyway()
+  await choosePatient(who)
+}
+async function choosePatient(who: Who) {
   fireEvent.change(await screen.findByLabelText('患者ID'), { target: { value: numberOf(who) } })
   fireEvent.click(screen.getByRole('button', { name: '探す' }))
   fireEvent.keyDown(await screen.findByRole('row', { name: new RegExp(`患者ID ${numberOf(who)}`) }), { key: 'Enter' })
@@ -92,7 +99,7 @@ async function openGuidance(who: Who) {
   await settle()
 }
 const onLogout = vi.fn(async () => undefined)
-async function open(w: World, reload?: () => void): Promise<World> {
+async function open(w: World, reload?: () => void, mark: RowMark = '09:55'): Promise<World> {
   serve(w)
   if (reload === undefined) render(<Workspace session={dietitian} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={onLogout} />)
   else render(<App reloadPage={reload} />)
@@ -100,15 +107,16 @@ async function open(w: World, reload?: () => void): Promise<World> {
   await settle()
   await findPatient(p1)
   await openGuidance(p1)
-  // 書きかけが2件あるときは、並びから 09:55 の受付のものを開く
-  if (draftRows().length > 0) await openRow('09:55')
+  // 書きかけが2件あるときは、並びから開く（mark がなければ 09:55 の受付のもの）
+  if (draftRows().length > 0) await openRow(mark)
   expect(field('S').readOnly).toBe(false)
   expect(fourFields()[0]).toBe(w.records[0]!.draft!.subjective)
   return w
 }
-async function openRow(mark: string) {
-  const row = draftRows().filter((r) => r.text.includes(mark))
-  expect(row, `書きかけの並びの「${mark}」の行`).toHaveLength(1)
+type RowMark = string | ((row: string) => boolean)
+async function openRow(mark: RowMark) {
+  const row = draftRows().filter((r) => (typeof mark === 'string' ? r.text.includes(mark) : mark(r.text)))
+  expect(row, `書きかけの並びの「${String(mark)}」の行`).toHaveLength(1)
   fireEvent.click(row[0]!.button)
   await settle()
 }
@@ -355,9 +363,11 @@ describe('CF-V9・CF-V15（栄養指導の分）：選ばなかった文が、�
     const w = await open(first({ records: [draftRecord('雛形', { requestId: '甲' }), draftRecord('隣', { who: p1b, encounterId: 'e-2' })] }))
     const there = structuredClone(w.records[1])
     await keep(w)
-    await findPatient(p1b)
+    await pressSearch()
     expect(text(await leaveDialog())).toContain(squeeze(line))
     await goAnyway()
+    expect(dialogs(), '確かめは1回').toEqual([])
+    await choosePatient(p1b)
     await openGuidance(p1b)
     await pass(5000)
     expect(field('S').value).toBe('S欄【隣】')
@@ -366,8 +376,23 @@ describe('CF-V9・CF-V15（栄養指導の分）：選ばなかった文が、�
     expect(w.records[1]).toEqual(there)
   })
 
-  it('同じ患者の別の書きかけを開く：確かめが出て、開いた先には残した文が出ない', async () => {
-    const w = await open(first({ encounters: [e1(), e1pm()], records: [draftRecord('雛形', { requestId: '甲' }), draftRecord('午後', { encounterId: 'e-1pm' })] }))
+  // ［書きかけの並びに戻る］は、同じ受付に書きかけが2件以上あるときだけ出る（nutrition-records.md 15.2）。別の受付の書きかけへは、画面をいったん離れて並びから開く。
+  type Way = { name: string; go: () => Promise<void>; back?: () => Promise<void>; second: World['records'][number]; isSecond: (row: string) => boolean; want: string }
+  const byList: Way = { name: '同じ受付の訂正の下書き（［書きかけの並びに戻る］から）', go: () => press('書きかけの並びに戻る'), second: correctingRecord('済', { requestId: '甲' }), isSecond: (row) => row.includes('訂正の下書き'), want: '済の訂正' }
+  const byNav: Way = {
+    name: '別の受付の書きかけ（栄養指導の一覧へ離れて、［栄養指導］から）',
+    go: async () => {
+      fireEvent.click(within(nav()).getByRole('button', { name: '栄養指導の一覧' }))
+      await settle()
+    },
+    back: () => openGuidance(p1),
+    second: draftRecord('午後', { encounterId: 'e-1pm' }),
+    isSecond: (row) => row.includes('13:10'),
+    want: '午後',
+  }
+  it.each([byList, byNav])('同じ患者の別の書きかけを開く：確かめが出て、開いた先には残した文が出ない：$name', async ({ go, back, second: other, isSecond, want }) => {
+    const w = await open(first({ encounters: [e1(), e1pm()], records: [draftRecord('雛形', { requestId: '甲' }), structuredClone(other)] }), undefined, (row) => !isSecond(row))
+    const there = structuredClone(w.records[1])
     await keep(w)
     let asked = 0
     const answer = async () => {
@@ -378,15 +403,17 @@ describe('CF-V9・CF-V15（栄養指導の分）：選ばなかった文が、�
       fireEvent.click(within(d).getAllByRole('button').find((x) => !/残る|やめる|戻る$/.test(text(x)))!)
       await settle()
     }
-    await press('書きかけの並びに戻る')
+    await go()
     await answer()
-    await openRow('13:10')
+    await back?.()
+    await openRow(isSecond)
     await answer()
     expect(asked, '確かめは1回').toBe(1)
-    await waitFor(() => expect(field('S').value).toBe('S欄【午後】'))
+    await waitFor(() => expect(field('S').value).toBe(`S欄【${want}】`))
+    await pass(5000)
     expect(keptTexts()).toEqual([])
-    expect(has('別の画面の評価')).toBe(false)
-    expect(draftOf(w, 1).assessment).toBe('A欄【午後】')
+    for (const part of ['別の画面の評価', 'この画面の評価', '選ばなかった文']) expect(has(part), part).toBe(false)
+    expect(w.records[1]).toEqual(there)
   })
 
   it('読み直しの応答を待つ間に別の患者を開いた：遅れて届いても、開いた先は変わらない', async () => {

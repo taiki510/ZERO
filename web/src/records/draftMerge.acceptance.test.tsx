@@ -733,6 +733,20 @@ describe('CF-V17：新しい記録の入力が、取消した記録の書き直�
 
 describe('順番を変えても成り立つ：この画面で書いた文も、別の画面で保存した文も、知らないうちに消えない（種を固定した乱数）', () => {
   const ops = ['書く', '書く', '別の画面が保存する', '別の画面が保存する', '自動の保存を待つ', '［下書きを保存する］'] as const
+  /**
+   * 乱数だけの並びでは、同じ欄が両方で変わらない種がある（20270101 がそう）。どの種でも、途中（12手の後）に、選ぶ場面と取り込みだけの場面を必ず1回ずつ入れる。
+   * 前の入力を先に保存し終える（残っていると、途中で自動の保存が走り、重ならないことがある）。
+   */
+  const fixed = [
+    ['自動の保存を待つ', 'assessment'],
+    ['別の画面が保存する', 'assessment'],
+    ['書く', 'assessment'],
+    ['［下書きを保存する］', 'assessment'],
+    ['別の画面が保存する', 'subjective'],
+    ['書く', 'plan'],
+    ['［下書きを保存する］', 'plan'],
+  ] as const
+  const fixedAt = 12
   it.each([1598, 20270101, 7])('種 %i：書いた文は、サーバーの下書き・この画面の欄・選ばなかった文のどれかに必ずある', async (seed) => {
     let state = seed
     const draw = (n: number) => {
@@ -744,15 +758,20 @@ describe('順番を変えても成り立つ：この画面で書いた文も、�
     const written: string[] = []
     const log: string[] = []
     const done = { 取り込み: 0, 選び: 0 }
+    let picksBefore = 0
     const add = (value: string) => {
       const part = `文${written.length + 1}番`
       written.push(part)
       return `${value}${value.endsWith('。') ? '' : '。'}${part}。`
     }
-    for (let i = 0; i < 24; i++) {
+    const random = (i: number) => {
       // 最後は、書いて保存して終わる
       const op = i === 22 ? '書く' : i === 23 ? '［下書きを保存する］' : ops[draw(ops.length)]!
-      const name = (['subjective', 'assessment', 'plan'] as const)[draw(3)]!
+      return [op, (['subjective', 'assessment', 'plan'] as const)[draw(3)]!] as const
+    }
+    for (let i = 0; i < 24 + fixed.length; i++) {
+      if (i === fixedAt + 1) picksBefore = done.選び
+      const [op, name] = i < fixedAt ? random(i) : (fixed[i - fixedAt] ?? random(i - fixed.length))
       log.push(op.startsWith('書く') || op.startsWith('別の') ? `${op}（${labels[name]}）` : op)
       if (op === '書く') write({ [name]: add(field(name).value) })
       else if (op === '別の画面が保存する') desk.otherSaves({ [name]: add(desk.draft.soap[name]) })
@@ -767,6 +786,7 @@ describe('順番を変えても成り立つ：この画面で書いた文も、�
         await pass(1100)
         done.選び += 1
       }
+      if (i === fixedAt + 3) expect(done.選び, `同じ欄を両方で変えたら、選ぶ場面が起きる。種 ${seed}：${log.join(' → ')}`).toBeGreaterThan(picksBefore)
       if (noticeWith('取り込みました').length > 0) done.取り込み += 1
       const remains = [...Object.values(desk.draft.soap), ...Object.values(four()), ...keptTexts()].join(' ')
       expect(written.filter((part) => !remains.includes(part)), `種 ${seed}：${log.join(' → ')}`).toEqual([])
