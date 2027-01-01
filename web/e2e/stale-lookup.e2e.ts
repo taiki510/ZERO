@@ -89,6 +89,8 @@ test('#1484・HZ-537・REQ-410：検査を足す欄で文字を打ち直すと�
   await button(panel, '新しい検査の指示を書く').click()
   const search = await delayed(d, /\/api\/order-masters\/lab-tests\?/)
   const box = panel.getByRole('combobox', { name: '検査を足す' })
+  // 続けて打てるように、フォーカスは新しい下書きの欄にある（lab-orders-ui.md 2.2）
+  await expect(box).toBeFocused()
   const below = panel.getByRole('radio', { name: '当日' })
   const checked = () => panel.locator('input[type="radio"]:checked').count()
   /** 検査を足す欄から、下の操作（検査の日の選択）までの距離。面が送られても変わらない。 */

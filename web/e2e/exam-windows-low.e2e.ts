@@ -133,6 +133,11 @@ for (const size of sizes) {
     await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/status-reverts`, { requestId: crypto.randomUUID(), patientId: visit.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: finished.statusSequence, reason: '架空の理由' })
     await physicianRecord(page, visit, texts(2))
     await openExam(page, visit)
+    /** 残る件数は3つの別々の読みから来る。読み終える前に窓を開くと、窓は設計どおり「確かめられませんでした」と書くので、タブに件数が出てから開く。 */
+    const counted = async (...names: string[]) => {
+      for (const name of names) await expect(orders(page).getByRole('tab', { name: new RegExp(`^${name}（下書き 0・確定 1[・）]`) }), `場面：${name}の件数を読めている`).toBeVisible()
+    }
+    await counted('処方', '検査', '依頼')
     const cancels = page.getByRole('region', { name: '記録（SOAP）' }).getByRole('button', { name: '取消にする', exact: true })
     await expect(cancels, '場面：取消せる記録が2件').toHaveCount(2)
     const dialog = page.getByRole('dialog', { name: '記録を取消にする' })
@@ -169,6 +174,7 @@ for (const size of sizes) {
     await page.route('**/api/encounters/*/lab-orders', (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '' }) : route.continue()))
     await openExam(page, visit)
     await expect(orders(page).getByRole('tab', { name: /^検査（読み込めませんでした）/ }), '場面：検査の指示を読めない').toBeVisible()
+    await counted('処方', '依頼')
     await cancels.first().click()
     await expect(dialog).toBeVisible()
     await expectFits(page, dialog, visit, '検査の指示を読めないとき', '取消にする', ['架空の訴え1。', '取消は元に戻せません。', '処方 1件・依頼 1件は、取消されずに残ります。', '検査の指示が残っているかは、確かめられませんでした。', notRewrite], region, 96)

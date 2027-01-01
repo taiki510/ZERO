@@ -1,0 +1,55 @@
+/* 段L5：看護師の「本日の検査」（docs/specs/lab-orders-ui.md 9節）。予診の画面の入力の上に置くので、行の間を詰める。見た目の値は変数だけを使う。 */
+
+/* 今日に関わる段：2px の濃い枠（visual-design.md 5.6節。Panel の today と同じ形） */
+.stage {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin-block-end: var(--zero-space-3);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.stage p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-3);
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.reread {
+  flex: none;
+}
+
+.list {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 1件の指示：確定した指示なので実線の枠（検査の面のカードと同じ） */
+.card {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+.stage .items {
+  margin-inline-start: var(--zero-space-5);
+}

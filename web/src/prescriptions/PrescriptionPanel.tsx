@@ -102,6 +102,7 @@ import cardStyles from './RxCards.module.css'
 import { KeepPairs } from './KeepPairs'
 import draftStyles from './DraftCard.module.css'
 import actionStyles from '../records/draftActions.module.css'
+import textStyles from '../records/panelText.module.css'
 import { availabilityLabels, blockingText, durationText, lineErrorText, lineSummary, quantityText, substanceLabels, totalText } from './format'
 
 /** 件数。drafts は記録の確定を止める新しい処方の下書き（ほかの医師の分 others を含む）。訂正の下書きは correcting に数える（14.3）。 */
@@ -585,7 +586,7 @@ export function PrescriptionPanel({
       const card = cards.find((c) => isLive(c, target.id))
       const at = find('data-rx-card', target.id)
       if (card !== undefined && card.reasonError !== null) el = at?.querySelector<HTMLElement>('textarea') ?? null
-      else if (card !== undefined && card.errors.length > 0 && message === null) el = at?.querySelector<HTMLElement>('.field-error') ?? null
+      else if (card !== undefined && card.errors.length > 0 && message === null) el = at?.querySelector<HTMLElement>('[data-rx-error]') ?? null
       el ??= shown() ?? find('data-rx-unsaved', target.id)
     } else if (target.kind === 'first') el = first()
     else {
@@ -2145,7 +2146,7 @@ export function PrescriptionPanel({
         </Notice>
       )}
       {!finished && (
-        <p className="form-actions">
+        <p className={styles.starts}>
           <Button className={cardStyles.small} onClick={() => void openSources()} disabled={panelBlock !== null}>
             前回の処方を写す
           </Button>
@@ -2153,7 +2154,7 @@ export function PrescriptionPanel({
             新しい処方を書く
           </Button>
           {createHeld && !isSameCreate(null) && (
-            <span id={newReasonId} className="field-hint">
+            <span id={newReasonId} className={textStyles.hint}>
               {createHeldText}
             </span>
           )}
@@ -2175,7 +2176,7 @@ export function PrescriptionPanel({
                   患者ID <PatientNumber value={patient.patientNumber} />　{patient.name} さんの処方（今の確定版。受診の新しい順）
                 </h3>
                 {createHeld && (
-                  <p id={copyReasonId} className="field-hint">
+                  <p id={copyReasonId} className={textStyles.hint}>
                     {createHeldText}
                   </p>
                 )}
@@ -2241,7 +2242,7 @@ export function PrescriptionPanel({
         </section>
       )}
 
-      <p className="field-hint">薬・用法の一覧：{masterLine ?? '読み込んでいません'}</p>
+      <p className={textStyles.hint}>薬・用法の一覧：{masterLine ?? '読み込んでいません'}</p>
 
       {dialogs}
     </div>
@@ -2559,7 +2560,7 @@ function DraftCard({
         </tbody>
       </table>
       {diffs.map((d, i) => d.kind === 'removed' && <p key={i} className={cardStyles.text}><KeepPairs>{`消した行：${fullText(d.base)}`}</KeepPairs></p>)}
-      {card.normalizedNote !== null && <p className="field-hint">{card.normalizedNote}</p>}
+      {card.normalizedNote !== null && <p className={textStyles.hint}>{card.normalizedNote}</p>}
       {!correction && !closed && (
         <p>
           <Button className={cardStyles.small} data-rx-add="" disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
@@ -2791,9 +2792,9 @@ function LineEditor({
                   </option>
                 ))}
               </select>
-              {totalUnit !== undefined && totalUnit.decimals >= 0 && <span className="field-hint">{totalUnit.decimals === 0 ? '整数で' : `小数は${totalUnit.decimals}桁まで`}</span>}
+              {totalUnit !== undefined && totalUnit.decimals >= 0 && <span className={draftStyles.hint}>{totalUnit.decimals === 0 ? '整数で' : `小数は${totalUnit.decimals}桁まで`}</span>}
               {line.totalNote !== undefined && (
-                <span role="status" className="field-hint">
+                <span role="status" className={draftStyles.hint}>
                   {line.totalNote}
                 </span>
               )}
@@ -2817,20 +2818,20 @@ function LineEditor({
               </span>
             )}
             {showDecimals && (
-              <span id={hintId} className="field-hint">
+              <span id={hintId} className={draftStyles.hint}>
                 {decimals}
               </span>
             )}
           </span>
-          {review?.noteHasQuantity === true && <span className="field-hint">補足に量が書かれています（確定の前に確かめます）</span>}
+          {review?.noteHasQuantity === true && <span className={draftStyles.hint}>補足に量が書かれています（確定の前に確かめます）</span>}
           {line.availability !== null && line.availability !== 'ok' && <strong className="rx-mark">{availabilityLabels[line.availability]}</strong>}
           {dropped.map((t) => (
-            <span key={t} className="field-hint">
+            <span key={t} className={draftStyles.hint}>
               {timingLabels[t]}の {line.timed[t]} は、選んだ用法にない時点のため送りません
             </span>
           ))}
           {[...doseErrors, ...errors.filter((e) => !doseErrors.includes(e))].map((e, i) => (
-            <span key={i} className="field-error" role="alert" tabIndex={-1}>
+            <span key={i} className={textStyles.error} data-rx-error="" role="alert" tabIndex={-1}>
               {lineErrorText(e.code, e.allowedDecimals)}
             </span>
           ))}
@@ -2944,7 +2945,7 @@ function DrugPicker({ value, typed, readOnly, onType, onPick }: { value: LineFor
         }}
       />
       {shown !== null && (
-        <PickOptions id={listId} className={`drug-options ${styles.options}`}>
+        <PickOptions id={listId}>
           {shown.items === null ? <li>薬を探せませんでした。もう一度打ち直してください</li> : options.length === 0 && <li>該当する薬はありません</li>}
           {options.map((d, i) => (
             <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} aria-disabled={readOnly || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>

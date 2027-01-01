@@ -5,6 +5,14 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 処方を足す2つのボタン（押せない理由の文を後ろに続ける） */
+.starts {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin-block: var(--zero-space-3) var(--zero-space-4);
+}
+
 /* 写す元の一覧（段P2。#1397）：どの薬がどの受診の処方のものかを、行の下の線（visual-design.md 5.5節）と上揃えで見分ける。
    受診の日と［この処方を写す］が、その処方の最初の薬と同じ高さに来る */
 .sources {
@@ -54,12 +62,6 @@
     padding: 0 var(--zero-space-1);
     white-space: normal;
   }
-}
-
-/* 薬の候補を出したまま読むだけになった間（確定へ進む準備を待つ間など。#1460）：選べない形にする */
-.options [role='option'][aria-disabled='true'] {
-  color: var(--zero-color-disabled-text);
-  cursor: not-allowed;
 }
 
 /* 薬・病名を打つ欄。面を欄まで送ったときに、フォーカスの枠が面の端で切れない分をあける（#1475） */

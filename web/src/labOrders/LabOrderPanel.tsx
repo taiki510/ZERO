@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, StateLabel, Table, TextArea } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, PickOptions, StateLabel, Table, TextArea, TextField, useShowPick } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -56,6 +56,7 @@ import {
 import { WindowPatient } from '../records/CorrectionParts'
 import styles from './LabOrderPanel.module.css'
 import actionStyles from '../records/draftActions.module.css'
+import textStyles from '../records/panelText.module.css'
 
 /** タブの名前と記録の確定の止め方に使う件数（2.1・4.8節）。 */
 export type LabSummary =
@@ -668,8 +669,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       if (created !== undefined && cardsRef.current.every((c) => c.labOrderId !== created.labOrderId)) {
         setCards((cs) => [...cs.filter((c) => c.labOrderId !== created.labOrderId), cardFromDraft(created)])
       }
-      // 空の下書き。検査の検索の欄にフォーカス（2.2 の移り方）。
-      window.setTimeout(() => document.getElementById(`lab-search-${r.value.labOrderId}`)?.focus(), 0)
+      // 空の下書き。検査の検索の欄にフォーカス（2.2 の移り方）。id は欄と候補を囲む枠のもので、枠はフォーカスを受けない
+      window.setTimeout(() => document.getElementById(`lab-search-${r.value.labOrderId}`)?.querySelector('input')?.focus(), 0)
     } catch (error) {
       if (!alive.current) return
       if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
@@ -1246,11 +1247,11 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           <Button disabled={!canCreate} onClick={() => void create()}>
             新しい検査の指示を書く
           </Button>
-          {master.phase === 'none' && <span className="field-hint">この医療機関には検査の一覧が読み込まれていません。管理者に頼んでください</span>}
+          {master.phase === 'none' && <span className={textStyles.hint}>この医療機関には検査の一覧が読み込まれていません。管理者に頼んでください</span>}
         </p>
       )}
 
-      <p className="field-hint">検査の一覧：{masterText}</p>
+      <p className={textStyles.hint}>検査の一覧：{masterText}</p>
 
       {confirm !== null && (
         <ConfirmDialog
@@ -1307,7 +1308,7 @@ function CancelEntry({ order, disabled, onOpen }: { order: FinalizedLab | DueLab
       取消にする
     </Button>
   ) : (
-    <span className={`field-hint ${styles.end}`}>取消できるのは指示した医師（{staffName(order.author)}）だけです</span>
+    <span className={`${textStyles.hint} ${styles.end}`}>取消できるのは指示した医師（{staffName(order.author)}）だけです</span>
   )
 }
 
@@ -1403,7 +1404,7 @@ function DraftCard({
     onChange((c) => ({ ...c, rows: c.rows.filter((x) => x.key !== r.key) }))
     // 消した後のフォーカスは次の行の［行を消す］、最後の行なら検索の欄（4.2）。
     window.setTimeout(() => {
-      const target = next === undefined ? document.getElementById(searchId) : document.querySelector<HTMLElement>(`[data-row-remove="${next.key}"]`)
+      const target = next === undefined ? (document.getElementById(searchId)?.querySelector('input') ?? null) : document.querySelector<HTMLElement>(`[data-row-remove="${next.key}"]`)
       target?.focus()
     }, 0)
   }
@@ -1481,9 +1482,9 @@ function DraftCard({
           )}
         </span>
       </div>
-      {pickNote !== null && <p className="field-hint" role="status">{pickNote}</p>}
+      {pickNote !== null && <p className={textStyles.hint} role="status">{pickNote}</p>}
       {card.errors.search !== undefined && (
-        <p className="field-error" role="alert">
+        <p className={textStyles.error} role="alert">
           {card.errors.search}
         </p>
       )}
@@ -1578,13 +1579,13 @@ function DraftCard({
             {parseDateInput(card.scheduledOn) !== null && <span className={styles.weekday}>{formatServiceDate(parseDateInput(card.scheduledOn) ?? '').slice(10)}</span>}
           </div>
         )}
-        {card.timing === 'date' && <p className="field-hint">指示の日（{serviceDate.replaceAll('-', '/')}）より後の日を入れてください（今日は「当日」を選びます）</p>}
+        {card.timing === 'date' && <p className={textStyles.hint}>指示の日（{serviceDate.replaceAll('-', '/')}）より後の日を入れてください（今日は「当日」を選びます）</p>}
         {card.errors.scheduledOn !== undefined && (
-          <p className="field-error" role="alert">
+          <p className={textStyles.error} role="alert">
             {card.errors.scheduledOn}
           </p>
         )}
-        {where !== null && <p className="field-hint">{where}</p>}
+        {where !== null && <p className={textStyles.hint}>{where}</p>}
       </fieldset>
       <fieldset className={styles.radio} role="radiogroup" aria-labelledby={`${radioName}-dest`}>
         <legend id={`${radioName}-dest`}>外注・院内（必須）*</legend>
@@ -1653,9 +1654,11 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
   /** 前の候補を消して次を待つ間、一覧の場所を同じ高さで残す（下の操作の位置を動かさない）。待っていなければ null。 */
   const [heldHeight, setHeldHeight] = useState<number | null>(null)
   const list = useRef<HTMLUListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
   const listId = useId()
   const q = typed.trim()
+  useShowPick(inputRef, options, active, false)
   const change = (value: string) => {
     setTyped(value)
     // 前後の空白だけの違いは、同じ文字とみなす
@@ -1695,10 +1698,12 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
     setOptions(null)
   }
   return (
-    <span className="drug-picker">
-      <label htmlFor={id}>検査を足す</label>{' '}
-      <input
-        id={id}
+    <div id={id} className={styles.picker}>
+      <TextField
+        label="検査を足す"
+        labelBeside
+        className={styles.searchField}
+        ref={inputRef}
         role="combobox"
         aria-expanded={options !== null}
         aria-controls={listId}
@@ -1724,7 +1729,7 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
         }}
       />
       {(options !== null || heldHeight !== null) && (
-        <ul ref={list} role="listbox" id={listId} className={`drug-options ${styles.options}`} style={options !== null || heldHeight === null ? undefined : { minHeight: heldHeight }}>
+        <PickOptions ref={list} id={listId} full style={options !== null || heldHeight === null ? undefined : { minHeight: heldHeight }}>
           {options === null && <li>探しています…</li>}
           {options?.length === 0 && <li>{failed ? '検査を探せませんでした。もう一度打ち直してください' : `該当する検査はありません（今の一覧：${masterText}）`}</li>}
           {options?.map((t, i) => (
@@ -1732,9 +1737,9 @@ function LabTestPicker({ id, readOnly, masterText, onPick }: { id: string; readO
               {t.name}　{specimenText(t.specimen)}　{t.code}
             </li>
           ))}
-        </ul>
+        </PickOptions>
       )}
-    </span>
+    </div>
   )
 }
 
@@ -1775,7 +1780,7 @@ function ConfirmDialog({
           <dt>検査の日</dt>
           <dd>
             {timingText(d.timing, d.scheduledOn)}
-            {where !== null && <span className="field-hint">　{where}</span>}
+            {where !== null && <span className={textStyles.hint}>　{where}</span>}
           </dd>
           <dt>外注・院内</dt>
           <dd>{d.destination === null ? '未選択' : destinationLabels[d.destination]}</dd>

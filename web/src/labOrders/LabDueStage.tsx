@@ -5,10 +5,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { PatientNumber, toClinicInputValue } from '../ui'
+import { Button, Notice, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
 import { formatTime } from '../reception/format'
 import { fetchLabDue, type DueLab } from './api'
 import { contentLineOf, groupBySpecimen, orderedOnText, progressText, sortDue } from './format'
+import styles from './LabDueStage.module.css'
 
 type View = { phase: 'loading' } | { phase: 'failed'; message: string } | { phase: 'ok'; items: readonly DueLab[]; at: string }
 
@@ -52,39 +53,43 @@ export function LabDueStage({ encounterId, patient, onRead }: { encounterId: str
   // 日本時間の「YYYY-MM-DD」。日時の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
   const today = view.phase === 'ok' ? (toClinicInputValue(view.at)?.slice(0, 10) ?? null) : null
   return (
-    <section aria-labelledby="lab-due-stage-title" className="lab-due-stage">
-      <h3 id="lab-due-stage-title">
-        本日の検査{view.phase === 'ok' && `（この受付に当たる検査の指示 ${view.items.length}件）`}　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
-        {view.phase === 'ok' && `　${formatTime(view.at)} 時点`}{' '}
-        <button
-          type="button"
-          onClick={() => {
-            setView({ phase: 'loading' })
-            void load()
-          }}
-        >
-          読み直す
-        </button>
-      </h3>
-      {view.phase === 'loading' && <p role="status">本日の検査を読み込んでいます…</p>}
-      {view.phase === 'failed' && (
-        <p className="notice notice-error" role="alert">
-          本日の検査を読み込めませんでした（検査がないという意味ではありません）。［読み直す］を押してください。{view.message !== '' && view.message}
-        </p>
-      )}
-      {view.phase === 'ok' && view.items.length === 0 && <p>この受付に当たる検査の指示はありません</p>}
-      {view.phase === 'ok' && view.items.length > 0 && (
-        <ul className="lab-due-list">
-          {view.items.map((d) => (
-            <li key={d.labOrderId} className="lab-card lab-card-finalized">
-              <p>
-                指示の日 {orderedOnText(d.orderedOn, today)}　{staffName(d.author)} 医師　{contentLineOf(d)}　{progressText(d.progress)}
-              </p>
-              <p className="lab-items">{groupBySpecimen(d.items)}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <ZeroLook>
+      <section aria-labelledby="lab-due-stage-title" className={styles.stage}>
+        <div className={styles.head}>
+          <h3 id="lab-due-stage-title" className={styles.title}>
+            本日の検査{view.phase === 'ok' && `（この受付に当たる検査の指示 ${view.items.length}件）`}　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+            {view.phase === 'ok' && `　${formatTime(view.at)} 時点`}
+          </h3>
+          <Button
+            className={styles.reread}
+            onClick={() => {
+              setView({ phase: 'loading' })
+              void load()
+            }}
+          >
+            読み直す
+          </Button>
+        </div>
+        {view.phase === 'loading' && <p role="status">本日の検査を読み込んでいます…</p>}
+        {view.phase === 'failed' && (
+          <Notice kind="error">
+            本日の検査を読み込めませんでした（検査がないという意味ではありません）。［読み直す］を押してください。{view.message !== '' && view.message}
+          </Notice>
+        )}
+        {view.phase === 'ok' && view.items.length === 0 && <p>この受付に当たる検査の指示はありません</p>}
+        {view.phase === 'ok' && view.items.length > 0 && (
+          <ul className={styles.list}>
+            {view.items.map((d) => (
+              <li key={d.labOrderId} className={styles.card}>
+                <p>
+                  指示の日 {orderedOnText(d.orderedOn, today)}　{staffName(d.author)} 医師　{contentLineOf(d)}　{progressText(d.progress)}
+                </p>
+                <p className={styles.items}>{groupBySpecimen(d.items)}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </ZeroLook>
   )
 }

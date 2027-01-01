@@ -79,6 +79,18 @@
   margin-block: var(--zero-space-1);
 }
 
+/* 検査を探す欄と、そのすぐ下の候補 */
+.picker {
+  display: grid;
+  gap: var(--zero-space-1);
+  max-width: 100%;
+}
+
+.searchField {
+  width: 20em;
+  max-width: 100%;
+}
+
 /* セットから足す欄と［セットを足す］。長い名前のセットは、欄を面の幅まで縮める */
 .setArea,
 .sets,
@@ -165,14 +177,10 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 字体を戻す：index.css の dd は等幅（患者ID・数値・日付のためのもの。VD-3-1）で、検査の名前まで等幅になる */
 .confirm dd {
   margin: 0 0 var(--zero-space-2) var(--zero-space-4);
-}
-
-/* 候補を出したまま読むだけになった間 */
-.options [role='option'][aria-disabled='true'] {
-  color: var(--zero-color-disabled-text);
-  cursor: not-allowed;
+  font-family: var(--zero-font-sans);
 }
 
 /* 「日付を決める」の日付の欄と、右の曜日（#777）。曜日はラベルの下の欄の高さにそろえる */
