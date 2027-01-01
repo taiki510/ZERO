@@ -436,17 +436,6 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     if (next.departmentId !== '') setDepartmentId(next.departmentId)
     if (next.physician !== '') setPhysician(next.physician)
   }
-  // 目安から開いたときは、画面を開いた直後のフォーカス（画面の見出し）から、選択肢が出たところで段の最初の欄へ移し、段の見出しから見せる。
-  const ready = source !== null && options !== null
-  useEffect(() => {
-    if (!ready) return
-    const first = needsBirth ? heardRef.current : dateRef.current
-    first?.focus({ preventScroll: true })
-    titleRef.current?.scrollIntoView?.({ block: 'start' })
-    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る。
-    reveal(first)
-  }, [ready, needsBirth])
-
   /**
    * 下に留めた操作の行に、欄とその下の文（誤り・補足）が隠れない所まで送る（UI-7-3・UI-6-4。#1600）。
    * 行は知らせの分だけ伸びるので、送るたびに実際の高さを測る。
@@ -460,6 +449,17 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     el.style.scrollMarginBlockEnd = `${row.offsetHeight + bottom - own}px`
     el.scrollIntoView?.({ block: 'nearest' })
   }
+  // 目安から開いたときは、画面を開いた直後のフォーカス（画面の見出し）から、選択肢が出たところで段の最初の欄へ移し、段の見出しから見せる。
+  const ready = source !== null && options !== null
+  useEffect(() => {
+    if (!ready) return
+    const first = needsBirth ? heardRef.current : dateRef.current
+    first?.focus({ preventScroll: true })
+    titleRef.current?.scrollIntoView?.({ block: 'start' })
+    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る。
+    reveal(first)
+  }, [ready, needsBirth])
+
   // 欄の下の文や知らせが出て、欄の位置や行の高さが変わったとき。
   const mismatch = needsBirth && checkBirth(heard, detail.birthDate) === 'mismatch'
   useLayoutEffect(() => {
