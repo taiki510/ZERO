@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：記録の下書き（自分の分。医師）（#1599）</title>
+<link rel="stylesheet" href="rd.css">
+</head>
+<body>
+<!--
+  docs/specs/unfinalized-records.md 12.3 の見本（RD1）。一覧の型。場面：2026/12/16（水）18:10、医師が診察の後に片付ける。患者は開いていない。
+  1行目：訂正の下書き（前の版が今も読まれている）。2行目：追記（診療の日時は書き始めた時刻。受付の日と違うのがふつう）。
+  4行目：診療の日が受付の日と違う下書き。5行目：氏名とカナが長い患者。6行目：追記の訂正。
+  左の列は、医師に出る業務の項目の全部。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">未確認の結果（3件）</a><ul class="indent"><li><a href="#">全部の未確認（4件）</a></li><li><a href="#">知らせ（1件）</a></li></ul></li>
+        <li><a href="#">照合できなかった結果（1件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a><ul class="indent"><li><a href="#">知らせ（0件）</a></li></ul></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li><a href="#">栄養指導の記録・未読（0件）</a></li>
+        <li><a href="#" aria-current="page">記録の下書き（6件）</a></li>
+        <li><a href="#">次回の目安・予約なし</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">新しい患者を登録する</a></li>
+        <li><a href="#">処方の訂正の下書き（0件）</a></li>
+        <li><a href="#">処方箋の対応待ち（1件）</a></li>
+        <li><a href="#">訂正の確かめ待ち（0件）</a></li>
+        <li><a href="#">同一人物の疑いの一覧</a></li>
+        <li><a href="#">継続管理（対応候補）</a><ul class="indent"><li><a href="#">集計</a></li></ul></li>
+        <li><a href="#">記録のテンプレート</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>記録の下書き</h1>
+        <span>6件（うち訂正の下書き 2件）</span>
+        <span class="sub">18:10 時点の内容</span>
+        <button>一覧を読み直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="rd-body">
+          <p>あなたが書いて、確定も破棄もしていない記録です（前の日の受付を含む）。</p>
+          <p class="sub">ここに出ないもの：まだ書き始めていない記録、保存できていない入力、処方・文書などの下書き。</p>
+          <table class="list rd-list" aria-label="記録の下書き（診療の日時の古い順）">
+            <colgroup><col style="width:13%"><col style="width:13%"><col style="width:7%"><col style="width:18%"><col style="width:12%"><col style="width:10%"><col style="width:17%"><col style="width:10%"></colgroup>
+            <thead><tr><th>診療の日時</th><th>受付の日</th><th>患者ID</th><th>氏名（カナ）</th><th>生年月日・性別</th><th>種類</th><th>状態</th><th>最後に保存</th></tr></thead>
+            <tbody>
+              <tr class="selected" aria-selected="true"><td class="nw">2026/12/03（木）<span class="row2">10:20　<b>選択中</b></span></td><td class="nw">2026/12/03（木）</td><td class="mono nw">0000330</td><td><span class="rd-name">架空 秋人</span><span class="row2 rd-name">カクウ アキト</span></td><td class="nw">1975/09/09<span class="row2">（満51歳）　男</span></td><td>医師の記録</td><td><span class="state draft">訂正の下書き（第2版）</span><span class="row2">今の記録は第1版のまま</span></td><td class="nw">2026/12/03<span class="row2">18:05</span></td></tr>
+              <tr><td class="nw">2026/12/09（水）<span class="row2">15:40　追記の書き始め</span></td><td class="nw">2026/12/03（木）</td><td class="mono nw">0000101</td><td><span class="rd-name">架空 春子</span><span class="row2 rd-name">カクウ ハルコ</span><span class="row2"><span class="mark">同じ読みの患者あり</span></span></td><td class="nw">1958/03/14<span class="row2">（満68歳）　女</span></td><td>追記</td><td><span class="state draft">下書き</span></td><td class="nw">2026/12/09<span class="row2">15:44</span></td></tr>
+              <tr><td class="nw">2026/12/11（金）<span class="row2">09:10</span></td><td class="nw">2026/12/11（金）</td><td class="mono nw">0000214</td><td><span class="rd-name">架空 晴子</span><span class="row2 rd-name">カクウ ハルコ</span><span class="row2"><span class="mark">同じ読みの患者あり</span></span></td><td class="nw">1961/11/02<span class="row2">（満65歳）　女</span></td><td>医師の記録</td><td><span class="state draft">下書き</span></td><td class="nw">2026/12/11<span class="row2">12:31</span></td></tr>
+              <tr><td class="nw">2026/12/14（月）<span class="row2">16:30</span></td><td class="nw">2026/12/15（火）<span class="row2"><span class="mark caution">診療の日と違う</span></span></td><td class="mono nw">0000215</td><td><span class="rd-name">架空 夏男</span><span class="row2 rd-name">カクウ ナツオ</span></td><td class="nw">1970/05/08<span class="row2">（満56歳）　男</span></td><td>医師の記録</td><td><span class="state draft">下書き</span></td><td class="nw">2026/12/15<span class="row2">16:52</span></td></tr>
+              <tr><td class="nw">2026/12/16（水）<span class="row2">09:55</span></td><td class="nw">2026/12/16（水）<span class="row2">本日</span></td><td class="mono nw">0000312</td><td><span class="rd-name">架空川原 春之進左衛門太郎</span><span class="row2 rd-name">カクウカワハラ ハルノシンザエモンタロウ</span></td><td class="nw">1949/11/30<span class="row2">（満77歳）　男</span></td><td>医師の記録</td><td><span class="state draft">下書き</span></td><td class="nw">2026/12/16<span class="row2">10:12</span></td></tr>
+              <tr><td class="nw">2026/12/16（水）<span class="row2">11:20　追記の書き始め</span></td><td class="nw">2026/12/08（火）</td><td class="mono nw">0000187</td><td><span class="rd-name">架空 冬美</span><span class="row2 rd-name">カクウ フユミ</span></td><td class="nw">1982/01/21<span class="row2">（満44歳）　女</span></td><td>追記</td><td><span class="state draft">訂正の下書き（第2版）</span><span class="row2">今の追記は第1版のまま</span></td><td class="nw">2026/12/16<span class="row2">12:40</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <div class="rd-foot-text">
+          <span>選んだ行：患者ID <b class="mono">0000330</b>　<b>架空 秋人</b>（カクウ アキト）　1975/09/09（満51歳）　男</span>
+          <span>受付の日 2026/12/03（木）（本日ではありません）　医師の記録　訂正の下書き（第2版）</span>
+        </div>
+        <span class="spacer"></span>
+        <button class="primary">患者を開いて続きを書く</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
