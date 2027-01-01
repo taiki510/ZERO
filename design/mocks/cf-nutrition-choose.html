@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：栄養指導の記録で、別の画面の保存と重なった：欄を選ぶ（#1598）</title>
+<link rel="stylesheet" href="ng.css">
+<link rel="stylesheet" href="cf.css">
+</head>
+<body>
+<!--
+  docs/specs/nutrition-records.md 15.11 の見本。選ぶ欄が最も多い状態（訂正の下書きで8つ）。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 栄子　職種：管理栄養士</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:38 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">栄養指導の一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+        <li><a href="#">基本情報</a></li>
+        <li><a href="#" aria-current=page>栄養指導</a></li>
+        <li><a href="#">過去の記録</a></li>
+        <li><a href="#">検査結果</a></li>
+        <li><a href="#">結果への対応</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>栄養指導　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span>受付の状態 <span class="state plain">診察終了</span></span>
+        <span class="spacer"></span>
+        <button>栄養指導の一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="ng-grid">
+          <section class="ng-ref" aria-label="参照">
+          <h2>依頼 <span class="state plain">引き受け済み（記録中）</span> <span class="sub">架空 一郎　12/12 10:21 確定</span></h2>
+          <dl class="ng-text">
+            <dt>依頼の目的</dt><dd>間食の量と時間を見直したい。HbA1c が前回から上がっている。</dd>
+            <dt>指導してほしいこと</dt><dd>夕方の間食の置き換え方。外食の選び方。</dd>
+            <dt>注意点</dt><dd>架空血糖降下薬X を服用中。低血糖のときの対処は医師から説明済み。</dd>
+          </dl>
+          <h2>身長・体重と検査の値 <span class="sub">項目ごとに新しい順に3回</span></h2>
+          <p class="sub">基準範囲・検査会社の印は、この表に出していません。</p>
+          <table class="rows ng-values" aria-label="身長・体重と検査の値">
+            <tbody>
+              <tr><th scope="row">体重（kg）<span class="row2">予診</span></th><td class="num">58.4<span class="row2">本日 12/12</span></td><td class="num">58.0<span class="row2">11/14</span></td><td class="num">57.1<span class="row2">10/17</span></td></tr>
+              <tr><th scope="row">LDL-C（mg/dL）<span class="row2">架空検査センター</span></th><td class="num">118<span class="row2">12/11 未確認</span></td><td class="num">121<span class="row2">11/14</span></td><td class="num">―</td></tr>
+              <tr><th scope="row">HbA1c（%）<span class="row2">架空検査センター</span></th><td class="num">7.6<span class="row2">11/14</span></td><td class="num">7.2<span class="row2">09/12</span></td><td class="num">7.1<span class="row2">07/11</span></td></tr>
+            </tbody>
+          </table>
+          <p><button class="quiet">検査結果をすべて見る（ほか 9項目）</button></p>
+          <h2>前回の栄養指導 <span class="sub">2026/09/12（土）</span> <span class="state">確定</span></h2>
+          <p class="sub">架空 栄子　個別　30分　依頼：架空 一郎（09/12 確定）</p>
+          <dl class="ng-text">
+            <dt>S</dt><dd>朝食を抜く日が週に3回ある。</dd>
+            <dt>O</dt><dd>食事の記録を1週間分持参。</dd>
+            <dt>A</dt><dd>1日の食事の間隔が長い日がある。</dd>
+            <dt>P</dt><dd>朝食にとりやすい品を2つ決めた。次回に続きを聞く。</dd>
+          </dl>
+          <p><button class="quiet">過去の栄養指導をすべて見る</button></p>
+          </section>
+          <section class="ng-write cf-ng" aria-label="栄養指導の記録（訂正の下書き）">
+            <div class="ng-head">
+              <span class="state draft">訂正の下書き（第3版。元：第2版）</span>
+              <span class="spacer"></span>
+              <span>選んでいない欄：8つ</span>
+              <button class="primary" disabled>選んだ内容で書き続ける</button>
+            </div>
+            <div class="cf-body">
+              <div class="notice caution"><b>注意</b><span>この下書きは、別の画面であなたが 11:01 に保存しています。この画面の入力は、まだ保存されていません。両方で変わった欄は、残す文を選んでください。選ばなかった文は、この画面に残ります（画面をロックすると消えます）。訂正の理由が、直したところの全部に合っているか、確かめてください。</span></div>
+              <div class="cf-field" role="group" aria-label="S（患者の訴え）：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>S（患者の訴え）<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の文（11:01）</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                  <div class="cf-side"><span>この画面の文</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">夕食の前に菓子パンを1つ食べる日が多い。</span></div><div class="cf-text"><span class="cf-diff">夕食の前に菓子パンを食べる日が週4日くらい。</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="O（食事・体重・検査で分かったこと）：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>O（食事・体重・検査で分かったこと）<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の文（11:01）</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                  <div class="cf-side"><span>この画面の文</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">食事の記録 5日分。</span></div><div class="cf-text"><span class="cf-diff">食事の記録 5日分。間食は 16〜17時に集中。</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="A（評価）：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>A（評価）<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の文（11:01）</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                  <div class="cf-side"><span>この画面の文</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">間食の時間がほぼ決まっている。</span></div><div class="cf-text"><span class="cf-diff">置き換えの候補に関心がある。</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="P（計画）：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>P（計画）<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の文（11:01）</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                  <div class="cf-side"><span>この画面の文</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">夕方の間食を2品に置き換える。</span></div><div class="cf-text"><span class="cf-diff">外食は定食の店を1つ試す。</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="指導を始めた時刻：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>指導を始めた時刻<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の時刻（11:01）</span><span class="spacer"></span><button aria-pressed="false">この時刻にする</button></div>
+                  <div class="cf-side"><span>この画面の時刻</span><span class="spacer"></span><button aria-pressed="false">この時刻にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">10:40</span></div><div class="cf-text"><span class="cf-diff">10:45</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="時間：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>時間<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の時間（11:01）</span><span class="spacer"></span><button aria-pressed="false">この時間にする</button></div>
+                  <div class="cf-side"><span>この画面の時間</span><span class="spacer"></span><button aria-pressed="false">この時間にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">30分</span></div><div class="cf-text"><span class="cf-diff">40分</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="形：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>形<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の形（11:01）</span><span class="spacer"></span><button aria-pressed="false">この形にする</button></div>
+                  <div class="cf-side"><span>この画面の形</span><span class="spacer"></span><button aria-pressed="false">この形にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">個別</span></div><div class="cf-text"><span class="cf-diff">集団</span></div></div>
+              </div>
+              <div class="cf-field" role="group" aria-label="訂正の理由：両方で変わった欄">
+                <div class="cf-head">
+                  <h3>訂正の理由<span class="cf-tag">両方で変わった</span></h3>
+                  <div class="cf-side"><span>別の画面の理由（11:01）</span><span class="spacer"></span><button aria-pressed="false">この理由にする</button></div>
+                  <div class="cf-side"><span>この画面の理由</span><span class="spacer"></span><button aria-pressed="false">この理由にする</button></div>
+                </div>
+                <div class="cf-texts"><div class="cf-text"><span class="cf-diff">時刻の書き誤り</span></div><div class="cf-text"><span class="cf-diff">計画の書き足し</span></div></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary" disabled>下書きを保存する</button>
+        <span class="sub">保存できませんでした（上の知らせを見てください）</span>
+        <button disabled>下書きを破棄する</button>
+        <span class="spacer"></span>
+        <span class="sub"></span>
+        <button class="heavy" disabled>内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

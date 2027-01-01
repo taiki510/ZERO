@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：記録の下書きの状態ごとの表示（#1599）</title>
+<link rel="stylesheet" href="rd.css">
+</head>
+<body>
+<!-- docs/specs/unfinalized-records.md 12.5・12.6 の見本。状態を並べるための台紙で、画面の器ではない。値・氏名はすべて架空。 -->
+<div class="rd-sheet">
+  <section><h2>0件（RD1）</h2>
+    <p>0件</p>
+    <p class="sub">ここに出ないもの：まだ書き始めていない記録、保存できていない入力、処方・文書などの下書き。</p>
+    <p>確定していない記録の下書きはありません。</p>
+  </section>
+  <section><h2>読み込み中／読めない</h2>
+    <p>記録の下書きを読み込んでいます…</p>
+    <div class="notice error"><b>エラー</b><span>記録の下書きを読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください（下書きがないという意味ではありません）。</span></div>
+  </section>
+  <section><h2>上限で切れた（RD1）</h2>
+    <div class="notice caution"><b>注意</b><span>診療の日時の古い 200件だけを出しています（全部で 235件）。新しい 35件は出ていません。片付けると、続きが出ます。</span></div>
+  </section>
+  <section><h2>権限がない（403 で、ロック中でも失効でもないとき）</h2>
+    <div class="notice error"><b>エラー</b><span>この画面を使う権限がありません。必要なら管理者に頼んでください。</span></div>
+    <p class="sub">それまで出ていた行と件数は消す。</p>
+  </section>
+  <section><h2>今の職種では開けない行を選んだ（RD1）</h2>
+    <div><span class="state draft">下書き</span><span class="row2"> <span class="mark caution">今の職種では開けない</span></span></div>
+    <div class="screen-foot">
+      <div class="rd-foot-text">
+        <span>選んだ行：患者ID <b class="mono">0000281</b>　<b>架空 六太</b>（カクウ ロクタ）　1966/06/06（満60歳）　男</span>
+        <span>開けない理由：医師の記録は、医師の職種がないと開けません。確定も破棄もできないので、管理者に伝えて、そのまま残しておいてください。</span>
+      </div>
+      <span class="spacer"></span>
+      <button class="is-disabled" disabled>患者を開いて続きを書く</button>
+    </div>
+  </section>
+  <section><h2>画面が知らない種類の行を選んだ（RD1）</h2>
+    <div>種類：不明な種類（nursing_note）　<span class="state draft">下書き</span></div>
+    <div class="screen-foot">
+      <div class="rd-foot-text">
+        <span>選んだ行：患者ID <b class="mono">0000281</b>　<b>架空 六太</b>（カクウ ロクタ）　1966/06/06（満60歳）　男</span>
+        <span>開けない理由：この種類の記録を開く画面が見つかりません。ブラウザでこのページを読み込み直してください。</span>
+      </div>
+      <span class="spacer"></span>
+      <button class="is-disabled" disabled>患者を開いて続きを書く</button>
+    </div>
+  </section>
+  <section><h2>開いた先（診察画面）に、選んだ下書きがもうない</h2>
+    <div class="notice caution"><b>注意</b><span>一覧で選んだ下書きは、もう残っていません（別の画面で確定または破棄されています）。</span></div>
+    <p class="sub">同じ受付に、あなたの別の下書きがあるとき：</p>
+    <div class="notice caution"><b>注意</b><span>一覧で選んだ下書きは、もう残っていません（別の画面で確定または破棄されています）。今は訂正の下書き（第2版）を開いています。内容を確かめてください。</span></div>
+  </section>
+  <section><h2>診察画面に戻ったら、出していた下書きが片付いていた</h2>
+    <div class="notice caution"><b>注意</b><span>前に出していた下書きは、もう残っていません（確定または破棄されています）。今は訂正の下書き（第2版）を開いています。内容を確かめてください。</span></div>
+    <p class="sub">自分でこの画面から確定・破棄した後は、この知らせを出さない。</p>
+  </section>
+  <section><h2>診察画面の受付に、自分の下書きがほかにもある</h2>
+    <div class="notice info"><b>お知らせ</b><span>この受付には、あなたの記録の下書きがほかに 1件あります（訂正の下書き（第2版）、診療の日時 2026/12/03 10:20）。開くときは、［記録の下書き］の一覧から選んでください。</span></div>
+  </section>
+  <section><h2>左の列の件数</h2>
+    <p>記録の下書き（6件）</p>
+    <p>記録の下書き（0件）</p>
+    <p>記録の下書き（件数を読み込めません）</p>
+    <p class="sub">読み終えるまでは「記録の下書き」だけを出す（0件と書かない）。</p>
+  </section>
+</div>
+</body>
+</html>

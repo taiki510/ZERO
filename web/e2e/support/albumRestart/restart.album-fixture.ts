@@ -5,13 +5,14 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { snap } from '../album.ts'
+import { labelPng } from '../png.ts'
 
 const fakePage = (label: string): Page =>
   ({
     viewportSize: () => null,
     setViewportSize: async () => undefined,
     evaluate: async () => undefined,
-    screenshot: async () => Buffer.from(label),
+    screenshot: async () => labelPng(label),
   }) as unknown as Page
 
 const notePid = (title: string): void => {
