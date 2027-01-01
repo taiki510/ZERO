@@ -4,7 +4,7 @@
 // 結果の分からない失敗は、確定の要求を本物のサーバーに届けた後に、応答だけを 500 に替えて起こす。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-outcome-unknown
 import type { Browser, Page } from '@playwright/test'
-import { resumeOf, sideOf } from './support/draftMerge.ts'
+import { choose, resumeOf } from './support/draftMerge.ts'
 import { layoutSettled } from './support/layout.ts'
 import { apiOk, button, field, openExam, own, prepareVisit, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
@@ -79,14 +79,14 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       await route.continue()
     })
     const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/draft'))
-    await sideOf(page, A, 'mine').click()
+    await choose(page, A, 'mine')
     await resumeOf(page).click()
     await sent
     await scrollToEnd(page)
     release()
     await seen('2回目')
     await page.unroute(draftUrl)
-    await sideOf(page, A, 'mine').click()
+    await choose(page, A, 'mine')
     await resumeOf(page).click()
     await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
     expect((await recordsOf(page, visit)).myDrafts[0]).toMatchObject({ assessment: `${lines('評価')}\nこの画面の続き`, plan: lines('計画') })

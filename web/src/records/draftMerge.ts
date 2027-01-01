@@ -123,13 +123,23 @@ export type Taken = {
   readonly reason: boolean
 }
 
-/** 前の取り込みの知らせがまだ出ている間に重なった：前に取り込んだ欄も書き続ける（読む前に消さない）。 */
-export function addTaken(before: Taken | null, next: Taken): Taken {
+/**
+ * 前の取り込みの知らせがまだ出ている間に重なった：前に取り込んだ欄も書き続ける（読む前に消さない）。
+ * ownNow は、今回この画面の入力を残した欄と、職員が選ぶ欄の名前。今の値は別の画面のものと限らないので、前の「取り込みました」から外す。
+ */
+export function addTaken(before: Taken | null, next: Taken, ownNow: readonly string[] = []): Taken {
   if (before === null) return next
-  const now = new Set(next.taken.flatMap((t) => t.names))
+  const now = new Set([...next.taken.flatMap((t) => t.names), ...ownNow])
   const earlier = before.taken.map((t) => ({ at: t.at, names: t.names.filter((n) => !now.has(n)) })).filter((t) => t.names.length > 0)
   const notes = [...before.notes.filter((n) => !next.notes.includes(n)), ...next.notes]
-  return { ...next, taken: [...earlier, ...next.taken], notes }
+  // 同じ時刻の分は1つの文にまとめる
+  const taken: { at: string; names: readonly string[] }[] = []
+  for (const t of [...earlier, ...next.taken]) {
+    const same = taken.find((x) => x.at === t.at)
+    if (same === undefined) taken.push({ ...t })
+    else same.names = [...same.names, ...t.names]
+  }
+  return { ...next, taken, notes }
 }
 
 /** 取り込んだことの知らせ。替えた欄も引用の違いもなければ空（確定・破棄を止めたときは、いつも書く）。 */
@@ -186,8 +196,10 @@ export type Choosing = {
 /** 読み直した結果から、画面に出すもの（before は、まだ出ている前の取り込み）。quotes は引用の違い。 */
 export function viewOf(f: FieldsMerged, at: string, before: MergeView | null, correction: boolean, quotes: { readonly changed: string | null; readonly notes: readonly string[] } = { changed: null, notes: [] }): MergeView {
   const names = [...f.taken.map((x) => x.label), ...(quotes.changed === null ? [] : [quotes.changed])]
-  const taken = addTaken(before?.taken ?? null, { at, taken: names.length === 0 ? [] : [{ at, names }], left: f.left.map((x) => x.label), notes: quotes.notes, reason: correction })
-  return { taken, marks: { ...before?.marks, ...Object.fromEntries(f.taken.map((x) => [x.key, at])) }, stopped: null }
+  const taken = addTaken(before?.taken ?? null, { at, taken: names.length === 0 ? [] : [{ at, names }], left: f.left.map((x) => x.label), notes: quotes.notes, reason: correction }, [...f.left, ...f.choices].map((x) => x.label))
+  const own = new Set([...f.left, ...f.choices].map((x) => x.key))
+  const earlier = Object.entries(before?.marks ?? {}).filter(([key]) => !own.has(key))
+  return { taken, marks: { ...Object.fromEntries(earlier), ...Object.fromEntries(f.taken.map((x) => [x.key, at])) }, stopped: null }
 }
 
 /** 欄を書き始めたら、その欄の印を外す（同じなら同じものを返す）。 */

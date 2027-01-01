@@ -5,7 +5,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-failure-notices
 import type { Page, Route } from '@playwright/test'
 import { snap } from './support/album.ts'
-import { choiceOf, resumeOf, sideOf } from './support/draftMerge.ts'
+import { choiceOf, choose, resumeOf, sideOf } from './support/draftMerge.ts'
 import { layoutSettled } from './support/layout.ts'
 import { apiOk, button, field, main, openExam, orders, own, prepareVisit, recordBody, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
@@ -88,7 +88,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       await layoutSettled(page)
       expect(await unseen(pane(page), 'この下書きは、別の画面であなたが')).toBeNull()
       if (size.height === 768) await snap(page, 'conflict')
-      await sideOf(page, 'S（患者の訴え）', 'other').click()
+      await choose(page, 'S（患者の訴え）', 'other')
       await resumeOf(page).focus()
       await page.keyboard.press('Enter')
       await expect(field(page, 'S')).toBeFocused()
@@ -129,7 +129,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       await expect(choiceOf(page, '診療の日時')).toContainText(time)
       await expect(pane(page).getByText(/O の引用（外した 体重 64\.2/)).toBeVisible()
       await otherScreen(page, visit, { assessment: '別の画面の評価3' })
-      await sideOf(page, '診療の日時', 'mine').click()
+      await choose(page, '診療の日時', 'mine')
       await resumeOf(page).click()
       // 選んだ後の保存がもう一度重なるが、両方で変わった欄はないので、取り込んで保存し直す
       await expect(async () => {
@@ -142,6 +142,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     })
 
     await test.step('確定が 403：確定していないことと権限がないことが、面の中に全部見え、入力はまた書ける', async () => {
+      await page.waitForTimeout(1200) // 取り込みの知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
       await page.route('**/api/records/*/finalize', (route) => route.fulfill(problem(403, 'forbidden')))
       await button(page, '内容を確かめて確定する').click()
       await page.getByRole('dialog', { name: '記録を確定する' }).getByRole('button', { name: '確定する', exact: true }).click()

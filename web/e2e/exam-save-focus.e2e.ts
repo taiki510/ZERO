@@ -4,7 +4,7 @@
 // 通信の失敗は、保存の要求をブラウザの側で切って起こす。架空の患者だけを使う（カナは毎回ちがう値）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-save-focus（CI は ci.yml の e2e）。
 import type { Page } from '@playwright/test'
-import { resumeOf, sideOf } from './support/draftMerge.ts'
+import { choose, resumeOf } from './support/draftMerge.ts'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { apiHeaders, loginByScreen } from './support/devApp.ts'
@@ -138,7 +138,7 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await expect(state).toHaveText('保存できませんでした（上の知らせを見てください）')
     await frames()
     await expect(page.locator(':focus')).toContainText('この画面の入力は、まだ保存されていません')
-    await sideOf(page, 'A（評価）', 'mine').click()
+    await choose(page, 'A（評価）', 'mine')
     await resumeOf(page).click()
     await expect(box('A')).toBeFocused()
     await expect(state).toHaveText(saved)

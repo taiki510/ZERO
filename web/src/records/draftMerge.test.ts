@@ -1,6 +1,6 @@
 // 別の画面の保存と重なったときの決め方と文（#1598。docs/specs/visit-flow.md 14.6.1 の1〜4）の単体試験。画面を動かす試験は draftMerge.acceptance.test.tsx。架空の文だけを使う。
 import { describe, expect, it } from 'vitest'
-import { addTaken, decide, differenceOf, mergeFields, missingText, sentencesOf, takenText, unchosenInputs, worthKeeping, type Choosing, type FieldInput } from './draftMerge'
+import { addTaken, decide, differenceOf, mergeFields, missingText, sentencesOf, takenText, unchosenInputs, viewOf, worthKeeping, type Choosing, type FieldInput } from './draftMerge'
 import { mergeQuotes, noPending, sourcesToSend, type Quotation, type QuotedValue } from './quotations'
 
 const prose = (base: string, server: string, mine: string, sent: readonly string[] = []) => decide({ base, server, mine, sent, sentences: true })
@@ -58,6 +58,14 @@ describe('#1598：取り込んだことの知らせ', () => {
   it('知らせが出ている間にまた重なった：前に取り込んだ欄も書き続け、同じ欄は新しい時刻だけにする', () => {
     const both = addTaken(at('10:35', ['S', 'A']), at('10:38', ['A'], ['P']))
     expect(takenText(both, null, '')).toBe('別の画面であなたが 10:35 に保存した内容を取り込みました：S。別の画面であなたが 10:38 に保存した内容を取り込みました：A。この画面で書いた Pは残っています。')
+  })
+  it('前に取り込んだ欄を、この画面で書き直してまた重なった：「取り込みました」と「残っています」を並べず、別の画面の内容の印も外す。同じ時刻の分は1つの文にする', () => {
+    const field = (key: string, base: string, server: string, mine: string): FieldInput => ({ key, label: key, short: key, noun: '文', base, server, mine, sent: [] })
+    const first = viewOf(mergeFields([field('S', '前', '別', '前'), field('A', '前', '別', '前'), field('O', '前', '別', '前')]), '10:35', null, false)
+    expect(Object.keys(first.marks)).toEqual(['S', 'A', 'O'])
+    const second = viewOf(mergeFields([field('S', '別', '別', 'この'), field('A', '別', '別2', 'この'), field('O', '別', '別', '別'), field('P', '前', '別', '前')]), '10:35', first, false)
+    expect(takenText(second.taken, null, '')).toBe('別の画面であなたが 10:35 に保存した内容を取り込みました：O、P。この画面で書いた Sは残っています。')
+    expect(Object.keys(second.marks)).toEqual(['O', 'P'])
   })
   it('替えた欄がなくても、止めた操作は「していない」と書く', () => {
     expect(takenText({ at: '10:35', taken: [], left: ['P'], notes: [], reason: false }, 'discard', '下書きを破棄する')).toBe('何も破棄していません。この下書きは、あなたが 10:35 に保存しています。内容を確かめて、もう一度［下書きを破棄する］を押してください。')
