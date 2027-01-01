@@ -72,6 +72,24 @@ describe('Issue665 撮影集：見本とアプリの流れを、2つの画面の
   })
 })
 
+describe('Issue1602 撮影集：空白の画像は撮れたことにせず、入口に出す', () => {
+  it('どの試験のどの場面かを入口に並べてそのページへつなぎ、場面には画像の代わりに空白だったと出す', () => {
+    const blank: FlowRecord = { kind: 'shot', spec: 'staff-admin', test: '職員を足す', testId: 's1', testIndex: 1, seq: 1, name: 'last', files: [], blank: true }
+    // 2つの大きさのうち片方だけが空白なら、もう片方は載せる
+    const half: FlowRecord = { ...blank, spec: 'flow', test: '受付', testId: 'f1', name: 'scene', files: ['flows/flow/01-01-scene-1366x768.png'] }
+    const pages = renderAlbum(meta, [], [blank, half, shot('flow', '会計', 2, 'ok')])
+    const index = pages.get('README.md') ?? ''
+    expect(index).toContain('の画面が 2件撮れました。失敗として扱い')
+    expect(index).toContain('> - [staff-admin](flows-staff-admin.md)：職員を足す（最後の画面）')
+    expect(index).toContain('> - [flow](flows-flow.md)：受付（scene）')
+    expect(index).not.toContain('会計（')
+    expect(pages.get('flows-staff-admin.md')).toContain('の画面が撮れました。失敗として扱い')
+    expect(pages.get('flows-staff-admin.md')).not.toContain('大きさの上限')
+    expect(pages.get('flows-flow.md')).toContain('01-01-scene-1366x768.png')
+    expect(renderAlbum(meta, [], [shot('flow', '会計', 1, 'ok')]).get('README.md')).not.toContain('空白')
+  })
+})
+
 describe('Issue1343 撮影集：画面が増えても、大きさの上限で全体が置けなくならない', () => {
   const last = (spec: string, testIndex: number, status = 'passed'): FlowRecord[] => [
     { kind: 'shot', spec, test: `t${testIndex}`, testId: `${spec}${testIndex}`, testIndex, seq: 1, name: 'last', files: [`flows/${spec}/0${testIndex}-01-last-1366x768.png`] },
