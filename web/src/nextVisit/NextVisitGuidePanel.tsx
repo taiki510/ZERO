@@ -548,7 +548,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
               )}
             </div>
             {/* メモの欄と保存を1行に並べる（14.9。1366×660 でも、決め方・数・メモ・保存が面の中に一緒に見える） */}
-            <div ref={saveRowRef} className={styles.fields}>
+            <div ref={saveRowRef} className={`${styles.fields} ${styles.saveRow}`}>
               <div className={styles.memoField}>
                 <TextField label="メモ" hint={`${memoMaxLength}文字まで`} maxLength={memoMaxLength} autoComplete="off" value={form.memo} error={errors.memo} disabled={locked} onChange={(e) => change({ memo: e.target.value })} onKeyDown={onEnter} />
               </div>
