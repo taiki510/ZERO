@@ -16,7 +16,7 @@ CI は GitHub のホストランナーで動き、作業 VM では動かない�
 
    `/etc/zero/claude-workspace.json` には許す作業ディレクトリを実際の絶対パスで置く。例は `{"roots":["/home/zero/ZERO","/home/zero/ZERO-audit"]}`。監視役を移さない間はその作業コピーを省く。ここで動く Bash とフックは作業ユーザーの権限を使う。
 4. `~/.config/zero/claude-runtime.ssh` に実行環境ごとの SSH 設定を置く。各 `Host` に `HostName`、`User`、`IdentityFile`、`IdentitiesOnly yes`、`UserKnownHostsFile` を指定する。ホスト鍵は VM コンソールの記録と照合する。起動専用の鍵は後述の強制コマンドにだけ登録する。実行環境の別名を優先順に1行ずつ `~/.config/zero/claude-runtimes` に書く。設定ファイルと鍵は作業ユーザーのホームに置く。
-5. PM は Sonnet・`high` で起動する（`scripts/pm-cycle.sh` で決めている。2026-12-16 オーナー判断。`pm.env` に `ZERO_PM_MODEL` が残っていても使わない）。担当は役割定義・チケットのリスク・差分による既存の選び方を使う。監視役を移す場合は `ZERO_AUDIT_CLAUDE_RUNTIME` にその実行先の別名を指定し、`ZERO_AUDIT_EXTERNAL_WAKE` を外す。
+5. PM は Sonnet・`high` で起動する（`scripts/pm-cycle.sh` で決めている。2026-12-16 オーナー判断。`pm.env` に `ZERO_PM_MODEL` が残っていても使わない）。担当は役割定義・チケットのリスク・差分による既存の選び方を使う。監視役を移す場合は `ZERO_AUDIT_CLAUDE_RUNTIME` にその実行先の別名を指定し、`ZERO_AUDIT_EXTERNAL_WAKE` を外す。監視役は opus で起動する（`scripts/host/audit-cycle.sh` で決めている。#138）。実行 VM の `claude-transport.py` がこの指定を断る古い版だと、監視役はモデルの指定なしで動き、`~/.local/state/zero/audit.log` と日々の報告にそう書く。管理者が入れ直すと直る（入れ直し方と版の比べ方は「SSH の接続が断られるとき」の節の終わり）。
 
 ## 実行 VM
 
