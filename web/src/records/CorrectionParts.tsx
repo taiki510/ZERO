@@ -183,6 +183,8 @@ export function VersionsPanel({
     if (withReason === undefined) headingRef.current?.focus()
   }, [withReason])
   const inPane = pane !== undefined
+  /** 一覧を2段の行で並べる：参照の面と、診察画面の記録の面（1920 の幅では約570px で、表だと［この版を開く］が枠の外に出る。#821）。過去の記録は表。 */
+  const asRows = inPane || place === 'own'
   /** 参照の面で、一覧が開いたことと最初の版が見えるまで面を送る。 */
   const newestRef = useRef<HTMLLIElement>(null)
   useEffect(() => {
@@ -281,7 +283,7 @@ export function VersionsPanel({
               {state.data.nutrition.readState !== null && `　${readStateText(state.data.nutrition.readState)}`}
             </p>
           )}
-          {inPane ? (
+          {asRows ? (
             <ul className={styles.paneVersions} aria-label="版の一覧（新しい順）">
               {state.data.versions.map((v, i) => (
                 <li key={v.versionId} ref={i === 0 ? newestRef : undefined}>

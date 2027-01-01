@@ -441,6 +441,29 @@ function voidedLines(after: VoidedAfter, rx: RxCounts | null, canPrescribe: bool
   return lines
 }
 
+/**
+ * 記録の取消の窓の、送らずに見せる1行：この受付に取消されずに残るもの（record-corrections.md 16.5。HZ-118・HZ-503・HZ-508）。
+ * count は生きている件数で、null は読み込み中・読めない（「なし」と読ませない）。依頼は栄養指導の依頼（［依頼］のタブと同じ短い名前）。詳しい文は、窓の送る区画の中にある。
+ */
+function VoidLeft({ items }: { items: readonly { readonly name: string; readonly count: number | null }[] }) {
+  const left = items.filter((i) => i.count !== null && i.count > 0).map((i) => `${i.name} ${i.count}件`)
+  const unread = items.filter((i) => i.count === null).map((i) => i.name)
+  return (
+    <>
+      {left.length > 0 && (
+        <>
+          <strong>{left.join('・')}</strong>は、取消されずに残ります。
+        </>
+      )}
+      {unread.length > 0 && (
+        <strong>
+          {unread.join('・')}が残っているかは、確かめられませんでした。
+        </strong>
+      )}
+    </>
+  )
+}
+
 /** 確かめ直して、確定は終わっていたと分かった知らせ。今の状態を読み直すまで（info）と、その後に取消・訂正されていた・読み直せなかったとき（warning）は、完了の形にしない（#1521）。 */
 type Landed = { readonly told: string; readonly kind: 'info' | 'warning' }
 type AfterWork = string | VoidedAfter | Landed
@@ -3444,12 +3467,26 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </p>
             )}
             {canRequestNutrition && nrSummary.kind !== 'ok' && <p>この受付の栄養指導の依頼が残っているかを確かめられませんでした（記録を取消しても、依頼は取消されません）。</p>}
+            <p>書き直せるのは、同じ日（{formatDateOf(encounter.acceptedAt)}）の受付だけです。別の日の受付には書き直せません。</p>
           </DialogBody>
-          {/* 長い記録でも送った先に隠れないよう、区画の外（理由の欄のすぐ上）に留める（HZ-118） */}
-          <p className={styles.notRewrite}>
-            <strong>取消は、正しい患者への書き直しではありません。</strong>
-            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {formatDateOf(encounter.acceptedAt)} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
-          </p>
+          {/* 短い記録でも送らないと見えなくなるので、戻せないこと・残るもの・書き直しでないことは、区画の外（理由の欄のすぐ上）に留める（HZ-118。16.5）。
+              高さ 660 の画面で区画に4行ほど残すため、残るものは1行、書き直しの文は2行に収まる長さにする（詳しい文は区画の中） */}
+          <div className={styles.voidNotes}>
+            <p>
+              <strong>取消は元に戻せません。</strong>
+              <VoidLeft
+                items={[
+                  ...(canPrescribe ? [{ name: '処方', count: rxSummary === null ? null : rxSummary.finalized + rxSummary.drafts }] : []),
+                  ...(canPrescribe ? [{ name: '検査の指示', count: labSummary.kind === 'ok' ? labSummary.finalized : null }] : []),
+                  ...(canRequestNutrition ? [{ name: '依頼', count: nrSummary.kind === 'ok' ? nrSummary.finalized : null }] : []),
+                ]}
+              />
+            </p>
+            <p>
+              <strong>取消は、正しい患者への書き直しではありません。</strong>
+              別の患者の記録なら、取消の後に、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。
+            </p>
+          </div>
         </ReasonDialogFrame>
       )}
       {discardOpen !== null && (

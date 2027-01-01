@@ -38,7 +38,7 @@
   margin: 0;
 }
 
-/* 版の一覧を2段の行で並べる形（診察画面の参照の面。約420px の幅で横に送らせない。record-history.md 6.5） */
+/* 版の一覧を2段の行で並べる形（診察画面の参照の面 約420px と記録の面 約570px の幅で、横に送らせない。record-history.md 6.5、record-corrections.md 16.8） */
 .paneVersions {
   margin: 0;
   padding: 0;

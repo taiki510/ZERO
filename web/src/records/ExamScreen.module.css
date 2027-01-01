@@ -434,10 +434,19 @@
   margin: 0;
 }
 
-/* 取消の窓の、区画の外に留める文。送っている途中の記録の文と続けて読ませない（16.5 の区切りの線） */
-.notRewrite {
+/* 取消の窓の、区画の外に留める2つの文。送っている途中の記録の文と続けて読ませない（16.5 の区切りの線）。高さ 660 で区画の行を残すため、行の間を詰める */
+.voidNotes {
   padding-top: var(--zero-space-1);
   border-top: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+}
+
+.voidNotes > p {
+  margin: 0;
+}
+
+.voidNotes > p + p {
+  margin-top: var(--zero-space-half);
 }
 
 /* ---- 衝突の見比べ：左右の同じ行を同じ高さから始める（行ごとの高さを、2つの列で分け合う） ---- */

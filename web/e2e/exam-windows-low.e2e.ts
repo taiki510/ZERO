@@ -1,6 +1,6 @@
-// #821 の (3)：診察画面の中の確かめの窓のうち、V-07 の表の外の4つを、低い画面で測る（PR #1593 のコードの M1、臨床安全の M1・M2）。開発担当が書いた。
+// #821 の (3)：診察画面の中の確かめの窓のうち、V-07 の表の外の4つを、低い画面で測る（PR #1593 のコードの M1、臨床安全の M1〜M3、動作確認の M2）。開発担当が書いた。
 //   検査の指示の確定・取消、病名の訂正の確定：どの時点でも、患者と2つのボタンが窓の中に見え、窓の全体は送れない（HZ-125・HZ-503・HZ-508）。
-//   記録の取消：開いた直後に、取消す記録の中身の先頭（S の文）と「正しい患者への書き直しではありません」の文の両方が見える（HZ-118）。
+//   記録の取消：開いた直後に、取消す記録の中身の先頭（S の文）・「元に戻せません」・残る処方と検査の指示と依頼の件数・「正しい患者への書き直しではありません」の4つが見える（HZ-118・HZ-503・HZ-508。短い記録でも長い記録でも。臨床安全の M3、動作確認の M2）。
 //   理由を書いて下書きを破棄する窓：中身の区画を持たないので、最も長い氏名と注意でも、全部が送らずに入る。
 // どれも、氏名が最も長い患者（「同じ読みの患者あり」）で測る。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-windows-low
@@ -121,12 +121,13 @@ for (const size of sizes) {
     await close()
   })
 
-  test(`#821(3)・HZ-118・V-07 の物差しで（${at}。同じ受付に記録2件、処方・検査・依頼が残る、最も長い氏名）：記録の取消の窓で、開いた直後に、取消す記録の中身の先頭（S の文）と「正しい患者への書き直しではありません」の文の全部が、送らずに見える。理由を書いた後・取消している間も、患者と2つのボタンが見える`, async ({ browser, page: timer }) => {
+  test(`#821(3)・HZ-118・V-07 の物差しで（${at}。同じ受付に長い記録と短い記録の2件、処方・検査・依頼が残る、最も長い氏名）：記録の取消の窓で、開いた直後に、取消す記録の中身の先頭（S の文）・「元に戻せません」・残る処方と検査の指示と依頼の件数（読めないときは、そのこと）・「正しい患者への書き直しではありません」の文の全部が、送らずに見える。理由を書いた後・取消している間も、患者と2つのボタンが見える`, async ({ browser, page: timer }) => {
     const { visit, page, close } = await ready(browser, timer)
     await prescribe(page, { ...visit, birthDate: '1958-03-14' }, 1)
     await labOrder(page, visit, true)
     await finalizeRequest(page, visit, short('架空'))
-    const texts = (n: number): Soap => ({ subjective: `架空の訴え${n}。`.padEnd(200, '長い訴えの文。'), objective: `所見${n}`, assessment: `評価${n}`, plan: `計画${n}` })
+    // 記録1は長く、記録2は S・O・A・P が1行ずつ（短い記録でも、区画の中の版の後ろの文は送らないと見えない）
+    const texts = (n: number): Soap => ({ subjective: n === 1 ? '架空の訴え1。'.padEnd(200, '長い訴えの文。') : '架空の訴え2。', objective: `所見${n}`, assessment: `評価${n}`, plan: `計画${n}` })
     await physicianRecord(page, visit, texts(1))
     const finished = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}`)
     await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/status-reverts`, { requestId: crypto.randomUUID(), patientId: visit.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: finished.statusSequence, reason: '架空の理由' })
@@ -136,19 +137,20 @@ for (const size of sizes) {
     await expect(cancels, '場面：取消せる記録が2件').toHaveCount(2)
     const dialog = page.getByRole('dialog', { name: '記録を取消にする' })
     const region = dialog.getByRole('region', { name: '取消する記録の内容' })
-    const notRewrite = '取消は、正しい患者への書き直しではありません。別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付'
+    const notRewrite = '取消は、正しい患者への書き直しではありません。別の患者の記録なら、取消の後に、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。'
+    const left = ['取消は元に戻せません。', '処方 1件・検査の指示 1件・依頼 1件は、取消されずに残ります。']
     for (const n of [1, 2]) {
       await cancels.nth(n - 1).click()
       await expect(dialog).toBeVisible()
-      await expectFits(page, dialog, visit, `記録${n}を開いた直後`, '取消にする', [`記録${n}　第1版`, `架空の訴え${n}。`, notRewrite, 'から書き直してください。別の日の受付には書き直せません。'], region, 96)
+      await expectFits(page, dialog, visit, `記録${n}を開いた直後`, '取消にする', [`記録${n}　第1版`, `架空の訴え${n}。`, notRewrite, ...left], region, 96)
       for (const other of [1, 2].filter((x) => x !== n)) await expect(dialog, '押していないほうの記録の中身').not.toContainText(`架空の訴え${other}。`)
       if (n === 1) await button(dialog, 'やめる').click()
     }
     await dialog.getByRole('textbox', { name: /^取消の理由/ }).fill('架空の理由\n2行目')
-    await expectFits(page, dialog, visit, '理由を書いた後', '取消にする', ['架空の訴え2。', notRewrite], region, 96)
+    await expectFits(page, dialog, visit, '理由を書いた後', '取消にする', ['架空の訴え2。', notRewrite, ...left], region, 96)
     // 残る処方・検査・依頼の文は、中身の後ろ（区画の中）。送れば全部読める
     await region.evaluate((el) => (el.scrollTop = el.scrollHeight))
-    await expectFits(page, dialog, visit, '最後まで送った後', '取消にする', ['取消さないと、管理栄養士の一覧に出たままです', notRewrite], region, 96)
+    await expectFits(page, dialog, visit, '最後まで送った後', '取消にする', ['取消さないと、管理栄養士の一覧に出たままです', '別の日の受付には書き直せません。', notRewrite, ...left], region, 96)
     for (const text of ['この受付の処方（確定 1件', 'この受付の検査の指示（確定 1 件）', 'この受付の栄養指導の依頼（確定 1 件）']) await expect(region).toContainText(text)
     let answer: () => void = () => undefined
     const held = new Promise<void>((resolve) => (answer = resolve))
@@ -158,11 +160,18 @@ for (const size of sizes) {
     })
     await button(dialog, '取消にする').click()
     await expect(dialog.getByText('取消しています…')).toBeVisible()
-    await expectFits(page, dialog, visit, '取消している間', '取消にする', [notRewrite], region, 96)
+    await expectFits(page, dialog, visit, '取消している間', '取消にする', [notRewrite, ...left], region, 96)
     answer()
     await expect(dialog).toHaveCount(0)
     const versions = (await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/records`)).finalizedVersions as Json[]
     expect(versions.map((x) => [String(x.subjective).slice(0, 7), x.voiding != null]).sort(), '取消されたのは、窓で見た記録2だけ').toEqual([['架空の訴え1。', false], ['架空の訴え2。', true]])
+    // 検査の指示を読めないとき：「残っていない」と読ませず、読めなかったことも送らずに見える（残る処方・依頼の件数と一緒に出る、いちばん長い形）
+    await page.route('**/api/encounters/*/lab-orders', (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '' }) : route.continue()))
+    await openExam(page, visit)
+    await expect(orders(page).getByRole('tab', { name: /^検査（読み込めませんでした）/ }), '場面：検査の指示を読めない').toBeVisible()
+    await cancels.first().click()
+    await expect(dialog).toBeVisible()
+    await expectFits(page, dialog, visit, '検査の指示を読めないとき', '取消にする', ['架空の訴え1。', '取消は元に戻せません。', '処方 1件・依頼 1件は、取消されずに残ります。', '検査の指示が残っているかは、確かめられませんでした。', notRewrite], region, 96)
     await close()
   })
 
