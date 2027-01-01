@@ -86,10 +86,11 @@ const isProse = (noun: FieldNoun): boolean => noun === '文' || noun === '理由
 /** 文に分けて比べる欄か（日時・時刻・時間・形は1つの値として比べる）。 */
 export const comparesSentences = isProse
 
-/** 見出しの行の「選んでいない欄：…」。1段に収めるため、2つか3つは短い名前、4つ以上は数だけにする。 */
+/** 見出しの行の「選んでいない欄：…」（全部選んだら空）。1段に収めるため、2つか3つは短い名前、4つ以上は数だけにする。 */
 export function unpickedText(choices: readonly Choice[], picks: Picks): string {
   const left = choices.filter((c) => picks[c.key] === undefined)
-  const what = left.length === 0 ? 'なし' : left.length === 1 ? left[0].label : left.length < 4 ? left.map((c) => c.short).join('・') : `${left.length}つ`
+  if (left.length === 0) return ''
+  const what = left.length === 1 ? left[0].label : left.length < 4 ? left.map((c) => c.short).join('・') : `${left.length}つ`
   return `選んでいない欄：${what}`
 }
 

@@ -35,6 +35,7 @@ import { CheckingScreen } from './shell/CheckingScreen'
 import { LockScreen, type LockReason } from './shell/LockScreen'
 import { coverOnLeave } from './shell/leaveCover'
 import { LoginScreen } from './shell/LoginScreen'
+import { addLosses, dropLoss, type MergeLoss } from './shell/mergeLoss'
 import type { PatientRef } from './shell/PatientBanner'
 import type { RegisterLoss } from './patients/compareStep'
 import { ScreenVeil } from './shell/ScreenVeil'
@@ -55,9 +56,10 @@ type AppState =
   // staffValueLost：職員の管理で、仮のパスワード・認証アプリの鍵の窓を出したままロックした（だれの何かだけ。値は持たない。staff-administration.md 20.8）。
   // documentLost：文書を書く画面の入力が、ロックで失われた（同じく、あったかどうかだけ。documents.md 28節）。
   // registerLost：患者の登録の途中でロックした（同じく、あったかどうかだけ。patients-ui.md 4.3。#1510）。
+  // mergeLost：別の画面の保存と重なって、まだ選んでいない欄・選ばなかった文が、ロックで消えた（どの記録の・どの受付かだけ。visit-flow.md 14.6.1 の5。#1598）。
   // veiled：記憶に入って離れたか、記憶から復元されて確かめている間。業務画面は残っているが見えない（ScreenVeil）。
-  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean; documentLost?: boolean; staffValueLost?: ShownValue | null; registerLost?: RegisterLoss; veiled?: true }
-  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason; questionnaireLost?: boolean; documentLost?: boolean; staffValueLost?: ShownValue | null; registerLost?: RegisterLoss }
+  | { kind: 'active'; session: Session; patient: PatientRef | null; questionnaireLost?: boolean; documentLost?: boolean; staffValueLost?: ShownValue | null; registerLost?: RegisterLoss; mergeLost?: readonly MergeLoss[]; veiled?: true }
+  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason; questionnaireLost?: boolean; documentLost?: boolean; staffValueLost?: ShownValue | null; registerLost?: RegisterLoss; mergeLost?: readonly MergeLoss[] }
   | { kind: 'passwordChange'; user: PendingUser }
 
 const sessionExpiredNotice = 'セッションが終了しました。もう一度ログインしてください。'
@@ -93,6 +95,18 @@ function App({ reloadPage = reloadThisPage }: Props) {
   const handleRegisterInput = useCallback((loss: RegisterLoss) => {
     registerInput.current = loss
   }, [])
+  // いま、診察・栄養指導の記録の画面に、ロックで消えるもの（まだ選んでいない欄・選ばなかった文）があるもの。画面が知らせ、画面が消えると外れる。
+  const mergeLeft = useRef<readonly MergeLoss[]>([])
+  const handleMergeLeft = useCallback((loss: MergeLoss, left: boolean) => {
+    mergeLeft.current = left ? addLosses(mergeLeft.current, [loss]) : dropLoss(mergeLeft.current, loss)
+  }, [])
+  // ロックの前に送った保存が、ロックの後に重なっていたと分かった。解いた後に分かっても当てる（documentLost と同じ）。
+  const handleMergeLate = useCallback((loss: MergeLoss) => {
+    setState((current) => (current.kind === 'locked' || current.kind === 'active' ? { ...current, mergeLost: addLosses(current.mergeLost, [loss]) } : current))
+  }, [setState])
+  const handleMergeLostSeen = useCallback((gone: readonly MergeLoss[]) => {
+    setState((current) => (current.kind === 'active' && current.mergeLost !== undefined ? { ...current, mergeLost: gone.reduce(dropLoss, current.mergeLost) } : current))
+  }, [setState])
   // 文書を書く画面の、ロックの前の保存と、保存していない入力の有無（documents.md 28節）。
   const [documentLock] = useState(() => new LockGuardStore())
   const handleQuestionnaireDirty = useCallback((dirty: boolean) => {
@@ -119,6 +133,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
         const staffValueLost = staffValue.current
         const registerLost = registerInput.current
         const documentLost = documentLock.isDirty()
+        const merging = mergeLeft.current
         setState((current) => {
           if (current.kind === 'loggedOut') return current
           // 離れている間に、別のタブで別の利用者がログインした。その人の業務画面には切り替えない（session-user-match.md 4.2）。
@@ -126,7 +141,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
           if (another || (shown !== null && isAnotherUser(shown, answered))) return userSwitched
           // 画面がロックしていれば、サーバーがどう答えてもロックのまま（再認証で解く）
           if (current.kind === 'locked') return current
-          if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost, documentLost, staffValueLost, registerLost }
+          if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost, documentLost, staffValueLost, registerLost, mergeLost: addLosses(current.kind === 'active' ? current.mergeLost : undefined, merging) }
           if (server.kind === 'passwordChange') return { kind: 'passwordChange', user: server.user }
           return current.kind === 'active' ? { ...current, veiled: undefined } : { kind: 'active', session: server.session, patient: null }
         })
@@ -168,12 +183,13 @@ function App({ reloadPage = reloadThisPage }: Props) {
     const staffValueLost = staffValue.current
     const registerLost = registerInput.current
     const documentDirty = documentLock.isDirty()
+    const merging = mergeLeft.current
     setState((current) => {
       if (current.kind !== 'active' && current.kind !== 'locked') return current
       if (isAnotherUser(current.kind === 'active' ? current.session : current.user, userOf(server))) return userSwitched
       // 同じ利用者。画面がロックしていれば、サーバーがどう答えてもロックのまま（再認証で解く）
       if (current.kind === 'locked' || server.kind === 'active') return current
-      if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost: dirty, documentLost: documentDirty, staffValueLost, registerLost }
+      if (server.kind === 'locked') return { kind: 'locked', user: server.user, patient: null, reason: 'server', questionnaireLost: dirty, documentLost: documentDirty, staffValueLost, registerLost, mergeLost: addLosses(current.mergeLost, merging) }
       return { kind: 'passwordChange', user: server.user }
     })
   }, [documentLock, setState])
@@ -183,6 +199,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
     const questionnaireLost = questionnaireDirty.current
     const staffValueLost = staffValue.current
     const registerLost = registerInput.current
+    const merging = mergeLeft.current
     // 書きかけの文書を、ロックの知らせより先に送る。画面は待たずにロックし、失われた入力があったことだけを後から当てる。
     // 結果が解いた後に分かっても当てる（別の利用者が入るとページごと読み込み直すので、前の利用者のことは知らせない。acceptUser）
     void documentLock.saveNow().then((lost) => {
@@ -190,7 +207,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
     })
     setState((current) =>
       current.kind === 'active'
-        ? { kind: 'locked', user: current.session, patient: current.patient, reason, questionnaireLost, staffValueLost, registerLost }
+        ? { kind: 'locked', user: current.session, patient: current.patient, reason, questionnaireLost, staffValueLost, registerLost, mergeLost: addLosses(current.mergeLost, merging) }
         : current,
     )
     if (lockNotified.current) return
@@ -262,7 +279,7 @@ function App({ reloadPage = reloadThisPage }: Props) {
       const sameUser = current.user.tenantCode !== undefined && !isAnotherUser(current.user, session)
       const patient = sameUser ? current.patient : null
       // 書きかけが消えたことも、同じ利用者にだけ知らせる。別の利用者が入ったら捨てる（REQ-204）。
-      return { kind: 'active', session, patient, questionnaireLost: sameUser && current.questionnaireLost === true, documentLost: sameUser && current.documentLost === true, staffValueLost: sameUser ? current.staffValueLost : null, registerLost: sameUser ? current.registerLost : 'none' }
+      return { kind: 'active', session, patient, questionnaireLost: sameUser && current.questionnaireLost === true, documentLost: sameUser && current.documentLost === true, staffValueLost: sameUser ? current.staffValueLost : null, registerLost: sameUser ? current.registerLost : 'none', mergeLost: sameUser ? current.mergeLost : undefined }
     })
   }, [acceptUser, setState])
 
@@ -416,6 +433,10 @@ function App({ reloadPage = reloadThisPage }: Props) {
             onStaffValueShown={handleStaffValue}
             registerLost={state.registerLost}
             onRegisterInputChange={handleRegisterInput}
+            mergeLost={state.mergeLost}
+            onMergeLeft={handleMergeLeft}
+            onMergeLate={handleMergeLate}
+            onMergeLostSeen={handleMergeLostSeen}
             documentLock={documentLock}
             onQuestionnaireDirtyChange={handleQuestionnaireDirty}
             // 帯1の「ロック」は、自動ロックと同じ経路（画面をロックし、サーバーに1回だけ知らせる。authentication.md 3.4節）。

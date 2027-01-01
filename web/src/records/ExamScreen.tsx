@@ -12,6 +12,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, DateTimeField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, joinClinicInput, Mark, Notice, PatientNumber, splitClinicInput, StateLabel, Tabs, toClinicInputValue, ZeroLook, type TabItem } from '../ui'
 import { dialogIsOpen, notProceeded, useWindowGate } from '../shell/leaving'
+import type { MergeWatch } from '../shell/mergeLoss'
 import type { BackgroundInput } from '../shell/unsaved'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
@@ -214,12 +215,6 @@ const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '
 
 /** 自動の保存までの待ち（最後の入力から。14.6節）。 */
 const autosaveDelayMs = 3000
-
-/**
- * 別の画面の保存と重なって、画面のロックで消えるもの（欄の中身は渡さない）。診察の記録と栄養指導の記録で使う。
- * set：今あるか（変わるたびに、描き直しを待たずに呼ぶ）。late：画面が消えた後に、前に送った保存が重なっていたと分かった。
- */
-export type MergeWatch = { readonly set: (left: boolean) => void; readonly late: () => void }
 
 /** 書けない理由（4欄を読むだけにする）。 */
 type Block =
@@ -695,7 +690,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   })
   /** 重なった保存が、まだ片付いていない（409 を受けてから、解き終えて保存できるまで）。 */
   const unsettled = useRef(false)
-  const tellWatch = useCallback(() => watchRef.current?.set(unsettled.current || keptRef.current.some((k) => k.kind === 'choice')), [])
+  const tellWatch = useCallback(() => watchRef.current?.set(encounterId, unsettled.current || keptRef.current.some((k) => k.kind === 'choice')), [encounterId])
   const setUnsettled = useCallback(
     (now: boolean) => {
       if (unsettled.current === now) return
@@ -704,7 +699,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     },
     [tellWatch],
   )
-  useEffect(() => () => watchRef.current?.set(false), [])
+  useEffect(() => () => watchRef.current?.set(encounterId, false), [encounterId])
   /** 書けなくなった理由の知らせ（別の画面での保存との衝突など。block ごとに1つだけ出る）。 */
   const blockNoticeRef = useRef<HTMLDivElement>(null)
   /** 下書きが別のものに替わったので、記録の面を理由の知らせまで送る求め（毎回新しい値を入れる）。focus：残した入力があるので、書いていた欄・下の帯からフォーカスも移す。done：理由でなく、完了の知らせ（破棄しました）まで送る。 */
@@ -1418,7 +1413,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       if (problem.type === 'draft-revision-conflict' || problem.type === 'open-draft-exists') {
         // 画面が消えた後（ロックなど）に届いた：読み直し・取り込みを続けず、失われたことだけを伝える（14.6.1 の5）
         if (!alive.current) {
-          watchRef.current?.late()
+          watchRef.current?.late(encounterId)
           return null
         }
         setUnsettled(true)
@@ -1474,7 +1469,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       else setMessage(text)
       return null
     },
-    [loadAll, encounter, takeDraft, pickDraft, keepInput, setMessage, setSaveFailure, absorb, setUnsettled, typingSettled],
+    [encounterId, loadAll, encounter, takeDraft, pickDraft, keepInput, setMessage, setSaveFailure, absorb, setUnsettled, typingSettled],
   )
 
   /** 今の入力を下書きとして保存し、保存できた下書きを返す（保存するものがなければ今の下書き）。保存できなければ null。重ならないよう1件ずつ送る。 */
@@ -1872,6 +1867,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
   // 受付済みの受付を開いたら、フォーカスを［診察を始める］に置く（14.6節）。下書きを読み終えて段が描かれてから。
   const ready = draft !== null
+  // この受付の記録を開けた：ロックで消えたことの知らせは役目を終える（14.6.1 の5）
+  useEffect(() => {
+    if (ready) watchRef.current?.shown(encounterId)
+  }, [ready, encounterId])
   const beforeExamination = encounter !== null && isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   // 状態を戻して開き直したときは、完了の知らせ（残るものを含む）まで記録の面を動かし、知らせにフォーカスを置く（UI-4-7。PR #924 の画面の確認の M4）。
   // ［診察を始める］へ置くと、記録の面がそこまでスクロールして知らせが面の外に出る。知らせの次の Tab で［診察を始める］に進める。
@@ -2848,7 +2847,8 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         'addendum-input': `追記を保存するか入力を消してから${again}`,
       }
       const rest = saved.filter((x) => x !== 'unsaved' && x !== 'record-unknown' && x !== 'orders-unsaved')
-      if (rest.includes('kept-input') && rest.includes('kept-choice') && rest.length === 2 && saved.length === 2)
+      if (rest.length === 1 && rest[0] === 'kept-choice' && saved.length === 1) tellNotDone(`${examLeftHeads['kept-choice']}状態は戻していません。${how['kept-choice']}`)
+      else if (rest.includes('kept-input') && rest.includes('kept-choice') && rest.length === 2 && saved.length === 2)
         tellNotDone(`${examLeftHeads['kept-input']}${examLeftHeads['kept-choice']}${notReverted}要る文を写して［保存できなかった入力を消す］と［選ばなかった文を消す］を押してから${again}`)
       else if (rest.length === saved.length)
         tellNotDone(
