@@ -116,6 +116,31 @@
   min-width: 0;
 }
 
+/* 知らせと操作の行は、段が画面より長いとき、面の下端に留める（#1600。開いた直後に［予約する］が切れない。K-09） */
 .sendArea {
+  position: sticky;
+  /* 本体の区画（shell の .main）の下の余白の分だけ下げて、行の下に中身が覗かないようにする */
+  bottom: calc(-1 * var(--zero-space-3));
+  z-index: 1;
   min-width: 0;
+  padding-block: var(--zero-space-2);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* 注の文は、残りの幅の中で折る（［予約する］を2段目に落とさず、留めた行を1段に保つ） */
+.sendArea .hint {
+  flex: 3 1 0;
+  min-width: 0;
+  text-align: end;
+}
+
+/* Tab などで移った先が、下に留めた行に隠れないようにする */
+.create :is(input, select, button) {
+  scroll-margin-block-end: calc(var(--zero-control-height) * 3);
+}
+
+/* 留めた行の中の操作には当てない（常に見えているので、送らない） */
+.create .sendArea button {
+  scroll-margin-block-end: 0;
 }

@@ -437,8 +437,11 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const ready = source !== null && options !== null
   useEffect(() => {
     if (!ready) return
-    ;(needsBirth ? heardRef.current : dateRef.current)?.focus({ preventScroll: true })
+    const first = needsBirth ? heardRef.current : dateRef.current
+    first?.focus({ preventScroll: true })
     titleRef.current?.scrollIntoView?.({ block: 'start' })
+    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る（CSS の scroll-margin が行の高さを見込む）。
+    first?.scrollIntoView?.({ block: 'nearest' })
   }, [ready, needsBirth])
 
   const empty = options !== null && options.departments.length === 0
@@ -691,7 +694,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
               ))}
           </Choices>
           <TextField label="メモ" fill className={styles.memo} hint={`（${MEMO_MAX}文字まで。患者に関わることを書く欄。ログには出ません）`} error={errors.memo} value={memo} disabled={locked} onChange={(e) => setMemo(e.target.value)} />
-          <div ref={sendAreaRef} className={styles.sendArea}>
+          <div ref={sendAreaRef} className={styles.sendArea} data-send-area>
             {sameDay !== null && (
               <div ref={sameDayRef} tabIndex={-1} className={styles.focusable}>
                 <Notice kind="warning">{sameDay.text}</Notice>

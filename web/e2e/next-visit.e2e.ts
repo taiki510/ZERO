@@ -540,6 +540,60 @@ test('REQ-605 の5・HZ-010・HZ-551・HZ-554：予約を取り消すと、そ�
   await expect(rowOf(page, a)).toHaveCount(0)
 })
 
+for (const height of [768, 660]) {
+  test(`#1600・K-09：1366×${height} で、受付一覧の［次の予約を取る］から開いた直後に、［予約する］と［やめる］が、面を送らずに全部見える（聞いた生年月日・同一人物の疑いの印・長いメモのある患者）。欄へ移った先は、下に留めた操作の行に隠れない`, async ({ page }) => {
+    await startSameDay(page, 180_000)
+    await page.setViewportSize({ width: 1366, height })
+    await loginByScreen(page, 'dev-clerk')
+    // 同じ読みの2人に同一人物の疑いの印を付ける（段に足される欄と知らせが最も多くなる）
+    const kana = uniqueKana()
+    const a = await prepareVisit(page, '架空 留子', '1951-01-11', kana)
+    const b = await prepareVisit(page, '架空 留美', '1962-02-22', kana)
+    await apiOk(page, 'POST', `/api/patients/${a.patientId}/identity-links`, { otherPatientId: b.patientId, reason: '架空の理由' })
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    const own = { patientId: a.patientId, encounterId: a.encounterId }
+    await apiOk(page, 'POST', `/api/encounters/${a.encounterId}/start-examination`, { patientId: a.patientId })
+    await apiOk(page, 'PUT', `/api/encounters/${own.encounterId}/next-visit-guide`, { requestId: crypto.randomUUID(), patientId: own.patientId, expectedVersionNumber: null, basis: 'weeks', intervalCount: 4, memo: '架空のメモ：次回の受診の前に採血と尿の検査を済ませてから診察。結果は当日に説明する。栄養指導も同じ日に。' })
+    await finishExamination(page, a, true)
+    await logout(page)
+
+    await loginByScreen(page, 'dev-clerk')
+    await nav(page).getByRole('button', { name: '受付一覧' }).click()
+    await rowOf(page, a).click()
+    await band(page).getByRole('button', { name: '次の予約を取る' }).click()
+    const panel = bookingPanel(page, a)
+    // 目安の枠まで出そろった後の位置を測る
+    await expect(panel.getByRole('button', { name: /を入れる$/ })).toBeVisible()
+    await expect(panel.getByRole('group', { name: '次回の目安から' })).toContainText('次回の検査あり')
+    await expect(panel.getByLabel('聞いた生年月日')).toBeFocused()
+    const run = panel.getByRole('button', { name: '予約する', exact: true })
+    // フォーカスのある欄が、下に留めた操作の行の下に隠れていないか
+    const covered = () =>
+      page.evaluate(() => {
+        const at = document.activeElement
+        if (at === null || at === document.body || at.closest('[data-send-area]') !== null) return null
+        const area = document.querySelector('[data-send-area]')
+        if (area === null) return '操作の行がない'
+        const r = at.getBoundingClientRect()
+        const top = area.getBoundingClientRect().top
+        return r.bottom <= top + 1 ? null : `${at.tagName} ${at.getAttribute('name') ?? ''} ${Math.round(r.bottom)} > ${Math.round(top)}`
+      })
+    await expect(run, '開いた直後に［予約する］が全部見えない').toBeInViewport({ ratio: 1 })
+    await expect(panel.getByRole('button', { name: 'やめる' })).toBeInViewport({ ratio: 1 })
+    await snap(page, `booking-open-${height}`)
+    // 開いた直後にフォーカスのある欄は、下に留めた行に隠れない
+    expect(await covered(), '開いた直後のフォーカスの欄が操作の行に隠れている').toBeNull()
+
+    // 開いた直後と、Tab で順に移った後
+    await panel.getByLabel('聞いた生年月日').fill('19510111')
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('Tab')
+      expect(await covered(), `Tab の ${i + 1} 回目でフォーカスが操作の行に隠れた`).toBeNull()
+    }
+  })
+}
+
 test('HZ-550：目安の受付の患者と予約の患者が違うと、サーバーが断ってどちらの患者にも予約を作らず、画面は予約していないことを出して入力も送信も止める', async ({ page }) => {
   await startSameDay(page, 180_000)
   await loginByScreen(page, 'dev-clerk')
