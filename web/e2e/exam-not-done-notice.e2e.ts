@@ -84,6 +84,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     // 3. サーバーには届いていた保存の後に破棄する：破棄が 409 で断られる
     await failSave('破棄の前の続き', true)
     await scrollToEnd(page)
+    await page.waitForTimeout(1200) // 前の知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
     const discarded = page.waitForResponse((r) => r.url().endsWith('/discard'))
     await button(page, '下書きを破棄する').click()
     const dialog = page.getByRole('dialog', { name: '下書きを破棄する' })
@@ -104,6 +105,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     })
     await field(page, 'P').fill(`${lines('計画')}\nこの画面の続き`)
     await scrollToEnd(page)
+    await page.waitForTimeout(1200) // 前の知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
     await button(page, '下書きを破棄する').click()
     const again = page.getByRole('dialog', { name: '下書きを破棄する' })
     await expect(again.or(pane(page).getByText('何も破棄していません。'))).toBeVisible({ timeout: 15_000 })
