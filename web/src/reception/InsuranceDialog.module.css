@@ -1,11 +1,5 @@
 /* 受付の保険と資格確認の窓（#530）。窓の形と操作の列は共通部品（ui/Dialog）。 */
 
-/* 対象の患者の行（患者を見分ける。UI-3-7） */
-.identity {
-  font-size: var(--zero-font-size-heading-2);
-  font-weight: var(--zero-font-weight-bold);
-}
-
 .content h3 {
   margin: var(--zero-space-3) 0 var(--zero-space-2);
   font-size: var(--zero-font-size-heading-3);

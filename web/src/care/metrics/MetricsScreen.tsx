@@ -262,9 +262,9 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
           <p>
             <b>抽出の条件を使っていても、拾えない患者・指示があります</b>（台帳に登録していない患者、院内の検査、別の用件の予約がある患者など）。
             {data !== null && (
-              <Button variant="quiet" className={styles.textButton} data-key="limits" onClick={() => onOpenList('limits', snapshot('limits'))}>
+              <button type="button" className={styles.link} data-key="limits" onClick={() => onOpenList('limits', snapshot('limits'))}>
                 いまの条件での説明を見る
-              </Button>
+              </button>
             )}
           </p>
         </div>
@@ -287,9 +287,9 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
 function Count({ n, dataKey, label, onPress }: { n: number; dataKey: string; label: string; onPress: () => void }) {
   if (n === 0) return <span>0件</span>
   return (
-    <Button variant="quiet" className={styles.textButton} data-key={dataKey} aria-label={`${label}${n}件の一覧を開く`} onClick={onPress}>
+    <button type="button" className={styles.link} data-key={dataKey} aria-label={`${label}${n}件の一覧を開く`} onClick={onPress}>
       {n}件
-    </Button>
+    </button>
   )
 }
 

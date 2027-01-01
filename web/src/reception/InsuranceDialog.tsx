@@ -10,9 +10,9 @@
 // 許可の判断はサーバーが行う（ADR-0005）。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ForbiddenError, NetworkError, type AccessReason } from '../patients/api'
-import { rowMarks, useFailureText } from '../patients/env'
+import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogPatient, formatDateOf, Mark, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
@@ -318,17 +318,25 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
 
   const serviceDate = loaded?.encounter.serviceDate ?? ''
   const validityText = (c: CandidateInsurance) => validityNote(validityOn(c.validFrom, c.validTo, serviceDate))
-  const marks = rowMarks(row)
   const medicals = loaded?.candidates.filter((c) => c.kind === 'medical') ?? []
   const publicCandidates = loaded?.candidates.filter((c) => c.kind === 'public_expense') ?? []
   const viewOnly = loaded !== null && loaded.encounter.checks === null
 
   return (
     <Dialog title="保険と資格確認" onCancel={() => onClose(changed)}>
-      <p className={styles.identity} data-part="dialog-identity">
-        患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
-        {marks !== '―' && <>　{marks}</>}
-      </p>
+      <DialogPatient
+        name={row.name}
+        nameKana={row.nameKana}
+        patientNumber={<PatientNumber value={row.patientNumber} />}
+        birth={formatBirth(row.birthDate, row.age)}
+        sex={sexLabels[row.sex]}
+        marks={
+          <>
+            {row.hasSameKana && <Mark kind="identity">同じ読みの患者あり</Mark>}
+            {row.hasActiveIdentityLink && <Mark kind="identity">同一人物の疑い</Mark>}
+          </>
+        }
+      />
       <p>
         {pastServiceDate === null ? (
           <>本日 {row.acceptedAt !== null && formatTime(row.acceptedAt)} 受付</>

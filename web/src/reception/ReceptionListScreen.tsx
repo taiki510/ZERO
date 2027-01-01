@@ -15,7 +15,7 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, TextArea, ZeroLook, type Column, type MarkKind } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, TextArea, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
 import { ENCOUNTER_SCREEN_PERM, encounterScreenLabels, encounterScreens, type EncounterScreen } from './openActions'
@@ -1118,11 +1118,13 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
 
   return (
     <Dialog title="受付を取り消す" onCancel={() => onClose(final?.reloadList ?? false)} initialFocus={reasonRef}>
-      <DialogContext>
-        <span className={styles.dialogIdentity}>
-          患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
-        </span>
-      </DialogContext>
+      <DialogPatient
+        name={row.name}
+        nameKana={row.nameKana}
+        patientNumber={<PatientNumber value={row.patientNumber} />}
+        birth={formatBirth(row.birthDate, row.age)}
+        sex={sexLabels[row.sex]}
+      />
       <DialogContext>
         本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{labels[row.status]}
       </DialogContext>
@@ -1153,10 +1155,11 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
               </p>
             )}
             <p>取り消した受付は元に戻せません。受付一覧には「取消」として残ります。</p>
-            {error !== null && <Notice kind="error">{error}</Notice>}
           </>
         )}
       </DialogBody>
+      {/* 送った結果の知らせは、送る区画の外（操作の列のすぐ上）に留める。低い画面でも隠れない（VD-5-17） */}
+      {final === null && error !== null && <Notice kind="error">{error}</Notice>}
       {final !== null ? (
         <DialogActions cancel={null} action={<Button onClick={() => onClose(final.reloadList)}>閉じる</Button>} />
       ) : (
