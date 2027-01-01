@@ -360,8 +360,12 @@ async function checkFinalizeWindow(page: Page, dialog: Locator, v: Visit, birth:
     await route.abort('connectionreset')
   })
   const content = dialog.getByRole('region', { name: '確定する記録の内容' })
-  // 患者の行（1つの段落）。氏名の空白は、サーバーが全角にそろえる
-  const patient = dialog.getByText(new RegExp(`患者ID ${v.number}\\s+${v.name.replace(' ', '\\s')}（.*）${birth}（満\\d+歳）`))
+  // 患者の枠（共通部品。#821）。氏名・患者ID・生年月日と年齢がそろっている枠だけを数える。氏名の空白は、サーバーが全角にそろえる
+  const patient = dialog
+    .locator('[data-part="dialog-patient"]')
+    .filter({ hasText: new RegExp(v.name.replace(' ', '\\s')) })
+    .filter({ hasText: new RegExp(`患者ID\\s*${v.number}`) })
+    .filter({ hasText: new RegExp(`${birth}（満\\d+歳）`) })
   const pinned = async (when: string, button: string, more: readonly (readonly [string, Locator])[] = []) => {
     for (const height of [768, 660]) {
       await resizeAndSettle(page, { width: 1366, height })
@@ -442,7 +446,7 @@ for (const [what, reason, name, kana] of [
   ['1行', '架空の理由：数値の誤記を直した', '架空 直子', ''],
   ['上限の500文字で、患者の行が2行に折れる長い氏名', '架空の理由。'.repeat(83) + '以上', '架空 アレクサンドラマリアイザベラフェルナンデス', 'アレクサンドラマリアイザベラフェルナンデス'],
 ] as const) {
-  test(`V-07・UI-7-1：4欄に長い下書きがあり、訂正の理由が${what}で、次回の目安が入力中の訂正の確定の窓でも、1366×768 と 1366×660 で、同じ4つの時点に、対象の患者・次回の目安の行・［やめる］と実行のボタン（結果が分からないときは知らせと［確定されたか確かめる］）が見える。訂正の理由は中身の区画の先頭で全文を読める`, async ({ page }) => {
+  test(`V-07・UI-7-1：4欄に長い下書きがあり、訂正の理由が${what}で、次回の目安が入力中の訂正の確定の窓でも、1366×768 と 1366×660 で、同じ4つの時点に、対象の患者・次回の目安の行・［やめる］と実行のボタン（結果が分からないときは知らせと［確定されたか確かめる］）が見える。訂正の理由は中身の区画で全文を読める`, async ({ page }) => {
     await startSameDay(page, 120_000)
     await loginByScreen(page, 'dev-clerk')
     const visit = await prepareVisit(page, name, '1954-04-14', `${uniqueKana()}${kana}`)

@@ -36,6 +36,19 @@
   margin: 0;
 }
 
+/* 知らせ（Notice）は自分の上下の余白を持つ。同じ強さの指定だと後の決まりが勝ち、上の gap と二重に空いて、低い画面で内容の区画がつぶれる（#821）。 */
+.dialog > [data-kind] {
+  margin: 0;
+}
+
+/* 高さの低い画面では間を詰め、長い氏名と2つの注意が出ても、内容の区画を読める高さに保つ（追記の訂正が引用で断られたとき。V-07。#821）。 */
+@media (max-height: 700px) {
+  .dialog {
+    gap: var(--zero-space-2);
+    padding-block: var(--zero-space-3);
+  }
+}
+
 .title {
   font-size: var(--zero-font-size-heading-1);
   font-weight: var(--zero-font-weight-bold);

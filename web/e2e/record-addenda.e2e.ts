@@ -278,7 +278,7 @@ async function measure(page: Page, dialog: Locator, v: Visit, when: string, acti
   for (const height of [768, 660]) {
     await resizeAndSettle(page, { width: 1366, height })
     const at = `1366×${height}、${when}`
-    const line = dialog.locator('p').filter({ hasText: `患者ID ${v.number}` })
+    const line = dialog.locator('[data-part="dialog-patient"]').filter({ hasText: `患者ID ${v.number}` })
     await expect(line, at).toHaveCount(1)
     const texts = [`患者ID ${v.number}`, longName.replace(' ', '　'), longKana, birth, /（満?\d+歳）/.exec((await line.textContent()) ?? '')?.[0] ?? '年齢が患者の行にない']
     const problems = await line.evaluate((p, wanted) => {

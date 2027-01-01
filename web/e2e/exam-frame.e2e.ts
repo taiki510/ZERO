@@ -1297,7 +1297,8 @@ async function reasonFitsBar(page: Page): Promise<{ ok: boolean; detail: string 
   return page.evaluate(() => {
     const bar = [...document.querySelectorAll('footer')].find((f) => f.textContent?.includes('下書きを保存する'))
     if (bar === undefined) return { ok: false, detail: '確定の帯がない' }
-    const hints = [...bar.querySelectorAll<HTMLElement>('.field-hint')]
+    // 理由の文は、見た目のクラスでなく中身で探す（この試験の場面の理由は、いつも「…確定か破棄してください」。#821）
+    const hints = [...bar.querySelectorAll<HTMLElement>('span')].filter((s) => s.childElementCount === 0 && /確定か破棄してください/.test(s.textContent))
     if (hints.length === 0) return { ok: false, detail: '確定の帯に理由の文がない' }
     const withReason = bar.getBoundingClientRect().height
     const lines = hints.map((h) => h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight))
