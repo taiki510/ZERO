@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 推測した点は <see cref="Issue1599TestBase"/>。
 /// </summary>
 [Trait("Issue", "1599")]
-[Trait("Status", "Pending")]
 public sealed class Issue1599AccessAcceptanceTests : Issue1599TestBase
 {
     private static readonly string[] Paths = [Mine, MineCount, All];

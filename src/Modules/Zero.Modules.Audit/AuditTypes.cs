@@ -144,6 +144,10 @@ public sealed partial class AuditAction
     // 栄養指導の記録の未読の一覧を読んだ（6.7、patients.md 5節の表の行）。複数の患者を出すので患者を持たない（lab_reviews.pending_viewed と同じ）。
     public static readonly AuditAction RecordNutritionUnreadViewed = Define("record.nutrition_unread_viewed", ChainKind.Audit);
 
+    // 確定していない記録の一覧を読んだ（#1599、docs/specs/unfinalized-records.md 8節）。複数の患者を出すので患者を持たない。管理者が全職員の分を読んだことを、医師・管理栄養士の毎日の読みから分けて探せるよう、符号を2つにする。
+    public static readonly AuditAction RecordUnfinalizedViewed = Define("record.unfinalized_viewed", ChainKind.Audit);
+    public static readonly AuditAction RecordUnfinalizedAllViewed = Define("record.unfinalized_all_viewed", ChainKind.Audit);
+
     /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
     public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
 

@@ -97,6 +97,7 @@ internal static class OperationWording
         [Operation.StaffManage] = "職員の登録・利用の停止・無効化・申請",
         [Operation.StaffRead] = "職員を見る・CSVで保存する",
         [Operation.StaffApprove] = "申請の承認と却下",
+        [Operation.UnfinalizedRecordReadAll] = "全職員の記録の下書きの一覧を見る",
         [Operation.SettingsUpdate] = "設定を変える",
         [Operation.SettingsRead] = "設定を見る",
         [Operation.SecurityReviewConfirm] = "安全設定の差を確かめた記録を残す",

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 誰が何を読めるか・監査・医療機関の分離は Issue1599AccessAcceptanceTests、順番を変えた試験は Issue1599OrderIndependenceTests。推測した点は <see cref="Issue1599TestBase"/>。
 /// </summary>
 [Trait("Issue", "1599")]
-[Trait("Status", "Pending")]
 public sealed class Issue1599ListAcceptanceTests : Issue1599TestBase
 {
     // ---------- UL-1：出すもの（4.1） ----------

@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Records;
 /// 落ちたときは、種と操作の列（操作の種類・人・患者の印だけ）を失敗の文に出す。
 /// </summary>
 [Trait("Issue", "1599")]
-[Trait("Status", "Pending")]
 public sealed class Issue1599OrderIndependenceTests : Issue1599TestBase
 {
     private const int Steps = 60;
