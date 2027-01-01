@@ -245,6 +245,29 @@ describe('LU-1・既定を置かない（4.4）・確定を押せなくする条
     expect(screen.getByRole('button', { name: '内容を確かめて確定する' }).hasAttribute('disabled')).toBe(true)
   })
 
+  it('REQ-410-2・UI-7-6（lab-orders-ui.md 2.2）：［新しい検査の指示を書く］の後、フォーカスは新しい下書きの「検査を足す」の欄にある。フォーカスのある所をもう一度押しても、2つ目の下書きは作られない', async () => {
+    const drafts: unknown[] = []
+    const calls = serve((url, method) => {
+      if (url === '/api/encounters/e-1/lab-orders' && method === 'GET') return list({ myDrafts: [...drafts] })
+      if (url === '/api/encounters/e-1/lab-orders' && method === 'POST') {
+        const labOrderId = `lo-${drafts.length + 2}`
+        drafts.push(draft({ labOrderId }))
+        return json({ labOrderId, revision: 1 }, 201)
+      }
+      return undefined
+    })
+    show()
+    const start = await screen.findByRole('button', { name: '新しい検査の指示を書く' })
+    start.focus()
+    fireEvent.click(start)
+    const box = await screen.findByRole('combobox', { name: '検査を足す' })
+    await waitFor(() => expect(document.activeElement).toBe(box))
+    fireEvent.click(document.activeElement!)
+    await wait(50)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+    expect(screen.getAllByRole('combobox', { name: '検査を足す' })).toHaveLength(1)
+  })
+
   it('REQ-410-2：同じ検査を二度選ぶと足さずに「既に入っています」。「日付を決める」で日付が空なら確定できず理由が出る', async () => {
     serve((url, method) => (url === '/api/encounters/e-1/lab-orders' && method === 'GET' ? list({ myDrafts: [draft({ items: [item(1, hba1c)] })] }) : undefined))
     show()

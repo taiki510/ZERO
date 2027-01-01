@@ -669,8 +669,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       if (created !== undefined && cardsRef.current.every((c) => c.labOrderId !== created.labOrderId)) {
         setCards((cs) => [...cs.filter((c) => c.labOrderId !== created.labOrderId), cardFromDraft(created)])
       }
-      // 空の下書き。検査の検索の欄にフォーカス（2.2 の移り方）。
-      window.setTimeout(() => document.getElementById(`lab-search-${r.value.labOrderId}`)?.focus(), 0)
+      // 空の下書き。検査の検索の欄にフォーカス（2.2 の移り方）。id は欄と候補を囲む枠のもので、枠はフォーカスを受けない
+      window.setTimeout(() => document.getElementById(`lab-search-${r.value.labOrderId}`)?.querySelector('input')?.focus(), 0)
     } catch (error) {
       if (!alive.current) return
       if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {

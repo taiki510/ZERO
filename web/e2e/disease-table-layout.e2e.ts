@@ -117,9 +117,10 @@ for (const size of sizes) {
       const above = await row(pane, name).evaluate((tr) => {
         const buttons = [...tr.querySelectorAll('button')]
         const c = buttons.find((b) => b.textContent?.trim() === '取消にする')!.getBoundingClientRect()
-        return buttons.map((b) => ({ name: b.textContent?.trim(), gap: Math.round(c.top - b.getBoundingClientRect().bottom) })).filter(({ gap }) => gap > -1 && gap < 24)
+        return buttons.map((b) => ({ name: b.textContent?.trim(), gap: Math.round(c.top - b.getBoundingClientRect().bottom) })).filter(({ gap }) => gap > -1)
       })
-      expect.soft(above, `「${name.slice(0, 12)}」の行で［取消にする］の上の段の近すぎるボタン`).toEqual([])
+      if (size.width === 1920) expect.soft(above.length, `場面：「${name.slice(0, 12)}」の行の操作が2段に折れている`).toBeGreaterThan(0)
+      expect.soft(above.filter(({ gap }) => gap < 24), `「${name.slice(0, 12)}」の行で［取消にする］の上の段の近すぎるボタン`).toEqual([])
     }
   })
 
