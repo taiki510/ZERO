@@ -2384,35 +2384,38 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   if (encounter === null || records === null || draft === null) {
     // 読み込み中も面の置き場は変えない（P-11）。前の患者の内容は出さない（この画面は開くたびに作り直す。UI-6-1）。
     return (
-      <section aria-label="診察" className={styles.screen}>
-        <header className={styles.head}>
-          {/* 見出し（対象の患者と受付）は、受付を読んで帯2の患者のものと確かめてから出す */}
-          <p role="status" className={styles.title}>
-            診察画面を読み込んでいます…
-          </p>
-          <Button className={styles.back} onClick={onBack}>
-            {backLabel}
-          </Button>
-        </header>
-        <div className={styles.panes}>
-          {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
-          {false}
-          {refPane(refTabItems(null))}
-          <div className={styles.write}>
-            <section aria-label="記録（SOAP）" className={styles.recordPane}>
-              <p className={styles.paneNote}>読み込んでいます…</p>
-            </section>
-            {ordersPane(
-              canPrescribe
-                ? orderTabs.filter((t) => (t !== 'nutrition' || canRequestNutrition) && (t !== 'documents' || documents !== undefined)).map((t) => ({ id: t, label: t === 'documents' ? '文書（読み込み中）' : orderTabNames[t], panel: loadingNote }))
-                : null,
-            )}
+      // 完成した画面と同じ部品で包む（包み方が違うと、読み終えたときに面を作り直し、開いた途端の操作を失う）
+      <ReopenPlaceContext value={reopenPlace}>
+        <section aria-label="診察" className={styles.screen}>
+          <header className={styles.head}>
+            {/* 見出し（対象の患者と受付）は、受付を読んで帯2の患者のものと確かめてから出す */}
+            <p role="status" className={styles.title}>
+              診察画面を読み込んでいます…
+            </p>
+            <Button className={styles.back} onClick={onBack}>
+              {backLabel}
+            </Button>
+          </header>
+          <div className={styles.panes}>
+            {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
+            {false}
+            {refPane(refTabItems(null))}
+            <div className={styles.write}>
+              <section aria-label="記録（SOAP）" className={styles.recordPane}>
+                <p className={styles.paneNote}>読み込んでいます…</p>
+              </section>
+              {ordersPane(
+                canPrescribe
+                  ? orderTabs.filter((t) => (t !== 'nutrition' || canRequestNutrition) && (t !== 'documents' || documents !== undefined)).map((t) => ({ id: t, label: t === 'documents' ? '文書（読み込み中）' : orderTabNames[t], panel: loadingNote }))
+                  : null,
+              )}
+            </div>
           </div>
-        </div>
-        <div className={styles.bar}>
-          <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
-        </div>
-      </section>
+          <div className={styles.bar}>
+            <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
+          </div>
+        </section>
+      </ReopenPlaceContext>
     )
   }
 
