@@ -75,11 +75,9 @@ async function nutritionReady(browser: Browser, timer: Page, size: Size, correct
   return { page, visit, close }
 }
 
-/** 短い欄が並ぶときの、いちばん下の P（前の欄は選び終えている）：1回目で知らせと文の先頭が見え、同じ所の続けての押しは受けず、間を置いた2回目で選べる。 */
-async function lastFieldInTwoPresses(page: Page, name: string, before: readonly string[]): Promise<void> {
-  for (const label of before) await choose(page, label, 'mine')
+/** 4欄がどれも1行のとき、いちばん下の P を、ボタンだけが見えている所から先に選ぶ（P の文は、まだ一度も画面に出ていない）：1回目で知らせと文の先頭が見え、同じ所の続けての押しは受けず、間を置いた2回目で選べる。 */
+async function lastFieldInTwoPresses(page: Page, name: string, o: string): Promise<void> {
   const target = sideOf(page, P, 'mine')
-  // 面の下の端に、ボタンだけが見えている所から押す（文は、まだ見えていない）
   await target.evaluate((el) => {
     let scroller = el.parentElement!
     while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY) || scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement!
@@ -94,28 +92,27 @@ async function lastFieldInTwoPresses(page: Page, name: string, before: readonly 
   await page.mouse.click(...point)
   await layoutSettled(page)
   const pressed = () => page.locator('[role="group"] button[aria-pressed]').evaluateAll((all) => all.map((b) => b.getAttribute('aria-pressed')))
-  expect(await pressed(), '2度押しの2回目は、読む前の文を選ばず、隣の欄の選びも変えない').toEqual([...before.flatMap(() => ['false', 'true']), 'false', 'false'])
+  expect(await pressed(), '2度押しの2回目は、読む前の文を選ばず、隣の欄の選びも変えない').toEqual(Array(8).fill('false'))
   expect.soft(await hiddenBecause(choiceOf(page, P).getByText(unseenWords(P))), '「まだ選んでいません」の知らせ').toBeNull()
   for (const words of ['別の画面のP。', 'この画面のP。']) expect.soft(await unseen(choiceOf(page, P), words), words).toBeNull()
   await shot(page, `${name}-unseen`)
   expect(await choose(page, P, 'mine', 1), '間を置いた次の押しで選べる').toBe(1)
+  // 飛ばしてきた上の欄も、それぞれ2回までの押しで選べる
+  for (const label of [S, o, A]) await choose(page, label, 'mine')
   await expect(resumeOf(page)).toBeEnabled()
 }
-// P の文だけがまだ見えていない場面にする：660 は A・P の2つ。768 では2つまでなら開いた時点で全部見えるので、S を足す
-for (const [size, letters, before] of [[small, ['A', 'P'], [A]], [laptop, ['S', 'A', 'P'], [S, A]]] as const) {
-  test(`CF-V3（${at(size)}・最も長い氏名。診察の記録の ${letters.join('・')}、どれも1行）：いちばん下の P は、1回目の押しで知らせと文の先頭まで送られ、2回目で選べる。続けての2回目の押しは選ばない`, async ({ browser, page: timer }) => {
+for (const size of [small, laptop]) {
+  test(`CF-V3（${at(size)}・最も長い氏名。診察の記録の4欄、どれも1行）：いちばん下の P は、1回目の押しで知らせと文の先頭まで送られ、2回目で選べる。続けての2回目の押しは選ばない`, async ({ browser, page: timer }) => {
     const { page, visit, close } = await examReady(browser, timer, size)
-    await collide(page, visit, 'records', letters)
-    await lastFieldInTwoPresses(page, `exam-last-${size.height}`, before)
+    await collide(page, visit, 'records', ['S', 'O', 'A', 'P'])
+    await lastFieldInTwoPresses(page, `exam-last-${size.height}`, O)
     await close()
   })
 }
-test(`CF-V3（${at(small)}・最も長い氏名。栄養指導の記録の A と P、どちらも1行）：2つ目の欄は、2回までの押しで選べる`, async ({ browser, page: timer }) => {
+test(`CF-V3（${at(small)}・最も長い氏名。栄養指導の記録の4欄、どれも1行）：いちばん下の P は、1回目の押しで知らせと文の先頭まで送られ、2回目で選べる。続けての2回目の押しは選ばない`, async ({ browser, page: timer }) => {
   const { page, visit, close } = await nutritionReady(browser, timer, small)
-  await collide(page, visit, 'nutrition-records', ['A', 'P'])
-  await choose(page, A, 'mine')
-  await choose(page, P, 'mine')
-  await expect(resumeOf(page)).toBeEnabled()
+  await collide(page, visit, 'nutrition-records', ['S', 'O', 'A', 'P'])
+  await lastFieldInTwoPresses(page, 'nutrition-last-660', 'O（食事・体重・検査で分かったこと）')
   await close()
 })
 
@@ -289,11 +286,15 @@ test(`CF-V19・HZ-110（${at(small)}・最も長い氏名）：確定を止め�
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(await page.evaluate(() => document.activeElement?.textContent ?? ''), '止めたときは、知らせへ移す').toContain('まだ確定へ進んでいません。')
   await expect(field(page, 'A')).toHaveValue('別の画面のA。')
+  const mark = soapPane(page).getByText(/^別の画面の内容（\d\d:\d\d）$/)
+  await expect(mark, '場面：取り込んだ A に印がある').toBeVisible()
   await field(page, 'A').click()
   await page.keyboard.press('End')
-  await page.keyboard.type('続けて書いた架空の評価', { delay: 40 })
+  // 英数字で打つ：日本語の文字は、キー入力でなく文字の差し込みとして届き、フォーカスが移っていても前の欄に入ってしまう
+  await page.keyboard.type(' HbA1c 7.2', { delay: 40 })
+  await expect(mark, '場面：書き始めると、印が外れる').toHaveCount(0)
   await expect(field(page, 'A')).toBeFocused()
-  await expect(field(page, 'A')).toHaveValue('別の画面のA。続けて書いた架空の評価')
+  await expect(field(page, 'A')).toHaveValue('別の画面のA。 HbA1c 7.2')
   await shot(page, 'typed-after-stop')
   await close()
 })

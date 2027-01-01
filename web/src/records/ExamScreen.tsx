@@ -2990,26 +2990,23 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
   // ［テンプレート］の2つのボタンがある見出しの行を1行に収めるため、入りきらない状態では括弧の補足を画面には出さない（V-02。
   // record-templates.md 14.2）。読み上げの文は全文のまま。最後に保存した時刻は確定の帯にも出る。
+  // 残す文を選ぶ間は、選んでいない欄の名前とボタンを1段に並べるので、どの下書きでも短くする（版・保存の時刻は読み上げの文が持つ。CF-V4）
+  const choosingStateShort = isCorrection ? '訂正の下書き' : draft.rewriteOf !== null ? '下書き・書き直し' : '下書き'
   const recordStateShort = choosing !== null
-    ? // 残す文を選ぶ間は、選んでいない欄の名前とボタンを1段に並べるので短くする（版・保存の時刻は読み上げの文が持つ。CF-V4）
-      isCorrection
-      ? '訂正の下書き'
-      : draft.rewriteOf !== null
-        ? '下書き・書き直し'
-        : '下書き'
+    ? choosingStateShort
     : !showEditor
-    ? null
-    : isCorrection
-      ? draft.lastDraftedAt !== null
-        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
-        : null
-      : draft.rewriteOf !== null && draft.versionNumber === 1
-        ? null
-        : draft.recordId === null
-          ? 'まだありません'
-          : templateUndo !== null && draft.lastDraftedAt !== null
-            ? '下書き'
-            : null
+      ? null
+      : isCorrection
+        ? draft.lastDraftedAt !== null
+          ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
+          : null
+        : draft.rewriteOf !== null && draft.versionNumber === 1
+          ? null
+          : draft.recordId === null
+            ? 'まだありません'
+            : templateUndo !== null && draft.lastDraftedAt !== null
+              ? '下書き'
+              : null
 
   const todayPanel = (
     <div
