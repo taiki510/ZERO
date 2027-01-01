@@ -325,7 +325,7 @@ describe('確定（5節。LU-5、REQ-410 の3）', () => {
     show()
     fireEvent.click(await screen.findByRole('button', { name: '内容を確かめて確定する' }))
     const dialog = await screen.findByRole('dialog', { name: '検査の指示を確定する' })
-    expect(dialog.textContent).toMatch(/患者ID 0012340\s架空\s太郎（カクウ\sタロウ）1980\/01\/01（満46歳）\s男/)
+    expect(dialog.querySelector('[data-part="dialog-patient"]')!.textContent).toMatch(/^対象の患者\s*架空\s太郎（カクウ\sタロウ）\s*患者ID 0012340\s*1980\/01\/01（満46歳）\s*男$/)
     expect(dialog.textContent).toContain('本日 09:02 受付　内科　担当 架空 一郎　再診')
     expect(dialog.textContent).toContain('この患者の次の受診日（2026/12/04 より後の最初の受付）に「本日の検査あり」と出ます')
     expect(dialog.textContent).toContain('血液：HbA1c（ZL0001）、空腹時血糖（ZL0002）')

@@ -405,7 +405,7 @@ describe('#1361 保存を断られた後に、下の帯を「保存していま�
     server.saves.push(() => answer(server))
     act(() => saveButton().focus())
     await pressSave()
-    expect(saveState().textContent).toBe('保存できませんでした（下を見てください）')
+    expect(saveState().textContent).toBe('保存できませんでした（上の知らせを見てください）')
     expect(document.activeElement).not.toBe(document.body)
     expect(document.activeElement?.textContent).toMatch(reason)
   })

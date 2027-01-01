@@ -157,6 +157,39 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('#821・HZ-104：修飾語の［外す］を続けて押しても、上がってきた次の修飾語まで外さない', () => {
+  it.each([
+    ['マウスの2度押し（2回目は少し遅れて届く）', 1],
+    ['キーボード（Enter を続けて押す）', 0],
+  ])('%s：外れるのは1つだけ。フォーカスは次の［外す］、最後の1つなら検索の欄（body でない）', async (_, detail) => {
+    serve((url, method) => (url === '/api/encounters/e-1/diseases' && method === 'GET' ? listOf([]) : undefined))
+    show()
+    await openAdd()
+    await pickName('2型', /2型糖尿病/)
+    await addModifier(/急性/)
+    await addModifier(/術後/)
+    const removes = () => screen.getAllByRole<HTMLButtonElement>('button', { name: '外す' })
+    const press = () => {
+      const target = detail === 0 ? (document.activeElement as HTMLElement) : removes()[0]!
+      if (detail === 0 && !fireEvent.keyDown(target, { key: 'Enter' })) return
+      fireEvent.click(target, { detail, clientX: 10, clientY: 10 })
+    }
+    expect(removes()).toHaveLength(2)
+    await act(async () => void (await new Promise((r) => setTimeout(r, 1100)))) // 候補を選んだ後の、続けての押しを受けない間を過ぎる
+    removes()[0]!.focus()
+    press()
+    expect(removes()).toHaveLength(1)
+    expect(document.activeElement).toBe(removes()[0])
+    press() // 続けての押し。同じ場所に「術後」の［外す］が上がってきている
+    expect(removes()).toHaveLength(1)
+    expect(removes()[0]!.closest('li')!.textContent).toContain('術後')
+    await act(async () => void (await new Promise((r) => setTimeout(r, 1100)))) // 続けての押しと数える間を過ぎる
+    press()
+    expect(screen.queryAllByRole('button', { name: '外す' })).toHaveLength(0)
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: '修飾語を探す' }))
+  })
+})
+
 describe('受入条件1：マスタから病名を選び、修飾語・開始日・疑い・主病を付けて確定できる', () => {
   it('AC1_DU1_選んだ病名・修飾語の並び・開始日・疑い・主病が本文に入れたとおり入り、patientId・URL は開いた受付', async () => {
     let added = false
@@ -179,7 +212,7 @@ describe('受入条件1：マスタから病名を選び、修飾語・開始日
     expect(screen.getByText('表示名の見込み：急性2型糖尿病術後')).toBeTruthy()
     confirmOpen()
     const d = dialog()
-    expect(within(d).getByText(/架空\s太郎（カクウ\sタロウ）/)).toBeTruthy()
+    expect(d.querySelector('[data-part="dialog-patient"]')!.textContent).toMatch(/^対象の患者\s*架空\s太郎（カクウ\sタロウ）\s*患者ID 0012340\s*1980\/01\/01（満46歳）\s*男$/)
     expect(within(d).getByText(/本日 09:02 受付/)).toBeTruthy()
     expect(within(d).getByRole('region', { name: '確定する病名の内容' }).tabIndex).toBe(0) // UI-7-1：スクロールする中身に Tab で入れる
     expect(within(d).getByText('急性2型糖尿病術後')).toBeTruthy()

@@ -51,7 +51,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       })
       await field(page, 'P').fill(`${lines('計画')}\n${added}`)
       await save.focus()
-      await expect(state(page)).toHaveText('保存できたか不明（下を見てください）', { timeout: 15_000 })
+      await expect(state(page)).toHaveText('保存できたか不明（上の知らせを見てください）', { timeout: 15_000 })
     }
     const seen = async (where: string, texts: readonly (string | RegExp)[]) => {
       await expect(pane(page).getByText(/していません。/).first()).toBeVisible({ timeout: 15_000 })

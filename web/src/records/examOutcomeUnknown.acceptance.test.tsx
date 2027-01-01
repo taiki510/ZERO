@@ -292,7 +292,7 @@ async function recheck(server: Server) {
 const text = (el: Element = document.body) => (el.textContent ?? '').replace(/\s+/g, ' ')
 const count = (whole: string, part: string) => whole.split(part).length - 1
 /** その文を含む知らせ（目に見えない読み上げだけの文は数えない）。 */
-const noticesWith = (part: string) => [...document.querySelectorAll<HTMLElement>('.notice')].filter((n) => text(n).includes(part))
+const noticesWith = (part: string) => [...document.querySelectorAll<HTMLElement>('.notice, [data-kind]')].filter((n) => text(n).includes(part))
 const shows = (part: string) => noticesWith(part).length > 0
 /** 確定の帯の、保存の状態の文。 */
 const band = () => text(document.querySelector('footer .save-state')!)
@@ -382,7 +382,7 @@ describe('#1521 受入条件1・3：記録の確定が、結果の分からな�
       expect(dialog()).toBeNull()
       const notices = noticesWith(inPane)
       expect(notices).toHaveLength(1)
-      expect(notices[0].classList.contains('notice-warning'), '注意の形').toBe(true)
+      expect(notices[0].getAttribute('data-kind') === 'warning', '注意の形').toBe(true)
       expect(checkButtons()).toHaveLength(1)
       expect(notices[0].contains(checkButtons()[0]), 'ボタンは知らせの中').toBe(true)
       expect(notices[0].compareDocumentPosition(field('subjective')) & Node.DOCUMENT_POSITION_FOLLOWING, '知らせは4欄より上').toBeTruthy()
@@ -445,7 +445,7 @@ describe('#1521 受入条件1・3：記録の確定が、結果の分からな�
     expect(dialog()).toBeNull()
     const told = `確定は終わっていました（10:41）。その後、この記録は${now}。下で確かめてください。`
     expect(noticesWith(told)).toHaveLength(1)
-    expect(noticesWith(told)[0].classList.contains('notice-warning'), '注意の形').toBe(true)
+    expect(noticesWith(told)[0].getAttribute('data-kind') === 'warning', '注意の形').toBe(true)
     expect(text(noticesWith(told)[0])).not.toContain('受付の状態')
     expect(has('確定しました（')).toBe(false)
     expect(has(failedText)).toBe(false)
@@ -624,7 +624,7 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
     const notices = noticesWith(landed(correction))
     expect(notices, '知らせは1つ').toHaveLength(1)
     expect(text(notices[0])).toContain(unreadText(correction))
-    expect(notices[0].classList.contains('notice-warning'), '注意の形').toBe(true)
+    expect(notices[0].getAttribute('data-kind') === 'warning', '注意の形').toBe(true)
     if (reason !== null) expect(shows(reason), '読めなかった理由は今のまま').toBe(true)
     expect(screen.getByRole('heading', { name: '診察' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '受付一覧に戻る' })).toBeTruthy()
@@ -681,7 +681,7 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
     expectNotDone()
     const waiting = noticesWith(readingText(correction))
     expect(waiting).toHaveLength(1)
-    expect(waiting[0].classList.contains('notice-info'), '情報の形').toBe(true)
+    expect(waiting[0].getAttribute('data-kind') === 'info', '情報の形').toBe(true)
     if (document.getElementById('soap-subjective') !== null) {
       expectReadOnly(correction)
       for (const name of names) expect(tryType(name, '待つ間の文'), name).toBe(false)
@@ -720,8 +720,8 @@ describe('#1521 受入条件1：確かめ直しが 200 で、その後に記録�
 const pressAgain = 'もう一度［下書きを保存する］を押してください。'
 const saveUnknown = '保存できたか確かめられませんでした。入力は残っています。'
 const saveUnknownText = (how: string) => (how === '応答がない' ? `${saveUnknown}通信を確かめて、${pressAgain}` : `${saveUnknown}${pressAgain}`)
-const bandUnknown = '保存できたか不明（下を見てください）'
-const bandFailed = '保存できませんでした（下を見てください）'
+const bandUnknown = '保存できたか不明（上の知らせを見てください）'
+const bandFailed = '保存できませんでした（上の知らせを見てください）'
 
 function expectSaveUnknown(how: string, onDirtyChange: ReturnType<typeof vi.fn>, kept: Soap) {
   expect(shows(saveUnknownText(how))).toBe(true)

@@ -11,8 +11,8 @@ const sizes = [
   { width: 1366, height: 660 },
   { width: 1366, height: 768 },
 ]
-// 見出しの行が2段に折れる長さ（13字）
-const longName = '架空 長名前春子左衛門尉子'
+// 見出しの行が2段に折れる長さ（18字。#821 の (3) で見出しの行が詰まり、確定した記録がある受付では13字だと1段に収まるようになった）
+const longName = '架空 長名前春子左衛門尉子長名前春子'
 const soapLabels = [/^S（/, /^O（/, /^A（/, /^P（/]
 
 type Visit = { number: string; patientId: string; encounterId: string; kana: string }

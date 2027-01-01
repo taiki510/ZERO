@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import type { AccessReason, PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
+import { focusIsLost } from '../shell/leaving'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
 import { Button, DateTimeField, formatDate, formatDateTime, fromClinicInputValue, Notice, parseDateInput, parseTimeInput, PatientNumber, toClinicInputValue, ZeroLook } from '../ui'
@@ -67,6 +68,15 @@ function localNow(): { readonly date: string; readonly time: string } {
   return { date: formatDate(date), time }
 }
 
+/**
+ * 診察画面の参照の面での並び（#821。HZ-131・HZ-133）：①測定値のある有効な予診 ②聞き取りだけの有効な予診 ③取消した予診。
+ * 今の血圧を、長い聞き取りや取消した札の下に隠さない。組の中は測った日時の新しい順、同じなら記録した日時の新しい順。予診の画面（P）の並びは変えない。
+ */
+function forReference(rows: readonly PreinterviewRow[]): readonly PreinterviewRow[] {
+  const group = (row: PreinterviewRow) => (row.voiding !== null ? 2 : row.measurements.length > 0 ? 0 : 1)
+  return [...rows].sort((a, b) => group(a) - group(b) || Date.parse(b.measuredAt) - Date.parse(a.measuredAt) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
+}
+
 /** 受付の予診の面。 */
 export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange, onUnclearChange, operations, frame, opening }: Props) {
   const failure = useFailureText()
@@ -115,6 +125,19 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       el.scrollIntoView?.({ block: 'nearest' })
     }, 0)
   }
+  /**
+   * 診察画面の並びの中で、フォーカスのある札（#821、UI-7-9）。読み直して別の画面での取消が当たると、札の中のボタン（［O欄に引用］・［古い版を見る］）が作り直されて消える。
+   * body に落とさず、同じ札の中（［取消した内容を開く］など）に残す。
+   */
+  const heldCard = useRef<string | null>(null)
+  const listRef = useRef<HTMLOListElement>(null)
+  useLayoutEffect(() => {
+    const id = heldCard.current
+    heldCard.current = null
+    if (id === null || !focusIsLost()) return
+    const card = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-preinterview-id]') ?? [])].find((c) => c.dataset.preinterviewId === id)
+    card?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  }, [loaded])
   /** 読みの回。応答は、頼んだときの受付・患者の回にだけ当てる。患者・受付が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる（lessons「画面」）。 */
   const reads = useRef(0)
   const newest = useRef<Promise<readonly PreinterviewRow[] | null> | null>(null)
@@ -127,6 +150,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           const r = await withReason((reason) => fetchPreinterviews(encounterId, patientId, reason))
           if (mine !== reads.current) return newest.current
           if (r.ok && r.value.patientId === patientId && r.value.encounterId === encounterId) {
+            const active = document.activeElement
+            heldCard.current = listRef.current?.contains(active) === true ? (active?.closest<HTMLElement>('[data-preinterview-id]')?.dataset.preinterviewId ?? null) : null
             setLoaded({ kind: 'ok', rows: r.value.preinterviews })
             return r.value.preinterviews
           }
@@ -305,8 +330,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         (loaded.rows.length === 0 ? (
           <p>{limited ? 'この受付に、身長・体重の記録はまだありません。' : 'この受付の予診はまだありません。'}</p>
         ) : (
-          <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
-            {loaded.rows.map((row) => (
+          <ol ref={quotable ? listRef : undefined} className={styles.list} aria-label={quotable ? 'この受付の予診（測定値のあるものが先、取消は最後）' : 'この受付の予診（測った日時の順）'}>
+            {(quotable ? forReference(loaded.rows) : loaded.rows).map((row) => (
               // 版が替わっても同じ札のままにする（押したボタンのフォーカスを失わない）
               <li key={row.preinterviewId}>
                 <PreinterviewView row={row} heading={<>予診（測った日時 <At>{formatDateTime(row.measuredAt)}</At>）</>} measuredInHeading quotable={quotable} actions={editing.actionsOf(row, patientId, encounterId)} />
@@ -363,16 +388,16 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             </Notice>
           ) : (
             items.length === 0 && (
-              <p className="field-hint">
+              <p className={styles.hint}>
                 {limited ? '身長・体重の項目が設定されていません。管理者に設定を頼んでください。' : '測定の項目が設定されていません。管理者に設定を頼んでください（聞き取りだけを記録できます）。'}
               </p>
             )
           )}
-          <div className="preinterview-fields">
+          <div className={styles.fields}>
             {items.map((i) => {
               const answer = outOfRange.find((o) => o.itemId === i.itemId)
               return (
-                <label key={i.itemId} className="preinterview-field">
+                <label key={i.itemId} className={`${styles.field} preinterview-field`}>
                   <span>{i.name}</span>
                   <input
                     ref={inputRef(`item:${i.itemId}`)}
@@ -385,7 +410,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
                   />
                   <span className="unit">{unitLabels[i.unit]}</span>
                   {answer !== undefined && (
-                    <span id={`oor-${i.itemId}`} className="field-hint">
+                    <span id={`oor-${i.itemId}`} className={styles.hint}>
                       入力の確かめ：範囲（{answer.rangeLow}〜{answer.rangeHigh}）の外です。値を確かめてください
                     </span>
                   )}
@@ -394,7 +419,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             })}
           </div>
           {limited ? (
-            <p className="field-hint">身長・体重のほかの値と聞き取りは、この画面では扱いません。</p>
+            <p className={styles.hint}>身長・体重のほかの値と聞き取りは、この画面では扱いません。</p>
           ) : (
             <div className={styles.interview}>
               <div className={styles.head}>

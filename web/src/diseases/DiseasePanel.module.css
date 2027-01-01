@@ -106,6 +106,19 @@
   border: var(--zero-border-width) solid var(--zero-color-border-strong);
 }
 
+/* 確定の窓：項目の名前（「訂正の理由」など）は折らない。長い理由があると、幅を取られて1字ずつ縦に並ぶ。病名と理由は、ますの中で折る */
+.confirmTable th[scope='row'] {
+  white-space: nowrap;
+}
+
+.confirmTable td {
+  overflow-wrap: anywhere;
+}
+
+.dupTitle {
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+}
+
 /* 古い表示：一覧の枠を注意の色の破線にする（14.7。表の中身は消さない）。 */
 .stale {
   border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);

@@ -2,8 +2,9 @@
 // 別の画面で下書きが確定・破棄されていたとき、この画面で書いた文は保存できない。欄は読み直した下書きに替わるので、書いた文をここに残す。
 // 別の下書きへは書かない（写すかどうかは職員が決める）。職員が消すまで残し、画面を離れるときは Workspace の離れる前の窓が知らせる。
 import { useState, type RefObject } from 'react'
-import { Button, Dialog, DialogActions, Notice } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, Notice } from '../ui'
 import styles from './KeptInputs.module.css'
+import parts from './recordParts.module.css'
 
 export type KeptInput = {
   /** 残すたびに変わる番号（描くときの key。1件を消したとき、フォーカスが別の入力の消すボタンに移らないようにする）。 */
@@ -18,7 +19,7 @@ export type KeptInput = {
 
 function Items({ of }: { of: KeptInput }) {
   return of.items.map((item) => (
-    <p key={item.label} className="soap-text">
+    <p key={item.label} className={parts.text}>
       <strong>{item.label}</strong>：{item.text.trim() === '' ? '（空にした）' : item.text}
     </p>
   ))
@@ -45,13 +46,13 @@ export function KeptInputs({ inputs, boxRef, onRemove }: { inputs: readonly Kept
       ))}
       {/* 記録の面では中身の一部しか見えないことがあるので、何を失うか（どの下書きの、どの項目の、どの文か）を窓に全部出す */}
       {removing !== null && (
-        <Dialog title="保存できなかった入力を消す" onCancel={() => setRemoving(null)} fit>
+        <Dialog title="保存できなかった入力を消す" onCancel={() => setRemoving(null)}>
           <p>
             {removing.from}に書いた {removing.items.map((item) => item.label).join('・')} の入力を消します。どの下書きにも入っていません。消した入力は戻せません。要る文を写したか確かめてください。
           </p>
-          <div className="confirm-content" role="region" tabIndex={0} aria-label="消す入力の内容">
+          <DialogBody label="消す入力の内容">
             <Items of={removing} />
-          </div>
+          </DialogBody>
           <DialogActions
             cancel={<Button onClick={() => setRemoving(null)}>やめる</Button>}
             action={

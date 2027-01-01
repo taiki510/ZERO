@@ -174,7 +174,7 @@ function shownIn(dialog: HTMLElement): { soap: Soap; reason: string | null } {
     const shown = within(region).getByRole('heading', { name: headings[name] }).nextElementSibling?.textContent ?? ''
     return shown === '（空）' ? '' : shown
   }
-  const reason = /訂正の理由：(.*)/.exec(region.firstElementChild?.textContent ?? '')?.[1] ?? null
+  const reason = [...region.children].map((child) => /^訂正の理由：(.*)/.exec(child.textContent ?? '')?.[1]).find((found) => found !== undefined) ?? null
   return { soap: { subjective: text('subjective'), objective: text('objective'), assessment: text('assessment'), plan: text('plan') }, reason }
 }
 
@@ -344,10 +344,10 @@ describe('#1138 確定へ進めなかったときと、窓を閉じた後は、�
   }
   it.each([
     // サーバーが保存し終わっていることがあるものは「できませんでした」と言い切らない（#1521）
-    ['500', () => problem(500, 'internal-error'), '保存できたか不明（下を見てください）'],
-    ['応答がない', lost, '保存できたか不明（下を見てください）'],
-    ['403（権限がない）', () => problem(403, 'forbidden'), '保存できませんでした（下を見てください）'],
-    ['400（入力が不正）', () => problem(400, 'validation'), '保存できませんでした（下を見てください）'],
+    ['500', () => problem(500, 'internal-error'), '保存できたか不明（上の知らせを見てください）'],
+    ['応答がない', lost, '保存できたか不明（上の知らせを見てください）'],
+    ['403（権限がない）', () => problem(403, 'forbidden'), '保存できませんでした（上の知らせを見てください）'],
+    ['400（入力が不正）', () => problem(400, 'validation'), '保存できませんでした（上の知らせを見てください）'],
   ])('保存の失敗（%s）：窓を開かず、入力を残して知らせる。欄はまた書けて、書き足した文は次の窓と確定された版に入る', async (_, answer, band) => {
     const server = serve('下書き')
     await open()

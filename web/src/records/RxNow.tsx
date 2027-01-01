@@ -2,7 +2,7 @@
 // 分からないことを「なし」と読ませない：一覧を読めていない・処方を作れたか分からない・窓を開いた後に下書きが現れた、を注意の形で書く。確定は止めない（下書きがあればサーバーが止める）。
 import type { CreateDoubt, PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { Mark } from '../ui'
-import styles from './RxNow.module.css'
+import styles from './confirmLines.module.css'
 
 type Props = {
   /** 処方の一覧から数えた件数。一覧を読めていなければ null。 */

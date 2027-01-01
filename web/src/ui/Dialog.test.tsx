@@ -85,4 +85,58 @@ describe('Dialog（UI-7-6）', () => {
     await act(async () => {})
     expect(document.activeElement).toBe(outside)
   })
+
+  // 窓が、フォーカスを受ける枠（指示の面のタブの中身）の中に出る形。#821（窓を開くボタンの2度押しの2回目は、背景に当たる）
+  function InPane({ onCancel }: { onCancel?: () => void }) {
+    const [cause, setCause] = useState('')
+    return (
+      <div role="tabpanel" tabIndex={0} aria-label="後ろの面">
+        <button type="button">後ろの操作</button>
+        <Dialog title="取消にする" onCancel={onCancel}>
+          {['取り違え', 'その他'].map((c) => (
+            <label key={c}>
+              <input type="radio" name="cause" checked={cause === c} onChange={() => setCause(c)} />
+              {c}
+            </label>
+          ))}
+          <button type="button">やめる</button>
+        </Dialog>
+        <button type="button">後ろの次の操作</button>
+      </div>
+    )
+  }
+
+  it('#821・HZ-006・HZ-104：背景を押しても、ブラウザの既定の動き（後ろの枠へのフォーカスの移動）を止める。窓の中の押下は止めない', () => {
+    render(<InPane />)
+    const dialog = screen.getByRole('dialog')
+    expect(fireEvent.mouseDown(dialog.parentElement!), '背景').toBe(false)
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'やめる' })), '窓の中のボタン').toBe(true)
+    expect(fireEvent.mouseDown(screen.getByRole('radio', { name: '取り違え' })), '窓の中の選択肢').toBe(true)
+  })
+
+  it('#821・HZ-006・HZ-104：窓を包む後ろの枠へフォーカスが出たら、窓に戻す', async () => {
+    render(<InPane />)
+    screen.getByRole('tabpanel').focus()
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 0))
+    })
+    expect(document.activeElement).toBe(screen.getByRole('dialog'))
+  })
+
+  it.each([
+    ['何も選んでいない', null, '取り違え'],
+    ['2つ目を選んでいる', 'その他', 'その他'],
+  ])('#821・UI-7-6：窓の先頭が選択肢の組のとき（%s）、組のどこからでも Shift+Tab は最後の操作へ折り返し、最後の操作の Tab は組へ戻る', (_, chosen, stop) => {
+    render(<InPane />)
+    if (chosen !== null) fireEvent.click(screen.getByRole('radio', { name: chosen }))
+    const last = screen.getByRole('button', { name: 'やめる' })
+    for (const name of ['取り違え', 'その他']) {
+      const radio = screen.getByRole('radio', { name })
+      radio.focus()
+      expect(fireEvent.keyDown(radio, { key: 'Tab', shiftKey: true }), name).toBe(false)
+      expect(document.activeElement, name).toBe(last)
+    }
+    expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: stop }))
+  })
 })

@@ -234,7 +234,7 @@ describe('documents.md 20.11：断りと、刷った後', () => {
     fireEvent.click(within(d).getByRole('button', { name: '閉じる' }))
     await wait.release(server.created(server.printCalls()[0]!.path))
     await registering.release(json({ patientId: 'p-9', patientNumber: '12399', demographicsVersionId: 'v-1', version: 1 }, 201))
-    const notice = (text: RegExp) => [...document.querySelectorAll<HTMLElement>('.notice')].find((n) => text.test(n.textContent))!
+    const notice = (text: RegExp) => [...document.querySelectorAll<HTMLElement>('.notice, [data-kind]')].find((n) => text.test(n.textContent))!
     const [print, registered] = [notice(/印刷の窓を閉じたため/), notice(/に送った前の登録は、登録できました/)]
     expect(print.parentElement).toBe(registered.parentElement)
     expect(print.parentElement!.className).toContain('lateNotice')

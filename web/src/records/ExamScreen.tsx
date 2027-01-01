@@ -10,12 +10,13 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateTimeField, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, joinClinicInput, Mark, Notice, PatientNumber, splitClinicInput, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, DateTimeField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, holdRepress, holdRepressKey, joinClinicInput, Mark, Notice, PatientNumber, splitClinicInput, StateLabel, Tabs, toClinicInputValue, ZeroLook, type TabItem } from '../ui'
 import { dialogIsOpen, notProceeded, useWindowGate } from '../shell/leaving'
 import type { BackgroundInput } from '../shell/unsaved'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
+import parts from './recordParts.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { leftRxAsk, leftRxUnread } from '../prescriptions/correctionText'
 import { PrescriptionPanel, type CreateDoubt, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
@@ -98,6 +99,7 @@ import {
   type SaveUnknown,
 } from './leaveExam'
 import { RxNow } from './RxNow'
+import lineStyles from './confirmLines.module.css'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { CarePlanReviewLine, DocumentsPane } from '../documents/DocumentsPane'
@@ -282,8 +284,8 @@ const saveFailedText = '保存できませんでした'
 /** 記録の確定を断られたときの文の始まり（onProblem が、確定の失敗かどうかをこれで見分ける）。 */
 const finalizeFailedText = '確定できませんでした'
 /** 確定の帯の、保存の状態の文。断られたと決まるものと、サーバーで終わったか分からないものを分ける（visit-flow.md 14.6。#1521）。 */
-const bandFailed = `${saveFailedText}（下を見てください）`
-const bandUnknown = '保存できたか不明（下を見てください）'
+const bandFailed = `${saveFailedText}（上の知らせを見てください）`
+const bandUnknown = '保存できたか不明（上の知らせを見てください）'
 /** 保存の結果が分からない（応答なし・5xx・読めない 200）：サーバーでは終わっていることがあるので、できなかったと言い切らない（#1508・#1521）。 */
 const cannotTell = '保存できたか確かめられませんでした。入力は残っています。'
 const cannotTellSaved = ({ noResponse }: SaveUnknown): string => `${cannotTell}${noResponse ? '通信を確かめて、' : ''}もう一度［下書きを保存する］を押してください。`
@@ -439,6 +441,29 @@ function voidedLines(after: VoidedAfter, rx: RxCounts | null, canPrescribe: bool
   return lines
 }
 
+/**
+ * 記録の取消の窓の、送らずに見せる1行：この受付に取消されずに残るもの（record-corrections.md 16.5。HZ-118・HZ-503・HZ-508）。
+ * count は生きている件数で、null は読み込み中・読めない（「なし」と読ませない）。依頼は栄養指導の依頼（［依頼］のタブと同じ短い名前）。詳しい文は、窓の送る区画の中にある。
+ */
+function VoidLeft({ items }: { items: readonly { readonly name: string; readonly count: number | null }[] }) {
+  const left = items.filter((i) => i.count !== null && i.count > 0).map((i) => `${i.name} ${i.count}件`)
+  const unread = items.filter((i) => i.count === null).map((i) => i.name)
+  return (
+    <>
+      {left.length > 0 && (
+        <>
+          <strong>{left.join('・')}</strong>は、取消されずに残ります。
+        </>
+      )}
+      {unread.length > 0 && (
+        <strong>
+          {unread.join('・')}が残っているかは、確かめられませんでした。
+        </strong>
+      )}
+    </>
+  )
+}
+
 /** 確かめ直して、確定は終わっていたと分かった知らせ。今の状態を読み直すまで（info）と、その後に取消・訂正されていた・読み直せなかったとき（warning）は、完了の形にしない（#1521）。 */
 type Landed = { readonly told: string; readonly kind: 'info' | 'warning' }
 type AfterWork = string | VoidedAfter | Landed
@@ -466,7 +491,16 @@ function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | 
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = 'none', labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+/** 診察画面。中の部品をすべて、見た目の決まりの形で出す（#821）。 */
+export function ExamScreen(props: Props) {
+  return (
+    <ZeroLook>
+      <ExamScreenBody {...props} />
+    </ZeroLook>
+  )
+}
+
+function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = 'none', labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -810,8 +844,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     const row = objectiveBoxRef.current?.querySelector<HTMLElement>('li[data-source-state="superseded"], li[data-source-state="withdrawn"]')
     const button = row?.querySelector<HTMLElement>('button[data-requote]') ?? row?.querySelector<HTMLElement>('button[data-remove]')
     if (row === undefined || row === null || button === undefined || button === null) return false
+    // 行が欄より高いときは、行の先頭（取り消された検査結果の囲み。値より先に読む文）を見せる。ボタンへ移すときに送り直さない（UI-4-7、HZ-528）
     row.scrollIntoView?.({ block: 'nearest' })
-    button.focus()
+    row.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
+    button.focus({ preventScroll: true })
     return true
   }, [])
   useLayoutEffect(() => {
@@ -830,6 +866,26 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     // 確定へ進む操作の途中で断られたときも知らせへ移す（続けての Enter が、読む前に確定の窓を開かないように。#1508）
     if (lost || rebuilt || now === finalizeButtonRef.current) quoteNoticeRef.current?.focus()
   }, [quoteFocus, focusStoppedRow])
+  // 確定の窓を開いた後に、区画の先頭の行（処方・検査の指示・依頼）が新しく注意になったら、区画を先頭まで送る：長い記録を読んでいる途中で、
+  // 送って隠れた注意に気づかずに確定しない（HZ-115）。フォーカスは動かさない。送った後は、確定を止める判断に使えないので送らない（#821）
+  const confirmBodyRef = useRef<HTMLElement>(null)
+  const cautions = [
+    canPrescribe && (rxSummary === null || rxDoubt === 'unread'),
+    canPrescribe && rxDoubt === 'unsure',
+    canPrescribe && rxSummary !== null && rxSummary.drafts > 0,
+    canPrescribe && labSummary.kind !== 'ok',
+    canRequestNutrition && (nrSummary.kind !== 'ok' || nrHeld !== 'none'),
+  ]
+    .map(Number)
+    .join('')
+  const cautionsBefore = useRef(cautions)
+  const confirmPhase = confirm?.phase ?? null
+  useLayoutEffect(() => {
+    const before = cautionsBefore.current
+    cautionsBefore.current = cautions
+    if (confirmPhase !== 'confirm' || confirmBodyRef.current === null) return
+    if ([...cautions].some((c, i) => c === '1' && before[i] !== '1')) confirmBodyRef.current.scrollTop = 0
+  }, [cautions, confirmPhase])
   const stopNoticeRef = useRef<HTMLDivElement>(null)
   const stopText = confirm?.stop?.text ?? null
   useEffect(() => {
@@ -1176,7 +1232,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
         setSave({ kind: 'failed', message: bandFailed })
         return
       }
-      setSave({ kind: 'failed', message: `${what}（下を見てください）` })
+      setSave({ kind: 'failed', message: `${what}（上の知らせを見てください）` })
       if (what === saveFailedText && problem.status === 429) {
         setSaveFailure(saveTooMany)
         return
@@ -2118,10 +2174,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
           <h2 id="exam-title" ref={errorTitleRef} tabIndex={-1} className={styles.title}>
             診察
           </h2>
-          <span className={styles.spacer} />
-          <button type="button" ref={backRef} onClick={onBack}>
+          <Button ref={backRef} className={styles.back} onClick={onBack}>
             受付一覧に戻る
-          </button>
+          </Button>
         </header>
         <div className={styles.errorBody}>
           {/* 確定・取消・破棄は終わったのに、後の読み直しだけが失敗した：できていないと思わせない（#1201） */}
@@ -2250,10 +2305,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
           <p role="status" className={styles.title}>
             診察画面を読み込んでいます…
           </p>
-          <span className={styles.spacer} />
-          <button type="button" onClick={onBack}>
+          <Button className={styles.back} onClick={onBack}>
             受付一覧に戻る
-          </button>
+          </Button>
         </header>
         <div className={styles.panes}>
           {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
@@ -2352,6 +2406,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     (encounter.revert.operation === 'record.physician.write' ? canExamWrite : encounter.revert.operation === 'appointment.manage' ? canManageReception : false)
       ? encounter.revert
       : null
+  /** 診察を始めると［状態を戻す］が出る（始める前と、始めた後の読み直しを待つ間）。 */
+  const revertLater = onReopen !== undefined && canExamWrite && (encounter.status === 'accepted' || (encounter.status === 'in_examination' && encounter.revert === null && encounter.statusSequence === null))
   /** ［状態を戻す］が押せる形で出ているか（処方・検査の面の案内の出し分け。PR #924 の臨床安全の S1） */
   const revertable = revertOption !== null && revertOption.blockedBy === null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
@@ -2481,10 +2537,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
   /** 入口を確定の帯に出すとき（書き始めて書きかけになったら、理由の文と一緒に4欄の下へ移す。開いている段W1 は動かさない）。 */
   const rewriteInBar = rewriteAvailable && rewriteAtTop && (rewriteOpen || !dirty)
   const rewriteEntryButton = (
-    <button
-      type="button"
+    <Button
+      variant="quiet"
       ref={rewriteEntryRef}
-      className={styles.quietAction}
       disabled={draft.recordId !== null || dirty || rewriteOpen}
       onClick={() => {
         rewriteRequestId.current = newRequestId()
@@ -2492,7 +2547,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       }}
     >
       取消した記録を写して書き直す
-    </button>
+    </Button>
   )
   const rewritePanel =
     rewriteAvailable && rewriteOpen ? (
@@ -2513,7 +2568,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
     <>
       <p>
         {rewriteEntryButton}
-        {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
+        {(draft.recordId !== null || dirty) && <span className={styles.hint}>書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
       </p>
       {rewritePanel}
     </>
@@ -2787,6 +2842,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       ]
     : null
 
+  const nutritionUnread = nrSummary.kind !== 'ok' || nrHeld !== 'none'
   const confirmGroups = groupQuotations(confirm?.quotations ?? [])
   const confirmCounts = countStates(confirmGroups)
 
@@ -2795,9 +2851,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
       {/* 見出しの行（対象の患者と受付、受付の状態）。上に留める（UI-3-7。今は書き始めると画面の外に出ていた） */}
       <header ref={headRef} className={styles.head}>
         {title}
-        <span>{encounterLine}</span>
+        <span className={styles.encounterLine}>{encounterLine}</span>
         <span>
-          受付の状態：<strong>{statusLabels[encounter.status]}</strong>
+          受付の状態：<strong className={styles.status}>{statusLabels[encounter.status]}</strong>
         </span>
         {/* ［状態を戻す］（14.8）：出し分けは受付一覧の帯と同じ（14.6 の表。1件の受付の応答の revert と自分の権限）。窓を開くだけなので、ふつうの形 */}
         {revertOption !== null && (
@@ -2812,10 +2868,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
             状態を戻す
           </Button>
         )}
-        <span className={styles.spacer} />
-        <button type="button" ref={backRef} onClick={onBack}>
+        {/* 診察を始めると［状態を戻す］が後から出る職員には、同じ幅の空きを先に取る：見出しの段の数と、下の面の位置を変えない（P-11、UI-6-1。#821） */}
+        {revertOption === null && revertLater && <span aria-hidden="true" className={styles.revertSpace} data-text="状態を戻す" />}
+        <Button ref={backRef} className={styles.back} onClick={onBack}>
           受付一覧に戻る
-        </button>
+        </Button>
       </header>
 
       <div className={[styles.panes, columnNotice ? styles.panesWithNotice : ''].filter(Boolean).join(' ')}>
@@ -2845,9 +2902,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               {clinicalInput === null ? (
                 <span>
                   診療の日時：{formatDateTime(draft.clinicalAt)}{' '}
-                  <button type="button" ref={clinicalEditRef} disabled={readOnly || !showEditor} onClick={() => setClinicalInput(splitClinicInput(draft.clinicalAt))}>
+                  <Button variant="quiet" ref={clinicalEditRef} disabled={readOnly || !showEditor} onClick={() => setClinicalInput(splitClinicInput(draft.clinicalAt))}>
                     直す
-                  </button>
+                  </Button>
                 </span>
               ) : (
                 // 2つの欄で1つの値なので、欄を離れたときの保存は、フォーカスが1組の外へ出たときだけ（日付から時刻へ移った時点で保存すると、新しい日付と古い時刻の組が残る。#777）
@@ -2955,11 +3012,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               </div>
             ) : !started ? (
               <div>
-                <p>この受付はまだ「{statusLabels[encounter.status]}」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
+                <p>まだ診察を始めていません（{statusLabels[encounter.status]}）。［診察を始める］を押すと記録を書けます。</p>
                 {revertedNotice !== null && <Notice kind="info">{revertedNotice}</Notice>}
-                <button type="button" ref={startRef} className="primary" onClick={() => void doStart()}>
+                <Button variant="primary" ref={startRef} onClick={() => void doStart()}>
                   診察を始める
-                </button>
+                </Button>
               </div>
             ) : null}
 
@@ -3036,7 +3093,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, onAdde
               </p>
               <QuoteContext value={quoting}>
               <div
-                className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : 'soap-draft'].filter(Boolean).join(' ')}
+                className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : `${parts.draft} soap-draft`].filter(Boolean).join(' ')}
                 data-record-editor=""
                 style={{ '--quote-head-extra': `${quoteHeadExtra}px` } as CSSProperties}
               >
@@ -3062,13 +3119,13 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </div>
               </QuoteContext>
               {isCorrection && (
-                <div className="correction-reason" data-record-editor="">
+                <div data-record-editor="">
                   <ReasonField id="correction-reason" label="訂正の理由*" caution={correctionReasonCaution} value={reasonInput} readOnly={readOnly} onChange={(v) => setReasonInput(v)} />
-                  <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
+                  <p className={parts.hint}>訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
                   {baseVersion !== undefined && (
-                    <details className="base-version">
+                    <details className={styles.baseVersion}>
                       <summary>元の版（第{baseVersion.versionNumber}版）を見る</summary>
-                      <p className="version-band">
+                      <p className={parts.band}>
                         元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatDateTime(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
                       </p>
                       <SoapView
@@ -3094,33 +3151,34 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                   const quoted = <FinalizedQuotations quotations={v.quotations} place="own" patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} />
                   const canAct = v.voiding === null && started && block === null && encounter.status !== 'cancelled' && draft.recordId === null
                   return (
-                    <article key={v.versionId} className={v.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={v.recordId}>
+                    <article key={v.versionId} className={`finalized-record ${styles.card} ${v.voiding !== null ? styles.cardVoided : ''}`} data-record-id={v.recordId}>
                       <h4>
-                        記録{i + 1}　
+                        {`記録${i + 1}　`}
+                        {/* 状態は札の文字で読ませる（ui-guidelines.md 4節）。札は折り返さないので、職員・日時・理由は札の外に置く */}
+                        {v.voiding !== null ? <StateLabel kind="voided" /> : v.versionNumber >= 2 ? <StateLabel kind="corrected">訂正あり</StateLabel> : <StateLabel kind="confirmed" />}
                         {v.voiding !== null
-                          ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
-                          : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
+                          ? `（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
+                          : `（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
                         {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatDateTime(v.clinicalAt)}
                         {liveAddendaBadge(v.addenda) !== null && `　${liveAddendaBadge(v.addenda)}`}
                       </h4>
                       {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} quoted={v.quotations.length > 0} quotations={quoted} /> : <SoapView soap={v} quoted={v.quotations.length > 0} quotations={quoted} />}
-                      {correctingThis && <p className="field-hint">この記録の訂正の下書きを、上で書いています。</p>}
-                      <div className="form-actions">
+                      {correctingThis && <p className={parts.hint}>この記録の訂正の下書きを、上で書いています。</p>}
+                      <div className={parts.actions}>
                         {canAct && (
-                          <button type="button" disabled={correcting} onClick={() => void doStartCorrection(v)}>
+                          <Button disabled={correcting} onClick={() => void doStartCorrection(v)}>
                             訂正する
-                          </button>
+                          </Button>
                         )}
                         {(v.versionNumber >= 2 || v.voiding !== null) && (
-                          <button type="button" aria-expanded={versionsOf === v.recordId} onClick={() => setVersionsOf(versionsOf === v.recordId ? null : v.recordId)}>
+                          <Button aria-expanded={versionsOf === v.recordId} onClick={() => setVersionsOf(versionsOf === v.recordId ? null : v.recordId)}>
                             古い版を見る
-                          </button>
+                          </Button>
                         )}
-                        <span className="spacer" />
                         {canAct && (
-                          <button
-                            type="button"
-                            className="danger"
+                          <Button
+                            variant="heavy"
+                            className={parts.heavy}
                             onClick={() => {
                               // AD-5：有効な追記があれば、取消の確かめを開かずに先に知らせる（最後はサーバーの 409 が止める）。
                               const live = [
@@ -3137,9 +3195,9 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                             }}
                           >
                             取消にする
-                          </button>
+                          </Button>
                         )}
-                        {correctingThis && <span className="field-hint">訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
+                        {correctingThis && <span className={parts.hint}>訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
                       </div>
                       {addendaBlock?.recordId === v.recordId && (
                         <div ref={addendaBlockRef} tabIndex={-1}>
@@ -3170,9 +3228,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               )}
               {!showEditor && started && block === null && (
                 <p>
-                  <button type="button" onClick={startNewRecord}>
-                    この受付に新しい記録を書く
-                  </button>{' '}
+                  <Button onClick={startNewRecord}>この受付に新しい記録を書く</Button>{' '}
                   確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
                 </p>
               )}
@@ -3195,9 +3251,9 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         {showEditor && (
           <div className={styles.barActions}>
             <div className={styles.barSave}>
-              <button type="button" ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => { showWrongClinical(); void saveNow() }}>
+              <Button ref={saveButtonRef} disabled={readOnly || !dirty} onClick={() => { showWrongClinical(); void saveNow() }}>
                 下書きを保存する
-              </button>
+              </Button>
               <span role="status" ref={saveStateRef} tabIndex={-1} className="save-state">
                 {save.kind === 'saving' && '保存しています…'}
                 {save.kind !== 'saving' && save.kind !== 'failed' && unsaved && '保存していない変更があります'}
@@ -3206,27 +3262,25 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </span>
               {rewriteInBar && rewriteEntryButton}
               {draft.recordId !== null && (
-                <button type="button" disabled={block !== null || confirm !== null || toConfirm || draftStale} onPointerDown={startPress} onClick={(e) => pressDiscard(e.detail)}>
+                <Button variant="quiet" disabled={block !== null || confirm !== null || toConfirm || draftStale} onPointerDown={startPress} onClick={(e) => pressDiscard(e.detail)}>
                   下書きを破棄する
-                </button>
+                </Button>
               )}
             </div>
             <div className={styles.barFinalize}>
               {firstDraftTab !== undefined && started && block === null && (
-                <button
-                  type="button"
+                <Button
                   onClick={() => {
                     selectTab(firstDraftTab)
                     document.getElementById(`exam-tab-${firstDraftTab}`)?.focus()
                   }}
                 >
                   {orderTabNames[firstDraftTab]}の面を開く
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <Button
+                variant="heavy"
                 ref={finalizeButtonRef}
-                className="primary"
                 disabled={cannotFinalizeNow || !canFinalize || finalizeBlockedReason !== null}
                 // 進んでいる間は disabled にしない（フォーカスをボタンに残す。UI-7-6）。押しても何もしない（pressFinalize）
                 aria-disabled={toConfirm || undefined}
@@ -3234,7 +3288,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                 onClick={(e) => pressFinalize(e.detail)}
               >
                 {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -3244,72 +3298,78 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           {/* 処方の訂正の下書きは記録の確定を止めず、記録の確定では確定しない（prescriptions-ui.md 14.4） */}
           {canPrescribe && rxSummary !== null && rxSummary.correcting > 0 && <span>処方の訂正中：{rxSummary.correcting}件（この確定には入りません）</span>}
           {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}
-          {showEditor && finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+          {showEditor && finalizeBlockedReason !== null && started && block === null && <span className={styles.barReason}>{finalizeBlockedReason}</span>}
         </div>
       </footer>
 
       {confirm !== null && (
-        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : closeConfirm} fit>
-          <p>
-            患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-          </p>
-          <p>
-            {encounterLine}　診療の日時 {formatDateTime(confirm.clinicalAt)}
-          </p>
+        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : closeConfirm}>
+          <DialogPatient
+            name={patient.name}
+            nameKana={patient.nameKana}
+            patientNumber={<PatientNumber value={patient.patientNumber} />}
+            birth={formatBirth(patient.birthDate, patient.age)}
+            sex={sexLabels[patient.sex]}
+          />
+          <DialogContext>
+            <span>{encounterLine}</span>
+            <span>診療の日時 {formatDateTime(confirm.clinicalAt)}</span>
+          </DialogContext>
           {confirm.versionNumber > 1 ? (
-            <>
-              <p>
-                第{confirm.versionNumber - 1}版 → 第{confirm.versionNumber}版（第{confirm.versionNumber - 1}版は「訂正済み」として残り、書き換えられません）。
-                {/* 「診察終了」から戻した「診察中」の受付では、訂正の確定でも「診察終了」に進む（設計 4.2 の注。PR #924 の M2） */}
-                {encounter.status === 'in_examination' ? `受付の状態は「${statusLabels.examination_finished}」になります。` : '受付の状態は変わりません。'}
-              </p>
-            </>
+            <p>
+              第{confirm.versionNumber - 1}版 → 第{confirm.versionNumber}版（第{confirm.versionNumber - 1}版は「訂正済み」として残り、書き換えられません）。
+              {/* 「診察終了」から戻した「診察中」の受付では、訂正の確定でも「診察終了」に進む（設計 4.2 の注。PR #924 の M2） */}
+              {encounter.status === 'in_examination' ? `受付の状態は「${statusLabels.examination_finished}」になります。` : '受付の状態は変わりません。'}
+            </p>
           ) : (
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
           )}
-          {canPrescribe && <RxNow summary={rxSummary} doubt={rxDoubt} sent={confirm.phase !== 'confirm'} />}
-          {canPrescribe && (
-            <p>
-              この受付の検査の指示：
-              {labSummary.kind !== 'ok'
-                ? '確かめられませんでした'
-                : labSummary.finalized === 0
-                  ? 'なし'
-                  : `確定 ${labSummary.finalized} 件（${(['same_day', 'next_visit', 'date'] as const)
+          {/* 次回の目安は確定の対象でない（窓の［確定する］は目安を送らない。14.3）ので、送ると隠れる区画には入れない。入力中でも確定は止めない */}
+          {canPrescribe && <p className={lineStyles.line}>{guideSummary.editing ? <Mark kind="caution">次回の目安を入力していますが、保存していません。確定しても目安は残りません。</Mark> : guideSummary.band}</p>}
+          {/* 中身の区画だけがスクロールする（V-07）。Tab で入れて、キーボードだけで最後まで読める（UI-7-1） */}
+          <DialogBody label="確定する記録の内容" bodyRef={confirmBodyRef}>
+            {/* この受付の処方・検査の指示・依頼は、開いた直後に送らずに読める区画の先頭に置く（HZ-115。#821 の画面の設計の追補2節）。読めないことを「なし」と読ませない */}
+            <div className={lineStyles.lines}>
+              {canPrescribe && <RxNow summary={rxSummary} doubt={rxDoubt} sent={confirm.phase !== 'confirm'} />}
+              {canPrescribe && (
+                <p className={lineStyles.line}>
+                  この受付の検査の指示：
+                  {labSummary.kind !== 'ok' ? (
+                    <Mark kind="caution">確かめられませんでした</Mark>
+                  ) : labSummary.finalized === 0 ? (
+                    'なし'
+                  ) : (
+                    `確定 ${labSummary.finalized} 件（${(['same_day', 'next_visit', 'date'] as const)
                       .filter((t) => labSummary.finalizedByTiming[t] > 0)
                       .map((t) => `${labTimingLabels[t] === '日付を決める' ? '日付' : labTimingLabels[t]} ${labSummary.finalizedByTiming[t]}`)
-                      .join('・')}）`}
-              。記録を確定すると、この受付に検査の指示を足せなくなります。
-            </p>
-          )}
-          {canRequestNutrition && (
-            <p>
-              この受付の栄養指導の依頼：{nrSummary.kind !== 'ok' || nrHeld !== 'none' ? '確かめられませんでした' : nrSummary.finalized === 0 ? 'なし' : `確定 ${nrSummary.finalized} 件`}。記録を確定すると、この受付に依頼を足せなくなります。
-            </p>
-          )}
-          {/* 次回の目安は確定の対象でない（窓の［確定する］は目安を送らない。14.3）。入力中でも確定は止めない */}
-          {canPrescribe &&
-            (guideSummary.editing ? (
-              <Notice kind="warning">次回の目安を入力していますが、保存していません。確定しても目安は残りません。</Notice>
-            ) : (
-              <p>{guideSummary.band}</p>
-            ))}
-          {/* 中身の区画だけがスクロールする（V-07）。Tab で入れて、キーボードだけで最後まで読める（UI-7-1） */}
-          <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する記録の内容">
-            {/* 注意・理由（500文字まで）・書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
-            {kept.length > 0 && (
-              <Notice kind="warning">
-                保存できなかった入力（{[...new Set(kept.map((k) => k.from))].join('・')}に書いたもの）が残っています。写した文のほかは、この内容に入っていません。
-              </Notice>
-            )}
-            {confirm.versionNumber > 1 && <p className="soap-text">訂正の理由：{confirm.reason}</p>}
+                      .join('・')}）`
+                  )}
+                  。記録を確定すると、この受付に検査の指示を足せなくなります。
+                </p>
+              )}
+              {canRequestNutrition && (
+                <p className={lineStyles.line}>
+                  この受付の栄養指導の依頼：
+                  {nutritionUnread ? <Mark kind="caution">確かめられませんでした</Mark> : nrSummary.kind === 'ok' && nrSummary.finalized > 0 ? `確定 ${nrSummary.finalized} 件` : 'なし'}
+                  。記録を確定すると、この受付に依頼を足せなくなります。
+                </p>
+              )}
+              {/* 注意・理由（500文字まで）・書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
+              {kept.length > 0 && (
+                <p className={lineStyles.line}>
+                  <Mark kind="caution">{`保存できなかった入力（${[...new Set(kept.map((k) => k.from))].join('・')}に書いたもの）が残っています。写した文のほかは、この内容に入っていません。`}</Mark>
+                </p>
+              )}
+            </div>
+            {confirmCounts.unknown > 0 && <Notice kind="warning">出所の状態を確かめられなかった引用が {confirmCounts.unknown}件あります（確定のときにサーバーが確かめます）。</Notice>}
+            {confirm.versionNumber > 1 && <p className={parts.text}>訂正の理由：{confirm.reason}</p>}
             {confirm.rewriteOf !== null && (
               <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
             )}
             {soapFields.map((f) => (
               <div key={f}>
-                <h4>{soapLabels[f]}</h4>
-                <p className="soap-text">{soapText(confirm.soap[f], f === 'objective' && confirm.quotations.length > 0)}</p>
+                <h4 className={parts.fieldTitle}>{soapLabels[f]}</h4>
+                <p className={`${parts.text} ${styles.confirmText}`}>{soapText(confirm.soap[f], f === 'objective' && confirm.quotations.length > 0)}</p>
                 {f === 'objective' && confirmGroups.length > 0 && (
                   <QuotationBox groups={confirmGroups}>
                     {confirmGroups.map((g) => (
@@ -3319,35 +3379,39 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                 )}
               </div>
             ))}
-          </div>
+          </DialogBody>
           {confirm.stop !== null && (
-            <div ref={stopNoticeRef} tabIndex={-1}>
+            <div ref={stopNoticeRef} tabIndex={-1} className={lineStyles.notice}>
               <Notice kind="error">{confirm.stop.text}</Notice>
             </div>
           )}
-          {confirm.stop === null && confirmCounts.changed > 0 && (
-            <Notice kind="warning">確定できない理由：出所が変わった引用が {confirmCounts.changed}件あります。外すか、今の値で引用し直してください。</Notice>
-          )}
-          {confirmCounts.unknown > 0 && <Notice kind="warning">出所の状態を確かめられなかった引用が {confirmCounts.unknown}件あります（確定のときにサーバーが確かめます）。</Notice>}
           {confirm.phase === 'unknown' && (
-            <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。</Notice>
+            <div className={lineStyles.notice}>
+              <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。</Notice>
+            </div>
           )}
           {confirm.phase === 'sending' && <p role="status">確定しています…</p>}
-          <div className="dialog-actions">
-            <button type="button" disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
-              やめる
-            </button>
-            <span className="spacer" />
-            {confirm.phase === 'unknown' ? (
-              <button type="button" className="primary" onClick={() => void sendFinalize(confirm)}>
-                確定されたか確かめる
-              </button>
-            ) : (
-              <button type="button" className="primary" disabled={confirm.phase === 'sending' || confirmCounts.changed > 0 || (confirm.stop !== null && !confirm.stop.retry)} onClick={() => void sendFinalize(confirm)}>
-                {confirm.versionNumber > 1 ? '訂正を確定する' : '確定する'}
-              </button>
-            )}
-          </div>
+          {confirm.stop === null && confirmCounts.changed > 0 && (
+            <DialogCannot>確定できない理由：出所が変わった引用が {confirmCounts.changed}件あります。外すか、今の値で引用し直してください。</DialogCannot>
+          )}
+          <DialogActions
+            cancel={
+              <Button disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
+                やめる
+              </Button>
+            }
+            action={
+              confirm.phase === 'unknown' ? (
+                <Button variant="heavy" onClick={() => void sendFinalize(confirm)}>
+                  確定されたか確かめる
+                </Button>
+              ) : (
+                <Button variant="heavy" disabled={confirm.phase === 'sending' || confirmCounts.changed > 0 || (confirm.stop !== null && !confirm.stop.retry)} onClick={() => void sendFinalize(confirm)}>
+                  {confirm.versionNumber > 1 ? '訂正を確定する' : '確定する'}
+                </Button>
+              )
+            }
+          />
         </Dialog>
       )}
       {templateOpen !== null && (
@@ -3377,36 +3441,52 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           onCancel={() => setVoidTarget(null)}
           onSubmit={(reason) => void sendVoid(reason)}
         >
-          <div className="confirm-content">
+          <DialogBody label="取消する記録の内容">
+            {/* 取消す版の中身を先頭に置く：同じ受付に記録が2件あるとき、開いた直後に取り違えに気づけるように（16.5。#821） */}
             <SoapView
               soap={voidTarget.version}
               quoted={voidTarget.version.quotations.length > 0}
               quotations={<FinalizedQuotations quotations={voidTarget.version.quotations} place="own" patient={patient} accessReason={accessReason} />}
             />
+            <p>取消した記録は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
+            {canPrescribe && rxSummary !== null && rxSummary.finalized + rxSummary.drafts > 0 && (
+              <p>
+                この受付の処方（確定 {rxSummary.finalized}件・下書き {rxSummary.drafts}件）は、記録を取消しても取消されません。
+              </p>
+            )}
+            {canPrescribe && rxSummary === null && <p>この受付の処方が残っているかを確かめられませんでした（記録を取消しても、処方は取消されません）。</p>}
+            {canPrescribe && labSummary.kind === 'ok' && labSummary.finalized > 0 && (
+              <p>
+                この受付の検査の指示（確定 {labSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の指示なら、検査の面で［取消にする］を使ってください（取消さないと、次の受付で「本日の検査あり」と出ます）。
+              </p>
+            )}
+            {canPrescribe && labSummary.kind !== 'ok' && <p>この受付の検査の指示が残っているかを確かめられませんでした（記録を取消しても、検査の指示は取消されません）。</p>}
+            {canRequestNutrition && nrSummary.kind === 'ok' && nrSummary.finalized > 0 && (
+              <p>
+                この受付の栄養指導の依頼（確定 {nrSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の依頼なら、依頼の面で［取消にする］を使ってください（取消さないと、管理栄養士の一覧に出たままです）。
+              </p>
+            )}
+            {canRequestNutrition && nrSummary.kind !== 'ok' && <p>この受付の栄養指導の依頼が残っているかを確かめられませんでした（記録を取消しても、依頼は取消されません）。</p>}
+            <p>書き直せるのは、同じ日（{formatDateOf(encounter.acceptedAt)}）の受付だけです。別の日の受付には書き直せません。</p>
+          </DialogBody>
+          {/* 短い記録でも送らないと見えなくなるので、戻せないこと・残るもの・書き直しでないことは、区画の外（理由の欄のすぐ上）に留める（HZ-118。16.5）。
+              高さ 660 の画面で区画に4行ほど残すため、残るものは1行、書き直しの文は2行に収まる長さにする（詳しい文は区画の中） */}
+          <div className={styles.voidNotes}>
+            <p>
+              <strong>取消は元に戻せません。</strong>
+              <VoidLeft
+                items={[
+                  ...(canPrescribe ? [{ name: '処方', count: rxSummary === null ? null : rxSummary.finalized + rxSummary.drafts }] : []),
+                  ...(canPrescribe ? [{ name: '検査の指示', count: labSummary.kind === 'ok' ? labSummary.finalized : null }] : []),
+                  ...(canRequestNutrition ? [{ name: '依頼', count: nrSummary.kind === 'ok' ? nrSummary.finalized : null }] : []),
+                ]}
+              />
+            </p>
+            <p>
+              <strong>取消は、正しい患者への書き直しではありません。</strong>
+              別の患者の記録なら、取消の後に、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。
+            </p>
           </div>
-          <p>
-            <strong>取消は、正しい患者への書き直しではありません。</strong>
-            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {formatDateOf(encounter.acceptedAt)} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
-          </p>
-          <p>取消した記録は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
-          {canPrescribe && rxSummary !== null && rxSummary.finalized + rxSummary.drafts > 0 && (
-            <p>
-              この受付の処方（確定 {rxSummary.finalized}件・下書き {rxSummary.drafts}件）は、記録を取消しても取消されません。
-            </p>
-          )}
-          {canPrescribe && rxSummary === null && <p>この受付の処方が残っているかを確かめられませんでした（記録を取消しても、処方は取消されません）。</p>}
-          {canPrescribe && labSummary.kind === 'ok' && labSummary.finalized > 0 && (
-            <p>
-              この受付の検査の指示（確定 {labSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の指示なら、検査の面で［取消にする］を使ってください（取消さないと、次の受付で「本日の検査あり」と出ます）。
-            </p>
-          )}
-          {canPrescribe && labSummary.kind !== 'ok' && <p>この受付の検査の指示が残っているかを確かめられませんでした（記録を取消しても、検査の指示は取消されません）。</p>}
-          {canRequestNutrition && nrSummary.kind === 'ok' && nrSummary.finalized > 0 && (
-            <p>
-              この受付の栄養指導の依頼（確定 {nrSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の依頼なら、依頼の面で［取消にする］を使ってください（取消さないと、管理栄養士の一覧に出たままです）。
-            </p>
-          )}
-          {canRequestNutrition && nrSummary.kind !== 'ok' && <p>この受付の栄養指導の依頼が残っているかを確かめられませんでした（記録を取消しても、依頼は取消されません）。</p>}
         </ReasonDialogFrame>
       )}
       {discardOpen !== null && (
@@ -3492,14 +3572,14 @@ function SoapBox({
   const id = `soap-${field}`
   const left = fieldMaxLength - value.length
   return (
-    <div className="soap-box">
+    <div className={`${parts.box} soap-box`}>
       <label htmlFor={id}>
         {soapLabels[field]}
         {changed && '（変更あり）'}
         {mark}
       </label>
       <textarea id={id} ref={inputRef} value={value} readOnly={readOnly} maxLength={fieldMaxLength} rows={6} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
-      {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}
+      {left < fieldMaxLength * 0.1 && <p className={parts.hint}>あと {left} 文字</p>}
     </div>
   )
 }
@@ -3509,16 +3589,16 @@ type OnScreen = { readonly soap: Soap; readonly clinicalAt: string | null; reado
 
 function ConflictSide({ title, soap, quoted, rows, quotes }: { title: string; soap: Soap; quoted: boolean; rows: readonly (readonly [string, string])[]; quotes: readonly QuoteLine[] | null }) {
   return (
-    <div>
+    <div className={styles.conflictSide} style={{ gridRow: `span ${1 + rows.length + (quotes === null ? 0 : 1) + soapFields.length}` }}>
       <h3>{title}</h3>
       {rows.map(([name, value]) => (
-        <p key={name} className="soap-text">
+        <p key={name} className={parts.text}>
           <strong>{name}</strong>：{value}
         </p>
       ))}
       {quotes !== null && <ConflictQuotes lines={quotes} />}
       {soapFields.map((f) => (
-        <p key={f} className="soap-text">
+        <p key={f} className={parts.text}>
           <strong>{soapLabels[f]}</strong>：{soapText(soap[f], f === 'objective' && quoted)}
         </p>
       ))}
@@ -3551,7 +3631,7 @@ function ConflictView({
   const quotesDiffer = !sameSources(server.quotations, mine.quotations)
   const savedAt = formatTime(server.lastDraftedAt)
   return (
-    <div className="conflict-view">
+    <div>
       <div ref={noticeRef} tabIndex={-1}>
         <Notice kind="warning">
           {maybeMine
@@ -3559,41 +3639,37 @@ function ConflictView({
             : `この下書きは、別の画面であなたが ${savedAt} に保存しています。この画面の入力は、まだ保存されていません。`}
         </Notice>
       </div>
-      <div className="conflict-columns">
+      {/* 選ぶボタンは、知らせのすぐ下・比べる内容の前に置く：内容が長くても、送らずに選べると分かる（#821、#1528 の画面の R1）。間は 24px 以上離す（VD-4-2） */}
+      <div className={styles.conflictActions}>
+        <Button variant="primary" onClick={onUseMine}>
+          この画面の入力で保存する
+        </Button>
+        <Button onClick={() => setConfirmDiscard(true)}>保存されている内容に切り替える</Button>
+      </div>
+      <div className={styles.conflictColumns}>
         {/* 引用の印は、左右とも今読み直した状態（server）で出す：同じ値に違う印が付くと、選ぶための違いと読まれる（#1521、HZ-182） */}
         <ConflictSide title="保存されている内容" soap={server} quoted={server.quotations.length > 0} rows={differ.map(([name, a]) => [name, a])} quotes={quotesDiffer ? quoteLines(server.quotations, server.quotations) : null} />
         <ConflictSide title="この画面の入力" soap={mine.soap} quoted={mine.quotations.length > 0} rows={differ.map(([name, , b]) => [name, b])} quotes={quotesDiffer ? quoteLines(mine.quotations, server.quotations) : null} />
       </div>
-      <div className="form-actions">
-        <button type="button" className="primary" onClick={onUseMine}>
-          この画面の入力で保存する
-        </button>
-        <span className="spacer" />
-        <button type="button" onClick={() => setConfirmDiscard(true)}>
-          保存されている内容に切り替える
-        </button>
-      </div>
       {confirmDiscard && (
         <Dialog title="この画面の入力を捨てます" onCancel={() => setConfirmDiscard(false)}>
           <p>この画面の入力を捨てて、保存されている内容に切り替えます。</p>
-          <div className="dialog-actions">
-            <button type="button" onClick={() => setConfirmDiscard(false)}>
-              やめる
-            </button>
-            <span className="spacer" />
-            <button
-              type="button"
-              className="danger"
-              onClick={(e) => {
-                // 切り替えた後の S の欄（フォーカスが移る）や、同じ所に来た操作に、続けての押しを当てない（UI-5-6。#1508）
-                if (e.detail === 0) holdRepressKey()
-                else holdRepress(e)
-                onUseServer()
-              }}
-            >
-              入力を捨てて切り替える
-            </button>
-          </div>
+          <DialogActions
+            cancel={<Button onClick={() => setConfirmDiscard(false)}>やめる</Button>}
+            action={
+              <Button
+                variant="heavy"
+                onClick={(e) => {
+                  // 切り替えた後の S の欄（フォーカスが移る）や、同じ所に来た操作に、続けての押しを当てない（UI-5-6。#1508）
+                  if (e.detail === 0) holdRepressKey()
+                  else holdRepress(e)
+                  onUseServer()
+                }}
+              >
+                入力を捨てて切り替える
+              </Button>
+            }
+          />
         </Dialog>
       )}
     </div>

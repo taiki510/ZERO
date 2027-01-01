@@ -1,0 +1,31 @@
+/* 記録の確定の窓の、処方・検査の指示・依頼・次回の目安などの行（#821。HZ-115） */
+
+/* 区画の先頭の行の並び。1366×660 で、開いた直後に行のすべてが送らずに読めるように詰める */
+.lines {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.line {
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 1行の文の中の注意の印。1366×660 でも窓のボタンが切れないよう、長い文は文の中で折る（印は既定では折れない） */
+.line [data-mark] {
+  display: inline;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0 var(--zero-space-1);
+  white-space: normal;
+}
+
+/* 折れた印は、行ごとに右の余白と線が文字の外に付く。その分を空けないと、区画の右の端で枠が切れ、横にも送れてしまう */
+.line:has([data-mark]) {
+  padding-inline-end: calc(var(--zero-space-1) + var(--zero-border-width-strong));
+}
+
+/* 窓に留める応答の知らせ：窓の行の間があるので、知らせ自身の上下の余白を取らない */
+.notice > * {
+  margin-block: 0;
+}

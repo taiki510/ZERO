@@ -188,7 +188,7 @@ test('REQ-322・HZ-147・HZ-150：P1\' の記録に別の医師が過去の記�
       const panel = card(page, mine.recordId).locator('.versions-panel')
       await expect(panel).toContainText('訂正済み（第2版に置き換え）')
       await expect(panel).toContainText('架空の理由：聞き取りの誤り')
-      await panel.getByRole('row').filter({ hasText: '第1版' }).filter({ hasText: '訂正済み' }).getByRole('button', { name: 'この版を開く' }).click()
+      await panel.locator('tr, li').filter({ hasText: '第1版' }).filter({ hasText: '訂正済み' }).getByRole('button', { name: 'この版を開く' }).click()
       await expect(panel).toContainText('電話で聞いた架空の情報')
       await open(page, p1)
       await expect(card(page, others.recordId)).toContainText('P1の架空の訴え')
@@ -278,7 +278,7 @@ async function measure(page: Page, dialog: Locator, v: Visit, when: string, acti
   for (const height of [768, 660]) {
     await resizeAndSettle(page, { width: 1366, height })
     const at = `1366×${height}、${when}`
-    const line = dialog.locator('p').filter({ hasText: `患者ID ${v.number}` })
+    const line = dialog.locator('[data-part="dialog-patient"]').filter({ hasText: `患者ID ${v.number}` })
     await expect(line, at).toHaveCount(1)
     const texts = [`患者ID ${v.number}`, longName.replace(' ', '　'), longKana, birth, /（満?\d+歳）/.exec((await line.textContent()) ?? '')?.[0] ?? '年齢が患者の行にない']
     const problems = await line.evaluate((p, wanted) => {

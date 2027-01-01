@@ -731,7 +731,8 @@ test('#535 QU-5・HZ-528（確定した記録・版の中身・過去の記録�
   /** 「古い版を見る」から第1版の中身を開く。 */
   const openFirstVersion = async (place: Locator): Promise<Locator> => {
     await place.getByRole('button', { name: '古い版を見る' }).click()
-    await place.getByRole('row').filter({ has: page.getByRole('cell', { name: '第1版', exact: true }) }).getByRole('button', { name: 'この版を開く' }).click()
+    // 一覧は、過去の記録では表、診察画面では行の並び（record-corrections.md 16.8）
+    await place.locator('.versions-panel').locator('tr, li').filter({ has: page.getByText('第1版', { exact: true }) }).getByRole('button', { name: 'この版を開く' }).click()
     const content = place.locator('.version-content')
     await expect(content).toContainText(openingText(p1))
     return content

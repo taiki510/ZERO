@@ -1,0 +1,154 @@
+/*
+ * 記録の面・追記・版・書き直し・取消の窓で共用する形（#821。もとは web/src/index.css の .soap-* ・.voided-* ・.versions-* など）。
+ * 状態の見せ方は ui-guidelines.md 4節の表：下書きは破線の枠と黄系の淡い地、取消・訂正済みは灰系の地と帯（打ち消し線は使わない）。
+ */
+
+/* 記録の文（医師が打った改行を保ち、区切りのない長い語も枠の中で折る） */
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* S・O・A・P の欄の名前（読むだけの表示） */
+.fieldTitle {
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+}
+
+/* ---- 書く欄（SOAP の4欄と、追記の下書き） ---- */
+.box label {
+  display: block;
+  margin-bottom: var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 入力の上下の余白は、1366 の幅で V-02 の行数を保てる幅にする */
+.box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 7rem;
+  padding: var(--zero-space-half);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font: inherit;
+  resize: vertical;
+}
+
+/* 下書きの間（UI-4-1・4-2）。.frame は、引用の並びと一緒に1つの枠でスクロールする O の欄の枠 */
+.draft .box textarea,
+.draft .box .frame {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-draft-subtle);
+}
+
+/* 書けない間の地の色は、4欄と理由の欄で同じにする */
+.draft .box textarea:read-only,
+.box textarea:read-only,
+.reason textarea:read-only {
+  background: var(--zero-color-surface-muted);
+}
+
+/* ---- 理由の欄（取消・破棄・訂正） ---- */
+.reason label {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.reason textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font: inherit;
+  line-height: var(--zero-line-height-dense);
+}
+
+.box textarea:focus-visible,
+.reason textarea:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.hint {
+  margin: var(--zero-space-half) 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* ---- 取消・古い版の中身 ---- */
+.voided {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  background: var(--zero-color-voided-subtle);
+}
+
+.band {
+  margin: var(--zero-space-1) 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 開いた版の中身（見出しの帯と続けて読む） */
+.version {
+  margin-top: var(--zero-space-2);
+  padding: var(--zero-space-half) var(--zero-space-2);
+}
+
+/* ---- 版の一覧・書き直しの面 ---- */
+.panel {
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+/* 面の見出し。右に［閉じる］［やめる］を置く */
+.panel .panelTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.table {
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  text-align: left;
+}
+
+/* 版・日時・操作の列は折らない。訂正の理由だけが折れる */
+.table .keep {
+  white-space: nowrap;
+}
+
+.chosen {
+  margin-top: var(--zero-space-2);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-caution-border);
+}
+
+/* ---- 操作の並び：重い操作（取消・破棄）は、伸びる空きを挟んで右に離す（UI-2-6、VD-4-2） ---- */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin-top: var(--zero-space-2);
+}
+
+.actions > .heavy {
+  margin-inline-start: auto;
+}

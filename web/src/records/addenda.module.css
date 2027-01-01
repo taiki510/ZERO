@@ -1,4 +1,49 @@
-/* 追記の節の部品（#658。チケット #658 の画面の設計）。値は見た目の値（tokens.css）だけを使う。追記の囲みと下書きの形は index.css（#548）のまま。 */
+/* 追記の節の部品（#658。チケット #658 の画面の設計）。値は見た目の値（tokens.css）だけを使う。記録・版と共用の形は recordParts.module.css（#821）。 */
+
+/* 追記は1件ずつ、左の縦線と字下げで元の本文と見分ける（診察のときの所見と、後から分かったことを読み違えない。UI-8-1。#548 の画面の確認の必須5） */
+.card {
+  margin: var(--zero-space-2) 0 var(--zero-space-2) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-accent);
+  background: var(--zero-color-surface);
+}
+
+/* 追記の見出しの行（いつ・誰が書いたか）は本文と同じ大きさ */
+.card > h5 {
+  margin: var(--zero-space-1) 0;
+  font-size: var(--zero-font-size-body);
+  overflow-wrap: anywhere;
+}
+
+/* 欄の名前（補足の文字の下限 14px より小さくしない） */
+.fieldTitle {
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 追記の下書きは、記録の下書きと同じく破線の枠・黄系の淡い地（ui-guidelines 4節、UI-4-2。#548 の画面の確認の必須4） */
+.card.draft {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-draft-subtle);
+}
+
+.draft :global(.soap-box) {
+  margin: var(--zero-space-2) 0;
+}
+
+.draft :global(.soap-box) textarea {
+  min-height: 5rem;
+}
+
+/* 取消した追記：ほかの取消した記録と同じ灰系の地と、見出しの帯 */
+.card.voided {
+  border-left-color: var(--zero-color-border-strong);
+  background: var(--zero-color-voided-subtle);
+}
+
+.badge {
+  font-weight: var(--zero-font-weight-bold);
+}
 
 /* 知らせの中の［入力を捨てて読み直す］：文の次の行の右端（直前に押したボタンの場所に出さない） */
 .abandon {
@@ -16,24 +61,9 @@
   margin: var(--zero-space-1) 0;
 }
 
-/* 操作の行：診察の画面の記録の列は 1920 幅でも約560px しかなく、3つのボタンが1行に入らない。入らないときは折り返し、
-   取消・破棄（最後の要素）は折り返した行でも右端に離す（UI-2-6） */
-.actions {
-  flex-wrap: wrap;
-}
-
-.actions > :last-child {
-  margin-left: auto;
-}
-
 /* 畳んだ欄を開くボタンと、その下の訂正の理由を離す */
 .openRest {
   margin-bottom: var(--zero-space-2);
-}
-
-/* 訂正の理由の欄の右端を、上の4欄にそろえる（共通の決まりは枠と余白を幅に含めない） */
-.reason textarea {
-  box-sizing: border-box;
 }
 
 /* 保存の状態の行：文がないときも1行分の高さを残し、下の操作の行を動かさない */

@@ -7,8 +7,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, PatientNumber, SelectField, StateLabel, Table, TextArea } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, StateLabel, Table, TextArea } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -54,6 +53,7 @@ import {
   timingText,
   whereShownText,
 } from './format'
+import { WindowPatient } from '../records/CorrectionParts'
 import styles from './LabOrderPanel.module.css'
 import actionStyles from '../records/draftActions.module.css'
 
@@ -638,6 +638,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const create = async () => {
     setMessage(null)
     setNotice(null)
+    // 前の「取消しました」を残すと、面がそこへ送られ、この作成の「作れたか確かめられません」が隠れる（UI-4-7。#821）
+    setDueNotice(null)
     /** 前に送った作成が、終わったか分からないままか（同じ requestId で送り直す）。 */
     const again = createRequest.current !== null && unsettledRef.current.some((u) => u.key === createKey)
     clearUnsettled(null)
@@ -880,6 +882,35 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   /** この取消で古い表示の文を出すか（6節：今日の受付の「本日の検査あり」に出ている指示。前の受付の指示は必ず）。 */
   const isStale = (t: CancelTarget) => t.kind === 'due' || t.order.timing === 'same_day'
 
+  /**
+   * 取消を断られたとき：窓を閉じて答えを出し、答えの知らせまで面を送ってフォーカスを移す（UI-6-9・UI-7-6。読み直しを待たない）。
+   * 知らせは面の先頭に出るので、送らないと、取消せなかったと思って、繰り上がった残りの指示を続けて取消しうる（#821、HZ-503）。
+   */
+  const closeRefusedCancel = async (t: CancelTarget, answer: () => Promise<void> | void) => {
+    const rest = flushSync(() => {
+      setCancel(null)
+      setRefused((n) => (n ?? 0) + 1)
+      return answer()
+    })
+    // 窓を閉じると、フォーカスは押した［取消にする］に戻る。面を送るのは useReveal
+    if (!dialogIsOpen() && (focusIsLost() || document.activeElement?.getAttribute('data-cancel-order') === t.order.labOrderId)) answerRef.current?.focus({ preventScroll: true })
+    await rest
+  }
+
+  /**
+   * 取消の完了の知らせへフォーカスを移す（UI-7-6）。押した［取消にする］は行と一緒に消え、一覧を読み直せないときは残る（窓を閉じるとそこへ戻る）ので、どちらも移す（HZ-508。#821）。
+   * 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
+   */
+  const focusDone = (t: CancelTarget) => {
+    if (dialogIsOpen() || !(focusIsLost() || document.activeElement?.getAttribute('data-cancel-order') === t.order.labOrderId)) return
+    ;(t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
+  }
+  const cancelledRef = useRef<CancelTarget | null>(null)
+  useEffect(() => {
+    if (cancelledRef.current !== null) focusDone(cancelledRef.current)
+    cancelledRef.current = null
+  }, [cancelledCount])
+
   const sendCancel = async (t: CancelTarget) => {
     if (t.cause === null) return
     /** 結果が分からない後の確かめ直し。最初の取消がなかったと決まる答えのほかは、分からないままにする（理由を書き直した別の取消を送らせない。#1508）。 */
@@ -913,12 +944,12 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         ]
         if (t.kind === 'due') setDueNotice(lines)
         else setNotice(lines)
+        cancelledRef.current = t
         setCancelledCount((n) => (n ?? 0) + 1)
         await reloadAndTake()
-        // 押したボタンは、取消した指示の行・知らせと一緒に消える。完了の知らせへ移す（UI-7-6）。
-        // 面を送るのは useReveal（ここで送ると、面より高い知らせの下の端に合い、看護師に伝える文が上に隠れる）
+        // 読み直しに失敗した表示に替わって、知らせの置き場が作り直されたときも移す
         window.setTimeout(() => {
-          if (alive.current && focusIsLost() && !dialogIsOpen()) (t.kind === 'due' ? dueDoneRef : doneRef).current?.focus({ preventScroll: true })
+          if (alive.current) focusDone(t)
         }, 0)
         return
       }
@@ -937,36 +968,37 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         setCancel({ ...t, phase: 'input', error: '区分を選び、取消の理由を入れてください（500文字まで）。' })
         return
       }
-      setCancel(null)
       clearUnsettled(t.order.labOrderId)
-      switch (r.problem.type) {
-        case 'not-order-author':
-          setMessage('取消できるのは指示した医師だけです。')
-          await reloadAndTake()
-          return
-        case 'already-cancelled':
-          setMessage('この検査の指示は、既に取消されています。')
-          await reloadAndTake()
-          return
-        case 'lab-order-version-conflict':
-          setMessage('この検査の指示は、別の画面で変わっています。読み直しました。もう一度確かめてから取消してください。')
-          await reloadAndTake()
-          return
-        case 'lab-order-not-finalized':
-          setMessage('確定していない指示は取消せません。下書きの破棄を使ってください。')
-          await reloadAndTake()
-          return
-        case 'encounter-cancelled':
-          if (t.kind === 'due') {
-            setMessage(`指示を出した受付（${t.orderedOn.replaceAll('-', '/')}）は取り消されているため、この画面から取消せません。管理者に知らせてください。`)
+      await closeRefusedCancel(t, async () => {
+        switch (r.problem.type) {
+          case 'not-order-author':
+            setMessage('取消できるのは指示した医師だけです。')
+            await reloadAndTake()
             return
-          }
-          await onProblem(null, r.problem, '取消できませんでした')
-          return
-        default:
-          // request-id-reused では「取消しました」と出さない（検査メモ 6.4 の2）。
-          await onProblem(null, r.problem, '取消できませんでした')
-      }
+          case 'already-cancelled':
+            setMessage('この検査の指示は、既に取消されています。')
+            await reloadAndTake()
+            return
+          case 'lab-order-version-conflict':
+            setMessage('この検査の指示は、別の画面で変わっています。読み直しました。もう一度確かめてから取消してください。')
+            await reloadAndTake()
+            return
+          case 'lab-order-not-finalized':
+            setMessage('確定していない指示は取消せません。下書きの破棄を使ってください。')
+            await reloadAndTake()
+            return
+          case 'encounter-cancelled':
+            if (t.kind === 'due') {
+              setMessage(`指示を出した受付（${t.orderedOn.replaceAll('-', '/')}）は取り消されているため、この画面から取消せません。管理者に知らせてください。`)
+              return
+            }
+            await onProblem(null, r.problem, '取消できませんでした')
+            return
+          default:
+            // request-id-reused では「取消しました」と出さない（検査メモ 6.4 の2）。
+            await onProblem(null, r.problem, '取消できませんでした')
+        }
+      })
     } catch (error) {
       if (!alive.current) return
       // 応答がない・応答の形が違うときも、取消できていることがある
@@ -979,9 +1011,16 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         unknown(text === '' ? null : text)
         return
       }
-      setCancel(null)
-      if (text !== '') setMessage(text)
+      await closeRefusedCancel(t, () => {
+        if (text !== '') setMessage(text)
+      })
     }
+  }
+
+  /** 完了の知らせを閉じる。押した［閉じる］も消えるので、面の先頭の見出しへフォーカスを移す（UI-7-6）。 */
+  const closeDone = (clear: () => void) => {
+    flushSync(clear)
+    if (focusIsLost()) (document.getElementById('lab-due-title') ?? reloadButtonRef.current)?.focus()
   }
 
   const closeCancel = (t: CancelTarget) => {
@@ -1046,10 +1085,31 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
     </div>
   )
 
+  /** 取消・確定の完了の知らせ。一覧を読み直せなかった表示にも残す（看護師に口で伝える文が、読めない間に消えないように。HZ-508。#821）。 */
+  const doneNoteOf = (key: string, ref: RefObject<HTMLDivElement | null>, lines: readonly string[] | null, clear: () => void) =>
+    lines !== null && (
+      <div key={key} ref={ref} tabIndex={-1}>
+        <Notice kind="done">
+          {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
+          {lines[0]}
+          {lines.slice(1).map((l) => (
+            <p key={l}>{l}</p>
+          ))}
+          <Button className={styles.small} onClick={() => closeDone(clear)}>
+            閉じる
+          </Button>
+        </Notice>
+      </div>
+    )
+  const doneNote = doneNoteOf('done', doneRef, notice, () => setNotice(null))
+  const dueDoneNote = doneNoteOf('due-done', dueDoneRef, dueNotice, () => setDueNotice(null))
+
   if (list.phase === 'loading') return <p role="status">検査の指示を読み込んでいます…</p>
   if (list.phase === 'failed') {
     return (
       <div>
+        {doneNote}
+        {dueDoneNote}
         <Notice kind="error">検査の指示を読み込めませんでした。［読み直す］を押してください。</Notice>
         {unsettledNotes}
         {message !== null && (
@@ -1068,21 +1128,8 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const masterText = master.phase === 'ok' ? master.text : master.phase === 'loading' ? '読み込んでいます…' : master.phase === 'none' ? '読み込まれていません（管理者に頼んでください）' : '読み込めませんでした'
 
   return (
-    <div className={styles.panel} ref={rootRef}>
-      {notice !== null && (
-        <div ref={doneRef} tabIndex={-1}>
-          <Notice kind="done">
-            {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
-            {notice[0]}
-            {notice.slice(1).map((l) => (
-              <p key={l}>{l}</p>
-            ))}
-            <Button className={styles.small} onClick={() => setNotice(null)}>
-              閉じる
-            </Button>
-          </Notice>
-        </div>
-      )}
+    <div ref={rootRef}>
+      {doneNote}
       {unsettledNotes}
       {(panelBlock !== null || message !== null) && (
         <div key="answer" ref={answerRef} tabIndex={-1}>
@@ -1102,20 +1149,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
             この受付に当たる、前の受付で出した検査の指示（{due.length}件）
           </h3>
         )}
-        {dueNotice !== null && (
-          <div ref={dueDoneRef} tabIndex={-1}>
-            <Notice kind="done">
-              {/* 低い面でも看護師に伝える文まで見えるよう、見出しの文字と同じ行から書き始める */}
-              {dueNotice[0]}
-              {dueNotice.slice(1).map((l) => (
-                <p key={l}>{l}</p>
-              ))}
-              <Button className={styles.small} onClick={() => setDueNotice(null)}>
-                閉じる
-              </Button>
-            </Notice>
-          </div>
-        )}
+        {dueDoneNote}
         {due.length > 0 && (
           <ul className={styles.list}>
             {due.map((d) => (
@@ -1269,7 +1303,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
 /** 確定した指示の［取消にする］（カードの右の端。UI-2-6）。取消できるのは指示した医師だけで、ほかの医師にはその理由を出す。 */
 function CancelEntry({ order, disabled, onOpen }: { order: FinalizedLab | DueLab; disabled: boolean; onOpen: () => void }) {
   return order.authoredByMe ? (
-    <Button variant="heavy" className={`${styles.small} ${styles.end}`} disabled={disabled} onClick={onOpen}>
+    <Button variant="heavy" className={`${styles.small} ${styles.end}`} data-cancel-order={order.labOrderId} disabled={disabled} onClick={onOpen}>
       取消にする
     </Button>
   ) : (
@@ -1732,13 +1766,11 @@ function ConfirmDialog({
   const where = whereShownText(d.timing, serviceDate, d.scheduledOn)
   const releases = [...new Set(d.items.map((i) => `${i.source ?? '出典不明'} 検査 ${i.version ?? '版不明'}`))]
   return (
-    <Dialog title="検査の指示を確定する" onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      <p>{encounterLine}</p>
+    <Dialog title="検査の指示を確定する" onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
+      <DialogContext>{encounterLine}</DialogContext>
       <p>確定すると、この指示は書き換えられません（訂正はまだ使えません。誤りは取消して新しく出します）。受付の状態は変わりません。</p>
-      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する検査の指示の内容">
+      <DialogBody label="確定する検査の指示の内容">
         <dl className={styles.confirm}>
           <dt>検査の日</dt>
           <dd>
@@ -1775,7 +1807,7 @@ function ConfirmDialog({
             {finalized.length === 0 && due.length === 0 && <li>ありません</li>}
           </ul>
         )}
-      </div>
+      </DialogBody>
       {confirm.phase === 'unknown' && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}
       <DialogActions
@@ -1829,19 +1861,17 @@ function CancelDialog({
   const o = target.order
   const missing = [target.cause === null ? '区分を選んでいません' : null, target.reason.trim() === '' ? '取消の理由を入れていません' : null].filter((x) => x !== null)
   return (
-    <Dialog title="検査の指示を取消にする" onCancel={sending ? undefined : onCancel} initialFocus={firstRadio} fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      {target.kind === 'due' ? (
-        <p>
+    <Dialog title="検査の指示を取消にする" onCancel={sending ? undefined : onCancel} initialFocus={firstRadio}>
+      <WindowPatient patient={patient} />
+      <DialogContext>
+        {target.kind === 'due' ? (
           <strong>指示を出した受付：{formatServiceDate(target.orderedOn)}（前の受付。今日の受付ではありません）</strong>
-        </p>
-      ) : (
-        <p>指示を出した受付：{encounterLine}</p>
-      )}
+        ) : (
+          <span>指示を出した受付：{encounterLine}</span>
+        )}
+      </DialogContext>
       {/* 低い画面・長い注意でも、患者・押せない理由・操作の列が窓から出ないよう、中身だけを送る（V-07） */}
-      <div className={`confirm-content ${styles.cancelBody}`} role="region" tabIndex={0} aria-label="取消する検査の指示の内容">
+      <DialogBody label="取消する検査の指示の内容">
         <div className={styles.card}>
           <p>
             {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
@@ -1890,8 +1920,8 @@ function CancelDialog({
             <strong>{staleDisplayText}</strong>
           </p>
         )}
-      </div>
-      {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}
+      </DialogBody>
+      {missing.length > 0 && target.phase === 'input' && <DialogCannot>［取消にする］を押せない理由：{missing.join('／')}</DialogCannot>}
       {target.error !== null && <Notice kind="error">{target.error}</Notice>}
       {target.phase === 'unknown' && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
       {sending && <p role="status">取消しています…</p>}

@@ -1,5 +1,7 @@
 // 追記の中身の表示（#548・#658。docs/specs/record-addenda.md 9節、record-quotations.md 14.7）。
 import type { ReactNode } from 'react'
+import parts from './recordParts.module.css'
+import styles from './addenda.module.css'
 import { soapFields, soapLabels, soapText, type Soap } from './api'
 
 /**
@@ -17,11 +19,11 @@ export function AddendumSoap({ soap, quotations = null, base }: { soap: Soap; qu
         if (!text && !emptied && !quoted) return null
         return (
           <div key={f}>
-            <h6>
+            <h6 className={styles.fieldTitle}>
               {soapLabels[f]}
               {base !== undefined && soap[f] !== base[f] && '（変更あり）'}
             </h6>
-            {(text || emptied) && <p className="soap-text">{soapText(soap[f], quoted)}</p>}
+            {(text || emptied) && <p className={`${parts.text} soap-text`}>{soapText(soap[f], quoted)}</p>}
             {quoted && quotations}
           </div>
         )

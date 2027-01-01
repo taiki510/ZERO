@@ -24,7 +24,7 @@
   align-items: center;
   /* 1366 の幅で、普通の長さの氏名・「糖尿病内科」・［状態を戻す］までを1段に収める。2段になると指示の面が低くなり、処方の2行目が見えない（V-03。#821） */
   /* 氏名が長くて2段に折れるときは、［状態を戻す］が1段目に残って段が高くなるので、段の間を取らない（1366×660 で SOAP の4欄が V-02 の3行を割る） */
-  gap: 0 var(--zero-space-3);
+  gap: 0 var(--zero-space-2);
   padding: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
@@ -38,13 +38,42 @@
   line-height: var(--zero-line-height-dense);
 }
 
-.spacer {
-  flex: 1;
+/* 受付の行だけを 14px にして、普通の長さの氏名を1段に収める。患者ID・氏名・受付の状態は小さくしない（VD-3-3。#821） */
+.encounterLine {
+  font-size: var(--zero-font-size-sub);
 }
 
-/* 伸びる空きの前後の間は、1つ分だけ取る */
-.head > .spacer {
-  margin-inline-end: calc(-1 * var(--zero-space-3));
+/* 状態の名前は4字の幅を取る：「受付済み」→「診察中」で、後ろの［状態を戻す］を動かさない */
+.status {
+  display: inline-block;
+  min-width: 4em;
+}
+
+/*
+ * 後から出る［状態を戻す］の空き（ボタンと同じ幅・高さ）。文字は、読み上げ・文字の検索・写しに出ないように、生成内容で幅だけを取る。
+ * 大きさは ui/Button.module.css の .button と同じ値で書く。
+ */
+.revertSpace {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-control-padding-x);
+  border: var(--zero-border-width) solid transparent;
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.revertSpace::before {
+  content: attr(data-text);
+}
+
+/* 2段に折れても右の端に置く（VD-4-2。伸びる空きの要素だと、折れたときに左へ寄る） */
+.back {
+  margin-inline-start: auto;
 }
 
 .errorBody {
@@ -284,6 +313,7 @@
   line-height: var(--zero-line-height-dense);
 }
 
+/* 入力の下限は、共用の形（recordParts.module.css の .box textarea）の代わりに、面の高さから決める */
 .soap :global(.soap-box) textarea {
   height: 100%;
   line-height: var(--zero-line-height-dense);
@@ -351,18 +381,91 @@
   grid-row: 1 / -1;
 }
 
-.barTexts :global(.field-hint) {
+.barTexts .barReason {
   margin: 0;
   margin-inline-start: auto;
   font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
 }
 
-/* 控えめの操作（帯の中の［取消した記録を写して書き直す］。visual-design.md 5.1節の控えめと同じ形：薄い枠、14px、高さ 28px） */
-.quietAction {
-  min-height: var(--zero-control-height-small);
-  border-color: var(--zero-color-border);
+/* 帯のボタンは小さい高さにする（上の帯の高さの注）。1600px 以上では部品の高さに戻す（下の @media） */
+@media (max-width: 1599.98px) {
+  .barActions button {
+    min-height: var(--zero-control-height-small);
+  }
+}
+
+.hint {
+  margin-inline-start: var(--zero-space-2);
+  color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);
+}
+
+/* ---- この受付の確定した記録（1件ずつのカード）。確定は実線の枠、取消は灰系の地（ui-guidelines.md 4節）。状態は見出しの札の文字で読ませる ---- */
+.card {
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.cardVoided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.card > h4 {
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+/* 訂正の下書きの元の版：入力欄と形を変え、灰系・読むだけで出す（16.4） */
+.baseVersion {
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  background: var(--zero-color-voided-subtle);
+}
+
+/* 確定の窓の4欄の文。見出しとのすき間だけを詰める */
+.confirmText {
+  margin: 0;
+}
+
+/* 取消の窓の、区画の外に留める2つの文。送っている途中の記録の文と続けて読ませない（16.5 の区切りの線）。高さ 660 で区画の行を残すため、行の間を詰める */
+.voidNotes {
+  padding-top: var(--zero-space-1);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+}
+
+.voidNotes > p {
+  margin: 0;
+}
+
+.voidNotes > p + p {
+  margin-top: var(--zero-space-half);
+}
+
+/* ---- 衝突の見比べ：左右の同じ行を同じ高さから始める（行ごとの高さを、2つの列で分け合う） ---- */
+.conflictActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-5);
+  margin-block: var(--zero-space-1);
+}
+
+.conflictColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 var(--zero-space-4);
+}
+
+.conflictSide {
+  display: grid;
+  grid-template-rows: subgrid;
 }
 
 /* 1920 の幅：参照・記録・指示の3列（5.2） */
@@ -432,7 +535,7 @@
   }
 
   /* 予診の札（PreinterviewView）の上の余白と行の間も詰める。アレルギーと服用中の薬の申告が両方変わったまとまりでも、血圧の値が見える（V-QI-11） */
-  .pane :global(.preinterview-panel > .history-list > li > article) {
+  .pane :global(.preinterview-panel > ol > li > article) {
     row-gap: var(--zero-space-half);
     margin-block-start: var(--zero-space-half);
     padding-block-start: var(--zero-space-half);

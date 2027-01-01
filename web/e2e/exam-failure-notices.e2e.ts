@@ -209,12 +209,12 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, 
     }
     /** 知らせの文の全部と、頼むボタンが、同時に面の中に見える。フォーカスは知らせの置き場。 */
     const seen = async (text: RegExp, name: string) => {
-      const note = panel.locator('.notice').filter({ hasText: text })
+      const note = panel.locator('.notice, [data-kind]').filter({ hasText: text })
       await expect(note).toHaveCount(1)
       await layoutSettled(page)
       expect.soft(await unseen(panel, text), '知らせの文').toBeNull()
       expect.soft(await hiddenBecause(button(note, name)), `［${name}］`).toBeNull()
-      await expect(page.locator(':focus').locator('.notice').first()).toHaveText(text)
+      await expect(page.locator(':focus').locator('.notice, [data-kind]').first()).toHaveText(text)
       return button(note, name)
     }
 
@@ -228,13 +228,13 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, 
       await button(row(second!), '取消にする').click()
       await sendAndLeave()
       await seen(/取消できたか確かめられませんでした。読み直したところ、まだ取消されていません。取消すときは、もう一度［取消にする］を押してください。/, '取消にする')
-      await expect(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' })).toContainText(second!)
+      await expect(panel.locator('.notice, [data-kind]').filter({ hasText: 'まだ取消されていません' })).toContainText(second!)
       await expect(panel.getByText(/は取消されていました/)).toHaveCount(0)
       if (size.height === 768) await snap(page, 'lab-cancel-second')
     })
 
     await test.step('読み直しも失敗：［読み直す］が見える。押すと、フォーカスは body に落ちず、読み直した答えの知らせへ', async () => {
-      await button(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
+      await button(panel.locator('.notice, [data-kind]').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
       await page.route(listUrl, fail)
       await sendAndLeave()
       const again = await seen(/取消できたか確かめられませんでした。［読み直す］を押してください。/, '読み直す')
@@ -257,7 +257,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, 
 
     await test.step('知らせの［取消にする］から取消せる。フォーカスは完了の知らせへ', async () => {
       await page.unroute(cancelUrl)
-      await button(panel.locator('.notice').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
+      await button(panel.locator('.notice, [data-kind]').filter({ hasText: 'まだ取消されていません' }), '取消にする').click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toContainText(second!)
       await dialog.getByRole('radio').nth(1).check()

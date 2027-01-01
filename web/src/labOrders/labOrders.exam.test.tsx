@@ -162,7 +162,7 @@ describe('画面X の検査のタブと記録の確定（lab-orders-ui.md 2.1・
     expect(bar).not.toBeNull()
     expect(within(bar).getByText('先に、処方 1・検査 1 の下書きを確定か破棄してください')).toBeTruthy()
     // 理由の文は1つだけ（処方・検査で2行に分けない）
-    expect(bar.querySelectorAll('.field-hint')).toHaveLength(1)
+    expect(within(bar).getAllByText(/下書き.*を確定か破棄してください/)).toHaveLength(1)
     // 面を開くボタンは1つだけ。処方 → 検査 → 依頼の順で、最初に下書きのある面を開く
     expect(within(bar).getAllByRole('button', { name: /の面を開く$/ }).map((b) => b.textContent)).toEqual(['処方の面を開く'])
     fireEvent.click(screen.getByRole('tab', { name: /^検査(（|$)/ }))

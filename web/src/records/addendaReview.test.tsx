@@ -165,7 +165,7 @@ describe('画面X：有効な追記のある元の［取消にする］の知ら
     const card = screen.getByRole('heading', { name: /記録1/ }).closest('article')!
     fireEvent.click(within(card).getByRole('button', { name: '取消にする' }))
     const text = await within(card).findByText(/この記録には有効な追記が1件あります/)
-    expect(text.closest('.notice')!.className).toContain('notice-warning')
+    expect(text.closest('[data-kind]')!.getAttribute('data-kind')).toBe('warning')
     expect(text.textContent).toContain('この記録はまだ取消されていません')
     // フォーカスは知らせを出した後の effect で移る。findBy* は DOM が変わった時点で終わるので、待ってから同じことを確かめる（#714）
     await waitFor(() => expect(document.activeElement?.contains(text)).toBe(true))
@@ -181,7 +181,7 @@ describe('画面X：有効な追記のある元の［取消にする］の知ら
     await openExam()
     expect(screen.getByRole('heading', { name: /記録1.*追記あり（1件）/ })).toBeTruthy()
     const item = screen.getByText('電話で聞いた追加の情報').closest('article')!
-    expect(item.className).toBe('addendum')
+    expect(item.classList.contains('addendum')).toBe(true)
   })
 })
 
@@ -327,7 +327,7 @@ describe('画面H：追記の取消の入口と結果（必須2。UI-6-2、UI-4-
     expect(screen.queryByText('過去の記録を読み直しています…')).toBeNull()
     const card = within(screen.getByRole('list', { name: /診療の日時の新しい順/ })).getByText('古い受付の訴え').closest('article')!
     const text = within(card).getByText('追記を取消できるのは、その追記を書いた医師だけです。')
-    expect(text.closest('.notice')!.className).toContain('notice-error')
+    expect(text.closest('[data-kind]')!.getAttribute('data-kind')).toBe('error')
     await waitFor(() => expect(document.activeElement?.contains(text)).toBe(true))
     expect(within(card).getByText('古い記録への追記')).toBeTruthy()
   })

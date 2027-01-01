@@ -6,8 +6,9 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { Button, Notice } from '../ui'
+import { Button, DialogBody, Notice } from '../ui'
 import styles from './addenda.module.css'
+import parts from './recordParts.module.css'
 import { AddendumSoap } from './AddendumContent'
 import type { ReportAddendum } from './addendaDirty'
 import { AddendumDraftEditor, type AddendumDraftCard, type Reread } from './AddendumDraftEditor'
@@ -73,6 +74,12 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
     revealBelowHeader(noticeRef.current)
     noticeRef.current?.focus({ preventScroll: true })
   }, [message])
+  // 確定・取消の後の読み直しで、この節の追記が増えたり畳まれたりして知らせの位置が変わるので、読み直しが終わったらもう一度見せる
+  // （過去の記録のいちばん下の記録では、読み直しの後に画面の外へ出ていた。#821）。待つ間に別の欄へ移っていたら、画面を動かさない。
+  const [settled, setSettled] = useState(0)
+  useEffect(() => {
+    if (settled > 0 && noticeRef.current?.contains(document.activeElement) === true) revealBelowHeader(noticeRef.current)
+  }, [settled])
   // 作った下書き・読み直した下書きの、書く欄にフォーカスを置く（UI-7-4。#548 の画面の確認の推奨1）。
   const [focusDraft, setFocusDraft] = useState<string | null>(null)
   const [voidTarget, setVoidTarget] = useState<VoidTarget | null>(null)
@@ -140,7 +147,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
     setFocusDraft(null)
     setMessage({ kind: 'done', text })
     onDirtyChange(key, false)
-    void onReread()
+    void onReread().then(() => setSettled((n) => n + 1))
   }
   const draftAbandoned = (key: string, recordId: string, alive: boolean) => {
     if (!alive) {
@@ -166,6 +173,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
         setVoidedIds((prev) => new Set(prev).add(t.addendum.recordId))
         setMessage({ kind: 'done', text: `${original.label}への追記（書いた職員：${staffName(t.addendum.author)}）を取消しました。元の記録は変わりません。` })
         await onReread()
+        setSettled((n) => n + 1)
         return
       }
       if (r.problem.status === 400 && r.problem.type !== '') {
@@ -238,9 +246,9 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
 
   return (
     <section className="addenda" aria-label={`${original.label}の追記`} data-original-record-id={original.recordId}>
-      {liveAddendaBadge(addenda) !== null && <p className="addenda-badge">{liveAddendaBadge(addenda)}</p>}
+      {liveAddendaBadge(addenda) !== null && <p className={styles.badge}>{liveAddendaBadge(addenda)}</p>}
       {otherDraftAuthors.length > 0 && (
-        <p className="field-hint">
+        <p className={parts.hint}>
           他の医師（{otherDraftAuthors.map(staffName).join('、')}）が、この記録に追記を書いているか、訂正しています（確定前）。中身は書いた医師だけが見られます。
         </p>
       )}
@@ -281,19 +289,19 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           ))}
         </details>
       )}
-      {hiddenVoidedCount > 0 && <p className="field-hint">取消した追記が{hiddenVoidedCount}件あります（［取消を表示］に印を付けて絞り込むと見られます）。</p>}
+      {hiddenVoidedCount > 0 && <p className={parts.hint}>取消した追記が{hiddenVoidedCount}件あります（［取消を表示］に印を付けて絞り込むと見られます）。</p>}
 
       {restDrafts.map((d) => editor(d, addenda.find((a) => a.status === 'finalized' && a.recordId === d.recordId) ?? null))}
 
       {canWrite && !original.voided && drafts.length === 0 && (
-        <div className="form-actions">
+        <div className={parts.actions}>
           <Button disabled={starting} onClick={() => void start(null)}>
             追記する
           </Button>
-          <span className="field-hint">確定した記録は書き換わりません。後から分かったことを、この記録に結び付けて足します。</span>
+          <span className={parts.hint}>確定した記録は書き換わりません。後から分かったことを、この記録に結び付けて足します。</span>
         </div>
       )}
-      {canWrite && !original.voided && hasCorrection && <p className="field-hint">追記の訂正の下書きを確定するか破棄すると、新しい追記を書けます</p>}
+      {canWrite && !original.voided && hasCorrection && <p className={parts.hint}>追記の訂正の下書きを確定するか破棄すると、新しい追記を書けます</p>}
       <div ref={noticeRef} tabIndex={-1} className="addenda-notice">
         {shownMessage !== null && <Notice kind={shownMessage.kind}>{shownMessage.text}</Notice>}
       </div>
@@ -312,14 +320,14 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           onCancel={() => void cancelVoid(voidTarget)}
           onSubmit={(reason) => void sendVoid(voidTarget, reason)}
         >
-          <div className="confirm-content" role="region" tabIndex={0} aria-label="取消する追記の内容">
+          <DialogBody label="取消する追記の内容">
+            <p>取消した追記は消えません。「取消」の印と理由をつけて残り、元に戻せません。元の記録は変わりません。</p>
             <AddendumSoap
               soap={voidTarget.addendum}
               quotations={voidTarget.addendum.quotations === null || voidTarget.addendum.quotations.length === 0 ? null : <CarriedQuotations quotations={voidTarget.addendum.quotations} place="confirm" advice="" />}
             />
             {voidTarget.addendum.quotations === null && <QuotationCount addendum={voidTarget.addendum} />}
-          </div>
-          <p>取消した追記は消えません。「取消」の印と理由をつけて残り、元に戻せません。元の記録は変わりません。</p>
+          </DialogBody>
         </ReasonDialogFrame>
       )}
     </section>
@@ -433,25 +441,24 @@ function AddendumCard({
   const stale = staleVersionNote(a, originalVersionNumber)
   return (
     <>
-      <article className="addendum" data-addendum-record-id={a.recordId}>
+      <article className={`addendum ${styles.card}`} data-addendum-record-id={a.recordId}>
         <h5>
           {addendumBand(a)}　書いた職員：{staffName(a.author)}
         </h5>
-        {stale !== null && <p className="field-hint">{stale}</p>}
+        {stale !== null && <p className={parts.hint}>{stale}</p>}
         <AddendumSoap soap={a} quotations={quotations} />
         <QuotationCount addendum={a} />
         {(onCorrect !== undefined || onVoid !== undefined || hint !== null || button !== false) && (
-          <div className={`form-actions ${styles.actions}`}>
+          <div className={parts.actions}>
             {onCorrect !== undefined && (
               <Button disabled={starting} onClick={onCorrect}>
                 この追記を訂正する
               </Button>
             )}
             {button}
-            {hint !== null && <span className="field-hint">{hint}</span>}
-            <span className="spacer" />
+            {hint !== null && <span className={parts.hint}>{hint}</span>}
             {onVoid !== undefined && (
-              <Button variant="heavy" onClick={onVoid}>
+              <Button variant="heavy" className={parts.heavy} onClick={onVoid}>
                 この追記を取消にする
               </Button>
             )}
@@ -468,13 +475,13 @@ function VoidedAddendumCard({ addendum: a, versions, quotations }: { addendum: A
   const { button, panel } = useVersions(a, versions)
   return (
     <>
-      <article className="addendum voided" data-addendum-record-id={a.recordId}>
-        <h5 className="voided-band">
+      <article className={`addendum ${styles.card} ${styles.voided}`} data-addendum-record-id={a.recordId}>
+        <h5 className={parts.band}>
           {addendumBand(a)}　書いた職員：{staffName(a.author)}
         </h5>
         {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} quoted={a.quotationCount > 0} quotations={quotations} />}
         <QuotationCount addendum={a} />
-        {button !== false && <div className="form-actions">{button}</div>}
+        {button !== false && <div className={parts.actions}>{button}</div>}
       </article>
       {panel}
     </>

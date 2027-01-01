@@ -2,6 +2,7 @@
 // 入力は内容に合わせて高さを伸ばす（入力の中ではスクロールしない）。引用がないときの見た目は、他の3欄と同じ。
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { fieldMaxLength, soapLabels } from './api'
+import parts from './recordParts.module.css'
 import styles from './quotations.module.css'
 
 /** 入力の高さを文に合わせる。カーソルの行が枠の外なら、枠をその行まで送る。 */
@@ -106,7 +107,7 @@ export function ObjectiveBox({
   }, [savedCount, pendingCount, boxRef])
   const left = fieldMaxLength - value.length
   return (
-    <div className="soap-box">
+    <div className={`${parts.box} soap-box`}>
       <div className={styles.objectiveHead} ref={headRef}>
         <label htmlFor="soap-objective">
           {soapLabels.objective}
@@ -115,8 +116,8 @@ export function ObjectiveBox({
         {head}
         {mark !== null && <span className={styles.headMark}>{mark}</span>}
       </div>
-      {/* soap-frame：下書きの破線の枠を、他の3欄の入力と同じ決まり（index.css の .soap-draft）で付ける（UI-4-2） */}
-      <div className={`${styles.objectiveBox} soap-frame`} ref={boxRef}>
+      {/* parts.frame：下書きの破線の枠を、他の3欄の入力と同じ決まり（recordParts.module.css の .draft）で付ける（UI-4-2） */}
+      <div className={`${styles.objectiveBox} ${parts.frame}`} ref={boxRef}>
         <textarea
           id="soap-objective"
           ref={textRef}
@@ -130,7 +131,7 @@ export function ObjectiveBox({
         />
         {quotes}
       </div>
-      {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}
+      {left < fieldMaxLength * 0.1 && <p className={parts.hint}>あと {left} 文字</p>}
     </div>
   )
 }

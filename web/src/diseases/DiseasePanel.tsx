@@ -8,8 +8,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogContext, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -41,6 +40,7 @@ import { CancelDialog, cancelUnknownText, type CancelState } from './CancelDialo
 import { cancelBlockers, clinicToday, requiredAcks } from './cancelText'
 import { rereadFailedText, staleText, useRereadWhenVisible, useStale, withReadTimeout } from './fresh'
 import { leftRxText, leftRxUnread } from '../prescriptions/correctionText'
+import { WindowPatient } from '../records/CorrectionParts'
 import styles from './DiseasePanel.module.css'
 import { changeKindLabels, formatAt, formatDay, marksOf, outcomeLabels, previewDisplayName, sameDiseaseKey, sortRows, trimName, uncodedMark, versionText } from './format'
 
@@ -1797,6 +1797,17 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
     setTyped('')
     setOptions(null)
   }
+  const listRef = useRef<HTMLOListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const remove = (i: number, press: React.MouseEvent) => {
+    // 次の修飾語がこの行の場所へ上がってくる。続けての押しで、その修飾語まで外さない（検査の［行を消す］と同じ。HZ-104。#821）
+    if (press.detail === 0) holdRepressKey()
+    else holdRepress(press)
+    flushSync(() => onChange(mods.filter((_, j) => j !== i)))
+    // 押した［外す］は行と一緒に消える：次の行の［外す］、なければ修飾語の検索の欄へ（UI-7-6）
+    const next = listRef.current?.children[i]?.querySelector<HTMLElement>('[data-modifier-remove]') ?? inputRef.current
+    next?.focus()
+  }
   const move = (i: number, d: -1 | 1) => {
     const next = [...mods]
     const [x] = next.splice(i, 1)
@@ -1806,7 +1817,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
   return (
     <div>
       <span>修飾語：{mods.length === 0 && 'なし'}</span>
-      <ol>
+      <ol ref={listRef}>
         {mods.map((m, i) => {
           const err = form.modifierErrors.find((e) => e.key === modifierKey(m, i))
           return (
@@ -1818,7 +1829,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
               <Button className={styles.small} aria-label={`${m.name}を下へ`} disabled={readOnly || i === mods.length - 1} onClick={() => move(i, 1)}>
                 ↓
               </Button>{' '}
-              <Button className={styles.small} disabled={readOnly} onClick={() => onChange(mods.filter((_, j) => j !== i))}>
+              <Button className={styles.small} data-modifier-remove="" disabled={readOnly} onClick={(e) => remove(i, e)}>
                 外す
               </Button>
               {err !== undefined && <Notice kind="error">{err.text}</Notice>}
@@ -1828,6 +1839,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
       </ol>
       <span className="drug-picker">
         <input
+          ref={inputRef}
           role="combobox"
           aria-label="修飾語を探す"
           aria-expanded={shown !== null}
@@ -1936,14 +1948,12 @@ function ConfirmDialog({
     mods.length === 0 ? 'なし' : mods.map((m) => `${m.name}（${m.position === 'prefix' ? '接頭語' : '接尾語'}）`).join('、')
   const nextNumber = t === null ? 1 : t.versionNumber + 1
   return (
-    <Dialog title={modeTitles[f.mode]} onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      <p>{encounterLine}</p>
+    <Dialog title={modeTitles[f.mode]} onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
+      <DialogContext>{encounterLine}</DialogContext>
       <p>確定すると書き換えられません。直すときは訂正（理由が要る）になります。この受付の会計連携で送られます。</p>
-      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する病名の内容">
-        <table className="compare-table">
+      <DialogBody label="確定する病名の内容">
+        <table className={`compare-table ${styles.confirmTable}`}>
           <thead>
             <tr>
               <th scope="col">項目</th>
@@ -2018,7 +2028,7 @@ function ConfirmDialog({
         </table>
         {dupRows.length > 0 && (
           <section aria-label="継続中の同じ病名">
-            <h4>継続中の同じ病名があります</h4>
+            <h4 className={styles.dupTitle}>継続中の同じ病名があります</h4>
             {missingRows && (
               <p>
                 重なる病名を読み込めませんでした。一覧を読み直してから確定してください。{' '}
@@ -2046,7 +2056,7 @@ function ConfirmDialog({
             </ul>
           </section>
         )}
-      </div>
+      </DialogBody>
       <p>確定できない理由：{reasons.length === 0 ? 'なし' : reasons.join('／')}</p>
       {unknown && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には付きません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}
