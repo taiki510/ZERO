@@ -55,7 +55,7 @@ disable-model-invocation: true
 
 ### 判断待ちを分ける
 
-数える前、コメントを書く前に、開いている `owner-decision` を1件ずつ分ける。PMの記録（`STATUS.md` など）の件数や、題・本文だけで決めない。
+数える前、コメントを書く前に、開いている `owner-decision` を1件ずつ分ける。PMの記録（`STATUS.md` など）の件数や、題・本文だけで決めない。題が `【連続運転】` で始まるものは、連続運転が直ったときに自分で閉じるので、ここでは分けない。
 
 1. `gh issue list --label owner-decision --state open --limit 100 --json number,title,createdAt,comments` で、全件のコメントを書いた人（`author.login`）と時刻つきで読む。出力が途中で切れたら、`gh issue view <番号> --json title,body,comments` で1件ずつ読む。
 2. アカウント `taiki510` のコメントを探す。2026-12-02 11:10（日本時間。`createdAt` は UTC なので 02:10）より前の `taiki510` のコメントにはエージェントの書き込みも混じっているので、`【オーナー判断】` で始まるものだけを数える。それより後は、見出しがなくても数える。
