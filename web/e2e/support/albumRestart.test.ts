@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import type { Page, TestInfo } from '@playwright/test'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextShotNumbers, snap, type FlowRecord } from './album.ts'
+import { labelPng } from './png.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webDir = join(here, '..', '..')
@@ -58,7 +59,7 @@ describe('Issue665 撮影集：試験が落ちても、ほかの試験の画像�
     expect(new Set(files).size).toBe(4)
     // 画像の中身は、それぞれの試験が撮ったもの（a の画像が c に置き換わっていない）
     for (const s of shots) {
-      for (const f of s.files) expect(readFileSync(join(dir, f), 'utf8')).toBe(s.test)
+      for (const f of s.files) expect(readFileSync(join(dir, f)).equals(labelPng(s.test)), f).toBe(true)
     }
     // 画像の名前の先頭の番号（試験の並び-場面）も、記録と同じく続きから振られる
     expect(files.map((f) => f.split('/').at(-1))).toEqual([
@@ -78,7 +79,7 @@ describe('Issue665 撮影集：試験が落ちても、ほかの試験の画像�
       viewportSize: () => null,
       setViewportSize: async () => undefined,
       evaluate: async () => undefined,
-      screenshot: async () => Buffer.from('after'),
+      screenshot: async () => labelPng('after'),
     } as unknown as Page
     const info = { file: '/web/e2e/restart.e2e.ts', testId: 't1', title: 't' } as unknown as TestInfo
     const saved = process.env.ZERO_ALBUM_DIR
