@@ -4,7 +4,7 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetBoundUser } from '../auth/http'
-import { draft, FIX_ROW, go, held, json, main, moreDraftsNotice, nav, NEW_ROW, notices, now, openDrafts, openRow, patients, press, problem, reauthenticate, rows, S, Server, session, settle, start, text, twoDrafts } from './draftsTestkit'
+import { draft, FIX_ROW, go, held, json, main, moreDraftsNotice, nav, NEW_ROW, notices, now, openDrafts, openRow, patients, press, problem, reauthenticate, rows, S, Server, session, settle, start, text, twoDrafts } from './draftsTestkit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })

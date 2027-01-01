@@ -1,7 +1,7 @@
 // 記録の下書きの一覧と、診察画面が出す下書きの決め方の試験（RD-1〜RD-17）が使う、偽のサーバーと画面の操作（docs/specs/unfinalized-records.md 12.10。#1599）。
 // 下書きは、サーバーと同じように、保存・確定・破棄・次の訂正で変わる（別のタブでした操作も、ここを直に呼んで作る）。架空の患者・職員だけを使う。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { expect, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import type { Session } from '../auth/session'
 
@@ -256,3 +256,23 @@ export const reauthenticate = async (server: Server, as: Session = server.user) 
   fireEvent.change(within(dialog).getByLabelText('ワンタイムコード'), { target: { value: '000000' } })
   await press('再認証', dialog)
 }
+
+describe('記録の下書きの試験の部品（#1599）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('偽のサーバーは、保存・確定・破棄で一覧・件数・受付の記録をそろえて変え、片付いた下書きへの保存を断る', async () => {
+    const server = new Server(twoDrafts())
+    const read = async (url: string) => (await (await fetch(url)).json()) as Json
+    const ids = async () => [((await read('/api/unfinalized-records')).items as Json[]).map((i) => i.recordId), ((await read('/api/encounters/e-1/records')).myDrafts as Json[]).map((d) => d.recordId), (await read('/api/unfinalized-records/count')).count]
+    expect(await ids()).toEqual([['r-new', 'r-fix'], ['r-new', 'r-fix'], 2])
+    const save = (id: string) => fetch(`/api/records/${id}/draft`, { method: 'PUT', body: JSON.stringify({ subjective: '書き足し' }) })
+    expect((await save('r-new')).status).toBe(200)
+    expect(server.find('r-new')!.subjective).toBe('書き足し')
+    server.finalize('r-fix')
+    expect(await ids()).toEqual([['r-new'], ['r-new'], 1])
+    expect((await save('r-fix')).status).toBe(409)
+    server.discard('r-new')
+    expect(await ids()).toEqual([[], [], 0])
+    server.switched = true
+    expect((await fetch('/api/unfinalized-records')).status).toBe(401)
+  })
+})

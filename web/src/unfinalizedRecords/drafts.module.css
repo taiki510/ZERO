@@ -72,8 +72,20 @@
   scroll-padding-block-start: calc(var(--zero-control-height) + var(--zero-space-2));
 }
 
+/* 氏名の列もある全職員の一覧は列が多いので、ますの左右を詰めて、氏名と書いた人の折れる段を減らす（V-64） */
+.manyColumns {
+  --zero-table-cell-padding-x: var(--zero-space-1);
+}
+
 .body p {
   margin: 0;
+}
+
+/* 知らせが2つ並んでも一覧の行を下へ押し出さない（V-64）。間隔は区画の gap だけにする */
+.body > [data-kind] {
+  margin-block: 0;
+  padding-block: var(--zero-space-1);
+  line-height: var(--zero-line-height-dense);
 }
 
 .row2 {
@@ -96,6 +108,11 @@
   display: flex;
   align-items: center;
   gap: var(--zero-space-2);
+}
+
+.inline {
+  display: inline-block;
+  font-size: var(--zero-font-size-sub);
 }
 
 .mono {

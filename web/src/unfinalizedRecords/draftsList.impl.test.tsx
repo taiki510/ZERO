@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetBoundUser } from '../auth/http'
 import type { Session } from '../auth/session'
 import { AllDraftsScreen } from './AllDraftsScreen'
-import { adminOnly, draft, draftsNav, FIX_ROW, go, held, json, main, nav, NEW_ROW, notices, now, nutritionistOnly, openButton, openDrafts, openRow, patients, press, problem, reauthenticate, rows, selectedRows, Server, session, settle, start, text, twoDrafts, type Json } from './draftsTestkit'
+import { adminOnly, draft, draftsNav, FIX_ROW, go, held, json, main, nav, NEW_ROW, notices, now, nutritionistOnly, openButton, openDrafts, openRow, patients, press, problem, reauthenticate, rows, selectedRows, Server, session, settle, start, text, twoDrafts, type Json } from './draftsTestkit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })

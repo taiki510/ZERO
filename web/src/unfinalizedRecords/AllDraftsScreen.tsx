@@ -45,8 +45,7 @@ export function AllDraftsScreen({ canWriteOwn }: { canWriteOwn: boolean }) {
           <span className={`${styles.row2} ${styles.mono}`}>{r.author.userId}</span>
           {!r.authorCanFinalize && (
             <>
-              <Mark kind="caution">今は確定できない</Mark>
-              <span className={styles.row2}>{r.author.usageStatus === 'active' ? cannotFinalizeText(r) : <StateLabel kind="plain">{cannotFinalizeText(r)}</StateLabel>}</span>
+              <Mark kind="caution">今は確定できない</Mark> <span className={styles.inline}>{r.author.usageStatus === 'active' ? cannotFinalizeText(r) : <StateLabel kind="plain">{cannotFinalizeText(r)}</StateLabel>}</span>
             </>
           )}
         </>
@@ -95,7 +94,7 @@ export function AllDraftsScreen({ canWriteOwn }: { canWriteOwn: boolean }) {
       moreText={`書いた人ごとの件数も、この ${items.length}件の中の数です。`}
     >
       {(body) => (
-        <ListArea className={styles.body} focusRequest={0} tabStop="全職員の記録の下書きの一覧">
+        <ListArea className={withheld ? styles.body : `${styles.body} ${styles.manyColumns}`} focusRequest={0} tabStop="全職員の記録の下書きの一覧">
           {body}
           {stuck.length > 0 && (
             <Notice kind="warning">
@@ -111,6 +110,7 @@ export function AllDraftsScreen({ canWriteOwn }: { canWriteOwn: boolean }) {
             <div className={styles.filter}>
               <SelectField
                 label="書いた人"
+                labelBeside
                 value={author.staffId}
                 onChange={(e) => {
                   const staffId = e.target.value
