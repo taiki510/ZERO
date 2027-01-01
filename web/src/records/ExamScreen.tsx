@@ -4,7 +4,7 @@
 // 下書きはサーバーに保存し、画面の状態に頼らない（REQ-303 の2・5）。入力が止まって3秒・欄を離れたとき・画面を離れるときに保存する。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
 // 配置は器（docs/specs/experience-design.md 5.2。#666）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。面の中身の並びは段2で整える。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
@@ -145,6 +145,7 @@ import {
   type RefusedQuote,
 } from './quotations'
 import quoteStyles from './quotations.module.css'
+import { chooseDraft, draftName, emptyMemo, goneText, markOf, pickedGone, ReopenPlaceContext, reopenText, type DraftMemo, type DraftMemory, type ReopenPlace } from './draftMark'
 
 type Props = {
   encounterId: string
@@ -197,6 +198,14 @@ type Props = {
   documents?: DocumentsUse
   /** 開き直した画面に出す完了の知らせ（onReopen で渡したもの）。 */
   reopenNotice?: string | null
+  /** 最後に出していた下書きの印（枠が、患者を開いた回と受付に結び付けて持つ。unfinalized-records.md 12.6）。省くと、この画面の間だけ覚える。 */
+  draftMemory?: DraftMemory
+  /** ［記録の下書き］の一覧から開いた、前の日の受付か（開き直しを頼む文の行き先を、受付一覧にしない。12.6）。 */
+  openedFromDrafts?: boolean
+  /** 見出しの行の戻るボタンの名前（［記録の下書き］の一覧から開いたときだけ替わる）。 */
+  backLabel?: string
+  /** 記録・追記の下書きを作った・確定した・破棄した（左の列の件数を読み直す）。 */
+  onDraftsChanged?: () => void
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -470,8 +479,8 @@ type AfterWork = string | VoidedAfter | Landed
 const isLanded = (notice: AfterWork | null): notice is Landed => notice !== null && typeof notice !== 'string' && 'told' in notice
 
 /** 完了の知らせの文。 */
-const finalizedText = (notice: AfterWork, rx: RxCounts | null, canPrescribe: boolean): string =>
-  typeof notice === 'string' ? notice : isLanded(notice) ? notice.told : voidedLines(notice, canPrescribe ? rx : null, canPrescribe).join(' ')
+const finalizedText = (notice: AfterWork, rx: RxCounts | null, canPrescribe: boolean, reword: (text: string) => string): string =>
+  typeof notice === 'string' ? notice : isLanded(notice) ? reword(notice.told) : voidedLines(notice, canPrescribe ? rx : null, canPrescribe).join(' ')
 const finalizedKind = (notice: AfterWork) => (isLanded(notice) ? notice.kind : 'done')
 
 /**
@@ -500,7 +509,7 @@ export function ExamScreen(props: Props) {
   )
 }
 
-function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = 'none', labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents }: Props) {
+function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddendaChange, registerFlush, background, backgroundInput = 'none', labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire, documents, draftMemory, openedFromDrafts = false, backLabel = '受付一覧に戻る', onDraftsChanged }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -523,6 +532,37 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const [records, setRecords] = useState<EncounterRecords | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  /** 画面が消えた後（患者・受付を切り替えた後）は、断られた引用の送り直しをせず（QS-2）、枠が持つ下書きの印も変えない（HZ-104）。 */
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  const ownMemo = useRef<DraftMemo>(emptyMemo)
+  /**
+   * 下書きの印（draftMark.ts）。消えた画面に遅れて届いた応答では書き換えない。書き換えると、職員に見せていない下書きが「前に出していた下書き」になり、
+   * 戻ったときに、替わったことを知らせられない。読み直しを待つ所ごとに確かめず、ここでまとめて止める。
+   */
+  const memory = useMemo<DraftMemory>(
+    () => ({
+      get: () => (draftMemory === undefined ? ownMemo.current : draftMemory.get()),
+      set: (next) => {
+        if (!alive.current) return
+        if (draftMemory === undefined) ownMemo.current = next
+        else draftMemory.set(next)
+      },
+    }),
+    [draftMemory],
+  )
+  const draftsChanged = useRef(onDraftsChanged)
+  useLayoutEffect(() => {
+    draftsChanged.current = onDraftsChanged
+  })
+  /** ［記録の下書き］の一覧から開いた最初の1回だけ：読み終えたら、選んだ下書きの見出しへフォーカスを置く（欄には置かない。12.6）。 */
+  const [arrived, setArrived] = useState<{ readonly addendum: string | null } | null>(null)
+  const recordHeadRef = useRef<HTMLSpanElement>(null)
   const [form, setForm] = useState<Soap>(emptySoap)
   /** 訂正の理由の入力（版2以降の下書きだけ。REQ-321 の3）。 */
   const [reasonInput, setReasonInput] = useState('')
@@ -824,14 +864,6 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const [quoteStatus, setQuoteStatus] = useState('')
   const [quoteReload, setQuoteReload] = useState(0)
   const objectiveBoxRef = useRef<HTMLDivElement>(null)
-  /** 画面が消えた後（患者・受付を切り替えた後）は、断られた引用の送り直しをしない（QS-2）。 */
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   const quoteNoticeText = quoteNotice?.text ?? null
   useEffect(() => {
     if (quoteNoticeText !== null) quoteNoticeRef.current?.scrollIntoView?.({ block: 'nearest' })
@@ -994,6 +1026,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     const nextForm: Soap = { subjective: next.saved.subjective, objective: next.saved.objective, assessment: next.saved.assessment, plan: next.saved.plan }
     if (mine === undefined) createRequestId.current = newRequestId()
     unknownDiscard.current = null
+    memory.set({ ...memory.get(), mark: markOf(mine), fromList: false }) // 出した下書きが、戻ったときに出す下書きになる
     setBlock((b) => (b?.kind === 'conflict' ? null : b)) // 前の下書きの食い違いを、替わった後の下書きに残さない（「破棄しました」と「まだ保存されていません」が並ぶ）
     // 順番を待っている保存が、描き直しの前に前の下書き・前の入力を送らないよう、写しも一緒に替える（#1173）
     draftRef.current = next
@@ -1015,7 +1048,26 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     setDraftStale(false)
     setTemplateUndo(null)
     setTemplateStatus('')
-  }, [changePending, clearSaveFailure, markSaveUnknown])
+  }, [changePending, clearSaveFailure, markSaveUnknown, memory])
+  /** 読んだ記録から、出す下書きを選ぶ（選び直すすべての所がここを通す。先頭を直に取らない。12.6、HZ-104）。自分で片付けた後の知らせは、読めたので役目を終える。 */
+  const pickDraft = useCallback(
+    (all: EncounterRecords | null): MyDraft | undefined => {
+      if (all === null) return undefined
+      const memo = memory.get()
+      memory.set({ ...memo, finished: null })
+      return chooseDraft(all.myDrafts, memo.mark)
+    },
+    [memory],
+  )
+  /**
+   * 自分で確定・破棄した下書きの印を、応答を受けた時点で捨てる（読み直しを待たない。待つと、戻ったときに「もう残っていません」が出る）。
+   * 読み直せないまま離れて戻ったときに、替わったことを知らせられるよう、片付けたことは覚えておく。
+   */
+  const settleDraft = (done: { readonly recordId: string | null; readonly versionNumber: number; readonly attemptNumber: number }) => {
+    memory.set({ ...memory.get(), mark: null, fromList: false, finished: done.versionNumber })
+    setRecords((now) => (now === null ? now : { ...now, myDrafts: now.myDrafts.filter((d) => !sameDraft(d, done)) }))
+    draftsChanged.current?.()
+  }
 
   // ---- 前回の記録・処方（#1364。record-history.md 6節）。2つのタブが同じ読みの結果を使う ----
   const previousReader = usePreviousVisits({ encounterId, patientId: patient.patientId, ready: encounter !== null, withReason, alive })
@@ -1030,12 +1082,23 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       if (!alive || r === null) return
       const e = await withReason((reason) => fetchEncounter(encounterId, reason)).catch(() => null)
       if (!alive || e === null || !e.ok) return
-      takeDraft(r.myDrafts[0], e.value.acceptedAt)
+      const memo = memory.get()
+      const chosen = pickDraft(r)
+      takeDraft(chosen, e.value.acceptedAt)
+      // 選んだ追記は、見つけたら最初の1回だけそこまで送る
+      const { addendum } = memo
+      const addendumGone = addendum !== null && !r.myAddendumDrafts.some((d) => d.recordId === addendum.recordId && d.versionNumber === addendum.versionNumber)
+      if (addendum !== null) memory.set({ ...memory.get(), addendum: null })
+      const gone = addendumGone ? pickedGone : goneText(memo, chosen)
+      // 自分で片付けた後に読み直せないまま離れていた：「もう残っていません」とは書かず、替わったことだけを知らせる
+      const now = chosen === undefined || (gone === null && memo.finished === null) ? '' : nowOpenText(chosen, memo.mark?.versionNumber ?? memo.finished ?? undefined)
+      if (gone !== null || now !== '') setPaneMessage({ text: `${gone ?? ''}${now}`, ofSave: false, held: true })
+      if (memo.fromList || addendum !== null) setArrived({ addendum: addendumGone ? null : (addendum?.recordId ?? null) })
     })()
     return () => {
       alive = false
     }
-  }, [loadAll, takeDraft, encounterId, withReason])
+  }, [loadAll, takeDraft, encounterId, withReason, memory, pickDraft])
 
   /** 送る診療の日時（ref だけを読む。saveNow の依存に入れなくてよい）。 */
   const clinicalAtToSend = (): string | null => {
@@ -1157,9 +1220,9 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         const r = read ?? (await loadAll())
         if (draftRef.current?.opened !== seen) return // 待つ間に、もう別の下書きに替わっている
         keepInput(how) // 読み直しを待つ間に書いた分も含めて残す（読めなかったときは、読めなかった画面に出す）
-        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt, true)
+        const next = pickDraft(r)
+        if (r !== null && encounter !== null) takeDraft(next, encounter.acceptedAt, true)
         // 待つ間の別の操作が知らせを消していることがあるので、次の下書きがなくても出し直す
-        const next = r?.myDrafts[0]
         const now = next === undefined ? '' : nowOpenText(next, seenVersion)
         // 確定の窓で見た文と、別の画面で確定された文は違うことがある
         setMessage(`${text}${now}${how === '確定' && what === finalizeFailedText ? '確定した内容を下で確かめてください。' : ''}`)
@@ -1241,7 +1304,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       if (what === saveFailedText) setSaveFailure(text)
       else setMessage(text)
     },
-    [loadAll, encounter, takeDraft, keepInput, setMessage, setSaveFailure, clearSaveFailure],
+    [loadAll, encounter, takeDraft, pickDraft, keepInput, setMessage, setSaveFailure, clearSaveFailure],
   )
 
   /** 今の入力を下書きとして保存し、保存できた下書きを返す（保存するものがなければ今の下書き）。保存できなければ null。重ならないよう1件ずつ送る。 */
@@ -1314,6 +1377,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
           revision = created.value.revision
           draftRef.current = { ...d, recordId, revision }
           setDraft(draftRef.current)
+          if (alive.current) {
+            memory.set({ ...memory.get(), mark: markOf(draftRef.current), fromList: false })
+            draftsChanged.current?.()
+          }
         }
         // 引用が断られても4欄の保存は続ける（14.5）：1回目は当たった引用だけを除き、2回目は足す分を全部やめる。［外す］はどの回でも送る。
         let adds = quotes.adds
@@ -1455,7 +1522,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     } finally {
       if (saving.current === run) saving.current = null
     }
-  }, [encounterId, patient.patientId, onProblem, failure, changePending, setMessage, setSaveFailure, markSaveUnknown])
+  }, [encounterId, patient.patientId, onProblem, failure, changePending, setMessage, setSaveFailure, markSaveUnknown, memory])
 
   const saveNow = useCallback(async (): Promise<boolean> => (await saveDraftNow()) !== null, [saveDraftNow])
 
@@ -1607,15 +1674,22 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const showReopenNotice = reopenNotice !== null && reopenNotice !== ''
   const reopenNoticeRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    // 文書を書く画面から戻ったときは、「文書」の面がフォーカスを受け持つ
-    if (!ready || cameFromDocument) return
+    // 文書を書く画面から戻ったときは、「文書」の面がフォーカスを受け持つ。［記録の下書き］の一覧から開いたときは、下の効果が受け持つ
+    if (!ready || cameFromDocument || arrived !== null) return
     if (showReopenNotice) {
       revealBelowHeader(reopenNoticeRef.current)
       reopenNoticeRef.current?.focus({ preventScroll: true })
       return
     }
     if (beforeExamination) startRef.current?.focus()
-  }, [ready, beforeExamination, showReopenNotice, cameFromDocument])
+  }, [ready, beforeExamination, showReopenNotice, cameFromDocument, arrived])
+  // ［記録の下書き］の一覧から開いた：記録の面の見出し、追記ならその下書きの見出しへ（患者が替わった直後の打鍵を記録に入れない。12.6）
+  useLayoutEffect(() => {
+    if (!ready || arrived === null) return
+    const addendum = arrived.addendum === null ? null : document.querySelector<HTMLElement>(`[data-addendum-heading="${CSS.escape(arrived.addendum)}"]`)
+    if (addendum !== null) revealBelowHeader(addendum)
+    ;(addendum ?? recordHeadRef.current)?.focus({ preventScroll: true })
+  }, [ready, arrived])
 
   /**
    * ［内容を確かめて確定する］［下書きを破棄する］の押下を受けてよいか。替わった下書きの確定・破棄の窓を、替わったことの知らせを読む前に開かない（HZ-104・HZ-187）。
@@ -1735,13 +1809,15 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       setConfirm(null)
       setBlock(null)
       setComposingNew(false)
+      settleDraft(c)
       const { versionId, versionNumber } = r.value
       const at = formatTime(r.value.finalizedAt)
       const doneLine =
         versionNumber > 1 ? `訂正を確定しました（${at}）。第${versionNumber - 1}版は［古い版を見る］で読めます` : `確定しました（${at}）。受付の状態：${statusLabels[r.value.encounterStatus]}`
-      const tellDone = () => {
-        setFinalizedNotice(doneLine)
-        setRecordFinalized(doneLine)
+      // 残る下書きが出たら、替わったことを完了の知らせに続けて書く（確定した下書きの続きと読ませない。12.6）
+      const tellDone = (now = '') => {
+        setFinalizedNotice(`${doneLine}${now}`)
+        setRecordFinalized(`${doneLine}${now}`)
       }
       // 確かめ直しの 200 は、前の確定が終わっていたことの答え。その後に別の画面で取消・訂正されていることがあるので、読み直すまで完了と書かない（#1521）
       const landed = `${versionNumber > 1 ? '訂正の' : ''}確定は終わっていました（${at}）。`
@@ -1749,21 +1825,24 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       else tellDone()
       examDocuments.reloadCounts()
       const all = await loadAll()
+      const next = pickDraft(all)
+      const nowOpen = next === undefined || encounter === null ? '' : `。${nowOpenText(next, c.versionNumber)}`
       if (rechecking) {
         const now = all?.finalizedVersions.filter((v) => v.recordId === c.recordId).at(-1)
         const changed = now === undefined ? null : now.voiding !== null ? '取消されて' : now.versionId !== versionId ? '訂正されて' : ''
-        if (changed === '') tellDone()
+        if (changed === '') tellDone(nowOpen)
         else
           setFinalizedNotice({
-            told: changed === null ? `${landed}その後に取消・訂正されていないかは、確かめられていません。［受付一覧に戻る］を押し、この受付を開き直して確かめてください。` : `${landed}その後、この記録は${changed}います。下で確かめてください。`,
+            told: changed === null ? `${landed}その後に取消・訂正されていないかは、確かめられていません。［受付一覧に戻る］を押し、この受付を開き直して確かめてください。` : `${landed}その後、この記録は${changed}います。下で確かめてください。${next === undefined ? '' : nowOpenText(next, c.versionNumber)}`,
             kind: 'warning',
           })
-        if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
+        if (all !== null && encounter !== null) takeDraft(next, encounter.acceptedAt, true)
         // 待つ間にほかの所へ移っていれば動かさない。完了でない知らせは、読ませるためにフォーカスを残す
         if (changed === '' && (focusIsLost() || voidedRef.current?.contains(document.activeElement) === true)) window.setTimeout(() => backRef.current?.focus(), 0)
         return
       }
-      if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt, true)
+      if (all !== null && encounter !== null) takeDraft(next, encounter.acceptedAt, true)
+      if (nowOpen !== '') tellDone(nowOpen)
       window.setTimeout(() => backRef.current?.focus(), 0)
       return
     }
@@ -1858,7 +1937,8 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       const now = draftRef.current
       // 読む間に保存が始まった・終わったら、届いた一覧は保存の前のもの。それで替えると、保存できた文が知らせなしに欄から消える（#1201、HZ-110）
       if (all !== null && (saving.current !== null || before?.opened !== now?.opened || before?.recordId !== now?.recordId || before?.revision !== now?.revision)) continue
-      const mine = all?.myDrafts[0]
+      // この操作で作った下書きがあればそれ。なければ、出していた下書き
+      const mine = all?.myDrafts.find((d) => d.recordId === wanted) ?? pickDraft(all)
       if (mine !== undefined && now !== null && sameDraft(mine, now) && mine.revision === now.revision) return false // 欄に出ている下書きのまま
       const left = keepInput(null, true)
       if (all !== null && encounter !== null) takeDraft(mine, encounter.acceptedAt, mine?.recordId !== wanted)
@@ -1878,6 +1958,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         await reloadAndTake()
         return
       }
+      draftsChanged.current?.()
       if (!(await reloadAndTake(v.recordId))) window.setTimeout(() => firstFieldRef.current?.focus(), 0)
     } catch (error) {
       setMessage(failure(error, '訂正を始められませんでした'))
@@ -1956,13 +2037,14 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     setDiscardOpen(null)
     setComposingNew(false)
     setFinalizedNotice(text)
+    settleDraft(card)
     setReplacedView({ focus: false, done: true }) // 窓を開いたボタンは消える。フォーカスを body に落とさず、知らせへ移す（UI-7-6）
     if (encounter !== null) takeDraft(undefined, encounter.acceptedAt)
     return text
   }
   /** done：出してある「破棄しました」の知らせ。別の下書きを開いたら、そのことを続けて書く（破棄できずに残った下書きと読み違えないように。#1201）。 */
   const reloadAfterDiscard = async (card: Draft, done: string): Promise<void> => {
-    const another = (await loadAll())?.myDrafts[0]
+    const another = pickDraft(await loadAll())
     // 残っている別の下書きを開くのは、待つ間に何も書かれていないときだけ
     const untouched = saving.current === null && draftRef.current?.recordId === null && sameSoap(formRef.current, emptySoap) && clinicalRef.current === null && !hasPending(pendingRef.current)
     if (another === undefined || encounter === null || !untouched) return
@@ -2033,7 +2115,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         setMessage(text)
         const all = await loadAll()
         keepInput('確定') // 読み直しを待つ間に書いた分も残す
-        const next = all?.myDrafts[0]
+        const next = pickDraft(all)
         if (all !== null && encounter !== null) takeDraft(next, encounter.acceptedAt, true)
         setMessage(`${text}${next === undefined ? '' : nowOpenText(next, card.versionNumber)}`)
         return
@@ -2100,6 +2182,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       }
       setRewriteOpen(false)
       setComposingNew(true)
+      draftsChanged.current?.()
       // 待つ間に書いた文を残したときは、フォーカスを S の欄へ移さない（続けて打った文が、写した下書きに入る。[訂正する] と同じ。#1201）
       if (await reloadAndTake(r.value.recordId)) return
       // 写した文章の知らせを、上に留めた患者の帯の陰に入れずに見せてから、S の欄にフォーカスを置く（16.7）。
@@ -2150,6 +2233,13 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     return () => observer.disconnect()
   }, [layoutReady, noticeInColumn, quoteHeadExtra, recordFinished])
 
+  // 同じ受付に残る、自分のほかの下書き（いま出しているものは数えない）。受付一覧から開いたときは、もう1件に気づく道がこれだけになる（12.6）
+  const moreDrafts = (records?.myDrafts ?? []).filter((d) => draft === null || !sameDraft(d, draft))
+  // 開き直しを頼む文の行き先。前の日の受付は受付一覧にない。下書きが残っていなければ［記録の下書き］の一覧にもない
+  const draftLeft = records === null || (draft !== null && draft.recordId !== null && !draftStale) || moreDrafts.length > 0 || records.myAddendumDrafts.length > 0
+  const reopenPlace: ReopenPlace = !openedFromDrafts ? 'reception' : draftLeft ? 'drafts' : 'history'
+  const reword = (text: string): string => reopenText(text, reopenPlace)
+
   // ---- 器（experience-design.md 5.2）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。ページはスクロールさせず、面ごとにスクロールする ----
   const title = (
     <h2 id="exam-title" className={styles.title}>
@@ -2175,14 +2265,14 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
             診察
           </h2>
           <Button ref={backRef} className={styles.back} onClick={onBack}>
-            受付一覧に戻る
+            {backLabel}
           </Button>
         </header>
         <div className={styles.errorBody}>
           {/* 確定・取消・破棄は終わったのに、後の読み直しだけが失敗した：できていないと思わせない（#1201） */}
-          {finalizedNotice !== null && <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, null, canPrescribe)}</Notice>}
-          <Notice kind="error">{loadError}</Notice>
-          {message !== null && kept.length > 0 && <Notice kind="error">{message}</Notice>}
+          {finalizedNotice !== null && <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, null, canPrescribe, reword)}</Notice>}
+          <Notice kind="error">{reword(loadError)}</Notice>
+          {message !== null && kept.length > 0 && <Notice kind="error">{reword(message)}</Notice>}
           {keptInputs}
         </div>
       </section>
@@ -2299,35 +2389,38 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   if (encounter === null || records === null || draft === null) {
     // 読み込み中も面の置き場は変えない（P-11）。前の患者の内容は出さない（この画面は開くたびに作り直す。UI-6-1）。
     return (
-      <section aria-label="診察" className={styles.screen}>
-        <header className={styles.head}>
-          {/* 見出し（対象の患者と受付）は、受付を読んで帯2の患者のものと確かめてから出す */}
-          <p role="status" className={styles.title}>
-            診察画面を読み込んでいます…
-          </p>
-          <Button className={styles.back} onClick={onBack}>
-            受付一覧に戻る
-          </Button>
-        </header>
-        <div className={styles.panes}>
-          {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
-          {false}
-          {refPane(refTabItems(null))}
-          <div className={styles.write}>
-            <section aria-label="記録（SOAP）" className={styles.recordPane}>
-              <p className={styles.paneNote}>読み込んでいます…</p>
-            </section>
-            {ordersPane(
-              canPrescribe
-                ? orderTabs.filter((t) => (t !== 'nutrition' || canRequestNutrition) && (t !== 'documents' || documents !== undefined)).map((t) => ({ id: t, label: t === 'documents' ? '文書（読み込み中）' : orderTabNames[t], panel: loadingNote }))
-                : null,
-            )}
+      // 完成した画面と同じ部品で包む（包み方が違うと、読み終えたときに面を作り直し、開いた途端の操作を失う）
+      <ReopenPlaceContext value={reopenPlace}>
+        <section aria-label="診察" className={styles.screen}>
+          <header className={styles.head}>
+            {/* 見出し（対象の患者と受付）は、受付を読んで帯2の患者のものと確かめてから出す */}
+            <p role="status" className={styles.title}>
+              診察画面を読み込んでいます…
+            </p>
+            <Button className={styles.back} onClick={onBack}>
+              {backLabel}
+            </Button>
+          </header>
+          <div className={styles.panes}>
+            {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
+            {false}
+            {refPane(refTabItems(null))}
+            <div className={styles.write}>
+              <section aria-label="記録（SOAP）" className={styles.recordPane}>
+                <p className={styles.paneNote}>読み込んでいます…</p>
+              </section>
+              {ordersPane(
+                canPrescribe
+                  ? orderTabs.filter((t) => (t !== 'nutrition' || canRequestNutrition) && (t !== 'documents' || documents !== undefined)).map((t) => ({ id: t, label: t === 'documents' ? '文書（読み込み中）' : orderTabNames[t], panel: loadingNote }))
+                  : null,
+              )}
+            </div>
           </div>
-        </div>
-        <div className={styles.bar}>
-          <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
-        </div>
-      </section>
+          <div className={styles.bar}>
+            <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
+          </div>
+        </section>
+      </ReopenPlaceContext>
     )
   }
 
@@ -2502,7 +2595,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const draftCounts = draftTabs.map(([t, n]) => `${orderTabNames[t]} ${n}`).join('・')
   const draftsReason =
     nrHeld === 'stopped'
-      ? '依頼の面が止まっているため、確定できません。受付一覧から開き直してください'
+      ? reword('依頼の面が止まっているため、確定できません。受付一覧から開き直してください')
       : nrHeld === 'input'
         ? draftTabs.length === 0
           ? '先に、依頼の保存していない入力を保存か破棄してください'
@@ -2847,6 +2940,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const confirmCounts = countStates(confirmGroups)
 
   return (
+    <ReopenPlaceContext value={reopenPlace}>
     <section aria-labelledby="exam-title" className={styles.screen}>
       {/* 見出しの行（対象の患者と受付、受付の状態）。上に留める（UI-3-7。今は書き始めると画面の外に出ていた） */}
       <header ref={headRef} className={styles.head}>
@@ -2871,7 +2965,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         {/* 診察を始めると［状態を戻す］が後から出る職員には、同じ幅の空きを先に取る：見出しの段の数と、下の面の位置を変えない（P-11、UI-6-1。#821） */}
         {revertOption === null && revertLater && <span aria-hidden="true" className={styles.revertSpace} data-text="状態を戻す" />}
         <Button ref={backRef} className={styles.back} onClick={onBack}>
-          受付一覧に戻る
+          {backLabel}
         </Button>
       </header>
 
@@ -2889,7 +2983,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={styles.recordPane}>
             <div className={styles.recordHead}>
-              <span role="status">
+              <span role="status" ref={recordHeadRef} tabIndex={-1}>
                 {recordStateShort === null ? (
                   <>記録：{recordStateText}</>
                 ) : (
@@ -2956,7 +3050,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
             {/* 知らせがないときは包む div も出さない。空の div でも記録の面の行間（gap）を1つ取り、A・P の欄が下がって V-02 を満たさなくなる */}
             {finalizedNotice !== null && (
               <div ref={voidedRef} tabIndex={-1}>
-                <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, rxSummary, canPrescribe)}</Notice>
+                <Notice kind={finalizedKind(finalizedNotice)}>{finalizedText(finalizedNotice, rxSummary, canPrescribe, reword)}</Notice>
               </div>
             )}
             {/* 書いている途中の文書は、記録の確定に入らない（documents.md 26.3、HZ-599）。フォーカスは動かさない */}
@@ -2990,7 +3084,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && (
               <div ref={messageRef} tabIndex={-1}>
-                <Notice kind={paneMessage?.held === true ? 'warning' : 'error'}>{message}</Notice>
+                <Notice kind={paneMessage?.held === true ? 'warning' : 'error'}>{reword(message)}</Notice>
               </div>
             )}
             {/* 確定できたか分からないまま窓を閉じた後：文とボタンを1つの知らせにまとめ、4欄の上に出す（検査の指示と同じ形。#1521） */}
@@ -3008,7 +3102,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
             {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
               <div ref={blockNoticeRef} tabIndex={-1}>
-                <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
+                <Notice kind="error">{reword('この受付は取り消されています。受付一覧を読み直してください。')}</Notice>
               </div>
             ) : !started ? (
               <div>
@@ -3022,7 +3116,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
             {block?.kind === 'mismatch' && (
               <div ref={blockNoticeRef} tabIndex={-1}>
-                <Notice kind="error">この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。</Notice>
+                <Notice kind="error">{reword('この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。')}</Notice>
               </div>
             )}
             {block?.kind === 'not-author' && (
@@ -3035,6 +3129,12 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
                 この受付には、{staffName(o.author)} 医師の下書き（未確定）があります。中身は書いた医師だけが見られます。あなたが書くと、別の記録になります。
               </Notice>
             ))}
+
+            {moreDrafts.length > 0 && (
+              <Notice kind="info">
+                この受付には、あなたの記録の下書きがほかに {moreDrafts.length}件あります（{moreDrafts.map((d) => `${draftName(d.versionNumber)}、診療の日時 ${formatDateTime(d.clinicalAt)}`).join('／')}）。開くときは、［記録の下書き］の一覧から選んでください。
+              </Notice>
+            )}
 
             {rewriteInBar && rewritePanel}
 
@@ -3062,6 +3162,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
                   // 見比べに「この画面の入力」として出した日時・理由・引用を、そのまま次の保存で送る（#1508）
                   const next = draftOf(server, draft.other && sameDraft(draft, server))
                   const keepsAt = clinicalInput === null && formatDateTime(draft.clinicalAt) !== formatDateTime(server.clinicalAt)
+                  memory.set({ ...memory.get(), mark: markOf(next), fromList: false })
                   setDraft(keepsAt ? { ...next, clinicalAt: draft.clinicalAt, clinicalUnsaved: true, outside: draft.outside } : next)
                   changePending((now) => rebasePending(draft.quotations, now, server.quotations))
                   // 前の保存が届いていて応答だけ失われたなど、サーバーの内容が画面と同じなら、送るものはもうない。帯に、サーバーに保存した時刻を出す。
@@ -3218,6 +3319,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                         onOpenLabReport={onOpenLabReport}
                         onReread={async () => {
                           setAddendaBlock(null)
+                          draftsChanged.current?.()
                           return (await loadAll())?.myAddendumDrafts.map((d) => draftKey(d)) ?? null
                         }}
                         onDirtyChange={reportAddendumDirty}
@@ -3545,6 +3647,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         />
       )}
     </section>
+    </ReopenPlaceContext>
   )
 }
 

@@ -5,6 +5,7 @@
 // - 一覧の応答は、先頭の encounterId・patientId を開いた受付・患者と照らしてから使う（ほかの受付で出した依頼の行も。LU-3）。
 // - 取消には、行の値（依頼を出した受付の encounterId と versionId）を送る（HZ-533）。
 // - 照合の 409（nutrition-request-context-mismatch）を受けたら、入力を残して読むだけにし、自動の保存も止める（LU-4）。
+import { ReopenText } from '../records/ReopenText'
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -800,8 +801,8 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
               </Notice>
             </div>
           ))}
-          {stop !== null && <Notice kind="error">{stop}</Notice>}
-          {message !== null && <Notice kind="error">{message.text}</Notice>}
+          {stop !== null && <Notice kind="error"><ReopenText>{stop}</ReopenText></Notice>}
+          {message !== null && <Notice kind="error"><ReopenText>{message.text}</ReopenText></Notice>}
           {reading === 'failed' && (
             <Notice kind="error">
               {data === null
@@ -1224,7 +1225,7 @@ function CancelDialog({
           </div>
         </div>
       </DialogBody>
-      {t.error !== null && <Notice kind="error">{t.error}</Notice>}
+      {t.error !== null && <Notice kind="error"><ReopenText>{t.error}</ReopenText></Notice>}
       {unknown && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
       {t.phase === 'input' && missing && <DialogCannot>区分を選び、理由を入れると［取消にする］を押せます。</DialogCannot>}
       <DialogActions

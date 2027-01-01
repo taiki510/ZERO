@@ -10,11 +10,13 @@ type Props = {
   focusRequest: number
   /** 区画の要素（フォーカスが一覧の中にあるかを、画面が見るとき）。 */
   areaRef?: RefObject<HTMLDivElement | null>
+  /** 行を選べない一覧だけに渡す、区画の名前：表に Tab の止まりがないので、区画そのものに Tab で入り、キーで送れるようにする（#1599）。 */
+  tabStop?: string
   children: ReactNode
 }
 
-/** 一覧の区画。Tab では止まらない（表が1つの止まりを持つ）。 */
-export function ListArea({ className, focusRequest, areaRef, children }: Props) {
+/** 一覧の区画。Tab では止まらない（表が1つの止まりを持つ）。tabStop を渡した一覧だけは、ここに止まる。 */
+export function ListArea({ className, focusRequest, areaRef, tabStop, children }: Props) {
   const own = useRef<HTMLDivElement>(null)
   const ref = areaRef ?? own
   useLayoutEffect(() => {
@@ -25,7 +27,9 @@ export function ListArea({ className, focusRequest, areaRef, children }: Props) 
       <div
         ref={ref}
         className={[styles.area, className].filter(Boolean).join(' ')}
-        tabIndex={-1}
+        tabIndex={tabStop === undefined ? -1 : 0}
+        role={tabStop === undefined ? undefined : 'region'}
+        aria-label={tabStop}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget || e.key !== 'ArrowDown') return
           const entry = e.currentTarget.querySelector<HTMLElement>('tbody tr[tabindex="0"]')

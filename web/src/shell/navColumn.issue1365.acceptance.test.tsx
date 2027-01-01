@@ -6,6 +6,7 @@
 // 確かめないこと：見えるか・送る位置（jsdom は配置を計算しない。web/e2e/nav-columns.e2e.ts）、受付の画面（予診・診察など）の項目（同じ通し試験）、
 //       職員が送った位置を戻さないこと（設計の表で実装者の担当）。管理者の［職員の管理］［申請］［管理者権限の一覧］は #84 の実装G1、
 //       ［安全設定の確かめ］は実装G3 で画面ができたので足した（見本 nl-roles.html の並びのとおり。staff-administration.md 20.2）。
+//       ［記録の下書き］［全職員の記録の下書き］は #1599 で足した（unfinalized-records.md 12.2）。
 //
 // 権限は REQ-701 の表（src/Modules/Zero.Modules.Access/PermissionTable.cs）の行を全部写し、サーバーがセッションに入れるもの
 // （OperationPolicy.StaticPermissions：書く操作は○、見る操作は○と閲）を職種ごとに組み立てる。左の列に関わる権限だけを選んで渡すと、
@@ -68,6 +69,7 @@ const table: readonly (readonly [write: string, view: string | null, cells: stri
   ['user.credentials.update', null, 'XXXXO'],
   ['audit.verify', 'audit.read', 'XXXXO'],
   ['billing.mapping.manage', null, 'XXXXO'],
+  ['record.unfinalized.read_all', null, 'XXXXO'],
 ]
 const permissionsOf = (role: Role, granted: readonly string[] = []): string[] => [
   ...table.flatMap(([write, view, cells]) => {
@@ -97,6 +99,7 @@ function fakeServer({ owner = 'zero', countsFail = false }: Server): void {
     '/api/nutrition-records/unread/count': { count: 8 },
     '/api/prescription-slips/attention/count': { count: 9 },
     '/api/patients/correction-reviews/count': { count: 10 },
+    '/api/unfinalized-records/count': { count: 12 },
     '/api/auth/notices/count': { unacknowledged: 0, pendingApprovals: 11 },
   }
   vi.stubGlobal(
@@ -133,7 +136,7 @@ const doctorItems = [
   '未確認の結果（3件）', '全部の未確認（14件）', '知らせ（2件）',
   '照合できなかった結果（5件。緊急の印 1件）',
   '対応待ち（6件）', '知らせ（7件）',
-  '予約一覧', '検査結果の取り込み', '栄養指導の記録・未読（8件）', '次回の目安・予約なし', '患者を探す（F2）', '新しい患者を登録する',
+  '予約一覧', '検査結果の取り込み', '栄養指導の記録・未読（8件）', '記録の下書き（12件）', '次回の目安・予約なし', '患者を探す（F2）', '新しい患者を登録する',
   '処方の訂正の下書き（件数を読み込めません）', // この口（患者の情報を返す）だけは、偽のサーバーで 404 にしてある
   '処方箋の対応待ち（9件）', '訂正の確かめ待ち（10件）', '同一人物の疑いの一覧', '継続管理（対応候補）', '集計', '記録のテンプレート',
 ]
@@ -164,7 +167,7 @@ const cases: Case[] = [
   { title: '医事職員（受付の持ち主がレセコン）', role: 'clerk', owner: 'receipt_system', business: ['受付一覧', 'レセコンの受付', ...clerkRest], patient: ['基本情報', '文書（未交付 2）', 'この患者の処方箋', '結果への対応'] },
   {
     title: '管理栄養士', role: 'dietitian',
-    business: ['栄養指導の一覧', '予約一覧', '患者を探す（F2）', '継続管理（対応候補）', '集計', '記録のテンプレート'],
+    business: ['栄養指導の一覧', '予約一覧', '記録の下書き（12件）', '患者を探す（F2）', '継続管理（対応候補）', '集計', '記録のテンプレート'],
     patient: ['基本情報', '栄養指導', '過去の記録', '検査結果', '結果への対応'],
   },
 ]
@@ -185,9 +188,9 @@ describe('#1365 3.3.1：左の列に出る項目と順が、職種ごとに決�
     fakeServer({})
     open(session('admin'), null)
     await waitFor(() =>
-      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定', '文書の設定', '職員の管理', '申請（承認待ち 11件）', '管理者権限の一覧', '安全設定の確かめ']),
+      expect(itemsIn(business())).toEqual(['会計連携の設定', '受付の状態の名前の設定', '医療機関の情報の設定', '継続管理の設定', '検査会社', '医療機関のテンプレート', '問診の項目の設定', '測定の項目の設定', '文書の設定', '職員の管理', '申請（承認待ち 11件）', '管理者権限の一覧', '全職員の記録の下書き', '安全設定の確かめ']),
     )
-    expect(itemsIn(nav())).toHaveLength(13)
+    expect(itemsIn(nav())).toHaveLength(14)
     expect(within(nav()).queryByRole('group', { name: /開いている患者/ })).toBeNull()
   })
 
@@ -197,7 +200,7 @@ describe('#1365 3.3.1：左の列に出る項目と順が、職種ごとに決�
     const unread = '（件数を読み込めません）'
     await waitFor(() =>
       expect(itemsIn(business())).toEqual([
-        '受付一覧', `未確認の結果${unread}`, `照合できなかった結果${unread}`, `対応待ち${unread}`, `知らせ${unread}`, '予約一覧', '検査結果の取り込み', `栄養指導の記録・未読${unread}`,
+        '受付一覧', `未確認の結果${unread}`, `照合できなかった結果${unread}`, `対応待ち${unread}`, `知らせ${unread}`, '予約一覧', '検査結果の取り込み', `栄養指導の記録・未読${unread}`, `記録の下書き${unread}`,
         '次回の目安・予約なし', '患者を探す（F2）', '新しい患者を登録する', `処方の訂正の下書き${unread}`, `処方箋の対応待ち${unread}`, `訂正の確かめ待ち${unread}`,
         '同一人物の疑いの一覧', '継続管理（対応候補）', '集計', '記録のテンプレート',
       ]),

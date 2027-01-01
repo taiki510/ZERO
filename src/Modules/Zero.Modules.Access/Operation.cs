@@ -204,6 +204,12 @@ public sealed partial class Operation
     /// </summary>
     public static readonly Operation StaffApprove = Define("staff.approve", "staff.change", OperationAction.Confirm);
 
+    /// <summary>
+    /// 全職員の、確定していない記録の一覧を見る（REQ-325 の2、#1599、docs/specs/unfinalized-records.md 3.3）。中身は返さず、患者の氏名などは
+    /// <see cref="PatientBasicRead"/> も持つ職員にだけ返す。自分の分は、記録を書く操作で見る。
+    /// </summary>
+    public static readonly Operation UnfinalizedRecordReadAll = Define("record.unfinalized.read_all", "record.unfinalized", OperationAction.Read);
+
     /// <summary>医療機関の設定（権限に関わるもの）を変える（tenant-settings.md 5.2）。</summary>
     public static readonly Operation SettingsUpdate = Define("settings.update", "settings", OperationAction.Update);
 

@@ -44,6 +44,7 @@ internal static partial class RecordsEndpoints
         MapNutrition(api);
         MapRecordTemplates(api);
         MapQuotations(api);
+        MapUnfinalized(api);
     }
 
     /// <summary>
