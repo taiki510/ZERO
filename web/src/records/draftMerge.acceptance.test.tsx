@@ -716,13 +716,14 @@ describe('順番を変えても成り立つ：この画面で書いた文も、�
       return `${value}${value.endsWith('。') ? '' : '。'}${part}。`
     }
     for (let i = 0; i < 24; i++) {
-      // 24手の最後の2手は、必ず保存して終わる
-      const op = i >= 22 ? '［下書きを保存する］' : ops[draw(ops.length)]!
+      // 最後は、書いて保存して終わる
+      const op = i === 22 ? '書く' : i === 23 ? '［下書きを保存する］' : ops[draw(ops.length)]!
       const name = (['subjective', 'assessment', 'plan'] as const)[draw(3)]!
-      log.push(op.includes('保存を') || op.startsWith('［') ? op : `${op}（${labels[name]}）`)
+      log.push(op.startsWith('書く') || op.startsWith('別の') ? `${op}（${labels[name]}）` : op)
       if (op === '書く') write({ [name]: add(field(name).value) })
       else if (op === '別の画面が保存する') desk.otherSaves({ [name]: add(desk.draft.soap[name]) })
-      else if (op === '自動の保存を待つ') await autosave()
+      // 保存するものがない間は、ボタンは押せない
+      else if (op === '自動の保存を待つ' || cannotPress(button('下書きを保存する'))) await autosave()
       else await pressSave()
       await settle()
       while (choices().length > 0) {
