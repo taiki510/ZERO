@@ -59,6 +59,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     const { page, close, visit, save } = await openWithLongDraft(browser, size)
     const text = /この下書きは、別の画面であなたが\d\d:\d\dに保存しています。この画面の入力は、まだ保存されていません。/ // 部品は空白を除いて比べる
     const A = 'A（評価）'
+    const most = 3 // この画面の文は13行：660 の高さでは1回で終わりまで見えず、2回の押しで終わりまで送られ、3回目で選べる
     const seen = async (which: string) => {
       await expect(resumeOf(page)).toBeVisible({ timeout: 15_000 })
       await layoutSettled(page)
@@ -79,7 +80,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       await route.continue()
     })
     const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/draft'))
-    await choose(page, A, 'mine')
+    await choose(page, A, 'mine', most)
     await resumeOf(page).click()
     await sent
     await scrollToEnd(page)
@@ -87,7 +88,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     await seen('2回目')
     await page.unroute(draftUrl)
     await page.waitForTimeout(1200) // 2回目の知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
-    await choose(page, A, 'mine')
+    await choose(page, A, 'mine', most)
     await resumeOf(page).click()
     await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
     expect((await recordsOf(page, visit)).myDrafts[0]).toMatchObject({ assessment: `${lines('評価')}\nこの画面の続き`, plan: lines('計画') })
