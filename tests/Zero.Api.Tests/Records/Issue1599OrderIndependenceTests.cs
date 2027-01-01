@@ -19,7 +19,10 @@ namespace Zero.Api.Tests.Records;
 [Trait("Status", "Pending")]
 public sealed class Issue1599OrderIndependenceTests : Issue1599TestBase
 {
-    private const int Steps = 45;
+    private const int Steps = 60;
+
+    /// <summary>選ぶ割合。確定した記録がないとできない操作（訂正・追記・取消）が選ばれても空振りにならないよう、作成と確定を多くする。</summary>
+    private static readonly Op[] Choices = [Op.Create, Op.Create, Op.Save, Op.Save, Op.Finalize, Op.Finalize, Op.Finalize, Op.StartCorrection, Op.StartCorrection, Op.Addendum, Op.Addendum, Op.Discard, Op.Void];
 
     private enum Op
     {
@@ -51,19 +54,20 @@ public sealed class Issue1599OrderIndependenceTests : Issue1599TestBase
         var succeeded = new Dictionary<Op, int>();
         var log = new List<string>();
 
-        for (var step = 0; step < Steps; step++)
+        for (var step = 0; step < Steps;) // 対象がなくて送らなかった操作は数えない
         {
-            var op = (Op)random.Next(Enum.GetValues<Op>().Length);
+            var op = Choices[random.Next(Choices.Length)];
             var person = people[random.Next(people.Length)];
             var (encounter, patient) = encounters[random.Next(encounters.Count)];
             log.Add($"{step}:{op}:{(person == w.A ? "A" : person == w.B ? "B" : "D")}:{(patient == w.P1 ? "P1" : "P1b")}");
             using var response = await RunAsync(w, op, person, person == w.D, encounter, patient, random);
             if (response is null)
             {
-                log[^1] += "(skip)";
+                log.RemoveAt(log.Count - 1);
                 continue;
             }
 
+            step++;
             log[^1] += $"({(int)response.StatusCode})";
             if (response.IsSuccessStatusCode) succeeded[op] = succeeded.GetValueOrDefault(op) + 1;
             if (await ProblemAsync(w, people, encounters) is { } problem) throw new XunitException($"種 {seed}、操作の列 {string.Join(" ", log)} の後で {problem}");

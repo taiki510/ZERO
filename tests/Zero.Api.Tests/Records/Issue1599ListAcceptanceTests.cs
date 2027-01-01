@@ -35,7 +35,7 @@ public sealed class Issue1599ListAcceptanceTests : Issue1599TestBase
         await MoveToPastAsync(correctionEncounter, 3);
         await MoveToPastAsync(addendumEncounter, 10);
         await MoveToPastAsync(addendumCorrectionEncounter, 40);
-        Assert.Equal("finished", await StatusOfAsync(w.S.Clerk, correctionEncounter));
+        Assert.Equal("examination_finished", await StatusOfAsync(w.S.Clerk, correctionEncounter));
 
         (string, string, int)[] expected = [(first, Soap, 1), (correction, Soap, 2), (addendum, Addendum, 1), (addendumCorrection, Addendum, 2), (rewrite, Soap, 1)];
         await AssertMineAsync(w.A.Browser, expected);
@@ -253,9 +253,11 @@ public sealed class Issue1599ListAcceptanceTests : Issue1599TestBase
         var (original, encounter, version) = await FinalizedSoapAsync(w, w.A, w.P1b);
         var (addendum, _) = await CreateAddendumOkAsync(w.A.Browser, original, w.P1b.Id, encounter, version);
 
+        var guidanceEncounter = await EncounterAsync(w, w.P2); // 担当医が要るので、職種を変える前に受け付けておく
+
         // 医師 → 管理栄養士：書く権限は1つ持つが、医師の記録と追記は片付けられない。自分の一覧には出続ける（9節）
         await PutRolesAsync(w.Admin.Browser, w.A.Staff.StaffId, "架空の理由：配置の変更", Role.Dietitian);
-        var (guidance, _) = await NutritionDraftAsync(w.A.Browser, await EncounterAsync(w, w.P2), w.P2.Id);
+        var (guidance, _) = await NutritionDraftAsync(w.A.Browser, guidanceEncounter, w.P2.Id);
         Assert.Equal(("active", false), await AuthorStateAsync(w, soap));
         Assert.Equal(("active", false), await AuthorStateAsync(w, addendum));
         Assert.Equal(("active", true), await AuthorStateAsync(w, guidance));
