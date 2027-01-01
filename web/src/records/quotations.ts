@@ -337,66 +337,50 @@ export function sourcesToSend(live: readonly Quotation[], adds: readonly QuoteAd
   return [...kept, ...added].map((q) => ({ sourceKind: q.sourceKind, sourceId: q.sourceId }))
 }
 
-// ---- 別の画面での保存との衝突の見比べ（visit-flow.md 14.6。#1508） ----
+// ---- 別の画面の保存と重なったとき（visit-flow.md 14.6.1。#1598） ----
 
 const sourceKey = (v: SourceRef): string => `${v.sourceKind}:${v.sourceId}`
 
-/** この画面の引用：下書きの引用から、外す分・引用し直しで替える分を除き、まだ保存していない引用を足したもの。 */
-export function quotesOnScreen(live: readonly Quotation[], pending: PendingQuotes): readonly (Quotation | QuotedValue)[] {
-  const gone = new Set([...pending.removes, ...pending.adds.flatMap((a) => a.replaces)])
-  const kept = live.filter((q) => !gone.has(q.sourceId))
-  const have = new Set(kept.map(sourceKey))
-  return [...kept, ...pending.adds.flatMap((a) => a.values).filter((v) => !have.has(sourceKey(v)))]
+/** 保存されている引用に、この画面の未保存の足す・外すだけを当てた結果。 */
+export type MergedQuotes = {
+  /** 次の保存で当てる分（サーバーにもう入っている引用・もうない引用は除く。二重に送ると、サーバーが断って引用が落ちる）。 */
+  readonly pending: PendingQuotes
+  /** 取り込みの列に足す文（「O の引用（足した 脈拍 72 回/分、外した 体重 64.2 kg）」）。違いがなければ null。 */
+  readonly changed: string | null
+  /** この画面で外した値が、別の画面で今の値に引用し直されていたことの文。 */
+  readonly notes: readonly string[]
 }
 
-/** 同じ出所の引用の集まりか（並びの順は比べない）。 */
-export function sameSources(a: readonly SourceRef[], b: readonly SourceRef[]): boolean {
-  const keys = new Set(a.map(sourceKey))
-  return keys.size === new Set(b.map(sourceKey)).size && b.every((v) => keys.has(sourceKey(v)))
-}
-
-/** 見比べに出す引用の1行。text は値と出所の札の文、marks は状態の印、withdrawnLab は取り消された検査結果（値の上の囲みで出す）。 */
-export type QuoteLine = { readonly text: string; readonly marks: readonly string[]; readonly withdrawnLab: boolean }
+const sameItem = (a: QuotedValue, b: QuotedValue): boolean =>
+  a.sourceKind === b.sourceKind && (a.standardKind === null && b.standardKind === null ? a.itemName === b.itemName : a.standardKind === b.standardKind)
 
 /**
- * 見比べに出す引用の並び（同じ値でも出所が違えば見分けられるよう、出所の札の文を添える）。
- * latest は衝突で読み直したサーバーの引用。同じ出所の状態はこちらを使い、左右で同じ印にする（画面が前に読んだ状態は古いことがある。#1521、HZ-182）。
- * 同じ出所が latest になければ、画面が持つ状態の印を出す。
+ * base は重なる前に読んだ引用、server は読み直した引用、sent は結果の分からない保存で送った引用（なければ空）。
+ * この画面の丸ごとの並びは残さない：残すと、別の画面で足した引用が消え、外した引用（取り消された検査結果など）が戻る（HZ-182）。
  */
-export function quoteLines(values: readonly (Quotation | QuotedValue)[], latest: readonly Quotation[]): readonly QuoteLine[] {
-  const now = new Map(latest.map((q) => [sourceKey(q), q]))
-  const line = (text: string, q: Quotation | undefined): QuoteLine => ({ text, marks: q === undefined ? [] : stateMarks(q), withdrawnLab: q?.sourceKind === 'lab_result' && q.sourceState === 'withdrawn' })
-  const saved = values
-    .filter((v): v is Quotation => 'quotationId' in v)
-    .map((q): Quotation => {
-      const read = now.get(sourceKey(q))
-      return read === undefined ? q : { ...q, sourceState: read.sourceState, blockedCorrection: read.blockedCorrection }
-    })
-  const unsaved = values.filter((v) => !('quotationId' in v))
-  const stateOf = (v: QuotedValue) => {
-    const read = now.get(sourceKey(v))
-    return read === undefined ? '' : `${read.sourceState}:${read.blockedCorrection}`
-  }
-  return [
-    ...groupQuotations(saved).map((g) => line(`${valueText(g)}（${sourceTag(g[0], 'draft').text}）`, g[0])),
-    ...pairBloodPressure(unsaved, (a, b) => stateOf(a) === stateOf(b)).map((g) => line(`${valueText(g)}（まだ保存していない引用）`, now.get(sourceKey(g[0])))),
-  ]
-}
-
-/** この画面の引用を、サーバーの今の引用（server）からの足し引きに置き換える（次の保存で、この画面の引用がそのまま残る）。 */
-export function rebasePending(live: readonly Quotation[], pending: PendingQuotes, server: readonly Quotation[]): PendingQuotes {
-  const mine = quotesOnScreen(live, pending)
+export function mergeQuotes(base: readonly Quotation[], server: readonly Quotation[], pending: PendingQuotes, sent: readonly SourceRef[]): MergedQuotes {
   const stored = new Set(server.map(sourceKey))
-  const wanted = new Set(mine.map(sourceKey))
-  // 続けて2回衝突したときは、1回目に足し直した引用が、もう足す分に入っている。二重に足すと、サーバーが断って引用が落ちる
-  const adding = new Set(pending.adds.flatMap((a) => a.values).map(sourceKey))
-  const lost = mine.filter((v): v is Quotation => 'quotationId' in v && !stored.has(sourceKey(v)) && !adding.has(sourceKey(v)))
-  const adds: QuoteAdd[] = [
-    ...groupQuotations(lost).map((values): QuoteAdd => ({ values, state: 'unsent', replaces: [] })),
-    ...pending.adds.filter((a) => a.values.some((v) => !stored.has(sourceKey(v)))).map((a): QuoteAdd => ({ ...a, state: 'unsent' })),
-  ]
-  const replaced = new Set(adds.flatMap((a) => a.replaces))
-  return { adds, removes: server.filter((q) => !wanted.has(sourceKey(q)) && !replaced.has(q.sourceId)).map((q) => q.sourceId) }
+  const before = new Set(base.map(sourceKey))
+  const addedHere = new Set([...pending.adds.flatMap((a) => a.values), ...sent].map(sourceKey))
+  const removedHere = new Set([...pending.removes, ...pending.adds.flatMap((a) => a.replaces)])
+  const there = new Set(server.map((q) => q.sourceId))
+
+  const adds = pending.adds.filter((a) => a.values.some((v) => !stored.has(sourceKey(v)))).map((a): QuoteAdd => ({ ...a, state: 'unsent' }))
+  const done = pending.adds.filter((a) => a.values.every((v) => stored.has(sourceKey(v))))
+  const removes = [...new Set([...pending.removes, ...done.flatMap((a) => a.replaces)])].filter((id) => there.has(id))
+
+  const gone = base.filter((q) => !stored.has(sourceKey(q)))
+  const erasedHere = base.filter((q) => pending.removes.includes(q.sourceId))
+  const fresh = server.filter((q) => !before.has(sourceKey(q)) && !addedHere.has(sourceKey(q)))
+  const requoted = groupQuotations(erasedHere).filter((g) => g.every((old) => !stored.has(sourceKey(old)) && fresh.some((q) => sameItem(old, q))))
+  const again = new Set(fresh.filter((q) => requoted.some((g) => g.some((old) => sameItem(old, q)))).map(sourceKey))
+  const list = (verb: string, qs: readonly Quotation[]) => (qs.length === 0 ? [] : [`${verb} ${groupQuotations(qs).map(valueText).join('・')}`])
+  const parts = [...list('足した', fresh.filter((q) => !again.has(sourceKey(q)))), ...list('外した', gone.filter((q) => !removedHere.has(q.sourceId)))]
+  return {
+    pending: { adds, removes },
+    changed: parts.length === 0 ? null : `O の引用（${parts.join('、')}）`,
+    notes: requoted.map((g) => `この画面で外した ${valueText(g)} は、別の画面で引用し直されているので、残っています。`),
+  }
 }
 
 /** 保存の断りから、引用が原因かどうかと、当たった位置（1始まり）→ 状態を読む。引用が原因でなければ null。 */

@@ -438,6 +438,7 @@ export function ReasonField({
   maxLength = reasonMaxLength,
   oneLine = false,
   caution,
+  mark = null,
 }: {
   id: string
   label: string
@@ -451,11 +452,14 @@ export function ReasonField({
   oneLine?: boolean
   /** 欄の名前の括弧の中に続ける注意（訂正の理由だけ。紙と記録に残り、消せないため。documents.md 20.10）。 */
   caution?: string
+  /** 欄の見出しの後ろの印（別の画面の内容に替えたことなど。#1598）。 */
+  mark?: ReactNode
 }) {
   return (
     <div className={oneLine ? styles.oneLine : parts.reason}>
       <label htmlFor={id}>
         {label}（{maxLength}文字まで{caution !== undefined && `。${caution}`}）
+        {mark}
       </label>
       <textarea id={id} ref={inputRef} rows={oneLine ? 1 : 2} value={value} maxLength={maxLength} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
       <ReasonHint value={value} maxLength={maxLength} />
