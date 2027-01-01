@@ -6,6 +6,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { choices } from './draftMergeKit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -459,7 +460,7 @@ describe('#1173 破棄の窓を開いた後に、開いている下書きが別�
 })
 
 describe('#1201 前の破棄が終わっていて、別の画面に新しい下書きがあり、画面の文を保存し直せなかったとき', () => {
-  it('2つの文が並び、［下書きを保存する］は押せないので、並べた文から選ぶよう案内する', async () => {
+  it('両方で変わった S の文が並び、［下書きを保存する］は押せないので、それを頼まず、残す文を選ぶよう案内する', async () => {
     const server = new FakeServer([draft()])
     await open(server)
     await discardWithoutKnowing(server)
@@ -476,8 +477,9 @@ describe('#1201 前の破棄が終わっていて、別の画面に新しい下�
     await settle()
     expect(server.discarded()).toEqual(['r-1'])
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '下書きを保存する' }).disabled).toBe(true)
-    expect(screen.getByText(/まだ保存できていません。下に並べた2つの文を見比べて、残すほうを選んでください。/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'この画面の入力で保存する' })).toBeTruthy()
+    expect(screen.queryByText(/［下書きを保存する］を押してください/)).toBeNull()
+    expect(screen.getByText(/何も破棄していません。この下書きは、別の画面で.*両方で変わった欄は、残す文を選んでください。/)).toBeTruthy()
+    expect(choices()).toEqual(['S（患者の訴え）'])
   })
 })
 

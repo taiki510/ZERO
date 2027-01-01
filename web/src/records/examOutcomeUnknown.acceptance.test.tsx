@@ -7,6 +7,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
+import { choice, choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -566,12 +567,12 @@ describe('#1521 受入条件1：確かめ直して、確定していないと決
     expect(server.state.versions).toHaveLength(0)
   })
 
-  it('draft-revision-conflict（別の画面が保存していた）：見比べが出て、この画面の入力を選べばまた書ける', async () => {
+  it('draft-revision-conflict（別の画面が保存していた）：窓を閉じ、取り込んだことと、まだ確定へ進んでいないことを知らせ、また書ける（#1598）', async () => {
     const server = await decided({}, (s) => s.otherScreen({ soap: { ...written, plan: '別の画面の方針' } }))
     expect(dialog()).toBeNull()
     expectSettled()
-    await press(button('この画面の入力で保存する'))
-    expect(four()).toEqual(written)
+    expect(text()).toMatch(/まだ確定へ進んでいません。別の画面であなたが \d\d:\d\d に保存した内容を取り込みました：P（計画）。/)
+    expect(four()).toEqual({ ...written, plan: '別の画面の方針' })
     for (const name of names) expect(field(name).readOnly, name).toBe(false)
     expect(server.state.versions).toHaveLength(0)
   })
@@ -775,8 +776,9 @@ describe('#1521 受入条件2・3：記録の保存が、結果の分からな�
     await pressSave()
     expectSaveUnknown('応答がない', onDirtyChange, { ...blank, subjective: '初めての訴え' })
     await pressSave()
-    // 届いていれば、前の revision のままの送り直しは衝突になる。どちらを選んでも、書いた文は同じ
-    if (wrote) await press(button('この画面の入力で保存する'))
+    // 届いていれば、前の revision のままの送り直しは重なる。自分が送った文なので、選ばせない（#1598）
+    expect(choices()).toEqual([])
+    expect(has('別の画面で'), wrote ? '届いていた' : '届いていない').toBe(false)
     expect(server.creates).toHaveLength(1)
     expect([...server.state.records]).toEqual(['r-1'])
     expect(server.state.draft!.soap.subjective).toBe('初めての訴え')
@@ -825,14 +827,11 @@ describe('#1521 受入条件2・3：記録の保存が、結果の分からな�
   })
 })
 
-/** 見比べの1つの列（見出しから上へたどり、もう一方の見出しを含まない最も外側の要素）。 */
-const columns = ['保存されている内容', 'この画面の入力'] as const
-type Column = (typeof columns)[number]
-function column(title: Column): string {
-  const [mine, other] = [title, columns.find((c) => c !== title)!].map((name) => screen.getByRole('heading', { name }))
-  let el: HTMLElement = mine
-  while (el.parentElement !== null && !el.parentElement.contains(other)) el = el.parentElement
-  return text(el)
+const S = 'S（患者の訴え）'
+/** 両方で変わった欄を全部同じ側で選び、続きを書く（#1598。visit-flow.md 14.6.1 の3）。 */
+async function choose(side: 'other' | 'mine') {
+  for (const label of choices()) await press(sides(label)[side])
+  await press(button(resumeName))
 }
 const mineS = 'この画面の訴え'
 const theirS = '別の画面の訴え'
@@ -860,25 +859,23 @@ describe('#1521 受入条件2：分からない間は「保存していない変
       await settle()
     },
     '画面を離れる前の保存': async () => {
-      let left: readonly unknown[] = []
+      let left: readonly unknown[] = ['まだ']
       await act(async () => void (left = await flush!()))
       await settle()
-      expect(left, '保存できていないので、離れる前の確かめを出す').not.toEqual([])
+      expect(left, '保存し直せたので、離れる前の確かめは出さない').toEqual([])
     },
     '確定へ進む前の保存': () => press(button(toConfirm)),
   }
 
-  it.each(Object.keys(ways))('届いていた保存の後に文を元へ戻し、%s：要求が出て、サーバーに残っている「消したはずの文」が見比べに出る。確定の窓は開かず、この画面の入力を選べば元の文が残る', async (way) => {
+  it.each(Object.keys(ways))('届いていた保存の後に文を元へ戻し、%s：要求が出て、サーバーに残っている「消したはずの文」は戻らず、選ばせずに元の文が保存される。確定の窓は開かない（#1598）', async (way) => {
     if (way.includes('自動')) vi.useFakeTimers({ shouldAdvanceTime: true })
     const { server } = await putBack(true)
     await ways[way]()
-    expect(server.puts).toHaveLength(2)
-    expect(server.puts[1].subjective).toBe(before.subjective)
+    expect(server.puts).toHaveLength(3)
+    for (const put of server.puts.slice(1)) expect(put.subjective).toBe(before.subjective)
     expect(dialog()).toBeNull()
-    expect(column('保存されている内容')).toContain(mineS)
-    expect(column('この画面の入力')).toContain(before.subjective)
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
+    expect(choices()).toEqual([])
+    expect(field('subjective').value).toBe(before.subjective)
     expect(server.state.draft!.soap.subjective).toBe(before.subjective)
   })
 
@@ -918,45 +915,38 @@ describe('#1521 受入条件2：分からない間は「保存していない変
   })
 })
 
-// ---- 衝突の見比べ ----
+// ---- 別の画面の保存との重なり（#1598 で、丸ごと選ぶ形から、欄ごとに取り込み・選ぶ形に替わった。visit-flow.md 14.6.1） ----
 
-const maybeMine = (time: string) => `この下書きは、あなたが ${time} に保存しています（結果を確かめられなかった、この画面の保存かもしれません）。2つを見比べて、残すほうを選んでください。`
+const maybeMine = (time: string) => `この下書きは、あなたが ${time} に保存しています（結果を確かめられなかった、この画面の保存かもしれません）。この画面の入力は、まだ保存されていません。両方で変わった欄は、残す文を選んでください。`
 const elsewhere = (time: string) => `この下書きは、別の画面であなたが ${time} に保存しています。この画面の入力は、まだ保存されていません。`
 
-describe('#1521 受入条件2：分からない保存の後の衝突で、「別の画面で」「まだ保存されていません」と言い切らない', () => {
-  it.each(unknownAnswers)('届いていた保存（%s）の後に続きを書いて衝突した：前の失敗の知らせは残らず、2つを見比べて選べる。この画面の入力を選ぶと、続きまで保存される', async (_, answer) => {
+describe('#1521 受入条件2・#1598：分からない保存の後に重なっても、「別の画面で」と言い切らず、自分が送った文を選ばせない', () => {
+  it.each(unknownAnswers)('届いていた保存（%s）の後に続きを書いて保存した：前の失敗の知らせは残らず、選ばせずに、続きまで保存される', async (_, answer) => {
     const { server } = await open()
     type('subjective', mineS)
     server.plans.put.push({ wrote: true, answer })
     await pressSave()
     type('subjective', `${mineS}と続き`)
     await pressSave()
-    expect(shows(maybeMine('10:35'))).toBe(true)
+    expect(choices()).toEqual([])
     expect(has('別の画面で')).toBe(false)
-    expect(has('まだ保存されていません')).toBe(false)
     expect(has(saveUnknown)).toBe(false)
-    expect(has('［下書きを保存する］を押してください'), '押せないボタンを頼まない').toBe(false)
-    expect(has('保存できたか不明'), '衝突は、断られたと決まる').toBe(false)
-    expect(column('保存されている内容')).toContain(`S（患者の訴え）：${mineS}`)
-    expect(column('保存されている内容')).not.toContain('と続き')
-    expect(column('この画面の入力')).toContain(`${mineS}と続き`)
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
+    expect(has('保存できたか不明')).toBe(false)
     expect(server.state.draft!.soap.subjective).toBe(`${mineS}と続き`)
     expect([...server.state.records]).toHaveLength(1)
   })
 
-  it('［保存されている内容に切り替える］も今までどおり選べて、届いていた文に替わる', async () => {
+  it('届いていなかった保存の後に重なり、保存されているほうの文を選ぶ：その文に替わり、この画面の文は残る', async () => {
     const { server } = await open()
     type('subjective', mineS)
-    server.plans.put.push({ wrote: true, answer: fail500 })
+    server.plans.put.push({ answer: fail500 })
     await pressSave()
-    type('subjective', `${mineS}と続き`)
+    server.otherScreen({ soap: { ...before, subjective: theirS } })
     await pressSave()
-    await press(button('保存されている内容に切り替える'))
-    await press(button('入力を捨てて切り替える'))
-    expect(field('subjective').value).toBe(mineS)
-    expect(server.state.draft!.soap.subjective).toBe(mineS)
+    await choose('other')
+    expect(field('subjective').value).toBe(theirS)
+    expect(server.state.draft!.soap.subjective).toBe(theirS)
+    expect(text()).toMatch(/選ばなかった文（この画面で書いたもの）です。[^]*この画面の訴え/)
   })
 
   it('分からない保存は届いておらず、別の画面が保存していた：画面には区別できないので、同じ文を出す', async () => {
@@ -967,7 +957,8 @@ describe('#1521 受入条件2：分からない保存の後の衝突で、「別
     server.otherScreen({ soap: { ...before, subjective: theirS } })
     await pressSave()
     expect(shows(maybeMine('10:38'))).toBe(true)
-    expect(has('まだ保存されていません')).toBe(false)
+    expect(has('別の画面で'), 'どちらの保存か分からないのに、言い切らない').toBe(false)
+    expect(text(choice(S))).toContain('保存されている文（10:38）')
   })
 
   it.each([
@@ -982,7 +973,7 @@ describe('#1521 受入条件2：分からない保存の後の衝突で、「別
       server.plans.put.push({ answer: () => problem(429, 'too-many-requests') })
       await pressSave()
     }],
-  ] as const)('%s：衝突の文は今のまま。前の失敗の知らせは残らない', async (_, prepare) => {
+  ] as const)('%s：別の画面の保存だと書く。前の失敗の知らせは残らない', async (_, prepare) => {
     const { server } = await open()
     type('subjective', mineS)
     await prepare(server)
@@ -993,35 +984,38 @@ describe('#1521 受入条件2：分からない保存の後の衝突で、「別
     expect(has('入力は残っています')).toBe(false)
   })
 
-  it('分からない保存の後の衝突で選び終えたら、その次の衝突の文は今のまま（前の分からない保存を持ち越さない）', async () => {
+  it('分からない保存の後に重なって選び終えたら、その次に重なったときは別の画面の保存だと書く（前の分からない保存を持ち越さない）', async () => {
     const { server } = await open()
     type('subjective', mineS)
-    server.plans.put.push({ wrote: true, answer: lost })
+    server.plans.put.push({ answer: lost })
     await pressSave()
-    type('subjective', `${mineS}と続き`)
-    await pressSave()
-    expect(shows(maybeMine('10:35'))).toBe(true)
-    await press(button('この画面の入力で保存する'))
     server.otherScreen({ soap: { ...before, subjective: theirS } })
+    await pressSave()
+    expect(shows(maybeMine('10:38'))).toBe(true)
+    await choose('mine')
+    server.otherScreen({ soap: { ...before, subjective: `${theirS}2` } })
+    type('subjective', `${mineS}と続き`)
     await pressSave()
     expect(shows(elsewhere('10:38'))).toBe(true)
     expect(has('かもしれません')).toBe(false)
   })
 })
 
-describe('#1521 衝突が続けて2回起きたとき、2回目の知らせへフォーカスが移る（見えることは通し試験）', () => {
+describe('#1521 続けて2回重なったとき、2回目の知らせへフォーカスが移る（見えることは通し試験）', () => {
   async function second(focusOn: () => HTMLElement) {
     const { server } = await open()
     type('subjective', mineS)
     server.otherScreen({ soap: { ...before, subjective: theirS } })
     await pressSave()
-    await press(button('この画面の入力で保存する'))
+    await choose('mine')
     server.otherScreen({ soap: { ...before, subjective: `${theirS}2` } })
+    type('subjective', `${mineS}と続き`)
+    await settle()
     const el = focusOn()
     act(() => el.focus())
     expect(document.activeElement).toBe(el)
     await pressSave()
-    expect(column('保存されている内容')).toContain(`${theirS}2`)
+    expect(text(choice(S))).toContain(`${theirS}2`)
     return el
   }
   it.each([
@@ -1040,8 +1034,8 @@ describe('#1521 衝突が続けて2回起きたとき、2回目の知らせへ�
   })
 })
 
-describe('#1521 衝突の見比べの左右（PR #1528 の動作確認 R4。左右を入れ替えると落ちる）', () => {
-  it('日時・訂正の理由・引用・4欄が全部違う：「保存されている内容」の列に別の画面の値、「この画面の入力」の列にこの画面の値が出て、もう一方の値は混ざらない（今も通る）', async () => {
+describe('#1521・#1598 選ぶ欄の左右（PR #1528 の動作確認 R4。左右を入れ替えると落ちる）', () => {
+  it('日時・訂正の理由・引用・4欄が全部違う：左に別の画面の値、右にこの画面の値が出て、選んだ側の値が保存される。選ばなかった側の値は、出所ごとに残る', async () => {
     const { server } = await open({ correction: true, quotations: [quotation('m-weight')] })
     server.otherScreen({ soap: { ...before, subjective: theirS }, clinicalAt: '2026-12-12T01:20:00Z', reason: '別の画面で直した理由', quotations: [quotation('m-pulse')] })
     type('subjective', mineS)
@@ -1049,48 +1043,67 @@ describe('#1521 衝突の見比べの左右（PR #1528 の動作確認 R4。左�
     await press(button('直す'))
     fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:05' } })
     await pressSave()
-    const theirs = ['2026/12/12 10:20', '別の画面で直した理由', '脈拍 72', theirS]
-    const mine = ['2026/12/12 10:05', 'この画面で書き換えた理由', '体重 64.2 kg', mineS]
-    for (const value of theirs) expect([column('保存されている内容').includes(value), column('この画面の入力').includes(value)], value).toEqual([true, false])
-    for (const value of mine) expect([column('保存されている内容').includes(value), column('この画面の入力').includes(value)], value).toEqual([false, true])
-    for (const name of columns) for (const row of ['診療の日時', '訂正の理由', '引用した値']) expect(column(name), name).toContain(row)
+    expect(choices()).toEqual([S, '診療の日時', '訂正の理由'])
+    for (const [label, theirs, mine] of [[S, theirS, mineS], ['診療の日時', '2026/12/12 10:20', '2026/12/12 10:05'], ['訂正の理由', '別の画面で直した理由', 'この画面で書き換えた理由']] as const) {
+      const shown = text(choice(label))
+      expect(shown.indexOf('別の画面の'), label).toBeLessThan(shown.indexOf('この画面の'))
+      expect([count(shown, theirs), count(shown, mine)], label).toEqual([1, 1])
+      expect(shown.indexOf(theirs), label).toBeLessThan(shown.indexOf(mine))
+    }
+    await press(sides(S).other)
+    await press(sides('診療の日時').mine)
+    await press(sides('訂正の理由').other)
+    await press(button(resumeName))
+    expect(server.state.draft).toMatchObject({ soap: { subjective: theirS }, reason: '別の画面で直した理由', quotations: [{ sourceId: 'm-pulse' }] })
+    expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse('2026-12-12T01:05:00Z'))
+    const kept = [...document.querySelectorAll('.notice, [data-kind]')].map(text).filter((t) => t.includes('選ばなかった文（'))
+    expect(kept).toHaveLength(2)
+    const [fromOther, fromMine] = [kept.find((t) => t.includes('別の画面で'))!, kept.find((t) => t.includes('この画面で書いたもの'))!]
+    for (const [where, value, other] of [[fromOther, '2026/12/12 10:20', '2026/12/12 10:05'], [fromMine, mineS, theirS], [fromMine, 'この画面で書き換えた理由', '別の画面で直した理由']] as const) {
+      expect(where).toContain(value)
+      expect(where).not.toContain(other)
+    }
   })
 })
 
 // ---- 受入条件4 ----
 
-const withdrawnLab = 'この患者の結果として取り消された検査結果です。別の患者の結果だった可能性があります。選んだ後に、この引用を外してください。'
+const withdrawnLab = 'この患者の結果として取り消された検査結果です。別の患者の結果だった可能性があります。この引用を外してください。'
 const weightText = '体重 64.2 kg'
-const labText = 'HbA1c（NGSP） 7.40 %（検査結果 採取 2026/11/14）'
+const labText = 'HbA1c（NGSP） 7.40 %'
 const marks = [
-  ['予診の訂正', 'm-weight', `${weightText}（この受付の予診）`, { sourceState: 'superseded' }, '引用の後に予診が訂正された', '下'],
-  ['予診の取消', 'm-weight', `${weightText}（この受付の予診）`, { sourceState: 'withdrawn' }, '引用の後に予診が取消された', '下'],
+  ['予診の訂正', 'm-weight', weightText, { sourceState: 'superseded' }, '引用の後に予診が訂正された', '下'],
+  ['予診の取消', 'm-weight', weightText, { sourceState: 'withdrawn' }, '引用の後に予診が取消された', '下'],
   ['検査結果の訂正', 'l-1', labText, { sourceState: 'superseded' }, '引用の後に検査結果が訂正された', '下'],
   ['検査結果の取消', 'l-1', labText, { sourceState: 'withdrawn' }, withdrawnLab, '上'],
-  ['出所の状態を確かめられない', 'm-weight', `${weightText}（この受付の予診）`, { sourceState: 'unknown' }, '出所の状態を確かめられませんでした', '下'],
+  ['出所の状態を確かめられない', 'm-weight', weightText, { sourceState: 'unknown' }, '出所の状態を確かめられませんでした', '下'],
   ['取り込めていない訂正', 'l-1', labText, { blockedCorrection: true }, '取り込めていない訂正あり', '下'],
 ] as const
 const allMarks = [...new Set(marks.map((m) => m[4]))]
-/** O に文を入れておく（引用だけの O の書き方「（文はありません。引用した値だけです）」が、引用の行の照らしに混ざらないように）。 */
 const theirs: Soap = { ...before, subjective: theirS }
 
-describe('#1521 受入条件4：衝突の見比べの「引用した値」で、訂正・取消などのあった値に印が出る', () => {
-  it.each(marks)('%s：この画面は変わる前に読んでいても、左右のどちらにも同じ印が、その値の所にだけ出る', async (_, id, value, over, mark, place) => {
+// #1598 で「引用した値」の左右の並びはなくなり、引用は足し・外しを合わせて O の欄に出す。印は、読み直した状態のものを O の欄の引用に出す。
+describe('#1521 受入条件4・#1598：重なった後の O の欄の「引用した値」で、訂正・取消などのあった値に印が出る', () => {
+  const quoted = () => text(screen.getByRole('group', { name: 'O欄に引用した値' }))
+  const inOrder = (shown: string, parts: readonly string[]) => {
+    const at = parts.map((part) => shown.indexOf(part))
+    expect(at.every((i) => i >= 0), '値と印がある').toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  }
+
+  it.each(marks)('%s：この画面は変わる前に読んでいても、印が、その値の所にだけ出る', async (_, id, value, over, mark, place) => {
     const { server } = await open({ quotations: [quotation('m-pulse'), quotation(id)] })
     server.otherScreen({ soap: theirs, quotations: [quotation('m-pulse'), quotation(id, over), quotation('m-height')] })
     type('subjective', mineS)
     await pressSave()
-    for (const name of columns) {
-      const shown = column(name)
-      expect(count(shown, mark), `${name}：印は1つ`).toBe(1)
-      for (const other of allMarks) if (other !== mark) expect(shown, `${name}：ほかの印`).not.toContain(other)
-      const at = [shown.indexOf('脈拍 72'), ...(place === '上' ? [shown.indexOf(mark), shown.indexOf(value)] : [shown.indexOf(value), shown.indexOf(mark)]), ...(name === '保存されている内容' ? [shown.indexOf('身長 158.2 cm')] : [])]
-      expect(at.every((i) => i >= 0), `${name}：値と印がある`).toBe(true)
-      expect(at, `${name}：印は、その値のすぐ${place}`).toEqual([...at].sort((a, b) => a - b))
-    }
+    await choose('mine')
+    const shown = quoted()
+    expect(count(shown, mark), '印は1つ').toBe(1)
+    for (const other of allMarks) if (other !== mark) expect(shown, 'ほかの印').not.toContain(other)
+    inOrder(shown, ['脈拍 72', ...(place === '上' ? [mark, value] : [value, mark]), '身長 158.2 cm'])
   })
 
-  it('血圧の組：上も下も訂正されていれば1つの行に印が1つ。上だけなら行を分け、印は上の値の所にだけ出る（左右とも同じ）', async () => {
+  it('血圧の組：上も下も訂正されていれば1つの行に印が1つ。上だけなら行を分け、印は上の値の所にだけ出る', async () => {
     const pair = (high: Json, low: Json) => [quotation('m-high', high), quotation('m-low', low), quotation('m-pulse')]
     const superseded = { sourceState: 'superseded' }
     const mark = '引用の後に予診が訂正された'
@@ -1098,65 +1111,47 @@ describe('#1521 受入条件4：衝突の見比べの「引用した値」で、
     server.otherScreen({ soap: theirs, quotations: pair(superseded, superseded) })
     type('subjective', mineS)
     await pressSave()
-    for (const name of columns) {
-      expect(column(name), name).toContain('血圧 138/82')
-      expect(count(column(name), mark), name).toBe(1)
-    }
-    await press(button('保存されている内容に切り替える'))
-    await press(button('入力を捨てて切り替える'))
+    await choose('mine')
+    expect(quoted()).toContain('血圧 138/82')
+    expect(count(quoted(), mark)).toBe(1)
     server.otherScreen({ soap: { ...theirs, plan: '別の画面の計画' }, quotations: pair(superseded, {}).slice(0, 2) })
-    type('subjective', mineS)
+    type('subjective', `${mineS}と続き`)
     await pressSave()
-    for (const name of columns) {
-      const shown = column(name)
-      expect(count(shown, mark), name).toBe(1)
-      const at = ['血圧（上） 138', mark, '血圧（下） 82'].map((part) => shown.indexOf(part))
-      expect(at.every((i) => i >= 0), name).toBe(true)
-      expect(at, name).toEqual([...at].sort((a, b) => a - b))
-    }
+    await choose('mine')
+    expect(count(quoted(), mark)).toBe(1)
+    inOrder(quoted(), ['血圧（上） 138', mark, '血圧（下） 82'])
   })
 
-  it('この画面でこれから足す引用（まだ保存していない）も、別の画面が同じ出所を引用していて訂正されていれば、左右に同じ印が出る', async () => {
+  it('この画面でこれから足す引用（まだ保存していない）を、別の画面が先に引用していて訂正されていた：二重に足さず、印が出る', async () => {
     const { server } = await open()
     server.otherScreen({ soap: theirs, quotations: [quotation('m-weight', { sourceState: 'superseded' }), quotation('m-pulse')] })
     type('subjective', mineS)
     await press(await screen.findByRole('button', { name: /^O欄に引用　体重/ }))
-    for (const name of columns) {
-      expect(column(name), name).toContain(weightText)
-      expect(count(column(name), '引用の後に予診が訂正された'), name).toBe(1)
-    }
-    expect(column('この画面の入力')).toContain('まだ保存していない引用')
+    await choose('mine')
+    expect(count(quoted(), weightText)).toBe(1)
+    expect(count(quoted(), '引用の後に予診が訂正された')).toBe(1)
+    expect(has('まだ保存していない引用')).toBe(false)
+    expect(server.state.draft!.quotations.map((q) => q.sourceId)).toEqual(['m-weight', 'm-pulse'])
   })
 
-  it('「この画面の入力」だけにある引用は、画面が前に読んだ状態の印を出す。保存されている側には出ない', async () => {
-    const { server } = await open({ quotations: [quotation('m-weight', { sourceState: 'superseded' })] })
-    server.otherScreen({ soap: theirs, quotations: [quotation('m-pulse')] })
-    type('subjective', mineS)
-    await pressSave()
-    expect(column('この画面の入力')).toContain('引用の後に予診が訂正された')
-    expect(column('保存されている内容')).not.toContain('引用の後に予診が訂正された')
-  })
-
-  it('状態は読み直した応答のものを使う：この画面では「確かめられない」だった出所が、読み直すと今の値だった → 左右とも印を出さない', async () => {
+  it('状態は読み直した応答のものを使う：この画面では「確かめられない」だった出所が、読み直すと今の値だった → 印を出さない', async () => {
     const { server } = await open({ quotations: [quotation('m-weight', { sourceState: 'unknown' })] })
     server.otherScreen({ soap: theirs, quotations: [quotation('m-weight'), quotation('m-pulse')] })
     type('subjective', mineS)
     await pressSave()
-    for (const name of columns) {
-      expect(column(name), name).toContain(weightText)
-      for (const mark of allMarks) expect(column(name), name).not.toContain(mark)
-    }
+    await choose('mine')
+    expect(quoted()).toContain(weightText)
+    for (const mark of allMarks) expect(quoted()).not.toContain(mark)
   })
 
-  it.each(['この画面の入力で保存する', '保存されている内容に切り替える'])('引用が左右で同じなら「引用した値」の行は出さず、［%s］の後の O の欄に、読み直した状態の印が出る（今も通る）', async (choice) => {
+  it.each(['mine', 'other'] as const)('引用が同じなら、引用を取り込むとは書かず、S の文を選んだ後（%s）の O の欄に、読み直した状態の印が出る', async (side) => {
     const { server } = await open({ quotations: [quotation('m-weight')] })
     server.otherScreen({ soap: theirs, quotations: [quotation('m-weight', { sourceState: 'superseded' })] })
     type('subjective', mineS)
     await pressSave()
-    for (const name of columns) expect(column(name), name).not.toContain('引用した値')
-    await press(button(choice))
-    if (choice.startsWith('保存されている')) await press(button('入力を捨てて切り替える'))
-    expect(text(screen.getByRole('group', { name: 'O欄に引用した値' }))).toContain('引用の後に予診が訂正された')
+    expect(shows('O の引用')).toBe(false)
+    await choose(side)
+    expect(quoted()).toContain('引用の後に予診が訂正された')
   })
 })
 

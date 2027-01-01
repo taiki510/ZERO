@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPost, docPane, examBar, haruko, json, openDocTab, openExam, orderTab, orders, pause, press, pressable, problem, recordFinalize, recordSave, squeeze, start, stop, unmount, writing, type Call, type Desk } from '../documents/documentKit.test'
 import { encounterDetail } from '../nextVisit/testkit'
 import { draft as rxDraft, line, listJson, p1 as rxPatient, rx, visit, world } from '../prescriptions/correctionKit.test'
+import { choices } from './draftMergeKit.test'
 import { examLeftHeads, howFinalizeUnknown, notMovedForFinalize, notMovedForRecord, notRevertedForFinalize, notRevertedForRecord, withoutRecordUnknown, type RecordNow } from './leaveExam'
 
 vi.setConfig({ testTimeout: 30000 })
@@ -165,8 +166,8 @@ describe('#1521 受入条件2：前の保存が分からないまま、次の保
 describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）をしていないとき（画面の設計16節）', () => {
   const discard = (c: Call) => c.method === 'POST' && c.path === '/api/records/r-1/discard'
   const recordsRead = (c: Call) => c.method === 'GET' && c.path === '/api/encounters/e-1/records'
-  const notDiscarded = '何も破棄していません。下に並べた2つの内容から残すほうを選んでから、もう一度［下書きを破棄する］を押してください。'
-  const maybeMine = 'に保存しています（結果を確かめられなかった、この画面の保存かもしれません）。2つを見比べて、残すほうを選んでください。'
+  // #1598：保存されている文が、元のままか自分が送った文なら、選ばせずにこの画面の入力を残す（選ばせるときの文は draftMerge.acceptance の CF-V7）
+  const stopped = (head: string, button: string) => `${head}この下書きは、あなたが 09:55 に保存しています。内容を確かめて、もう一度［${button}］を押してください。`
   /** 記録の面を送った先（送った順）。jsdom は面を送らないので、最後に送った先が見えている所とみなす。 */
   let shown: Element[] = []
   beforeEach(() => {
@@ -190,9 +191,9 @@ describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）�
   }
 
   it.each([
-    ['前の保存が 500（分からない）', true, maybeMine],
-    ['前の保存は断られた（400）', false, 'に保存しています。この画面の入力は、まだ保存されていません。'],
-  ])('%s後に破棄して衝突した：同じ1つの文で何も破棄していないと書き、誰が保存したかは見比べの知らせだけが書く。衝突の知らせより後に、上の知らせまで面を送る', async (_, unknown, who) => {
+    ['前の保存が 500（分からない）', true],
+    ['前の保存は断られた（400）', false],
+  ])('%s後に破棄して、保存が重なっていた：1つの知らせで何も破棄していないと書き、分からないのに「別の画面で」と言い切らない。知らせまで面を送り、フォーカスを移す', async (_, unknown) => {
     const { desk } = await open()
     type(s(), '破棄の前の訴え')
     if (unknown) unknownOnce(desk, '500', true)
@@ -201,24 +202,20 @@ describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）�
     const reread = desk.hold(recordsRead)
     await sendDiscard(desk)
     expect(reread.arrived()).toBe(true)
-    expect(has('下に並べた')).toBe(false) // 読み直しを待つ間は、まだ並べていない
+    expect(has('この下書きは')).toBe(false) // 読み直しを待つ間は、まだ何も決めていない
     await reread.release()
     await pause()
-    expect(notices('破棄していません').map(said)).toEqual([squeeze(notDiscarded)])
-    expect(notices('この下書きは')).toHaveLength(1)
-    expect(said(notices('この下書きは')[0])).toContain(squeeze(who))
-    expect(has('別の画面で')).toBe(!unknown)
-    expect(screen.getByRole('heading', { name: '保存されている内容' })).toBeTruthy()
-    expect(text()).toContain('破棄の前の訴え')
-    expect(shown.map(said).some((t) => t.includes(squeeze(who)))).toBe(true)
-    expect(lastShown()).toBe(squeeze(notDiscarded))
-    expect(document.activeElement).not.toBe(document.body)
-
-    await push('この画面の入力で保存する')
-    expect(has('何も破棄していません')).toBe(false) // 選び終えたら、「下に並べた」は事実でなくなる
+    const notice = stopped('何も破棄していません。', '下書きを破棄する')
+    expect(notices('破棄していません').map((n) => said(n).replace(/^注意：?/, ''))).toEqual([squeeze(notice)])
+    expect(has('別の画面で')).toBe(false)
+    expect(choices()).toEqual([])
+    expect(s().value).toBe('破棄の前の訴え')
+    expect(lastShown()).toContain(squeeze(notice))
+    expect(said(document.activeElement!)).toContain(squeeze(notice))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('破棄の衝突の後、読み直せず並べられなかった：「下に並べた2つの内容から」と書かず、開けなかった画面の知らせだけを出す', async () => {
+  it('破棄の衝突の後、読み直せず並べられなかった：残す文を選ぶようにも、取り込んだとも書かず、開けなかった画面の知らせだけを出す', async () => {
     const { desk } = await open()
     type(s(), '破棄の前の訴え')
     unknownOnce(desk, '500', true)
@@ -226,10 +223,11 @@ describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）�
     desk.answer(recordsRead, fail500, true)
     await sendDiscard(desk)
     expect(has('診察画面を開けませんでした')).toBe(true)
-    expect(has('下に並べた')).toBe(false)
+    expect(has('残す文を選んで')).toBe(false)
+    expect(has('取り込みました')).toBe(false)
   })
 
-  it('分からない保存（届いていた）の後に［状態を戻す］を押して衝突した：衝突の知らせより後に、「状態を戻していません」まで面を送る', async () => {
+  it('分からない保存（届いていた）の後に［状態を戻す］を押して重なった：戻す窓を開かず、「状態を戻していません」まで面を送る', async () => {
     const { desk } = await open()
     type(s(), '戻す前の訴え')
     unknownOnce(desk, '500', true)
@@ -237,11 +235,11 @@ describe('#1521・HZ-110：頼んだ操作（破棄・［状態を戻す］）�
     desk.answer(recordSave, () => problem(409, 'draft-revision-conflict', { currentRevision: desk.recordRevision, lastDraftedAt: '2026-12-12T01:20:00Z' }))
     shown = []
     await push('状態を戻す')
-    const notice = notRevertedForRecord({ noResponse: false, now: 'conflict' }, [])
-    expect(notices('状態を戻していません').map(said)).toEqual([squeeze(notice)])
-    expect(shown.map(said).some((t) => t.includes(squeeze(maybeMine)))).toBe(true)
-    expect(lastShown()).toBe(squeeze(notice))
-    expect(document.activeElement).not.toBe(document.body)
+    const notice = stopped('状態を戻していません。', '状態を戻す')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(notices('状態を戻していません').map((n) => said(n).replace(/^注意：?/, ''))).toEqual([squeeze(notice)])
+    expect(lastShown()).toContain(squeeze(notice))
+    expect(said(document.activeElement!)).toContain(squeeze(notice))
   })
 
   it('保存が 500 のまま［状態を戻す］を続けて押した：同じ文がもう出ていても、押すたびにそこまで面を送る（押しても何も起きないように見せない）', async () => {
@@ -460,7 +458,7 @@ describe('#1521・#1507：記録を保存できたかと、処方を作れたか
     expect(has(RX)).toBe(false)
   })
 
-  it('［状態を戻す］の後、記録の保存がまた分からず、その次が衝突した：押せない［下書きを保存する］を頼む文だけを外し、処方のことは残す', async () => {
+  it('［状態を戻す］の後、記録の保存がまた分からず、その次が重なった：自分が送った文なので選ばせずに保存し直し、記録の文だけを外して、処方のことは残す', async () => {
     const desk = await bothUnknown()
     unknownOnce(desk, '500', false)
     await push('状態を戻す')
@@ -468,7 +466,8 @@ describe('#1521・#1507：記録を保存できたかと、処方を作れたか
     await pressSave()
     desk.answer(recordSave, () => problem(409, 'draft-revision-conflict', { currentRevision: desk.recordRevision, lastDraftedAt: '2026-12-12T01:20:00Z' }))
     await pressSave()
-    expect(has('この画面の保存かもしれません')).toBe(true)
+    expect(choices()).toEqual([])
+    expect(has('保存できたか')).toBe(false)
     expect(notices(RX).map(said)).toEqual([squeeze(`${RX}${RX_HOW}`)])
     expect(has(pressAgain)).toBe(false)
   })

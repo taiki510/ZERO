@@ -6,6 +6,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { addendum, button as buttonIn, correcting, dialog as addendumDialog, draftCard, must, newDraft, openHistory, original, press as pressAddendum } from './addendumTestkit.test'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen, type ExamFlushResult } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -344,7 +345,7 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     change(S(), 'この画面だけにある文')
     await press('下書きを保存する')
     expect(must(kept(), '残した入力').textContent).toContain('この画面だけにある文')
-    expect(screen.queryByRole('button', { name: /この画面の入力で保存する/ })).toBeNull()
+    expect(choices()).toEqual([])
     expect(screen.getByText(type === 'draft-not-found' ? /この下書きは見つかりません（別の画面で片付けた可能性があります）。/ : /別の画面で破棄した可能性があります/)).toBeTruthy()
     expect(S().value).toBe('')
   })
@@ -358,7 +359,7 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     change(S(), '新しい記録に書いた文')
     await press('下書きを保存する')
     await screen.findByText(/別の画面で始めた訂正の下書きがあります。/)
-    expect(screen.queryByRole('button', { name: /この画面の入力で保存する/ })).toBeNull()
+    expect(choices()).toEqual([])
     expect(must(kept(), '残した入力').textContent).toContain('新しい記録に書いた文')
     expect(server.bodies(/\/draft$/)).toEqual([])
   })
@@ -404,7 +405,7 @@ describe('REQ-320・HZ-104：名指しの番号と知らせ（#1183）', () => {
     expect(server.bodies(/\/finalize$/)[0]).toMatchObject({ versionNumber: 1, attemptNumber: 1, expectedRevision: 2 })
   })
 
-  it('同じ下書きが別の画面で保存されていた（食い違いの表示の間）に［破棄する］が済んだ：「破棄しました」の後に「まだ保存されていません」を残さない', async () => {
+  it('#1598：保存を待つ間に破棄の窓を開き、その保存が別の画面の保存と重なった：窓の［破棄する］を押しても破棄を送らず、両方の文を残して選ばせる。選んでから破棄すると、「破棄しました」の後に「まだ保存されていません」を残さない', async () => {
     const server = new Fake([draftRow()])
     await open()
     let answer: (r: Response) => void = () => undefined
@@ -415,10 +416,23 @@ describe('REQ-320・HZ-104：名指しの番号と知らせ（#1183）', () => {
     const dialog = await screen.findByRole('dialog', { name: '下書きを破棄する' })
     server.drafts = [draftRow({ revision: 3, subjective: '別の画面で保存した文' })]
     answer(problem('draft-revision-conflict', { lastDraftedAt: at, currentRevision: 3 }))
-    await screen.findByText(/まだ保存されていません/)
-    server.drafts = []
     change(within(dialog).getByLabelText(/破棄の理由/), '架空の理由')
     fireEvent.click(within(dialog).getByRole('button', { name: '破棄する' }))
+    await screen.findByText(/何も破棄していません/)
+    await settle()
+    expect(server.calls.filter((c) => c.url.includes('/discard'))).toEqual([])
+    expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
+    expect(choices()).toEqual(['S（患者の訴え）'])
+    expect(sides('S（患者の訴え）').other).toBeTruthy()
+
+    server.save = () => json({ revision: 4, lastDraftedAt: at })
+    fireEvent.click(sides('S（患者の訴え）').mine)
+    await press(resumeName)
+    fireEvent.click(screen.getByRole('button', { name: '下書きを破棄する' }))
+    const again = await screen.findByRole('dialog', { name: '下書きを破棄する' })
+    server.drafts = []
+    change(within(again).getByLabelText(/破棄の理由/), '架空の理由')
+    fireEvent.click(within(again).getByRole('button', { name: '破棄する' }))
     await screen.findByText(/下書きを破棄しました/)
     await settle()
     expect(screen.queryByText(/まだ保存されていません/)).toBeNull()
@@ -781,15 +795,15 @@ describe('REQ-320・HZ-187：別の下書きに替わったことの知らせと
     expect((await discardDialog()).textContent).toMatch(/とは別の下書きです/)
   })
 
-  it('食い違いを並べて見て、自分で［保存されている内容に切り替える］を選んだ同じ下書きには書かない', async () => {
+  it('両方で変わった欄で、自分で別の画面の文を選んだ同じ下書きには書かない', async () => {
     const server = new Fake([draftRow()])
     await open()
     server.save = () => problem('draft-revision-conflict')
     server.drafts = [draftRow({ revision: 3, subjective: '別の画面で保存した文' })]
     change(S(), 'この画面の文')
     await press('下書きを保存する')
-    await press('保存されている内容に切り替える')
-    await press('入力を捨てて切り替える')
+    fireEvent.click(sides('S（患者の訴え）').other)
+    await press(resumeName)
     expect(S().value).toBe('別の画面で保存した文')
     expect((await discardDialog()).textContent).not.toMatch(/別の下書き/)
   })

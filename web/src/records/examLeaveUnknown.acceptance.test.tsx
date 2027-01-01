@@ -10,6 +10,7 @@ import {
 import { encounterDetail } from '../nextVisit/testkit'
 import { draft as rxDraft, line, listJson, p1 as rxPatient, rx, visit, world, type Json as RxJson } from '../prescriptions/correctionKit.test'
 import { Workspace } from '../shell/Workspace'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 
 vi.setConfig({ testTimeout: 30000 })
 
@@ -206,9 +207,10 @@ const diseaseLine = '入れかけの病名があります（病名は確定す�
 const paneNotice = (how: string) => `保存できたか確かめられませんでした。入力は残っています。${how === '応答がない' ? '通信を確かめて、' : ''}もう一度［下書きを保存する］を押してください。`
 const checkNetwork = (how: string) => (how === '応答がない' ? '通信を確かめて、' : '')
 const revertUnknown = (how: string) => `診察の記録を下書きとして保存できたか確かめられませんでした。入力は残っています。状態を戻していません。${checkNetwork(how)}［下書きを保存する］を押し、保存できてから、もう一度［状態を戻す］を押してください。`
-const revertConflict = '状態を戻していません。下に並べた2つの内容から残すほうを選び、保存できてから、もう一度［状態を戻す］を押してください。'
+// #1598 で、丸ごと選ぶ形から、両方で変わった欄の残す文を選ぶ形に替わった（visit-flow.md 14.6.1）
+const revertConflict = '状態を戻していません。この下書きは、あなたが'
 const documentUnknown = (how: string) => `診察の記録を下書きとして保存できたか確かめられませんでした。入力は残っています。文書を書く画面へは移っていません。${checkNetwork(how)}［下書きを保存する］を押し、保存できてから、もう一度押してください。`
-const documentConflict = '文書を書く画面へは移っていません。記録の面に並べた2つの内容から残すほうを選び、保存できてから、もう一度押してください。'
+const documentConflict = '文書を書く画面へは移っていません。記録の面に並べた欄の残す文を選び、保存できてから、もう一度押してください。'
 const finalizeHead = '診察の記録を確定できたかどうか分かっていません。'
 const recordCheck = '先に記録の面で［確定されたか確かめる］を押してください。'
 
@@ -237,6 +239,16 @@ async function unknownSave(desk: ExamDesk, value: string, special: Special) {
   expect(has('保存できたか確かめられませんでした')).toBe(true)
 }
 
+/** 両方で変わった欄を全部同じ側で選び、続きを書く。 */
+async function choose(side: 'other' | 'mine') {
+  expect(choices()).toEqual(['S（患者の訴え）'])
+  for (const label of choices()) {
+    fireEvent.click(sides(label)[side])
+    await pause()
+  }
+  await press(resumeName)
+}
+
 describe('#1521 受入条件2・HZ-110：離れる前の記録の保存が、結果の分からない失敗で終わった（窓の文とボタン。見える大きさは画面の確認）', () => {
   it.each(ways.flatMap((w) => hows.flatMap(([how, answer]) => landings.map(([landing, wrote]) => [w.name, how, landing, w, answer, wrote] as const))))(
     '%s前の保存が %s（%s）：窓は「保存できませんでした」と言い切らず、［この画面に残る］で入力と記録の面の知らせが残り、要求は増えない。もう一度離れると、今の状態のとおりに進む',
@@ -260,14 +272,8 @@ describe('#1521 受入条件2・HZ-110：離れる前の記録の保存が、結
       expect(has(notSaved), '記録の面・確定の帯も言い切らない').toBe(false)
       expect(desk.sentWrites(), '残るだけでは、保存を送らない').toEqual(sent)
 
+      // 届いていたときは、前の revision のままの保存が重なるが、自分が送った文なので選ばせずに保存し直して進む（#1598）
       await w.go()
-      if (wrote) {
-        // 届いていたので、前の revision のままの保存は衝突する。まだ残すほうを選んでいない
-        expectUnknownWindow(await askedOf(w), w)
-        await press(stayName, await askedOf(w))
-        expect(screen.getByRole('heading', { name: '保存されている内容' })).toBeTruthy()
-        return
-      }
       await expectLeft(w, onLogout)
       expect(desk.draft!.soap.subjective).toBe(typed)
     },
@@ -344,11 +350,13 @@ describe('#1521 受入条件2：断られたと決まる失敗だけなら、窓
       await pressSave()
       expect(desk.draft!.soap.subjective).toBe(typed)
     }],
-    ['分からない保存の後の衝突で、残すほうを選び終えていた', async (desk) => {
-      await unknownSave(desk, typed, { wrote: true, answer: fail500 })
-      type(s(), `${typed}と続き`)
+    ['分からない保存の後に別の画面の保存と重なり、残す文を選び終えていた', async (desk) => {
+      await unknownSave(desk, typed, { answer: fail500 })
+      desk.otherScreen('別の画面の訴え')
       await pressSave()
-      await press('この画面の入力で保存する')
+      await choose('mine')
+      await press('選ばなかった文を消す')
+      await press('文を消す', screen.getByRole('dialog', { name: '選ばなかった文を消す' }))
     }],
   ])('%s：その後の保存が 400 なら、前の「分からない」を持ち越さない', async (_, prepare) => {
     const { desk } = await open()
@@ -360,7 +368,7 @@ describe('#1521 受入条件2：断られたと決まる失敗だけなら、窓
   })
 })
 
-describe('#1521 受入条件2・HZ-110：前の保存が分からないまま、離れる前の保存が断られた・衝突した（前の保存は届いていたことがある）', () => {
+describe('#1521 受入条件2・HZ-110：前の保存が分からないまま、離れる前の保存が断られた・別の画面の保存と重なった（前の保存は届いていたことがある）', () => {
   it.each(ways.flatMap((w) => refusals.flatMap(([how, answer]) => landings.map(([landing, wrote]) => [w.name, how, landing, w, answer, wrote] as const))))('%s前の保存が %s（前の保存は、%s）：「保存できませんでした」に戻らない', async (_, __, ___, w, answer, wrote) => {
     const { desk, onLogout } = await open()
     await unknownSave(desk, typed, { wrote, answer: fail500 })
@@ -374,9 +382,10 @@ describe('#1521 受入条件2・HZ-110：前の保存が分からないまま、
     expect(s().value).toBe(`${typed}と続き`)
   })
 
-  it.each(ways)('$name 前の保存が衝突した：窓の文は同じで、残ると見比べが出ている。選ばずにもう一度離れても同じ文。選んだ後は、保存して離れられる', async (w) => {
+  it.each(ways)('$name 前の保存が別の画面の保存と重なった：窓の文は同じで、残ると選ぶ欄が出ている。選ばずにもう一度離れても同じ文。選んだ後は、保存して離れられる', async (w) => {
     const { desk, onLogout } = await open()
-    await unknownSave(desk, typed, { wrote: true, answer: lost })
+    await unknownSave(desk, typed, { answer: lost })
+    desk.otherScreen('別の画面の訴え')
     type(s(), `${typed}と続き`)
     for (const time of ['1回目', '選ばないままの2回目']) {
       await w.go()
@@ -384,9 +393,12 @@ describe('#1521 受入条件2・HZ-110：前の保存が分からないまま、
       expectUnknownWindow(d, w)
       await press(stayName, d)
       expectStayed(onLogout)
-      for (const name of ['保存されている内容', 'この画面の入力']) expect(screen.queryByRole('heading', { name }), `${time}：${name}`).not.toBeNull()
+      expect(choices(), time).toEqual(['S（患者の訴え）'])
     }
-    await press('この画面の入力で保存する')
+    await choose('mine')
+    // 選ばなかった文が残っている間は離れる前に確かめる（draftMergeLeave.acceptance）ので、読んだものとして消してから離れる
+    await press('選ばなかった文を消す')
+    await press('文を消す', screen.getByRole('dialog', { name: '選ばなかった文を消す' }))
     await w.go()
     await expectLeft(w, onLogout)
     expect(desk.draft!.soap.subjective).toBe(`${typed}と続き`)
@@ -475,16 +487,18 @@ describe('#1521 受入条件2：［状態を戻す］の前の保存の結果が
     expect(s().value).toBe(`${typed}と続き`)
   })
 
-  it('分からない保存の後の衝突：窓を開かず、残すほうを選ぶよう書き、見比べが出ている', async () => {
+  it('分からない保存の後に別の画面の保存と重なった：窓を開かず、残す文を選ぶよう書き、選ぶ欄が出ている', async () => {
     const { desk } = await open()
-    await unknownSave(desk, typed, { wrote: true, answer: fail500 })
+    await unknownSave(desk, typed, { answer: fail500 })
+    desk.otherScreen('別の画面の訴え')
     type(s(), `${typed}と続き`)
     await press('状態を戻す')
     expect(dialogs()).toHaveLength(0)
     expect(noticesWith(revertConflict)).toHaveLength(1)
     expect(noticesWith(notSaved), '確定の帯は、衝突では今の文のまま（画面の設計の2節）').toHaveLength(0)
     expect(has('もう一度［下書きを保存する］を押してください'), '押せないボタンを頼まない').toBe(false)
-    for (const name of ['保存されている内容', 'この画面の入力']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(noticesWith('両方で変わった欄は、残す文を選んでください。')).toHaveLength(1)
+    expect(choices()).toEqual(['S（患者の訴え）'])
     expect(desk.sentWrites().every((c) => c === 'PUT /api/records/r-1/draft')).toBe(true)
   })
 
@@ -538,10 +552,11 @@ describe('#1521 受入条件2：文書を書く画面へ移る前の保存の結
     expect(s().value).toBe(`${typed}と続き`)
   })
 
-  it('分からない保存の後の衝突：移らず、文書も作らず、記録の面で残すほうを選ぶよう書く', async () => {
+  it('分からない保存の後に別の画面の保存と重なった：移らず、文書も作らず、記録の面で残す文を選ぶよう書く', async () => {
     const { desk } = await open()
     await openDocTab()
-    await unknownSave(desk, typed, { wrote: true, answer: lost })
+    await unknownSave(desk, typed, { answer: lost })
+    desk.otherScreen('別の画面の訴え')
     type(s(), `${typed}と続き`)
     await makeDocument()
     await pause()
@@ -549,7 +564,7 @@ describe('#1521 受入条件2：文書を書く画面へ移る前の保存の結
     expect(noticesWith(notSaved), '確定の帯は、衝突では今の文のまま（画面の設計の2節）').toHaveLength(0)
     expect(writing()).toBe(false)
     expect(desk.of(createPost)).toEqual([])
-    for (const name of ['保存されている内容', 'この画面の入力']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(choices()).toEqual(['S（患者の訴え）'])
   })
 
   it('断られたと決まる 429 だけなら、今の文のまま（今も通る）', async () => {

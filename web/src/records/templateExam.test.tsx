@@ -3,6 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -223,17 +224,18 @@ describe('REQ-304・#547：テンプレートを記録に入れる', () => {
     expect(four()).toEqual(inserted)
   })
 
-  it('TV-4(3)：保存が衝突して見比べている間は、戻すを押せず、この画面の入力は変わらない', async () => {
-    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, quotations: [] }] }) })
+  it('TV-4(3)・#1598：保存が重なって欄を選ぶ間は、［入れる前に戻す］も［テンプレート］もなく、選んだ後も、入れる前の文に戻す道は出ない', async () => {
+    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, subjective: '別の画面の訴え', quotations: [] }] }) })
     await open()
     await insert()
     fireEvent.blur(field('S'))
-    await screen.findByRole('button', { name: 'この画面の入力で保存する' })
-    expect(undoButton()!.disabled).toBe(true)
-    expect(templateButton().disabled).toBe(true)
+    await screen.findByRole('button', { name: resumeName })
+    expect(undoButton()).toBeNull()
+    expect(screen.queryByRole('button', { name: 'テンプレート' })).toBeNull()
     expect(screen.getByText(/歩数：6000 歩\/日/)).toBeTruthy()
     // 解き終えると、戻すは消える。
-    fireEvent.click(screen.getByRole('button', { name: 'この画面の入力で保存する' }))
+    for (const label of choices()) fireEvent.click(sides(label).mine)
+    fireEvent.click(screen.getByRole('button', { name: resumeName }))
     expect(undoButton()).toBeNull()
     expect(field('S').value).toBe(inserted.subjective)
   })

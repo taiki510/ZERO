@@ -6,10 +6,11 @@
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PatientsEnvContext } from '../patients/env'
+import { choice, choices, resumeName, sides } from './draftMergeKit.test'
 import { RewritePanel } from './CorrectionParts'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import {
-  acceptedAt, at, band, button, card, confirmDialog, doctor, draftOf, field, footer, headRow, isBefore, labels, names, numberOf, nurse, open, openConfirm, people, plainButtons, preinterview, press, problem, randomOf, reasonField, recordPane, recOf, reply, sendButton,
+  at, band, button, card, confirmDialog, doctor, draftOf, field, footer, headRow, isBefore, labels, names, numberOf, nurse, open, openConfirm, people, plainButtons, preinterview, press, problem, randomOf, reasonField, recordPane, recOf, reply, sendButton,
   serve, settle, soapOf, squeeze, text, toConfirm, type, variant, verOf, weightQuote, type Enc, type Json, type Rec, type Server, type Soap,
 } from './recordPanesKit.test'
 
@@ -96,12 +97,14 @@ describe('#821 (3) 共通部品のボタン（VD-5-14）：記録の面・見出
     expect(text(card('r-1'))).toContain('一の訴え')
     none('確定した記録', headRow(), recordPane(), footer())
   })
-  it('衝突の見比べと、切り替えの確かめの窓', async () => {
+  it('両方の画面で変わった欄を選ぶところと、選ばなかった文・それを消す窓（#1598）', async () => {
     const server = serve({ records: [drafting()] })
     await conflictOf(server)
-    none('衝突', recordPane(), footer())
-    await press(button('保存されている内容に切り替える'))
-    none('切り替えの窓', screen.getByRole('dialog'))
+    none('選ぶところ', headRow(), recordPane(), footer())
+    await choose('other')
+    none('選ばなかった文', headRow(), recordPane(), footer())
+    await press(button('選ばなかった文を消す'))
+    none('消す窓', screen.getByRole('dialog'))
   })
   it('取消した記録から書き直す面（写す先と写す元の患者は別の行に出たまま、選んだ記録の ID だけを1回渡す）', async () => {
     const source = (id: string, name: string) => ({ recordId: id, patient: { patientNumber: '207', name, nameKana: 'カクウ', birthDate: '1961-02-03' }, clinicalAt: at('09:30'), voidedAt: at('10:20'), reason: '架空の取り違え', voidedAddendumCount: 0, hasQuotations: true })
@@ -411,92 +414,67 @@ describe('#821 (3) #1372 の R2・UI-7-6：保存が断られて書けなくな�
   })
 })
 
-// ───────── 衝突の見比べ ─────────
+// ───────── 別の画面の保存との重なり ─────────
+// #1598 で、丸ごと選ぶ2つのボタンと左右の見比べはなくなり、欄ごとに取り込み・選ぶ形に替わった（visit-flow.md 14.6.1）。確かめる心配ごと（取り違え・見せたとおりに送る・黙って捨てない）は同じ。
 
-const MINE = 'この画面の入力で保存する'
-const THEIRS = '保存されている内容に切り替える'
-/** この画面で A を直し、別の画面が S・日時（訂正なら理由も）を直した衝突を起こす。 */
+const A = 'A（評価）'
+/** 両方で変わった欄を全部同じ側で選び、続きを書く。 */
+async function choose(side: 'other' | 'mine') {
+  for (const label of choices()) await press(sides(label)[side])
+  await press(button(resumeName))
+}
+/** この画面で A を直し、別の画面が S・A・日時（訂正なら理由も）を直して重なる。両方で変わったのは A だけ。 */
 async function conflictOf(server: Server) {
   await open(server)
   const correction = server.record('r-1')!.draft!.versionNumber > 1
   server.otherScreen('r-1', { soap: { ...server.record('r-1')!.draft!.soap, subjective: '別の画面の訴え', assessment: '別の画面の評価' }, clinicalAt: at('09:50'), ...(correction ? { reason: '別の画面の理由' } : {}) })
   type(field('assessment'), 'この画面の評価')
   await press(button('下書きを保存する'))
-  await screen.findByRole('button', { name: MINE })
-}
-/** 見比べの片側（見出しの列）の文字。表でも、2つの箱を並べた形でも読む。 */
-function side(title: string): string {
-  const heads = [...recordPane().querySelectorAll('h3, h4, h5, th, [role="columnheader"], [role="heading"]')].filter((h) => text(h) === squeeze(title))
-  expect(heads, `見出し「${title}」`).toHaveLength(1)
-  const head = heads[0]!
-  if (head instanceof HTMLTableCellElement) return [...head.closest('table')!.rows].map((r) => text(r.cells[head.cellIndex] ?? null)).join('｜')
-  return text(head.parentElement)
+  await screen.findByRole('button', { name: resumeName })
 }
 
-describe('#821 (3) 衝突の見比べ（画面の設計4節。HZ-104・HZ-110）', () => {
-  it.each(kinds)('%s：選ぶ2つのボタンは、知らせの後・比べる内容の前に1つずつある。［保存されている内容に切り替える］は通常の形', async (_, __, make) => {
+describe('#821 (3)・#1598 別の画面の保存と重なったとき（HZ-104・HZ-110）', () => {
+  it.each(kinds)('%s：選ぶボタンは、知らせの後・比べる文の前に1つずつある。どちらも通常の形で、選び終えるまで［選んだ内容で書き続ける］は押せない', async (_, __, make) => {
     await conflictOf(serve({ records: [make()] }))
-    const mine = button(MINE)
-    const theirs = button(THEIRS)
+    expect(choices()).toEqual([A])
     const notice = [...recordPane().querySelectorAll('.notice, [data-kind]')].find((n) => text(n).includes('この画面の入力は、まだ保存されていません'))
-    expect(notice, '衝突の知らせ').toBeDefined()
-    const contents = [...recordPane().querySelectorAll('*')].find((el) => el.children.length === 0 && text(el) === '保存されている内容')!
-    expect(contents).toBeDefined()
-    for (const b of [mine, theirs]) {
-      expect(isBefore(notice!, b) || notice!.contains(b), `${b.textContent} は知らせの後`).toBe(true)
-      expect(isBefore(b, contents), `${b.textContent} は比べる内容の前`).toBe(true)
+    expect(notice, '重なったことの知らせ').toBeDefined()
+    for (const [b, words] of [[sides(A).other, '別の画面の評価'], [sides(A).mine, 'この画面の評価']] as const) {
+      expect(isBefore(notice!, b), `${b.textContent} は知らせの後`).toBe(true)
+      const contents = [...choice(A).querySelectorAll('*')].find((el) => el.children.length === 0 && text(el) === squeeze(words))!
+      expect(isBefore(b, contents), `${b.textContent} は比べる文の前`).toBe(true)
+      expect(variant(b), 'どちらかを勧めない').toBe('normal')
     }
-    expect(variant(theirs)).toBe('normal')
-    expect(variant(mine), '共通部品').not.toBeNull()
+    expect(button(resumeName).disabled).toBe(true)
   })
 
-  it.each(kinds)('【回帰】%s：左右の中身を取り違えない。4欄と、違う診療の日時（訂正は理由も）が、それぞれの見出しの側にだけ出る', async (_, correction, make) => {
+  it.each(kinds)('【回帰】%s：左右の中身を取り違えない。別の画面だけで変わった訴え・日時（訂正は理由も）は、取り込むと知らせる', async (_, correction, make) => {
     await conflictOf(serve({ records: [make()] }))
-    const server = side('保存されている内容')
-    const screenSide = side('この画面の入力')
-    for (const t of ['別の画面の訴え', '別の画面の評価', '09:50', ...(correction ? ['別の画面の理由'] : [])]) {
-      expect(server, t).toContain(squeeze(t))
-      expect(screenSide, t).not.toContain(squeeze(t))
-    }
-    for (const t of ['この画面の評価', '09:55', ...(correction ? ['架空の理由：書き間違い'] : [])]) {
-      expect(screenSide, t).toContain(squeeze(t))
-      expect(server, t).not.toContain(squeeze(t))
-    }
+    const shown = text(choice(A))
+    expect(shown.indexOf('別の画面の評価')).toBeGreaterThan(-1)
+    expect(shown.indexOf('別の画面の評価')).toBeLessThan(shown.indexOf('この画面の評価'))
+    expect(text(recordPane())).toContain(squeeze(`S（患者の訴え）、診療の日時${correction ? '、訂正の理由' : ''}は、別の画面の内容を取り込みます。`))
   })
 
-  it.each(kinds)('【回帰】%s：［この画面の入力で保存する］は、「この画面の入力」に見せたとおりを送る。確定・破棄はされず、選ぶまで何も送らない', async (_, correction, make) => {
+  it.each([...kinds.map((k) => [...k, 'mine'] as const), ...kinds.map((k) => [...k, 'other'] as const)])('【回帰】%s：選んだとおりを送る。確定・破棄はされず、選ぶまで何も送らない。選ばなかった文は残る（%#）', async (_, correction, make, side) => {
     const server = serve({ records: [make()] })
     await conflictOf(server)
-    const shown = side('この画面の入力')
     const sent = server.sent.length
     await settle()
     expect(server.sent).toHaveLength(sent)
-    await press(button(MINE))
-    if (server.sentOf('put').length === 1) await press(button('下書きを保存する')) // 選んだ後の保存は、自動でもボタンでもよい
-    await waitFor(() => expect(server.record('r-1')!.draft!.soap.assessment).toBe('この画面の評価'))
+    await choose(side)
+    const [chosen, left] = side === 'mine' ? ['この画面の評価', '別の画面の評価'] : ['別の画面の評価', 'この画面の評価']
+    await waitFor(() => expect(field('assessment')!.value).toBe(chosen))
     const d = server.record('r-1')!.draft!
-    for (const value of Object.values(d.soap)) expect(shown).toContain(squeeze(value))
-    expect(d.clinicalAt).toBe(acceptedAt)
-    if (correction) expect(d.reason).toBe('架空の理由：書き間違い')
+    expect(d.soap).toMatchObject({ subjective: '別の画面の訴え', assessment: chosen })
+    expect([field('subjective')!.value, d.clinicalAt]).toEqual(['別の画面の訴え', at('09:50')])
+    if (correction) expect([d.reason, reasonField()!.value]).toEqual(['別の画面の理由', '別の画面の理由'])
+    const kept = [...recordPane().querySelectorAll('.notice, [data-kind]')].map((n) => text(n)).filter((t) => t.includes('選ばなかった文（'))
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toContain(squeeze(left))
     expect(server.record('r-1')!.versions).toHaveLength(correction ? 1 : 0)
     expect(server.sentOf('finalize')).toHaveLength(0)
     expect(server.sentOf('discard')).toHaveLength(0)
-    expect(bodyFocus()).toBe(false)
-  })
-
-  it.each(kinds)('【回帰】%s：［保存されている内容に切り替える］は確かめの窓を通す。［やめる］なら入力も下書きも変わらず、捨てるとサーバーの内容が4欄に入る。何も書き込まない', async (_, correction, make) => {
-    const server = serve({ records: [make()] })
-    await conflictOf(server)
-    const sent = server.sent.length
-    await press(button(THEIRS))
-    await press(button('やめる', screen.getByRole('dialog', { name: 'この画面の入力を捨てます' })))
-    expect(side('この画面の入力')).toContain('この画面の評価')
-    await press(button(THEIRS))
-    await press(button('入力を捨てて切り替える', screen.getByRole('dialog', { name: 'この画面の入力を捨てます' })))
-    expect(field('subjective')!.value).toBe('別の画面の訴え')
-    expect(field('assessment')!.value).toBe('別の画面の評価')
-    if (correction) expect(reasonField()!.value).toBe('別の画面の理由')
-    expect(server.sent).toHaveLength(sent)
     expect(bodyFocus()).toBe(false)
   })
 })
@@ -639,7 +617,7 @@ describe('#821 (3) 参照の面の予診（画面の設計4節。HZ-006・HZ-131
 // ───────── 主な防御を、順番を変えても成り立つか（design-and-verification.md 3.5） ─────────
 
 /**
- * 操作：書く・保存・別の画面の保存（衝突）・見比べの2つの選び方・確定の窓を開いてやめる／確定する／結果が分からない後に確かめる・訂正・取消・破棄・新しい記録・別の患者の受付へ移る。
+ * 操作：書く・保存・別の画面の保存（重なり）・両方で変わった欄の2つの選び方・確定の窓を開いてやめる／確定する／結果が分からない後に確かめる・訂正・取消・破棄・新しい記録・別の患者の受付へ移る。
  * 操作ごとに照らすこと：
  *   1 確定した版は、後から変わらない・消えない。増えるのは、確定を送ったときだけ
  *   2 確定された版の中身は、その直前に窓の区画に出ていた文と同じ
@@ -704,22 +682,14 @@ describe('#821 (3) 主な防御（患者の取り違え・確定した版の書�
       if (op === 'other') {
         const r = mineDraft()
         if (!writable || r === undefined) return false
-        server.otherScreen(r.id, { soap: { ...r.draft!.soap, plan: `${own[here]}の別の画面の計画${++n}` } })
-        type(field('assessment'), `${own[here]}の衝突する評価${n}`)
+        server.otherScreen(r.id, { soap: { ...r.draft!.soap, plan: `${own[here]}の別の画面の計画${++n}`, assessment: `${own[here]}の別の画面の評価${n}` } })
+        type(field('assessment'), `${own[here]}のこの画面の評価${n}`)
         await press(has('下書きを保存する')!)
-        return screen.queryByRole('button', { name: MINE }) !== null
+        return choices().length > 0
       }
-      if (op === 'mine') {
-        const b = has(MINE)
-        if (b === null) return false
-        await press(b)
-        return true
-      }
-      if (op === 'theirs') {
-        const b = has(THEIRS)
-        if (b === null) return false
-        await press(b)
-        await press(button('入力を捨てて切り替える'))
+      if (op === 'mine' || op === 'theirs') {
+        if (choices().length === 0) return false
+        await choose(op === 'mine' ? 'mine' : 'other')
         return true
       }
       if (op === 'confirmThenLeave' || op === 'finalize' || op === 'unknown') {

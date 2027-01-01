@@ -6,6 +6,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -384,7 +385,7 @@ describe('#1138 確定へ進めなかったときと、窓を閉じた後は、�
     expect(field('objective').value).toBe('架空の所見')
   })
 
-  it('別の画面での保存と衝突した（409）：この画面の入力を選ぶと、また書けて、この画面の文が窓と確定された版に入る', async () => {
+  it('別の画面での保存と衝突した（409）：この画面の文を選ぶと、また書けて、この画面の文が窓と確定された版に入る', async () => {
     const server = serve('下書き')
     await open()
     typeAs(field('objective'), 'この画面の所見')
@@ -392,7 +393,9 @@ describe('#1138 確定へ進めなかったときと、窓を閉じた後は、�
     server.state.soap = { ...server.state.soap, objective: '別の画面の所見' }
     await press(confirmButton('下書き'))
     noDialog()
-    await press(await screen.findByRole('button', { name: 'この画面の入力で保存する' }))
+    await screen.findByRole('button', { name: resumeName })
+    await press(sides(choices()[0]!).mine)
+    await press(screen.getByRole('button', { name: resumeName }))
     expect(four().objective).toBe('この画面の所見')
     for (const box of boxes('下書き')) expect(box.readOnly, box.id).toBe(false)
     await press(confirmButton('下書き'))
