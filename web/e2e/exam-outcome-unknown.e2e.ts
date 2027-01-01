@@ -86,6 +86,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     release()
     await seen('2回目')
     await page.unroute(draftUrl)
+    await page.waitForTimeout(1200) // 2回目の知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
     await choose(page, A, 'mine')
     await resumeOf(page).click()
     await expect(state(page)).toHaveText(saved, { timeout: 15_000 })

@@ -108,13 +108,11 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     await page.waitForTimeout(1200) // 前の知らせが出た直後の、続けての押しを受けない間（1秒）を過ぎる
     await button(page, '下書きを破棄する').click()
     const again = page.getByRole('dialog', { name: '下書きを破棄する' })
-    await expect(again.or(pane(page).getByText('何も破棄していません。'))).toBeVisible({ timeout: 15_000 })
-    if (await again.isVisible()) {
-      await again.getByLabel(/破棄の理由/).fill('架空の理由')
-      await again.getByRole('button', { name: '破棄する', exact: true }).click()
-    }
+    await again.getByLabel(/破棄の理由/).fill('架空の理由')
+    await again.getByRole('button', { name: '破棄する', exact: true }).click()
+    await expect(again).toHaveCount(0)
+    await expect(choiceOf(page, 'P（計画）')).toBeVisible({ timeout: 15_000 })
     await seen('別の画面の文と重なった破棄', [notDiscardedChoose])
-    await expect(choiceOf(page, 'P（計画）')).toBeVisible()
     expect(await draftNow(), '下書きは破棄されていない').toMatchObject({ plan: '別の画面の計画' })
     await close()
   })

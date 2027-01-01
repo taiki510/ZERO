@@ -472,10 +472,13 @@
 }
 
 .choosing > .writeHead button {
+  flex: none;
   min-height: var(--zero-control-height-small);
 }
 
+/* 訂正の下書きで、選んでいない欄の名前を3つ並べても、ボタンが1段に収まる大きさ（CF-V4） */
 .unpicked {
+  font-size: var(--zero-font-size-sub);
   text-align: right;
 }
 
