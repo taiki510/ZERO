@@ -26,7 +26,7 @@ const focus = (el: HTMLElement) => act(() => el.focus())
 const medicine = () => screen.getByLabelText('薬の欄')
 const record = () => screen.getByLabelText('記録の欄')
 
-describe('#1598・HZ-901：指示の面の高さは、そこを操作している間は替えない', () => {
+describe('#1598・HZ-901・CF-V18：指示の面の高さは、そこを操作している間は替えない', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => {
     cleanup()

@@ -1,6 +1,6 @@
 // 別の画面の保存と重なったときの決め方と文（#1598。docs/specs/visit-flow.md 14.6.1 の1〜4）の単体試験。画面を動かす試験は draftMerge.acceptance.test.tsx。架空の文だけを使う。
 import { describe, expect, it } from 'vitest'
-import { addTaken, decide, differenceOf, mergeFields, missingText, sentencesOf, takenText, unchosenInputs, viewOf, worthKeeping, type Choosing, type FieldInput } from './draftMerge'
+import { addTaken, decide, differenceOf, mergeFields, missingText, sentencesOf, takenText, unchosenInputs, unpickedText, viewOf, worthKeeping, type Choosing, type FieldInput } from './draftMerge'
 import { mergeQuotes, noPending, sourcesToSend, type Quotation, type QuotedValue } from './quotations'
 
 const prose = (base: string, server: string, mine: string, sent: readonly string[] = []) => decide({ base, server, mine, sent, sentences: true })
@@ -51,6 +51,17 @@ describe('#1598・HZ-110：選ばなかった文を残すか（PR #1605 の臨�
     expect(worthKeeping('右膝\n腫脹あり\n左膝\n腫脹なし', '右膝\n腫脹なし\n左膝\n腫脹あり', true)).toBe(true)
   })
   it('同じ文の回数が足りなければ残す', () => expect(worthKeeping('腫脹なし\n腫脹なし', '腫脹なし', true)).toBe(true))
+})
+
+describe('#1598・CF-V4：見出しの行の「選んでいない欄」（1段に収める）', () => {
+  const choice = (key: string, label: string) => ({ key, label, short: key, noun: '文' as const, base: '前', server: '別', mine: 'この' })
+  const [o, a, p] = [choice('O', 'O（診察・検査で分かったこと）'), choice('A', 'A（評価）'), choice('P', 'P（計画）')]
+  it('1つなら名前の全部、名前の長い O は「O」だけ、2つか3つは短い名前、全部選んだら空', () => {
+    expect(unpickedText([o, a, p], {})).toBe('選んでいない欄：O・A・P')
+    expect(unpickedText([o, a, p], { O: 'mine', P: 'server' })).toBe('選んでいない欄：A（評価）')
+    expect(unpickedText([o, a, p], { A: 'mine', P: 'server' })).toBe('選んでいない欄：O')
+    expect(unpickedText([o], { O: 'mine' })).toBe('')
+  })
 })
 
 describe('#1598：取り込んだことの知らせ', () => {

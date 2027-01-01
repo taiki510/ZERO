@@ -18,7 +18,7 @@ function typeIn(el: HTMLTextAreaElement, added: string) {
   }
 }
 
-describe('#1598・HZ-110：操作を止めた知らせの後に、取り込んだ欄を直す', () => {
+describe('#1598・HZ-110・CF-V19：操作を止めた知らせの後に、取り込んだ欄を直す', () => {
   it('確定を止めた：「別の画面の内容」の印がある A と S を続けて打っても、フォーカスは打っている欄に残り、打った文が全部保存される', async () => {
     const desk = new MergeDesk()
     await openExam(desk)

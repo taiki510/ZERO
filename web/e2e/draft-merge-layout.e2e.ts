@@ -2,30 +2,22 @@
 // 画面の収まり（CF-V4）と、選び終えた後・文を消した後のフォーカスと続けての押し（CF-V10）。受入の通し試験は draft-merge.e2e.ts。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e draft-merge-layout
 import type { Page } from '@playwright/test'
-import { choose, resumeOf } from './support/draftMerge.ts'
+import { choose, resumeOf, stopHolding, writeHeld as writeWhileHeld } from './support/draftMerge.ts'
 import { layoutSettled } from './support/layout.ts'
 import { acceptedRequest, apiOk, button, correctionDraft, field, finalizedRecord, formRadio, minutesField, openByNav, openExam, own, physicianRecord, prepareLongPatient, sameDay, short, soap, staffPage, startExamination, timeField, type Json } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 import { hiddenBecause } from './support/visible.ts'
 
 const sizes = [{ width: 1366, height: 660 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]
-const draftUrl = /\/api\/(nutrition-)?records\/[^/]+\/draft$/
 const minute = (at: string, by: number) => new Date(Date.parse(at) + by * 60_000)
 const clock = (at: Date) => new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(11, 16)
 const letters = [['S', 'この画面の訴え'], ['O', 'この画面の所見'], ['A', 'この画面の評価'], ['P', 'この画面の計画']] as const
 
-/** 保存を止めている間に書き、書き終えてから送る（途中の自動の保存で、重なりが分かれない）。 */
+/** 保存を止めている間に書き、送って、残す文を選ぶところまで進める。 */
 async function writeHeld(page: Page, write: () => Promise<void>): Promise<void> {
-  let release: () => void = () => undefined
-  const held = new Promise<void>((resolve) => (release = resolve))
-  await page.route(draftUrl, async (route) => {
-    await held
-    await route.continue()
-  })
-  await write()
-  release()
+  await writeWhileHeld(page, write)
   await expect(resumeOf(page)).toBeVisible({ timeout: 15_000 })
-  await page.unroute(draftUrl)
+  await stopHolding(page)
   await layoutSettled(page)
 }
 /** 見出しの行が1段で、ボタンと「選んでいない欄」の文の全体が見えている。 */
