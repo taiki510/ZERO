@@ -14,7 +14,8 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: var(--zero-space-1) var(--zero-space-4) var(--zero-space-2);
+  /* 上下は詰める（1366×660 で右の区画の4つの行と左の件数の行が隠れないように。V-52） */
+  padding: var(--zero-space-half) var(--zero-space-4);
   gap: var(--zero-space-1);
 }
 

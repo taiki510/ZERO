@@ -8,6 +8,7 @@
 import type { Browser, Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { apiOk, button, expectSeen, expectText, hiddenBecause, main, nav, own, prepareVisit, rowOf, sameDay, staffPage, uniqueKana, type Json, type Staff, type Visit } from './support/nutrition.ts'
+import { snap } from './support/album.ts'
 import { unseen } from './support/visible.ts'
 
 const heights = [660, 768] as const
@@ -174,6 +175,7 @@ test('#1362 受入条件2・3・UI-6-2・UI-7-4（1366×660 と 1366×768。氏�
       await openP(nurse, v)
       await expect(nurse.getByText('架空の継続病名六')).toBeVisible()
       await expect(field(nurse, '血圧（上）'), `1366×${height}：開いた直後のフォーカス`).toBeFocused()
+      await snap(nurse, `preinterview-open-${height}`)
       await expectSeen(`1366×${height}：`, [
         ['［予診を記録する］', button(nurse, recordName)],
         ['測った日の欄', measured(nurse)],

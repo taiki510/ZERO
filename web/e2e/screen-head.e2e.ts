@@ -18,8 +18,8 @@ const box = async (l: Locator) => (await l.boundingBox())!
 
 test('#1601 VD-6-3：継続管理の集計の見出しの行は本体の端まで届き、期間の操作と右の操作が重ならず、切れない', async ({ page }) => {
   await page.goto('/')
-  await loginByScreen(page, 'dev-admin', { exact: true })
-  await open(page, '継続管理の集計')
+  await loginByScreen(page, 'dev-doctor', { exact: true })
+  await open(page, '集計')
   const main = page.getByRole('main')
   const title = main.getByRole('heading', { level: 1, name: '継続管理の集計' })
   await expect(title).toBeVisible()
