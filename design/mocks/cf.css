@@ -31,8 +31,8 @@
 
 /* 選ばなかった文：読むだけで残す */
 .cf-kept .cf-keptbody { white-space: pre-wrap; max-height: 5em; overflow: auto; border: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); padding: var(--zero-space-half) var(--zero-space-2); }
-.cf-kept .cf-line { display: flex; gap: var(--zero-space-3); align-items: baseline; }
-.cf-kept .cf-line .spacer { flex: 1; }
+/* 文とボタンは1つの流れで折り返す（ボタンの列を分けると文が3行になり、下の欄が隠れる） */
+.cf-kept .cf-line .quiet { margin-left: var(--zero-space-2); }
 .cf-with-note { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--zero-space-1); }
 .cf-with-note .notice { flex: none; padding: var(--zero-space-half) var(--zero-space-2); }
 /* 知らせが出ている間も、4つの欄に2行以上を残す。足りなければ面を送る */
@@ -40,3 +40,7 @@
 @media (min-width: 1600px) { .cf-with-note .soap-fields { grid-template-rows: repeat(4, minmax(0, 1fr)); } }
 .cf-catalog .cf-field, .cf-catalog .notice { margin-bottom: var(--zero-space-3); }
 .cf-catalog .cf-head { position: static; }
+
+/* 栄養指導の記録の面（nutrition-records.md 15.11）：選ぶ間は見出しの行と送る区画だけ。選ばなかった文は見出しの行と時刻の行の間 */
+.ng-write.cf-ng { grid-template-rows: auto minmax(0, 1fr); }
+.ng-write.cf-ngkept { grid-template-rows: auto auto auto minmax(0, 1fr); }
