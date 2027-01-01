@@ -285,7 +285,7 @@ describe('保存の失敗（15.11）', () => {
     type(field('S'), 'このタブの文')
     Object.assign(w.records[0]!.draft!, { subjective: '別のタブの文', revision: 5, lastDraftedAt: '2026-12-12T02:01:00Z' })
     await press(save)
-    await seen('この下書きは、あなたが別の画面で先に保存しています（11:01）。', '別のタブの文')
+    await seen('この下書きは、別の画面であなたが 11:01 に保存しています', '別のタブの文')
     const mine = [...main().querySelectorAll('textarea')].map((x) => x.value).concat(page())
     expect(mine.some((x) => x.includes('このタブの文'))).toBe(true)
     expect(w.records[0]!.draft!.subjective).toBe('別のタブの文')

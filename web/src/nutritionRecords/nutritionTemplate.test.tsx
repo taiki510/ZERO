@@ -6,6 +6,7 @@ import {
   button, cannotPress, correctingRecord, deferred, dialog, dietitian, draftRecord, draftRows, enc, field, finalizeButton, fourFields, json, nav, openByNav, openPatient, p1, p1b, page, press, pressIn, req, seen, serve, settle, show, squash, type, world, writes,
   type Json, type World,
 } from './testkit.test'
+import { choices, resumeName, sides } from '../records/draftMergeKit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 40000 })
@@ -148,19 +149,19 @@ describe('REQ-304・#1126：書けない間・書きかけが替わったとき�
     expect(cannotPress(button('テンプレート')!)).toBe(true)
   })
 
-  it('保存が衝突している間は［テンプレート］も［入れる前に戻す］も押せず、入力が変わらない。どちらの内容にするかを選ぶと、［入れる前に戻す］は消える', async () => {
+  it('#1598 別の画面の保存と重なると、［入れる前に戻す］は消え、残す文を選ぶ間は［テンプレート］も押せない。選んで書き続けると、入れた文が残り［テンプレート］がまた押せる', async () => {
     const w = base()
     serve(w)
     await openByNav(p1)
     await insert()
-    Object.assign(w.records[0]!.draft!, { assessment: '別のタブの文', revision: 5, lastDraftedAt: '2026-12-12T02:01:00Z' })
+    Object.assign(w.records[0]!.draft!, { subjective: '別のタブの文', revision: 5, lastDraftedAt: '2026-12-12T02:01:00Z' })
     // 自動の保存で衝突する（［下書きを保存する］を押すと、戻すボタンは先に消える）
-    await waitFor(() => expect(page()).toContain('この下書きは、あなたが別の画面で先に保存しています'), { timeout: 8000 })
-    expect([cannotPress(undoButton()!), cannotPress(button('テンプレート')!)]).toEqual([true, true])
-    fireEvent.click(undoButton()!)
-    await settle()
-    expect(fourFields()).toEqual(after)
-    await press('この画面の入力で保存し直す')
+    await waitFor(() => expect(page()).toContain('この下書きは、別の画面であなたが11:01に保存しています'), { timeout: 8000 })
+    expect(undoButton()).toBeNull()
+    expect(button('テンプレート') === null || cannotPress(button('テンプレート')!)).toBe(true)
+    expect(choices()).toEqual(['S（患者の訴え）'])
+    fireEvent.click(sides('S（患者の訴え）').mine)
+    await press(resumeName)
     await settle()
     expect(undoButton()).toBeNull()
     expect(fourFields()).toEqual(after)

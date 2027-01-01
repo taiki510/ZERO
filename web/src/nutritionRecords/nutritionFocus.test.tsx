@@ -8,6 +8,7 @@ import {
   requestJson, seen, serve, settle, show, squash, tab, type, version, versionJson, versionsJson, voidedNow, world, writes,
   type World,
 } from './testkit.test'
+import { choices, resumeName, sides } from '../records/draftMergeKit.test'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 40000 })
@@ -47,7 +48,12 @@ async function intoConflict(w: World) {
   otherTabSaves(w)
   type(field('S'), 'この画面の文')
   await pressByKey('下書きを保存する')
-  await seen('この下書きは、あなたが別の画面で先に保存しています（11:01）')
+  await seen('この下書きは、別の画面であなたが 11:01 に保存しています')
+}
+/** 両方で変わった欄の残す文を選ぶ。その後の［選んだ内容で書き続ける］は、試験ごとに押す（#1598）。 */
+async function choose(side: 'other' | 'mine') {
+  for (const label of choices()) fireEvent.click(sides(label)[side])
+  await settle()
 }
 
 describe('動作確認 M1：押したボタンが消えても、フォーカスを body に落とさない（15.12。UI-7-6）', () => {
@@ -63,12 +69,13 @@ describe('動作確認 M1：押したボタンが消えても、フォーカス�
     expect(document.activeElement).toBe(within(main()).getByRole('heading', { name: 'この受付の書きかけ' }))
   })
 
-  it('［この画面の入力で保存し直す］：保存を待つ間も、保存できた後も S の欄にあり、保存できたことが帯に出る', async () => {
+  it('この画面の文を選んで［選んだ内容で書き続ける］：保存を待つ間も、保存できた後も S の欄にあり、保存できたことが帯に出る', async () => {
     const w = oneDraft()
     await intoConflict(w)
     const slow = deferred()
     w.on = (c) => (c.path.endsWith('/draft') ? slow.promise : undefined)
-    await pressByKey('この画面の入力で保存し直す')
+    await choose('mine')
+    await pressByKey(resumeName)
     await seen('保存しています…')
     expect(document.activeElement).toBe(field('S'))
     await slow.resolve(json({ revision: 4, lastDraftedAt: '2026-12-12T02:05:00Z', clinicalAtOutsideServiceDate: false }))
@@ -78,29 +85,34 @@ describe('動作確認 M1：押したボタンが消えても、フォーカス�
   })
 
   it.each([
-    ['また別の画面で保存されていた', otherTabSaves, 'conflict'],
+    ['また別の画面で、S を別の文に直されていた', (w: World) => { otherTabSaves(w); w.records[0]!.draft!.subjective = '別のタブで直した文' }, 'conflict'],
+    ['また別の画面で保存されていたが、S は選んだときに見た文のまま', otherTabSaves, 'S'],
     ['別の画面で破棄されていた', otherTabDiscards, 'ended'],
-  ])('［この画面の入力で保存し直す］で断られた（%s）：その知らせへ移り、入力は残る', async (_name, meanwhile, to) => {
+  ])('［選んだ内容で書き続ける］の保存が断られた（%s）：その知らせへ移り、入力は残る', async (_name, meanwhile, to) => {
     const w = oneDraft()
     await intoConflict(w)
     meanwhile(w)
     if (to === 'ended') w.on = (c) => (c.path.endsWith('/draft') ? problem(409, 'draft-discarded') : undefined)
-    await pressByKey('この画面の入力で保存し直す')
+    await choose('mine')
+    await pressByKey(resumeName)
     await waitFor(() => expect(focused()).toBe(to))
-    expect(field('S').value).toBe('この画面の文')
+    if (to !== 'conflict') expect(field('S').value).toBe('この画面の文')
+    else expect(page()).toContain('この画面の文')
   })
 
-  it('［この画面の入力を捨てて、先に保存した内容にする］：S の欄へ移り、先に保存した内容が入っている', async () => {
+  it('別の画面の文を選んで［選んだ内容で書き続ける］：S の欄へ移り、別の画面の文が入っている', async () => {
     await intoConflict(oneDraft())
-    await pressByKey('この画面の入力を捨てて、先に保存した内容にする')
+    await choose('other')
+    await pressByKey(resumeName)
     expect(document.activeElement).toBe(field('S'))
     expect(field('S').value).toBe('別のタブの文')
   })
 
   it.each([
-    ['そのまま待つ', false, 'conflict'],
-    ['待つ間に S の欄へ移った', true, 'S'],
-  ])('先に保存した内容を読めなかったときの［読み直す］（%s）：読めたら衝突の知らせへ移る。別の欄へ移っていたら動かさない', async (_name, moves, to) => {
+    ['そのまま待つ', null, 'conflict'],
+    ['待つ間に［栄養指導の一覧に戻る］へ移った', () => button('栄養指導の一覧に戻る')!, 'BUTTON'],
+    ['待つ間に S の欄へ移ったが、その欄は選ぶ形に変わった', () => field('S'), 'conflict'],
+  ])('先に保存した内容を読めなかったときの［読み直す］（%s）：読めたら、両方で変わった欄を選ぶ知らせへ移る。別の操作へ移っていたら動かさない', async (_name, moves, to) => {
     const w = oneDraft()
     let holding: Promise<Response> | Response = json({ status: 500 }, 500)
     w.on = (c) => (c.method === 'GET' && c.path === recordsPath('e-1') && writes(w, '/draft').length > 0 ? holding : undefined)
@@ -113,7 +125,7 @@ describe('動作確認 M1：押したボタンが消えても、フォーカス�
     const slow = deferred()
     holding = slow.promise
     await pressByKey('読み直す')
-    if (moves) act(() => field('S').focus())
+    if (moves !== null) act(() => moves().focus())
     await slow.resolve(json(recordsJson(w, w.encounters[0]!)))
     await seen('別のタブの文')
     expect(focused()).toBe(to)
@@ -189,10 +201,11 @@ describe('動作確認 M2：［下書きを保存する］を押して、もう�
     expect(field('S').value).toBe('直しかけの文')
   })
 
-  it('別の画面で先に保存していただけのとき：衝突の知らせへ移り、押せる操作が知らせの中にある', async () => {
+  it('別の画面で先に保存していただけのとき：選ぶ知らせへ移り、次に押すもの（欄の［この文にする］）が画面にある', async () => {
     await intoConflict(oneDraft())
     expect(focused()).toBe('conflict')
-    for (const name of ['この画面の入力を捨てて、先に保存した内容にする', 'この画面の入力で保存し直す']) expect(document.activeElement!.contains(button(name)), name).toBe(true)
+    expect(choices()).toEqual(['S（患者の訴え）'])
+    for (const b of Object.values(sides('S（患者の訴え）'))) expect(cannotPress(b)).toBe(false)
   })
 })
 
@@ -214,20 +227,18 @@ describe('保存の応答を待つ間に別の操作をしたとき：断られ�
     otherTabSaves(w)
     return savingSlowly(w, () => pressByKey('下書きを保存する'))
   }
-  const conflictSeen = () => seen('この下書きは、あなたが別の画面で先に保存しています（11:01）')
+  const conflictSeen = () => seen('この下書きは、別の画面であなたが 11:01 に保存しています')
 
-  it('M7 ［下書きを破棄する］を押した：破棄の窓の見出しにあり、Esc で窓が閉じて［下書きを破棄する］に戻る', async () => {
+  it('M7・#1598 ［下書きを破棄する］を押した：保存が重なっていたら破棄の窓を開かず、何も破棄していないと知らせ、その知らせへ移る。両方の文を残す', async () => {
     const { refuse } = await writeAndSave()
     await pressByKey('下書きを破棄する')
     expect(document.activeElement, '待つ間は押せなくなり、フォーカスが body に落ちる（ブラウザと同じ）').toBe(document.body)
     await refuse()
-    const win = await screen.findByRole('dialog')
     await conflictSeen()
     await settle()
-    expect(document.activeElement).toBe(within(win).getAllByRole('heading')[0])
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(document.activeElement).toBe(button('下書きを破棄する'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await seen('何も破棄していません。', 'この画面の文', '別のタブの文')
+    expect(focused()).toBe('conflict')
   })
 
   it('M7 別の書きかけを開く前の保存が断られ、「保存できていません」の知らせが出た：開いている取消の窓の後ろへは移さない', async () => {
@@ -251,7 +262,7 @@ describe('保存の応答を待つ間に別の操作をしたとき：断られ�
   })
 
   it.each([
-    ['S の欄', () => field('S')],
+    ['［栄養指導の一覧に戻る］', () => button('栄養指導の一覧に戻る')!],
     ['［確定した記録］のタブ', () => tab(/^確定した記録/)!],
   ])('R2 ［下書きを保存する］の後に%sへ移った：断られても、そこにある', async (_name, to) => {
     const w = world({ requests: [req('甲', p1)], records: [draftRecord('下書き', { requestId: '甲' }), finalizedRecord('済', { requestId: '甲' })] })
@@ -288,10 +299,11 @@ describe('保存の応答を待つ間に別の操作をしたとき：断られ�
   it.each([
     ['そのまま待つと、時刻の欄へ移る', false, 'time'],
     ['待つ間に S の欄を書き足していれば、S の欄から動かさない', true, 'S'],
-  ])('R2 ［この画面の入力で保存し直す］が時刻の誤りで断られた：%s', async (_name, adds, to) => {
+  ])('R2 ［選んだ内容で書き続ける］の保存が時刻の誤りで断られた：%s', async (_name, adds, to) => {
     const w = oneDraft()
     await intoConflict(w)
-    const { answer } = await savingSlowly(w, () => pressByKey('この画面の入力で保存し直す'))
+    await choose('mine')
+    const { answer } = await savingSlowly(w, () => pressByKey(resumeName))
     expect(document.activeElement).toBe(field('S'))
     if (adds) type(field('S'), 'この画面の文と続き')
     await answer(json({ title: 'x', status: 400, errors: { clinicalAt: ['今より後の日時は入れられません'] } }, 400))
