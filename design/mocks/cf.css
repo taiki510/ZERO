@@ -1,0 +1,42 @@
+/*
+ * 下書きの保存が別の画面の保存と重なったとき（#1598、docs/specs/visit-flow.md 14.6.1）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（tp.css → quote.css → lab.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。クラス名は cf- で始める。
+ */
+@import url("tp.css");
+
+/* 記録の面：見出しの行（動かない）と、送る区画 */
+.cf-body { min-height: 0; overflow: auto; }
+.cf-body > * + * { margin-top: var(--zero-space-2); }
+.cf-body .notice { padding: var(--zero-space-1) var(--zero-space-2); }
+.cf-body .notice p { margin: 0; }
+
+/* 欄の印（「別の画面の内容に替えました」）。欄の見出しの行に文字で出し、欄の高さを変えない */
+.field label .cf-taken, .cf-tag { display: inline-block; margin-left: var(--zero-space-2); border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); font-weight: var(--zero-font-weight-regular); background: var(--zero-color-surface); }
+
+/* 選ぶ欄：欄の名前と2つの見出しは、文を送っている間も区画の上に留まる */
+.cf-field { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); background: var(--zero-color-surface); }
+.cf-head { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--zero-space-3); padding: var(--zero-space-half) var(--zero-space-2); background: var(--zero-color-surface-muted); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.cf-head h3 { grid-column: 1 / -1; margin: 0; font-size: var(--zero-font-size-heading-3); }
+.cf-side { display: flex; gap: var(--zero-space-2); align-items: center; }
+.cf-side .spacer { flex: 1; }
+.cf-side button { min-height: var(--zero-control-height-small); white-space: nowrap; }
+.cf-side button[aria-pressed="true"] { border-width: var(--zero-border-width-strong); border-color: var(--zero-color-accent); background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); }
+.cf-texts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--zero-space-3); padding: var(--zero-space-1) var(--zero-space-2); }
+.cf-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cf-same { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+/* 違う文：太字と左の線（色だけにしない） */
+.cf-diff { display: block; border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong); padding-left: var(--zero-space-2); font-weight: var(--zero-font-weight-bold); }
+.cf-diff.none { font-weight: var(--zero-font-weight-regular); color: var(--zero-color-text-muted); }
+
+/* 選ばなかった文：読むだけで残す */
+.cf-kept .cf-keptbody { white-space: pre-wrap; max-height: 5em; overflow: auto; border: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); padding: var(--zero-space-half) var(--zero-space-2); }
+.cf-kept .cf-line { display: flex; gap: var(--zero-space-3); align-items: baseline; }
+.cf-kept .cf-line .spacer { flex: 1; }
+.cf-with-note { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--zero-space-1); }
+.cf-with-note .notice { flex: none; padding: var(--zero-space-half) var(--zero-space-2); }
+/* 知らせが出ている間も、4つの欄に2行以上を残す。足りなければ面を送る */
+.cf-with-note .soap-fields { flex: 1 0 auto; min-height: 180px; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+@media (min-width: 1600px) { .cf-with-note .soap-fields { grid-template-rows: repeat(4, minmax(0, 1fr)); } }
+.cf-catalog .cf-field, .cf-catalog .notice { margin-bottom: var(--zero-space-3); }
+.cf-catalog .cf-head { position: static; }

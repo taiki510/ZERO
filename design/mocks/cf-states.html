@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：別の画面の保存と重なった：状態ごとの表示（#1598）</title>
+<link rel="stylesheet" href="cf.css">
+</head>
+<body>
+<!--
+  docs/specs/visit-flow.md 14.6.1 の見本。状態ごとの表示を並べたもの（画面ではない）。値はすべて架空。
+-->
+<div class="catalog cf-catalog">
+  <section>
+    <h2>1. 片方で文を消した欄</h2>
+    <div class="cf-field"><div class="cf-head"><h3>P（計画）<span class="cf-tag">両方で変わった</span></h3>
+      <div class="cf-side"><span>別の画面の文（10:35）</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div>
+      <div class="cf-side"><span>この画面の文</span><span class="spacer"></span><button aria-pressed="false">この文にする</button></div></div>
+      <div class="cf-texts"><div class="cf-text"><span class="cf-diff">次回 HbA1c。4週後。</span></div><div class="cf-text"><span class="cf-diff none">（この画面では、ここの文を消しています）</span></div></div></div>
+    <h2>2. 診療の日時・訂正の理由</h2>
+    <div class="cf-field"><div class="cf-head"><h3>診療の日時<span class="cf-tag">両方で変わった</span></h3>
+      <div class="cf-side"><span>別の画面の日時（10:35）</span><span class="spacer"></span><button aria-pressed="false">この日時にする</button></div>
+      <div class="cf-side"><span>この画面の日時</span><span class="spacer"></span><button aria-pressed="false">この日時にする</button></div></div>
+      <div class="cf-texts"><div class="cf-text"><span class="cf-diff">2026/12/12 09:30</span></div><div class="cf-text"><span class="cf-diff">2026/12/12 09:40</span></div></div></div>
+    <div class="cf-field"><div class="cf-head"><h3>訂正の理由<span class="cf-tag">両方で変わった</span></h3>
+      <div class="cf-side"><span>別の画面の理由（10:35）</span><span class="spacer"></span><button aria-pressed="false">この理由にする</button></div>
+      <div class="cf-side"><span>この画面の理由</span><span class="spacer"></span><button aria-pressed="false">この理由にする</button></div></div>
+      <div class="cf-texts"><div class="cf-text"><span class="cf-diff">体重の書き誤り</span></div><div class="cf-text"><span class="cf-diff">評価の書き足し</span></div></div></div>
+  </section>
+  <section>
+    <h2>3. 見えていない違いがあるまま押した</h2>
+    <div class="notice caution"><b>注意</b><span>まだ選んでいません。A（評価）の違うところに、まだ見ていない文があります。終わりまで見てから、もう一度押してください。</span></div>
+    <h2>4. ［内容を確かめて確定する］を押して重なりが分かった（選ぶ欄なし）</h2>
+    <div class="notice caution"><b>注意</b><span>まだ確定へ進んでいません。別の画面であなたが 10:35 に保存した内容を取り込みました：A（評価）。内容を確かめて、もう一度［内容を確かめて確定する］を押してください。</span></div>
+    <h2>5. ［下書きを破棄する］で分かった（選ぶ欄なし）</h2>
+    <div class="notice caution"><b>注意</b><span>何も破棄していません。別の画面であなたが 10:35 に保存した内容を取り込みました：A（評価）。内容を確かめて、もう一度［下書きを破棄する］を押してください。</span></div>
+    <h2>6. 引用だけが違った</h2>
+    <div class="notice caution"><b>注意</b><span>別の画面であなたが 10:35 に保存した内容を取り込みました：O の引用（足した 脈拍 72 回/分、外した 体重 58.4 kg）。この画面で書いた P（計画）は残っています。</span></div>
+    <h2>7. 確定の窓の中（選ばなかった文が残っている）</h2>
+    <div class="notice caution"><b>注意</b><span>選ばなかった文（別の画面で 10:35 に保存したもの）が残っています。写した文のほかは、この内容に入っていません。</span></div>
+  </section>
+</div>
+</body>
+</html>
