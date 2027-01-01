@@ -237,12 +237,9 @@ fieldset.form-row > legend.label {
 }
 
 /*
- * 記録・予診・追記・版の面と、記録の確定の窓は #821 で共通部品と records/*.module.css に移した。下の .confirm-content は、
- * まだ載せ替えていない病名・検査の指示・保険の窓だけが使う。
+ * 記録・予診・追記・版の面と、記録の確定の窓は #821 で共通部品と records/*.module.css に移した。病名・検査の指示の窓も同じ。
+ * 下の .confirm-content は、まだ載せ替えていない保険の窓だけが使う（見た目の決まりの窓（ZeroLook の中）では、この区画は縮まない）。
  */
-.confirm-content h4 {
-  margin: 0.5rem 0 0.125rem;
-}
 
 /* 確かめのダイアログ：4欄が長いときは中身だけがスクロールし、患者・受付の行とボタンは見えたままにする（14.7節）。 */
 .confirm-content {

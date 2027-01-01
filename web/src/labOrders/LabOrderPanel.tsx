@@ -7,8 +7,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, PatientNumber, SelectField, StateLabel, Table, TextArea } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, formatDateOf, holdRepress, holdRepressKey, Mark, Notice, parseDateInput, SelectField, StateLabel, Table, TextArea } from '../ui'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { dialogIsOpen, focusIsLost, notProceeded, useReveal, useWindowGate } from '../shell/leaving'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -54,6 +53,7 @@ import {
   timingText,
   whereShownText,
 } from './format'
+import { WindowPatient } from '../records/CorrectionParts'
 import styles from './LabOrderPanel.module.css'
 import actionStyles from '../records/draftActions.module.css'
 
@@ -1766,13 +1766,11 @@ function ConfirmDialog({
   const where = whereShownText(d.timing, serviceDate, d.scheduledOn)
   const releases = [...new Set(d.items.map((i) => `${i.source ?? '出典不明'} 検査 ${i.version ?? '版不明'}`))]
   return (
-    <Dialog title="検査の指示を確定する" onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      <p>{encounterLine}</p>
+    <Dialog title="検査の指示を確定する" onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
+      <DialogContext>{encounterLine}</DialogContext>
       <p>確定すると、この指示は書き換えられません（訂正はまだ使えません。誤りは取消して新しく出します）。受付の状態は変わりません。</p>
-      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する検査の指示の内容">
+      <DialogBody label="確定する検査の指示の内容">
         <dl className={styles.confirm}>
           <dt>検査の日</dt>
           <dd>
@@ -1809,7 +1807,7 @@ function ConfirmDialog({
             {finalized.length === 0 && due.length === 0 && <li>ありません</li>}
           </ul>
         )}
-      </div>
+      </DialogBody>
       {confirm.phase === 'unknown' && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}
       <DialogActions
@@ -1863,19 +1861,17 @@ function CancelDialog({
   const o = target.order
   const missing = [target.cause === null ? '区分を選んでいません' : null, target.reason.trim() === '' ? '取消の理由を入れていません' : null].filter((x) => x !== null)
   return (
-    <Dialog title="検査の指示を取消にする" onCancel={sending ? undefined : onCancel} initialFocus={firstRadio} fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      {target.kind === 'due' ? (
-        <p>
+    <Dialog title="検査の指示を取消にする" onCancel={sending ? undefined : onCancel} initialFocus={firstRadio}>
+      <WindowPatient patient={patient} />
+      <DialogContext>
+        {target.kind === 'due' ? (
           <strong>指示を出した受付：{formatServiceDate(target.orderedOn)}（前の受付。今日の受付ではありません）</strong>
-        </p>
-      ) : (
-        <p>指示を出した受付：{encounterLine}</p>
-      )}
+        ) : (
+          <span>指示を出した受付：{encounterLine}</span>
+        )}
+      </DialogContext>
       {/* 低い画面・長い注意でも、患者・押せない理由・操作の列が窓から出ないよう、中身だけを送る（V-07） */}
-      <div className={`confirm-content ${styles.cancelBody}`} role="region" tabIndex={0} aria-label="取消する検査の指示の内容">
+      <DialogBody label="取消する検査の指示の内容">
         <div className={styles.card}>
           <p>
             {contentLine(o)}　{finalizedText(o.author, o.finalizedAt)}
@@ -1924,8 +1920,8 @@ function CancelDialog({
             <strong>{staleDisplayText}</strong>
           </p>
         )}
-      </div>
-      {missing.length > 0 && target.phase === 'input' && <p className="field-hint">［取消にする］を押せない理由：{missing.join('／')}</p>}
+      </DialogBody>
+      {missing.length > 0 && target.phase === 'input' && <DialogCannot>［取消にする］を押せない理由：{missing.join('／')}</DialogCannot>}
       {target.error !== null && <Notice kind="error">{target.error}</Notice>}
       {target.phase === 'unknown' && <Notice kind="warning">取消できたか確かめられませんでした。［取消されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には取消しません）。</Notice>}
       {sending && <p role="status">取消しています…</p>}

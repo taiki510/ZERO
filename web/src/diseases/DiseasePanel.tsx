@@ -8,8 +8,7 @@ import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { formatBirth, sexLabels } from '../patients/format'
-import { Button, DateField, Dialog, DialogActions, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
+import { Button, DateField, Dialog, DialogActions, DialogBody, DialogContext, Mark, Notice, PatientNumber, PickOptions, SelectField, StateLabel, Table, TextArea, UnpickedNotice, formatTime, holdRepress, holdRepressKey, isUnpicked, parseDateInput, useShowPick } from '../ui'
 import type { EncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -41,6 +40,7 @@ import { CancelDialog, cancelUnknownText, type CancelState } from './CancelDialo
 import { cancelBlockers, clinicToday, requiredAcks } from './cancelText'
 import { rereadFailedText, staleText, useRereadWhenVisible, useStale, withReadTimeout } from './fresh'
 import { leftRxText, leftRxUnread } from '../prescriptions/correctionText'
+import { WindowPatient } from '../records/CorrectionParts'
 import styles from './DiseasePanel.module.css'
 import { changeKindLabels, formatAt, formatDay, marksOf, outcomeLabels, previewDisplayName, sameDiseaseKey, sortRows, trimName, uncodedMark, versionText } from './format'
 
@@ -1948,14 +1948,12 @@ function ConfirmDialog({
     mods.length === 0 ? 'なし' : mods.map((m) => `${m.name}（${m.position === 'prefix' ? '接頭語' : '接尾語'}）`).join('、')
   const nextNumber = t === null ? 1 : t.versionNumber + 1
   return (
-    <Dialog title={modeTitles[f.mode]} onCancel={sending ? undefined : onCancel} focusTitle fit>
-      <p>
-        患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </p>
-      <p>{encounterLine}</p>
+    <Dialog title={modeTitles[f.mode]} onCancel={sending ? undefined : onCancel} focusTitle>
+      <WindowPatient patient={patient} />
+      <DialogContext>{encounterLine}</DialogContext>
       <p>確定すると書き換えられません。直すときは訂正（理由が要る）になります。この受付の会計連携で送られます。</p>
-      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する病名の内容">
-        <table className="compare-table">
+      <DialogBody label="確定する病名の内容">
+        <table className={`compare-table ${styles.confirmTable}`}>
           <thead>
             <tr>
               <th scope="col">項目</th>
@@ -2030,7 +2028,7 @@ function ConfirmDialog({
         </table>
         {dupRows.length > 0 && (
           <section aria-label="継続中の同じ病名">
-            <h4>継続中の同じ病名があります</h4>
+            <h4 className={styles.dupTitle}>継続中の同じ病名があります</h4>
             {missingRows && (
               <p>
                 重なる病名を読み込めませんでした。一覧を読み直してから確定してください。{' '}
@@ -2058,7 +2056,7 @@ function ConfirmDialog({
             </ul>
           </section>
         )}
-      </div>
+      </DialogBody>
       <p>確定できない理由：{reasons.length === 0 ? 'なし' : reasons.join('／')}</p>
       {unknown && <Notice kind="warning">確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には付きません）。</Notice>}
       {sending && <p role="status">確定しています…</p>}

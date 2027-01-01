@@ -3419,11 +3419,12 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           onSubmit={(reason) => void sendVoid(reason)}
         >
           <DialogBody label="取消する記録の内容">
-            {/* 取消の後にすること・消えないものを先に読ませ、版の中身を続ける。長い記録でも、注意が送った先に隠れない */}
-            <p>
-              <strong>取消は、正しい患者への書き直しではありません。</strong>
-              別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {formatDateOf(encounter.acceptedAt)} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
-            </p>
+            {/* 取消す版の中身を先頭に置く：同じ受付に記録が2件あるとき、開いた直後に取り違えに気づけるように（16.5。#821） */}
+            <SoapView
+              soap={voidTarget.version}
+              quoted={voidTarget.version.quotations.length > 0}
+              quotations={<FinalizedQuotations quotations={voidTarget.version.quotations} place="own" patient={patient} accessReason={accessReason} />}
+            />
             <p>取消した記録は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
             {canPrescribe && rxSummary !== null && rxSummary.finalized + rxSummary.drafts > 0 && (
               <p>
@@ -3443,12 +3444,12 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </p>
             )}
             {canRequestNutrition && nrSummary.kind !== 'ok' && <p>この受付の栄養指導の依頼が残っているかを確かめられませんでした（記録を取消しても、依頼は取消されません）。</p>}
-              <SoapView
-                soap={voidTarget.version}
-                quoted={voidTarget.version.quotations.length > 0}
-                quotations={<FinalizedQuotations quotations={voidTarget.version.quotations} place="own" patient={patient} accessReason={accessReason} />}
-              />
           </DialogBody>
+          {/* 長い記録でも送った先に隠れないよう、区画の外（理由の欄のすぐ上）に留める（HZ-118） */}
+          <p className={styles.notRewrite}>
+            <strong>取消は、正しい患者への書き直しではありません。</strong>
+            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {formatDateOf(encounter.acceptedAt)} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
+          </p>
         </ReasonDialogFrame>
       )}
       {discardOpen !== null && (
