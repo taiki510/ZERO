@@ -113,7 +113,7 @@ describe('REQ-105-4 #545 14.9：受付の状態の名前の設定（HZ-164）', 
 
   it('7つの状態を、既定の名前・今の名前・新しい名前の欄で並べる', async () => {
     settingsServer()
-    await screen.findByRole('heading', { name: '設定：受付の状態の名前' })
+    await screen.findByRole('heading', { name: '受付の状態の名前の設定' })
     await screen.findByLabelText('受付済みの新しい名前')
     for (const name of Object.values(defaults)) expect(field(name).value).toBe(name)
     expect(screen.getByText('今の値：第2版')).toBeTruthy()

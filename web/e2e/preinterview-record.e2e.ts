@@ -8,6 +8,7 @@
 import type { Browser, Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { apiOk, button, expectSeen, expectText, hiddenBecause, main, nav, own, prepareVisit, rowOf, sameDay, staffPage, uniqueKana, type Json, type Staff, type Visit } from './support/nutrition.ts'
+import { snap } from './support/album.ts'
 import { unseen } from './support/visible.ts'
 
 const heights = [660, 768] as const
@@ -174,6 +175,7 @@ test('#1362 受入条件2・3・UI-6-2・UI-7-4（1366×660 と 1366×768。氏�
       await openP(nurse, v)
       await expect(nurse.getByText('架空の継続病名六')).toBeVisible()
       await expect(field(nurse, '血圧（上）'), `1366×${height}：開いた直後のフォーカス`).toBeFocused()
+      await snap(nurse, `preinterview-open-${height}`)
       await expectSeen(`1366×${height}：`, [
         ['［予診を記録する］', button(nurse, recordName)],
         ['測った日の欄', measured(nurse)],
@@ -217,7 +219,12 @@ test('#1362 受入条件2・3・REQ-410 の5（1366×660 と 1366×768。検査�
       const patient = new RegExp(`^\\s*対象：患者ID\\s*${v.number}\\s*${[...longName.replace(/\s/g, '')].join('\\s*')}\\s*$`)
       const shown = await Promise.all((await main(nurse).locator('*').filter({ hasText: patient }).all()).map((l) => hiddenBecause(l)))
       expect.soft(shown, `${at}下まで送ると、対象の患者ID・氏名が画面にない`).toContain(null)
-      await expectSeen(`${at}下まで送った後：`, [['［予診を記録する］', button(nurse, recordName)]])
+      // #1601 VD-6-3：見出しの行はスクロールする区画の外にあるので、下まで送っても見出しと戻るボタンが残る
+      await expectSeen(`${at}下まで送った後：`, [
+        ['［予診を記録する］', button(nurse, recordName)],
+        ['見出し', heading(nurse, v)],
+        ['［受付一覧に戻る］', button(main(nurse), '受付一覧に戻る')],
+      ])
     }
   })
 })

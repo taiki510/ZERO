@@ -1,0 +1,44 @@
+/* 業務画面の見出しの行（visual-design.md 6節の VD-6-3。#1601）。見た目の値は変数だけを使う。 */
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  min-width: 0;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.fill {
+  flex: 1 1 0;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--zero-space-2);
+  margin-inline-start: auto;
+}

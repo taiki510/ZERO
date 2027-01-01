@@ -6,35 +6,28 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: var(--zero-space-1) var(--zero-space-3) var(--zero-space-2);
+}
+
+/* 見出しの行（ScreenHead）の下：左右に余白を置き、区画が残りの高さを使う */
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  /* 上下は詰める（1366×660 で右の区画の4つの行と左の件数の行が隠れないように。V-52） */
+  padding: var(--zero-space-half) var(--zero-space-4);
   gap: var(--zero-space-1);
 }
 
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--zero-space-2);
-}
-
-.head h1 {
-  margin: 0;
-  font-size: var(--zero-font-size-heading-2);
-}
-
+/* 期間のまとまりは途中で折らない（入りきらないときは、右の操作が次の段へ移る） */
 .period {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-2);
 }
 
 .period b {
   white-space: nowrap;
-}
-
-.spacer {
-  flex: 1 1 auto;
 }
 
 .sub {

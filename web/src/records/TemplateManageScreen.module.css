@@ -20,7 +20,7 @@
 
 .head h1 {
   margin: 0;
-  font-size: var(--zero-font-size-heading-2);
+  font-size: var(--zero-font-size-heading-1);
 }
 
 .sub {

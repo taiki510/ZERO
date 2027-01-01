@@ -487,6 +487,18 @@ describe('段L5：本日の検査（9節。LU-7、REQ-410 の5）', () => {
     expect(calls.every((c) => !c.url.includes('patientId'))).toBe(true)
   })
 
+  it('#1601 VD-6-5：読み込み中と0件は見出しの件数を出さずに文で示し、［読み直す］と対象の患者を残す', async () => {
+    serve((url) => (url === '/api/encounters/e-1/lab-orders/due' ? json({ encounterId: 'e-1', patientId: 'p-1', items: [] }) : undefined))
+    render(<LabDueStage encounterId="e-1" patient={taro} />)
+    expect(screen.getByRole('status').textContent).toBe('本日の検査を読み込んでいます…')
+    expect(screen.getByRole('button', { name: '読み直す' })).toBeTruthy()
+    expect(await screen.findByText('この受付に当たる検査の指示はありません')).toBeTruthy()
+    const heading = screen.getByRole('heading', { name: /^本日の検査　対象：患者ID 0012340　架空　太郎　\d\d:\d\d 時点$/ })
+    expect(heading.textContent).not.toContain('件')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('button', { name: '読み直す' })).toBeTruthy()
+  })
+
   it('REQ-410-5：0件と読み込みの失敗を別の文で出す。応答の患者が違えば失敗として扱い、中身を出さない', async () => {
     serve((url) => (url === '/api/encounters/e-1/lab-orders/due' ? json({ encounterId: 'e-1', patientId: 'p-1', items: [] }) : undefined))
     render(<LabDueStage encounterId="e-1" patient={taro} />)

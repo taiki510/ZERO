@@ -1242,7 +1242,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `audit.access_reason_required` | 受付のない患者を開くときに理由を選ばせる | `true`「選ばせる」、`false`「選ばせない」 |
 | `audit.screening.after_hours` | 業務時間外の閲覧を拾う条件 | 「業務時間 08:30〜19:00」（`start`〜`end`）、`null`「使わない」 |
 | `audit.screening.bulk_view` | 短い時間に多くの患者を開いた閲覧を拾う条件 | 「10分の間に20人以上」、`null`「使わない」 |
-| `billing_link.receipt_visit_owner` | レセコンの受付の持ち主 | `ownerLabels` の文から、かっこの符号を除いたもの |
+| `billing_link.receipt_visit_owner` | レセコンの受付の持ち主 | `ownerLabels` の文 |
 | `billing_link.send_trigger` | 会計へ送るきっかけ | `staff_operation`「医事職員の操作で送る」、`on_physician_finalize`「医師の確定と同時に送る」 |
 | `billing_link.terminal_busy_resend_max` | レセコンが他端末で使用中のときに、自動で送り直す回数 | 3回。0 は「0回（自動で送り直さない）」 |
 | `billing_link.terminal_busy_resend_interval` | 同、送り直すまでの間隔 | 120秒 |

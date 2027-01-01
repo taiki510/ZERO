@@ -1,33 +1,24 @@
 /* 受付の状態の名前の設定（reception-list-remaining.md 14.9。見本 design/mocks/rl-settings.html）。見た目の値は変数だけを使う（visual-design.md）。 */
+/* 本体の高さいっぱい。見出しの行を留め、下の区画だけを送る（VD-6-3。#1601） */
 .screen {
-  display: grid;
-  align-content: start;
-}
-
-.head {
   display: flex;
-  align-items: center;
-  gap: var(--zero-space-4);
-  flex-wrap: wrap;
-  padding: var(--zero-space-1) var(--zero-space-4);
-  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
-  background: var(--zero-color-surface);
-}
-
-.head h1 {
-  font-size: var(--zero-font-size-heading-1);
-  margin: 0;
-}
-
-.sub {
-  color: var(--zero-color-text-muted);
-  font-size: var(--zero-font-size-sub);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 .body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+/* 中身の幅の上限（区画は端まで。スクロールバーを右の端に置く） */
+.column {
   display: grid;
   gap: var(--zero-space-3);
-  padding: var(--zero-space-3) var(--zero-space-4);
   max-width: calc(69 * var(--zero-space-4));
 }
 

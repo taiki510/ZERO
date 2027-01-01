@@ -9,6 +9,7 @@ import { formatDate, formatDateOf, formatDateTime, formatDateWithWeekday, format
 import { Notice } from '../Notice'
 import { Panel } from '../Panel'
 import { PatientNumber } from '../PatientNumber'
+import { ScreenHead, ScreenSub } from '../ScreenHead'
 import { Mark, StateLabel } from '../StateLabel'
 import { Table, type Column } from '../Table'
 import { Tabs } from '../Tabs'
@@ -65,6 +66,15 @@ export function UiBook() {
         </header>
 
         <div className={styles.grid}>
+          <section aria-labelledby="book-screen-head" className={styles.section}>
+            <h2 id="book-screen-head" className={styles.sectionTitle}>
+              画面の見出しの行（6節の VD-6-3）
+            </h2>
+            <ScreenHead id="book-head-sample" title="受付の状態の名前の設定" actions={<Button>読み直す</Button>}>
+              <ScreenSub>今の値：第2版</ScreenSub>
+            </ScreenHead>
+          </section>
+
           <section aria-labelledby="book-button" className={styles.section}>
             <h2 id="book-button" className={styles.sectionTitle}>
               ボタン（5.1節）

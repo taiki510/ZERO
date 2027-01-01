@@ -259,7 +259,7 @@ describe('#1057 継続管理の日数の設定', () => {
     fail = false
     fireEvent.click(retry)
     await screen.findByRole('region', { name: labTitle })
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '設定：継続管理' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '継続管理の設定' }))
   })
 
   it('応答がないときは窓を残して言い切らない。前の保存が届いていた送り直しの 409 は、ほかの管理者のせいと言い切らない', async () => {

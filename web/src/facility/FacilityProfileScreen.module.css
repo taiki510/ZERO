@@ -1,14 +1,25 @@
 /* 医療機関の情報の設定（prescription-slips.md 17.10。見本 design/mocks/ps-facility.html）。 */
+/* 本体の高さいっぱい。見出しの行を留め、下の区画だけを送る（VD-6-3。#1601） */
 .screen {
-  display: grid;
-  align-content: start;
-  gap: var(--zero-space-3);
-  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.title {
-  margin: 0;
-  font-size: var(--zero-font-size-heading-1);
+.scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+/* 幅の上限は中身にだけ置く（見出しの行と送る区画は端まで） */
+.column {
+  display: grid;
+  gap: var(--zero-space-3);
+  max-width: 760px;
 }
 
 .body {

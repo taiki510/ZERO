@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useFailureText } from '../patients/env'
 import { useReportUnsaved } from '../shell/unsaved'
-import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, TextArea, TextField } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, ScreenHead, ScreenSub, TextArea, TextField } from '../ui'
 import { encounterStatuses, fetchStatusLabelsSetting, putStatusLabels, type EncounterStatus, type StatusLabels, type StatusLabelsSetting } from './api'
 import { statusLabels as defaultLabels } from './format'
 import styles from './StatusLabelSettingsScreen.module.css'
@@ -60,10 +60,9 @@ export function StatusLabelSettingsScreen({ canUpdate, onDirtyChange }: { canUpd
   useReportUnsaved(onDirtyChange, names !== null && (reason !== '' || encounterStatuses.some((s) => normalize(names[s]) !== savedNames[s])), false)
 
   const head = (sub: string | null) => (
-    <div className={styles.head}>
-      <h1 id="status-label-settings-title">設定：受付の状態の名前</h1>
-      {sub !== null && <span className={styles.sub}>{sub}</span>}
-    </div>
+    <ScreenHead id="status-label-settings-title" title="受付の状態の名前の設定">
+      {sub !== null && <ScreenSub>{sub}</ScreenSub>}
+    </ScreenHead>
   )
 
   if (load.kind !== 'ok' || names === null) {
@@ -155,69 +154,71 @@ export function StatusLabelSettingsScreen({ canUpdate, onDirtyChange }: { canUpd
     <section aria-labelledby="status-label-settings-title" className={styles.screen}>
       {head(sub)}
       <div className={styles.body}>
-        {setting.source === 'failSafe' && <Notice kind="warning">保存した名前を読めなかったため、既定の名前で表示しています。名前を確かめて、保存し直してください。</Notice>}
-        {message !== null && !confirming && <Notice kind={message.kind}>{message.text}</Notice>}
-        <p className={styles.lead}>画面に出す名前だけを変えます。状態の意味と、会計連携に送る内容は変わりません。</p>
-        <p className={styles.hint}>新しい名前は1〜{NAME_MAX}文字。ほかの状態の名前と同じ・含む・含まれる名前は使えません。</p>
-        <table className={styles.names}>
-          <caption className="visually-hidden">受付の状態の名前</caption>
-          <thead>
-            <tr>
-              <th scope="col">既定の名前</th>
-              <th scope="col">今の名前</th>
-              <th scope="col">新しい名前</th>
-              <th scope="col">
-                <span className="visually-hidden">変更</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {encounterStatuses.map((s) => (
-              <tr key={s}>
-                <th scope="row">{defaultLabels[s]}</th>
-                <td>{current[s]}</td>
-                <td className={changed(s) ? styles.changed : undefined}>
-                  <TextField
-                    label={`${defaultLabels[s]}の新しい名前`}
-                    labelHidden
-                    value={names[s]}
-                    disabled={sending || !canUpdate}
-                    error={errors[s]}
-                    onChange={(e) => {
-                      const value = e.target.value
-                      setNames((n) => (n === null ? n : { ...n, [s]: value }))
-                    }}
-                  />
-                </td>
-                <td>{changed(s) && errors[s] === null ? '変更する' : ''}</td>
+        <div className={styles.column}>
+          {setting.source === 'failSafe' && <Notice kind="warning">保存した名前を読めなかったため、既定の名前で表示しています。名前を確かめて、保存し直してください。</Notice>}
+          {message !== null && !confirming && <Notice kind={message.kind}>{message.text}</Notice>}
+          <p className={styles.lead}>画面に出す名前だけを変えます。状態の意味と、会計連携に送る内容は変わりません。</p>
+          <p className={styles.hint}>新しい名前は1〜{NAME_MAX}文字。ほかの状態の名前と同じ・含む・含まれる名前は使えません。</p>
+          <table className={styles.names}>
+            <caption className="visually-hidden">受付の状態の名前</caption>
+            <thead>
+              <tr>
+                <th scope="col">既定の名前</th>
+                <th scope="col">今の名前</th>
+                <th scope="col">新しい名前</th>
+                <th scope="col">
+                  <span className="visually-hidden">変更</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {canUpdate && (
-          <>
-            <div className={styles.reason}>
-              <TextArea label={`変える理由*（${REASON_MAX}文字まで）`} rows={2} cols={60} value={reason} disabled={sending} onChange={(e) => setReason(e.target.value)} />
-            </div>
-            <div className={styles.actions}>
-              <Button disabled={sending} onClick={() => setNames({ ...defaultLabels })}>
-                既定の名前に戻す
-              </Button>
-              <span className={styles.spacer} />
-              <Button
-                variant="heavy"
-                disabled={cannot !== null}
-                disabledReason={cannot === null ? undefined : `保存できない理由：${cannot}`}
-                onClick={() => {
-                  setMessage(null)
-                  setConfirming(true)
-                }}
-              >
-                内容を確かめて保存する
-              </Button>
-            </div>
-          </>
-        )}
+            </thead>
+            <tbody>
+              {encounterStatuses.map((s) => (
+                <tr key={s}>
+                  <th scope="row">{defaultLabels[s]}</th>
+                  <td>{current[s]}</td>
+                  <td className={changed(s) ? styles.changed : undefined}>
+                    <TextField
+                      label={`${defaultLabels[s]}の新しい名前`}
+                      labelHidden
+                      value={names[s]}
+                      disabled={sending || !canUpdate}
+                      error={errors[s]}
+                      onChange={(e) => {
+                        const value = e.target.value
+                        setNames((n) => (n === null ? n : { ...n, [s]: value }))
+                      }}
+                    />
+                  </td>
+                  <td>{changed(s) && errors[s] === null ? '変更する' : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {canUpdate && (
+            <>
+              <div className={styles.reason}>
+                <TextArea label={`変える理由*（${REASON_MAX}文字まで）`} rows={2} cols={60} value={reason} disabled={sending} onChange={(e) => setReason(e.target.value)} />
+              </div>
+              <div className={styles.actions}>
+                <Button disabled={sending} onClick={() => setNames({ ...defaultLabels })}>
+                  既定の名前に戻す
+                </Button>
+                <span className={styles.spacer} />
+                <Button
+                  variant="heavy"
+                  disabled={cannot !== null}
+                  disabledReason={cannot === null ? undefined : `保存できない理由：${cannot}`}
+                  onClick={() => {
+                    setMessage(null)
+                    setConfirming(true)
+                  }}
+                >
+                  内容を確かめて保存する
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
       {confirming && (
         <Dialog title="受付の状態の名前を保存する" onCancel={() => !sending && setConfirming(false)} initialFocus={cancelRef}>
