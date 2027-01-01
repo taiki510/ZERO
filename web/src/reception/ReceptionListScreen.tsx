@@ -997,7 +997,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           </section>
         )}
       </ZeroLook>
-      {/* 確かめの窓（R3）と保険と資格確認の窓は、中身を変えない（今の見た目のまま） */}
+      {/* 確かめの窓（R3）と保険と資格確認の窓は、内容・文言を変えない（見た目は共通部品。#1596） */}
       {insuranceTarget !== null && (
         <InsuranceDialog
           row={insuranceTarget}
