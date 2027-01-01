@@ -595,7 +595,8 @@ for (const { height, label, name } of [
     await expect(run, '開いた直後に［予約する］が全部見えない').toBeInViewport({ ratio: 1 })
     await expect(panel.getByRole('button', { name: 'やめる' })).toBeInViewport({ ratio: 1 })
     // 開いた直後にフォーカスのある欄は、下に留めた行に隠れない
-    expect(await covered(), '開いた直後のフォーカスの欄が操作の行に隠れている').toBeNull()
+    await expect(panel.getByRole('group', { name: '次回の目安から' })).toContainText('の受付（')
+    await expect.poll(covered, '開いた直後のフォーカスの欄が操作の行に隠れている').toBeNull()
     // 撮影集には短い氏名だけを撮る（撮ると画面の大きさを変えるので、開いた直後の確かめより後）
     if (label === '短い氏名') await snap(page, `booking-open-${height}`)
 

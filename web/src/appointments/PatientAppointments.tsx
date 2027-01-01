@@ -465,12 +465,27 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   useLayoutEffect(() => {
     reveal(document.activeElement)
   }, [mismatch, errors, formError, phase, sameDay, options])
-  // 目安から開いた直後の送りより後に、目安の枠の中身が届いて伸び、欄が下へ押される。職員が別の欄へ移っていたら送らない。
-  const guideSettled = reads.guide.kind !== 'loading' && reads.encounter.kind !== 'loading'
-  useLayoutEffect(() => {
+  // 開いた直後の送りより後にも、目安の枠や患者の画面のほかの区画の中身が届いて伸び、欄が下へ押される。
+  // 職員が何か操作するまでの間は、周りの高さが変わるたびに送り直す。欄を移っていれば送らない。
+  const shown = options !== null
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!shown || panel === null || typeof ResizeObserver === 'undefined') return
     const first = needsBirth ? heardRef.current : dateRef.current
-    if (ready && guideSettled && document.activeElement === first) reveal(first)
-  }, [ready, guideSettled, needsBirth])
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === first) reveal(first)
+    })
+    for (let node: Element = panel; node.parentElement !== null; node = node.parentElement) {
+      for (const child of node.parentElement.children) observer.observe(child)
+    }
+    const events = ['keydown', 'pointerdown', 'wheel'] as const
+    const stop = () => {
+      observer.disconnect()
+      for (const type of events) window.removeEventListener(type, stop, true)
+    }
+    for (const type of events) window.addEventListener(type, stop, true)
+    return stop
+  }, [shown, needsBirth])
 
   const empty = options !== null && options.departments.length === 0
 
