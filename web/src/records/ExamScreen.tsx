@@ -2973,7 +2973,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     ? null
     : isCorrection
       ? draft.lastDraftedAt !== null
-        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
+        ? // 残す文を選ぶ間は、選んでいない欄の名前とボタンを1段に並べるので短くする（版は読み上げの文が持つ。CF-V4）
+          choosing !== null
+          ? '訂正の下書き'
+          : `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
         : null
       : draft.rewriteOf !== null && draft.versionNumber === 1
         ? null
