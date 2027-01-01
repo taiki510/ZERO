@@ -1,9 +1,10 @@
 // #1361（リスクA）の通し試験（開発担当。PR #1372 のレビュー M1・M2・P1）：診察の記録を保存できて、フォーカスのあった所が消えるとき、フォーカスが body に落ちない（UI-7-6・UI-7-9）。
-// 受入テストの通し試験（exam-save-notice.e2e.ts）が見ていない操作：診療の日時の欄にいる間の自動の保存、保存の衝突の後の［この画面の入力で保存する］、［状態を戻す］の前の保存の失敗。
+// 受入テストの通し試験（exam-save-notice.e2e.ts）が見ていない操作：診療の日時の欄にいる間の自動の保存、保存が重なった後の［選んだ内容で書き続ける］、［状態を戻す］の前の保存の失敗。
 // 本物のブラウザは、消えた・押せなくなった要素からフォーカスを外すときに欄を離れた扱い（blur）をすることがあり、画面の試験だけでは確かめられない。
 // 通信の失敗は、保存の要求をブラウザの側で切って起こす。架空の患者だけを使う（カナは毎回ちがう値）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-save-focus（CI は ci.yml の e2e）。
 import type { Page } from '@playwright/test'
+import { resumeOf, sideOf } from './support/draftMerge.ts'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { apiHeaders, loginByScreen } from './support/devApp.ts'
@@ -28,7 +29,7 @@ function uniqueKana(): string {
   return `カクウ ${Array.from({ length: 7 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}`
 }
 
-test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の欄にいる間の自動の保存、保存の衝突の後の［この画面の入力で保存する］、［状態を戻す］の前の保存の失敗で、フォーカスは body に落ちず、帯に「保存しています…」が残らない', async ({ page }) => {
+test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の欄にいる間の自動の保存、保存が重なった後の［選んだ内容で書き続ける］、［状態を戻す］の前の保存の失敗で、フォーカスは body に落ちず、帯に「保存しています…」が残らない', async ({ page }) => {
   // 本日の受付一覧から開くので、日付の変わる前は、変わるまで待つ（caseClock.ts）
   const wait = waitBeforeDayChange(new Date())
   test.setTimeout(150_000 + wait)
@@ -104,7 +105,7 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await expect(edit).toBeFocused()
   })
 
-  await test.step('保存は届いたが応答だけ失われ、もう一度の保存が衝突した：［この画面の入力で保存する］の後、帯は「保存しました」になり、フォーカスは保存の状態の文に残る', async () => {
+  await test.step('保存は届いたが応答だけ失われ、もう一度の保存が重なった：自分が送った文なので選ばせず（#1598）、帯は「保存しました」になり、「別の画面で」と書いた知らせを出さない', async () => {
     let lose = true
     await page.route(draftUrl, async (route) => {
       if (!lose) return route.continue()
@@ -115,41 +116,34 @@ test('UI-7-6・UI-7-9（診察の記録の保存。#1361）：診療の日時の
     await box('O').fill('架空の所見')
     await expect(failure).toHaveCount(1)
     await save.focus() // 欄を離れたときの保存が、前の revision のまま送られて衝突する
-    const mine = page.getByRole('button', { name: 'この画面の入力で保存する' })
-    await expect(mine).toBeVisible()
-    await expect(state).toHaveText('保存できませんでした（上の知らせを見てください）')
-    await frames()
-    // 前の保存の結果が分かっていないので、「別の画面で」とは言わない（#1521）
-    await expect(page.locator(':focus')).toContainText('結果を確かめられなかった、この画面の保存かもしれません')
-    await expect(failure).toHaveCount(0)
-    await page.unroute(draftUrl)
-    await mine.focus()
-    await page.keyboard.press('Enter')
     await expect(state).toHaveText(saved)
     await expect(save).toBeDisabled()
     await frames()
-    await expect(state).toBeFocused()
+    await expect(failure).toHaveCount(0)
+    await expect(page.getByText(/別の画面であなたが/)).toHaveCount(0)
+    await expect(resumeOf(page)).toHaveCount(0)
+    await expect(page.locator('body')).not.toBeFocused()
+    await page.unroute(draftUrl)
     expect((await draft()).objective).toBe('架空の所見')
   })
 
-  await test.step('別の画面で違う内容が保存されていて衝突した：［この画面の入力で保存する］の後、自動の保存ができても、フォーカスは保存の状態の文に残る', async () => {
+  await test.step('別の画面で A が違う文で保存されていて重なった：［選んだ内容で書き続ける］の後、保存ができても、フォーカスは選んだ A の欄に残る', async () => {
     const now = await draft()
     await apiOk(page, 'PUT', `/api/records/${now.recordId}/draft`, {
       patientId: patient.patientId, encounterId, versionNumber: now.versionNumber, attemptNumber: now.attemptNumber, expectedRevision: now.revision,
       clinicalAt: now.clinicalAt, subjective: now.subjective, objective: now.objective, assessment: '別の画面の評価', plan: now.plan,
     })
     await box('A').fill('この画面の評価')
-    const mine = page.getByRole('button', { name: 'この画面の入力で保存する' })
-    await expect(mine).toBeVisible()
+    await expect(resumeOf(page)).toBeVisible()
     await expect(state).toHaveText('保存できませんでした（上の知らせを見てください）')
     await frames()
     await expect(page.locator(':focus')).toContainText('この画面の入力は、まだ保存されていません')
-    await mine.click()
-    await frames()
-    await expect(state).toBeFocused()
+    await sideOf(page, 'A（評価）', 'mine').click()
+    await resumeOf(page).click()
+    await expect(box('A')).toBeFocused()
     await expect(state).toHaveText(saved)
     await frames()
-    await expect(state).toBeFocused()
+    await expect(box('A')).toBeFocused()
     expect((await draft()).assessment).toBe('この画面の評価')
   })
 

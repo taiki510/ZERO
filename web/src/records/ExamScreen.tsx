@@ -388,7 +388,7 @@ type RefTab = 'today' | 'past' | 'lab' | 'nutrition' | 'background'
  * quoteExtra は、O の欄の見出しが引用の状態の札で折れて増えた高さ。同じ分だけ記録の面を高くし、O の枠の行数（V-02）を保つ（PR #1016 の M2。
  * 段の割り当ては .soap の --quote-head-extra）。どちらも折れていないとき・3列（1600px 以上。.write が display: contents）のとき・測れないときは
  * null（CSS の割り当てのまま）。
- * 割り当ての比は CSS（.write の 1.1 : 1、記録を書かない .finished の 1 : 1.7）と同じにする。戻した受付の知らせがあるときは呼ばない
+ * 割り当ての比は CSS（.write の 1.1 : 1、記録を書かない .finished の 1 : 1.7）と同じにする。戻した受付の知らせがあるときと、残す文を選ぶ間は呼ばない
  * （指示の面が下限の高さで、残りはすべて記録の面。CSS の .write.withNotice）。
  */
 function compensatedWriteRows(head: HTMLElement, write: HTMLElement, quoteExtra: number, finished: boolean): string | null {
@@ -2436,6 +2436,8 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const headRef = useRef<HTMLElement>(null)
   const writeRef = useRef<HTMLDivElement>(null)
   const layoutReady = encounter !== null && records !== null && draft !== null && loadError === null
+  /** 残す文を選ぶ間は、左右の文を見比べるので、指示の面を下限の高さにして記録の面を広げる（#1598。戻した受付の知らせと同じ割り当て）。 */
+  const comparing = block?.kind === 'conflict'
   const noticeInColumn = encounter !== null && encounter.status === 'in_examination' && revertedNoticeOf(encounter) !== null
   // 診察終了以後で、記録の下書き（訂正の下書きを含む）がない：記録は読むだけなので、1600px 未満では指示の面を広くする（prescriptions-ui.md 14.3）
   const recordFinished =
@@ -2451,14 +2453,14 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     const write = writeRef.current
     if (!layoutReady || head === null || write === null || typeof ResizeObserver === 'undefined') return
     const measure = () => {
-      write.style.gridTemplateRows = (noticeInColumn ? null : compensatedWriteRows(head, write, quoteHeadExtra, recordFinished)) ?? ''
+      write.style.gridTemplateRows = (noticeInColumn || comparing ? null : compensatedWriteRows(head, write, quoteHeadExtra, recordFinished)) ?? ''
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(head)
     observer.observe(write)
     return () => observer.disconnect()
-  }, [layoutReady, noticeInColumn, quoteHeadExtra, recordFinished])
+  }, [layoutReady, noticeInColumn, comparing, quoteHeadExtra, recordFinished])
 
   // 同じ受付に残る、自分のほかの下書き（いま出しているものは数えない）。受付一覧から開いたときは、もう1件に気づく道がこれだけになる（12.6）
   const moreDrafts = (records?.myDrafts ?? []).filter((d) => draft === null || !sameDraft(d, draft))
@@ -3263,7 +3265,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         )}
         <QuoteContext value={quoting}>{refPane(refTabItems({ today: todayPanel, past: pastPanel, background: backgroundPanel }))}</QuoteContext>
 
-        <div ref={writeRef} className={[styles.write, columnNotice ? styles.withNotice : '', recordFinished ? styles.finished : ''].filter(Boolean).join(' ')}>
+        <div ref={writeRef} className={[styles.write, columnNotice || comparing ? styles.withNotice : '', recordFinished ? styles.finished : ''].filter(Boolean).join(' ')}>
           <div className={styles.soapCol}>
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={choosing === null ? styles.recordPane : `${styles.recordPane} ${styles.choosing}`}>
@@ -3450,7 +3452,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
             {choosing !== null ? (
               <>
-                <div ref={blockNoticeRef} tabIndex={-1}>
+                <div ref={blockNoticeRef} tabIndex={-1} className={styles.choosingNotice}>
                   <Notice kind="warning">{choosingText(choosing)}</Notice>
                 </div>
                 <DraftMergeChooser choices={choosing.choices} set={choosing.set} at={choosing.at} maybeMine={choosing.maybeMine} picks={picks} onPick={(key, side) => setPicks((now) => ({ ...now, [key]: side }))} />

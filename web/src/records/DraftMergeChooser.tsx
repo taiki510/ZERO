@@ -24,6 +24,12 @@ function visibleRange(el: HTMLElement, head: HTMLElement | null): { top: number;
   return { top: Math.max(top, head?.getBoundingClientRect().bottom ?? 0), bottom }
 }
 
+/** 上から y ピクセルまでのうち、行の全部が入っている高さ（下の端で途中まで出ている行は、読めたと数えない）。 */
+function wholeLines(el: HTMLElement, y: number): number {
+  const line = Number.parseFloat(getComputedStyle(el).lineHeight)
+  return line > 0 ? Math.floor((y + slackPx) / line) * line : y
+}
+
 /** 縦に送れる、いちばん近い祖先。 */
 function scrollerOf(el: HTMLElement): HTMLElement | null {
   for (let box = el.parentElement; box !== null; box = box.parentElement) if (/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight) return box
@@ -50,7 +56,7 @@ function ChoiceField({ of, at, maybeMine, picked, onPick }: { of: Choice; at: st
       // 間を飛ばして送ったところは、見たと数えない
       if (range.top > reached + slackPx) continue
       if (range.bottom >= r.bottom - slackPx) seen.current[side] = 1
-      else if (range.bottom > reached) seen.current[side] = (range.bottom - r.top) / r.height
+      else if (range.bottom > reached) seen.current[side] = Math.max(seen.current[side], wholeLines(el, range.bottom - r.top) / r.height)
     }
   }, [serverDiff, mineDiff])
 
@@ -69,9 +75,15 @@ function ChoiceField({ of, at, maybeMine, picked, onPick }: { of: Choice; at: st
     if (unseen === 0) return
     const left = ([['server', serverDiff], ['mine', mineDiff]] as const).filter(([side]) => seen.current[side] < 1).flatMap(([side, ref]) => (ref.current === null ? [] : [{ el: ref.current, from: seen.current[side] }]))
     if (left.length === 0) return
-    const first = left.map(({ el, from }) => ({ el, y: el.getBoundingClientRect().top + from * el.getBoundingClientRect().height })).sort((a, b) => a.y - b.y)[0]
+    const placeOf = ({ el, from }: { el: HTMLElement; from: number }) => el.getBoundingClientRect().top + from * el.getBoundingClientRect().height
+    const first = left.reduce((a, b) => (placeOf(b) < placeOf(a) ? b : a))
     const scroller = scrollerOf(first.el)
-    if (scroller !== null) scroller.scrollTop += first.y - visibleRange(first.el, head.current).top
+    // 送ると見出しが上に留まり、文の見え始める位置が変わるので、そろうまで測り直す
+    for (let i = 0; scroller !== null && i < 3; i++) {
+      const rest = placeOf(first) - visibleRange(first.el, head.current).top
+      if (Math.abs(rest) < 1) break
+      scroller.scrollTop += rest
+    }
   }, [unseen, serverDiff, mineDiff])
 
   const press = (side: Side) => {

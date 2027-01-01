@@ -479,6 +479,11 @@
   --layout-merge-head-top: var(--layout-record-head-height);
 }
 
+/* 1366×660・長い氏名でも、選ぶ前に左右の文の1行目が見えるよう、知らせと欄の間を詰める */
+.choosing .choosingNotice > * {
+  margin-block: 0;
+}
+
 /* 1920 の幅：参照・記録・指示の3列（5.2） */
 @media (min-width: 1600px) {
   .panes {

@@ -5,6 +5,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-failure-notices
 import type { Page, Route } from '@playwright/test'
 import { snap } from './support/album.ts'
+import { choiceOf, resumeOf, sideOf } from './support/draftMerge.ts'
 import { layoutSettled } from './support/layout.ts'
 import { apiOk, button, field, main, openExam, orders, own, prepareVisit, recordBody, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
@@ -78,19 +79,17 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     const before = await draftOf(page, visit)
     const earlier = new Date(Date.parse(before.clinicalAt) - 60_000).toISOString()
 
-    await test.step('別の画面が日時と S を直していた：見比べに日時の行が出る。［入力を捨てて切り替える］を Enter で続けて2回押しても、S に空の行が入らず、別の画面の内容が残る', async () => {
+    await test.step('別の画面が日時と S を直していた：S は残す文を選び、触っていない日時は取り込む。別の画面の文を選んで［選んだ内容で書き続ける］を Enter で続けて押しても、S に空の行が入らず、別の画面の内容が残る', async () => {
       await otherScreen(page, visit, { clinicalAt: earlier, subjective: '別の画面の訴え' })
       await field(page, 'S').fill('この画面の訴え')
       await save.click()
-      const swap = button(page, '保存されている内容に切り替える')
-      await expect(swap).toBeVisible()
-      await expect(pane(page).getByText('診療の日時', { exact: true })).toHaveCount(2)
+      await expect(resumeOf(page)).toBeVisible()
+      await expect(pane(page).getByText('診療の日時は、別の画面の内容を取り込みます。')).toBeVisible()
       await layoutSettled(page)
       expect(await unseen(pane(page), 'この下書きは、別の画面であなたが')).toBeNull()
       if (size.height === 768) await snap(page, 'conflict')
-      await swap.click()
-      const go = page.getByRole('dialog').getByRole('button', { name: '入力を捨てて切り替える' })
-      await go.focus()
+      await sideOf(page, 'S（患者の訴え）', 'other').click()
+      await resumeOf(page).focus()
       await page.keyboard.press('Enter')
       await expect(field(page, 'S')).toBeFocused()
       await page.keyboard.press('Enter')
@@ -108,44 +107,37 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       expect(Date.parse((await draftOf(page, visit)).clinicalAt)).toBe(Date.parse(earlier))
     })
 
-    await test.step('もう一度衝突した：［この画面の入力で保存する］では、「この画面の入力」に見せた日時・引用がサーバーに残る', async () => {
-      const mine = await draftOf(page, visit)
+    await test.step('もう一度重なったが、変わったのは別の画面が日時と A、この画面が P：選ばせずに両方を残す（#1598。前の［この画面の入力で保存する］は A を消していた）', async () => {
       await otherScreen(page, visit, { clinicalAt: before.clinicalAt, assessment: '別の画面の評価' })
       await field(page, 'P').fill('この画面の計画')
       await save.click()
-      await button(page, 'この画面の入力で保存する').click()
       await expect(state(page)).toHaveText(saved)
+      await expect(resumeOf(page)).toHaveCount(0)
       const after = await draftOf(page, visit)
-      expect(after).toMatchObject({ assessment: mine.assessment, plan: 'この画面の計画', quotations: [{ itemName: '体重' }] })
-      expect(Date.parse(after.clinicalAt)).toBe(Date.parse(earlier))
+      expect(after).toMatchObject({ assessment: '別の画面の評価', plan: 'この画面の計画', quotations: [{ itemName: '体重' }] })
+      expect(Date.parse(after.clinicalAt)).toBe(Date.parse(before.clinicalAt))
     })
 
-    await test.step('この画面で診療の時刻を書き換え、別の画面が引用を外していた。衝突が続けて2回起きても、「この画面の入力」に見せた時刻と引用がサーバーに残る', async () => {
+    await test.step('この画面で診療の時刻を書き換え、別の画面が引用を外して時刻も直していた：時刻だけを選び、引用は外れたまま（消えた引用を戻さない。HZ-182）。続けてもう一度重なっても、選んだ時刻と別の画面の A が残る', async () => {
       const typed = new Date(Date.parse(earlier) - 60_000)
       const time = new Date(typed.getTime() + 9 * 3_600_000).toISOString().slice(11, 16)
-      await otherScreen(page, visit, { assessment: '別の画面の評価2', quotations: [] })
+      await otherScreen(page, visit, { clinicalAt: new Date(typed.getTime() - 60_000).toISOString(), assessment: '別の画面の評価2', quotations: [] })
       await pane(page).getByRole('button', { name: '直す', exact: true }).click()
       await pane(page).getByLabel('時刻', { exact: true }).fill(time)
       await field(page, 'P').click() // 日時の欄を離れると保存する
-      const mine = button(page, 'この画面の入力で保存する')
-      await expect(mine).toBeVisible()
-      const shown = async () => {
-        await expect(pane(page).getByText('体重 64.2 kg').first()).toBeAttached()
-        await expect(pane(page).getByText(time).first()).toBeAttached()
-      }
-      await shown()
+      await expect(sideOf(page, '診療の日時', 'mine')).toBeVisible()
+      await expect(choiceOf(page, '診療の日時')).toContainText(time)
+      await expect(pane(page).getByText(/O の引用（外した 体重 64\.2/)).toBeVisible()
       await otherScreen(page, visit, { assessment: '別の画面の評価3' })
-      await mine.click()
-      // 選んだ後の保存（自動か、ボタン）が、もう一度衝突する
-      await expect(mine).toBeVisible({ timeout: 15_000 })
-      await shown()
-      await mine.click()
-      await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
+      await sideOf(page, '診療の日時', 'mine').click()
+      await resumeOf(page).click()
+      // 選んだ後の保存がもう一度重なるが、両方で変わった欄はないので、取り込んで保存し直す
       await expect(async () => {
         const after = await draftOf(page, visit)
-        expect(after.quotations.map((q) => q.itemName)).toEqual(['体重'])
+        expect(after).toMatchObject({ assessment: '別の画面の評価3', quotations: [] })
         expect(Math.floor(Date.parse(after.clinicalAt) / 60_000)).toBe(Math.floor(typed.getTime() / 60_000))
       }).toPass({ timeout: 15_000 })
+      await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
       await expect(pane(page).getByText(/引用できませんでした/)).toHaveCount(0)
     })
 

@@ -5,6 +5,7 @@
 // 失敗と「取り消された引用」は、画面に返す応答だけを替えて起こす。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e record-panes-layout
 import type { Locator, Page } from '@playwright/test'
+import { resumeOf, sideOf } from './support/draftMerge.ts'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
 import {
   addEncounter, apiOk, button, field, finishAndRevert, main, nav, openExam, openPatient, orders, own, physicianDraft, physicianRecord, prepareLongPatient, prepareVisit, rowOf, sameDay, staffPage, startExamination, uniqueKana, type Json, type Soap, type Visit,
@@ -296,7 +297,7 @@ test('#821 4節（訂正の理由の欄。1366×768）：訂正を書けない�
 })
 
 for (const size of [small, laptop]) {
-  test(`#821 4節・#1528 の画面 R1（衝突の見比べ。${at(size)}）：4欄と診療の日時が違い、保存されている S が10行のとき、選ぶ2つのボタンが送らずに全部見えて24px以上離れ、左右の同じ欄が同じ高さから始まる`, async ({ browser, page: timer }) => {
+  test(`#1598 CF-V4（${at(size)}・最も長い氏名）：4欄と診療の日時が両方で変わり、別の画面の S が10行のとき、［選んだ内容で書き続ける］と知らせが送らずに見え、見出しの行が1段に収まり、どの欄も左右の文が同じ高さから始まり、選ぶ2つのボタンが24px以上離れる`, async ({ browser, page: timer }) => {
     await sameDay(timer, 120_000)
     const clerk = await staffPage(browser, 'dev-clerk')
     const visit = await prepareVisit(clerk.page, '架空 長名前春子左衛門尉子', '1958-03-14', uniqueKana(9))
@@ -314,20 +315,32 @@ for (const size of [small, laptop]) {
       ...own(visit), versionNumber: 1, attemptNumber: 1, expectedRevision: opened.revision, clinicalAt: new Date(Date.parse(String(opened.clinicalAt)) - 60_000).toISOString(),
       ...texts('別画面'), subjective: Array.from({ length: 10 }, (_, i) => `別画面の訴え${i + 1}行目`).join('\n'),
     })
-    await field(page, 'P').fill('手元で直した計画')
-    await button(page, '下書きを保存する').click()
-    const mine = button(page, 'この画面の入力で保存する')
-    const theirs = button(page, '保存されている内容に切り替える')
-    await expect(mine).toBeVisible()
+    // 保存を止めておき、5つの欄をすべて書いてから送る
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(draftUrl, async (route) => {
+      await held
+      await route.continue()
+    })
+    await pane(page).getByRole('button', { name: '直す', exact: true }).click()
+    const time = pane(page).getByLabel('時刻', { exact: true })
+    await time.fill(new Date(Date.parse(String(opened.clinicalAt)) + 9 * 3_600_000 - 120_000).toISOString().slice(11, 16))
+    for (const [letter, text] of [['S', '訴え'], ['O', '所見'], ['A', '評価'], ['P', '計画']] as const) await field(page, letter).fill(`手元で直した${text}`)
+    release()
+    await expect(resumeOf(page)).toBeVisible({ timeout: 15_000 })
     await layoutSettled(page)
 
     expect.soft(await unseen(pane(page), 'この下書きは、別の画面であなたが'), '衝突の知らせ').toBeNull()
-    expect.soft(await hiddenBecause(mine), '［この画面の入力で保存する］').toBeNull()
-    expect.soft(await hiddenBecause(theirs), '［保存されている内容に切り替える］').toBeNull()
-    const [a, b] = [(await mine.boundingBox())!, (await theirs.boundingBox())!]
-    const gap = Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
-    expect.soft(gap, '2つのボタンの間').toBeGreaterThanOrEqual(24)
-    for (const [name, server, screen] of [['S', '別画面の訴え1行目', '手元の訴え'], ['O', '別画面の所見', '手元の所見'], ['A', '別画面の評価', '手元の評価'], ['P', '別画面の計画', '手元で直した計画']] as const) {
+    expect.soft(await hiddenBecause(resumeOf(page)), '［選んだ内容で書き続ける］').toBeNull()
+    // 見出しの行が折れない（折れると、知らせと選ぶ欄が下へ押し出される）
+    const heading = (await pane(page).getByText('選んでいない欄：', { exact: false }).first().boundingBox())!
+    expect.soft(heading.height, '「選んでいない欄」の文の高さ').toBeLessThan(40)
+    for (const label of ['診療の日時', 'S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) {
+      const [a, b] = [(await sideOf(page, label, 'other').boundingBox())!, (await sideOf(page, label, 'mine').boundingBox())!]
+      expect.soft(b.x - (a.x + a.width), `${label}：2つのボタンの間`).toBeGreaterThanOrEqual(24)
+      expect.soft(Math.abs(a.y - b.y), `${label}：2つのボタンの高さのずれ`).toBeLessThanOrEqual(1)
+    }
+    for (const [name, server, screen] of [['S', '別画面の訴え1行目', '手元で直した訴え'], ['O', '別画面の所見', '手元で直した所見'], ['A', '別画面の評価', '手元で直した評価'], ['P', '別画面の計画', '手元で直した計画']] as const) {
       const [left, right] = [await placeOf(pane(page), server), await placeOf(pane(page), screen)]
       expect.soft(Math.abs(left.top - right.top), `${name}：左右の行のずれ`).toBeLessThanOrEqual(1)
     }

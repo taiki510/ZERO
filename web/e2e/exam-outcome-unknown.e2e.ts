@@ -4,6 +4,7 @@
 // 結果の分からない失敗は、確定の要求を本物のサーバーに届けた後に、応答だけを 500 に替えて起こす。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e exam-outcome-unknown
 import type { Browser, Page } from '@playwright/test'
+import { resumeOf, sideOf } from './support/draftMerge.ts'
 import { layoutSettled } from './support/layout.ts'
 import { apiOk, button, field, openExam, own, prepareVisit, sameDay, staffPage, startExamination, uniqueKana, type Json, type Visit } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
@@ -53,19 +54,19 @@ async function openWithLongDraft(browser: Browser, size: { width: number; height
 }
 
 for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
-  test(`#1521（${size.width}×${size.height}）：保存の衝突が続けて2回起きた。面を下まで送っていても、2回とも知らせの文の全体が面の中に見え、フォーカスは body でなく知らせにある`, async ({ browser, page: timer }) => {
+  test(`#1521（${size.width}×${size.height}）：同じ欄での重なりが続けて2回起きた。面を下まで送っていても、2回とも知らせの文の全体が面の中に見え、フォーカスは body でなく知らせにある`, async ({ browser, page: timer }) => {
     await sameDay(timer, 180_000)
     const { page, close, visit, save } = await openWithLongDraft(browser, size)
     const text = /この下書きは、別の画面であなたが\d\d:\d\dに保存しています。この画面の入力は、まだ保存されていません。/ // 部品は空白を除いて比べる
-    const mine = button(page, 'この画面の入力で保存する')
+    const A = 'A（評価）'
     const seen = async (which: string) => {
-      await expect(mine).toBeVisible({ timeout: 15_000 })
+      await expect(resumeOf(page)).toBeVisible({ timeout: 15_000 })
       await layoutSettled(page)
       expect(await unseen(pane(page), text), `${which}の知らせの文`).toBeNull()
       await expect(page.locator(':focus'), `${which}のフォーカス`).toContainText('この画面の入力は、まだ保存されていません')
     }
     await otherScreen(page, visit, '別の画面の評価')
-    await field(page, 'P').fill(`${lines('計画')}\nこの画面の続き`)
+    await field(page, 'A').fill(`${lines('評価')}\nこの画面の続き`)
     await save.focus()
     await seen('1回目')
 
@@ -78,15 +79,17 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
       await route.continue()
     })
     const sent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/draft'))
-    await mine.click()
+    await sideOf(page, A, 'mine').click()
+    await resumeOf(page).click()
     await sent
     await scrollToEnd(page)
     release()
     await seen('2回目')
     await page.unroute(draftUrl)
-    await mine.click()
+    await sideOf(page, A, 'mine').click()
+    await resumeOf(page).click()
     await expect(state(page)).toHaveText(saved, { timeout: 15_000 })
-    expect((await recordsOf(page, visit)).myDrafts[0]).toMatchObject({ assessment: lines('評価'), plan: `${lines('計画')}\nこの画面の続き` })
+    expect((await recordsOf(page, visit)).myDrafts[0]).toMatchObject({ assessment: `${lines('評価')}\nこの画面の続き`, plan: lines('計画') })
     await close()
   })
 
