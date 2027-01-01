@@ -2,7 +2,7 @@
 // 設計：docs/specs/visit-flow.md 14.6.1 の確かめの表（CF-V1・V2・V5〜V9・V10 の一部・V13・V15〜V17）。離れる・ロックは draftMergeLeave・draftMergeLock、栄養指導は nutritionRecords/draftMerge、画面に見えるかは e2e/draft-merge。
 // 「別の画面」は同じ医師が別のタブ・端末で開いた同じ下書き（10:35 に保存）。送った本文と、偽のサーバーに残った下書きを、欄ごとに照らす。
 // 実装の前なので落ちる。実装の PR で、ここを通す。推測した名前は draftMergeKit.test.tsx の C1〜C5 に置いた。
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
   autosave, before, blank, button, cannotPress, choice, choices, correction, dialogs, discardNow, draftOf, eraseKept, expectNotice, field, finalizeInDialog, FIRST, four, fromMine, fromOther, has, insertTemplate, isPut, isRead,
@@ -452,6 +452,40 @@ describe('CF-V7：取り込んだ内容を見ないまま、確定・破棄さ�
     expect(dialogs()).toEqual([])
     expect(four()).toEqual({ ...before, assessment: '別の画面の評価' })
     expectNotice(`何も破棄していません。${took(A)}内容を確かめて、もう一度［下書きを破棄する］を押してください。`)
+  })
+
+  // 保存の終わりを待っていた破棄が、保存し直しで新しくなった revision で送られると、サーバーは断らない。窓には欄の文が出ないので、見ていない A ごと消える
+  it.each(['［破棄する］を押した後', '窓を開いた後・［破棄する］を押す前'])('保存の途中に破棄した。保存の 409 が返るのが%s：破棄せず、窓を閉じ、取り込んだ内容を知らせる。見てからもう一度押すと破棄できる', async (when) => {
+    const desk = new MergeDesk()
+    await openExam(desk)
+    desk.otherSaves({ assessment: '別の画面の評価' })
+    write({ plan: 'この画面の計画' })
+    const save = desk.stop(isPut)
+    await autosave()
+    expect(save.arrived(), '場面：自動の保存の答えを待っている').toBe(true)
+    await press('下書きを破棄する')
+    const dialog = screen.getByRole('dialog', { name: '下書きを破棄する' })
+    fireEvent.change(within(dialog).getByLabelText(/破棄の理由/), { target: { value: '架空の理由' } })
+    if (when === '［破棄する］を押した後') {
+      await press('破棄する', dialog)
+      expect(desk.discarded, '保存の答えを待つ間').toEqual([])
+      await save.release()
+    } else {
+      await save.release()
+      await press('破棄する', dialog)
+    }
+
+    nothingSent(desk)
+    const merged = { ...before, assessment: '別の画面の評価', plan: 'この画面の計画' }
+    expect(desk.draft.soap, '下書きに、両方の画面の文が残っている').toEqual(merged)
+    expect(four()).toEqual(merged)
+    expect(dialogs()).toEqual([])
+    expectNotice(`何も破棄していません。${took(A)}${stays(P)}内容を確かめて、もう一度［下書きを破棄する］を押してください。`)
+    await pass(5000)
+    nothingSent(desk)
+
+    await discardNow()
+    expect(desk.discarded).toEqual(['r-1'])
   })
 })
 
