@@ -367,6 +367,9 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const deptRef = useRef<HTMLInputElement>(null)
   const kindRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  /** ポインタを押している間（その間に送ると、押した物が指の下から動いて、押しが失われる）。 */
+  const pointerDown = useRef(false)
   const failureText = useFailureText()
   const reads = useGuideSource(source)
   const guide = setGuideOf(reads.guide)
@@ -433,13 +436,56 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     if (next.departmentId !== '') setDepartmentId(next.departmentId)
     if (next.physician !== '') setPhysician(next.physician)
   }
+  /**
+   * 下に留めた操作の行に、欄とその下の文（誤り・補足）が隠れない所まで送る（UI-7-3・UI-6-4。#1600）。
+   * 行は知らせの分だけ伸びるので、送るたびに実際の高さを測る。
+   */
+  const reveal = (el: Element | null) => {
+    const row = sendAreaRef.current
+    if (row === null || !(el instanceof HTMLElement) || row.contains(el) || panelRef.current?.contains(el) !== true) return
+    const own = el.getBoundingClientRect().bottom
+    const texts = (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id))
+    const bottom = Math.max(own, ...[el.closest('fieldset'), ...texts].map((part) => part?.getBoundingClientRect().bottom ?? own))
+    el.style.scrollMarginBlockEnd = `${row.offsetHeight + bottom - own}px`
+    el.scrollIntoView?.({ block: 'nearest' })
+  }
   // 目安から開いたときは、画面を開いた直後のフォーカス（画面の見出し）から、選択肢が出たところで段の最初の欄へ移し、段の見出しから見せる。
   const ready = source !== null && options !== null
   useEffect(() => {
     if (!ready) return
-    ;(needsBirth ? heardRef.current : dateRef.current)?.focus({ preventScroll: true })
+    const first = needsBirth ? heardRef.current : dateRef.current
+    first?.focus({ preventScroll: true })
     titleRef.current?.scrollIntoView?.({ block: 'start' })
+    // 見出しから見せると欄が下に留めた操作の行に隠れる大きさでは、欄が見える所まで送る。
+    reveal(first)
   }, [ready, needsBirth])
+
+  // 欄の下の文や知らせが出て、欄の位置や行の高さが変わったとき。
+  const mismatch = needsBirth && checkBirth(heard, detail.birthDate) === 'mismatch'
+  useLayoutEffect(() => {
+    reveal(document.activeElement)
+  }, [mismatch, errors, formError, phase, sameDay, options])
+  // 開いた直後の送りより後にも、目安の枠や患者の画面のほかの区画の中身が届いて伸び、欄が下へ押される。
+  // 職員が何か操作するまでの間は、周りの高さが変わるたびに送り直す。欄を移っていれば送らない。
+  const shown = options !== null
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!shown || panel === null || typeof ResizeObserver === 'undefined') return
+    const first = needsBirth ? heardRef.current : dateRef.current
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === first) reveal(first)
+    })
+    for (let node: Element = panel; node.parentElement !== null; node = node.parentElement) {
+      for (const child of node.parentElement.children) observer.observe(child)
+    }
+    const events = ['keydown', 'pointerdown', 'wheel'] as const
+    const stop = () => {
+      observer.disconnect()
+      for (const type of events) window.removeEventListener(type, stop, true)
+    }
+    for (const type of events) window.addEventListener(type, stop, true)
+    return stop
+  }, [shown, needsBirth])
 
   const empty = options !== null && options.departments.length === 0
 
@@ -603,7 +649,27 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const titleId = useId()
 
   return (
-    <section aria-labelledby={titleId} className={styles.create} onKeyDown={locked ? undefined : onEnter}>
+    <section
+      ref={panelRef}
+      aria-labelledby={titleId}
+      className={styles.create}
+      onKeyDown={locked ? undefined : onEnter}
+      onKeyDownCapture={() => {
+        pointerDown.current = false
+      }}
+      onPointerDownCapture={() => {
+        pointerDown.current = true
+      }}
+      onPointerUpCapture={() => {
+        pointerDown.current = false
+      }}
+      onPointerCancelCapture={() => {
+        pointerDown.current = false
+      }}
+      onFocus={(e) => {
+        if (!pointerDown.current) reveal(e.target)
+      }}
+    >
       <h3 id={titleId} ref={titleRef} className={styles.createTitle}>
         予約を作る　対象：患者ID <PatientNumber value={detail.patientNumber} />　{detail.name}（{detail.nameKana}）{formatBirth(detail.birthDate, detail.age)}　{sexLabels[detail.sex]}
       </h3>
@@ -691,7 +757,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
               ))}
           </Choices>
           <TextField label="メモ" fill className={styles.memo} hint={`（${MEMO_MAX}文字まで。患者に関わることを書く欄。ログには出ません）`} error={errors.memo} value={memo} disabled={locked} onChange={(e) => setMemo(e.target.value)} />
-          <div ref={sendAreaRef} className={styles.sendArea}>
+          <div ref={sendAreaRef} className={styles.sendArea} data-send-area>
             {sameDay !== null && (
               <div ref={sameDayRef} tabIndex={-1} className={styles.focusable}>
                 <Notice kind="warning">{sameDay.text}</Notice>

@@ -540,6 +540,101 @@ test('REQ-605 の5・HZ-010・HZ-551・HZ-554：予約を取り消すと、そ�
   await expect(rowOf(page, a)).toHaveCount(0)
 })
 
+for (const { height, label, name } of [
+  { height: 768, label: '短い氏名', name: '架空 留子' },
+  { height: 660, label: '短い氏名', name: '架空 留子' },
+  { height: 768, label: '22字の氏名', name: '架空長氏名予約確認用 花子花子花子花子花子花' },
+  { height: 660, label: '22字の氏名', name: '架空長氏名予約確認用 花子花子花子花子花子花' },
+]) {
+  test(`#1600・K-09：1366×${height}・${label} で、受付一覧の［次の予約を取る］から開いた直後に、［予約する］と［やめる］が、面を送らずに全部見える（聞いた生年月日・同一人物の疑いの印・長いメモのある患者）。欄へ移った先と欄の下の文は、下に留めた操作の行に隠れない（生年月日が合わないとき、同じ日の予約の知らせが出ているときの Tab・Shift+Tab を含む）`, async ({ page }) => {
+    await startSameDay(page, 180_000)
+    await page.setViewportSize({ width: 1366, height })
+    await loginByScreen(page, 'dev-clerk')
+    // 同じ読みの2人に同一人物の疑いの印を付ける（段に足される欄と知らせが最も多くなる）
+    const kana = uniqueKana()
+    const a = await prepareVisit(page, name, '1951-01-11', kana)
+    const b = await prepareVisit(page, '架空 留美', '1962-02-22', kana)
+    await apiOk(page, 'POST', `/api/patients/${a.patientId}/identity-links`, { otherPatientId: b.patientId, reason: '架空の理由' })
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    const own = { patientId: a.patientId, encounterId: a.encounterId }
+    await apiOk(page, 'POST', `/api/encounters/${a.encounterId}/start-examination`, { patientId: a.patientId })
+    await apiOk(page, 'PUT', `/api/encounters/${own.encounterId}/next-visit-guide`, { requestId: crypto.randomUUID(), patientId: own.patientId, expectedVersionNumber: null, basis: 'weeks', intervalCount: 4, memo: '架空のメモ：次回の受診の前に採血と尿の検査を済ませてから診察。結果は当日に説明する。栄養指導も同じ日に。' })
+    await finishExamination(page, a, true)
+    await logout(page)
+
+    // 同じ日の予約（［それでも予約する］の知らせを出すため）
+    await loginByScreen(page, 'dev-clerk')
+    const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string }[] }
+    const booked = daysLater(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date()), 40)
+    await apiOk(page, 'POST', '/api/appointments', {
+      requestId: crypto.randomUUID(), patientId: a.patientId, serviceDate: booked, startTime: '10:30', durationMinutes: 15, departmentId: options.departments[0]!.id, attendingPhysician: null,
+      kind: 'consultation', memo: null, sameDayAcknowledged: false, identityLinkAcknowledged: true,
+    })
+    await nav(page).getByRole('button', { name: '受付一覧' }).click()
+    await rowOf(page, a).click()
+    await band(page).getByRole('button', { name: '次の予約を取る' }).click()
+    const panel = bookingPanel(page, a)
+    // 目安の枠まで出そろった後の位置を測る
+    await expect(panel.getByRole('button', { name: /を入れる$/ })).toBeVisible()
+    await expect(panel.getByRole('group', { name: '次回の目安から' })).toContainText('次回の検査あり')
+    await expect(panel.getByLabel('聞いた生年月日')).toBeFocused()
+    const run = panel.getByRole('button', { name: '予約する', exact: true })
+    // フォーカスのある欄とその下の文（誤り・補足）が、下に留めた操作の行の下に隠れていないか
+    const covered = () =>
+      page.evaluate(() => {
+        const at = document.activeElement
+        if (at === null || at === document.body || at.closest('[data-send-area]') !== null) return null
+        const row = document.querySelector('[data-send-area]')
+        if (row === null) return '操作の行がない'
+        const top = row.getBoundingClientRect().top
+        const texts = (at.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id))
+        const low = [at, ...texts].find((e) => e !== null && e.getBoundingClientRect().bottom > top + 1)
+        return low ? `${at.tagName} ${at.getAttribute('name') ?? ''}「${low.textContent}」 ${Math.round(low.getBoundingClientRect().bottom)} > ${Math.round(top)}` : null
+      })
+    await expect(run, '開いた直後に［予約する］が全部見えない').toBeInViewport({ ratio: 1 })
+    await expect(panel.getByRole('button', { name: 'やめる' })).toBeInViewport({ ratio: 1 })
+    // 開いた直後にフォーカスのある欄は、下に留めた行に隠れない
+    await expect(panel.getByRole('group', { name: '次回の目安から' })).toContainText('の受付（')
+    await expect.poll(covered, '開いた直後のフォーカスの欄が操作の行に隠れている').toBeNull()
+    // 撮影集には短い氏名だけを撮る（撮ると画面の大きさを変えるので、開いた直後の確かめより後）
+    if (label === '短い氏名') await snap(page, `booking-open-${height}`)
+
+    // 合わない生年月日を打った直後（別の患者かもしれない、の文の全体が読める）
+    const heard = panel.getByLabel('聞いた生年月日')
+    await heard.fill('19620222')
+    await expect(panel.getByText('別の患者かもしれません')).toBeVisible()
+    await expect.poll(covered, '合わないときの注意の文が操作の行に隠れている').toBeNull()
+
+    await heard.fill('19510111')
+    const walk = async (when: string) => {
+      for (const key of ['Tab', 'Shift+Tab']) {
+        for (let i = 0; i < 10; i++) {
+          await page.keyboard.press(key)
+          expect(await covered(), `${when}：${key} の ${i + 1} 回目でフォーカスが操作の行に隠れた`).toBeNull()
+        }
+      }
+    }
+    await walk('知らせのないとき')
+
+    // 同じ日の予約の知らせで行が伸びた状態
+    await panel.getByLabel('予約の日*').fill(jpDate(booked).slice(0, 10))
+    await panel.getByLabel('開始*').fill('11:00')
+    await panel.getByLabel('長さ*（分）').fill('15')
+    await panel.getByRole('radio', { name: '診察', exact: true }).check()
+    await panel.getByRole('checkbox', { name: /で予約する$/ }).check()
+    await run.click()
+    await expect(panel.getByRole('button', { name: 'それでも予約する' })).toBeInViewport({ ratio: 1 })
+    await expect(panel.getByText('すでに予約があります')).toBeInViewport({ ratio: 1 })
+    // 知らせから Shift+Tab で戻る（最後の欄から順に）
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Shift+Tab')
+      expect(await covered(), `同じ日の予約の知らせ：Shift+Tab の ${i + 1} 回目でフォーカスが操作の行に隠れた`).toBeNull()
+    }
+    await walk('同じ日の予約の知らせ')
+  })
+}
+
 test('HZ-550：目安の受付の患者と予約の患者が違うと、サーバーが断ってどちらの患者にも予約を作らず、画面は予約していないことを出して入力も送信も止める', async ({ page }) => {
   await startSameDay(page, 180_000)
   await loginByScreen(page, 'dev-clerk')

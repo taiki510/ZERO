@@ -94,6 +94,7 @@ internal static class PermissionTable
         new(Operation.StaffRolesUpdate, Operation.StaffRolesRead, X, X, X, X, O),
         new(Operation.StaffManage, Operation.StaffRead, X, X, X, X, O), // 利用停止・解除・無効化と履歴（#84、staff-administration.md 6.1）
         new(Operation.StaffApprove, null, X, X, X, X, O), // 申請の承認・却下（#84、同上。閲覧は staff.read）
+        new(Operation.UnfinalizedRecordReadAll, null, X, X, X, X, O), // 全職員の確定していない記録の一覧（#1599、unfinalized-records.md 3.3。医師に「△」を置かない：REQ-302 の4）
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),
         new(Operation.SecurityReviewConfirm, null, X, X, X, X, O), // 安全設定の差を確かめた記録（#84、同 11章。閲覧は settings.read と staff.read）
         new(Operation.UserCredentialsUpdate, null, X, X, X, X, O),

@@ -3,6 +3,7 @@
 // 応答の先頭の encounterId・patientId を開いた受付・患者と照らし、合わなければ表示に使わず「読み込めませんでした」にする（DU-3）。
 // 操作の入口は「付ける」「転帰」「主病・疑い」「訂正」の4つに分け、入口ごとに変えられる欄だけを出す（5節。入力の差から変え方を推し量らない）。
 // 病名の候補・推奨は出さない（検索は文字の一致だけ。REQ-401 の7、ADR-0007）。出し分けは表示の補助で、許可の判断はサーバーが行う。
+import { ReopenText } from '../records/ReopenText'
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -928,11 +929,11 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       return (
         <Notice kind="error">
           <span id={`${uid}-block`} tabIndex={-1}>
-            {panelBlock}
+            <ReopenText>{panelBlock}</ReopenText>
           </span>
         </Notice>
       )
-    if (cancelled) return <Notice kind="warning">この受付は取り消されています。受付一覧を読み直してください。</Notice>
+    if (cancelled) return <Notice kind="warning"><ReopenText>この受付は取り消されています。受付一覧を読み直してください。</ReopenText></Notice>
     if (finished)
       return (
         <p>
@@ -962,7 +963,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   return (
     <div className={styles.panel}>
       {statusLine}
-      {message !== null && <Notice kind="error">{message}</Notice>}
+      {message !== null && <Notice kind="error"><ReopenText>{message}</ReopenText></Notice>}
       {pending !== null && (
         <Notice kind="warning">
           {unknownSentence}{' '}
@@ -982,7 +983,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       {cancelNotice !== null && (
         <Notice kind="warning">
           <span id={`${uid}-notice`} tabIndex={-1}>
-            {cancelNotice}
+            <ReopenText>{cancelNotice}</ReopenText>
           </span>
         </Notice>
       )}

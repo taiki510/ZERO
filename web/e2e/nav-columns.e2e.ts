@@ -421,17 +421,17 @@ const E = {
   reception: ['受付一覧', '受付一覧'], receipt: ['レセコンの受付', 'レセコンの受付'], nutrition: ['栄養指導の一覧', '栄養指導の一覧'],
   pending: ['未確認の結果', '未確認の結果'], pendingAll: ['全部の未確認', '未確認の結果'], pendingNotices: ['知らせ', '未確認の結果', 0],
   unmatched: ['照合できなかった結果', '照合できなかった結果'], followUps: ['対応待ち', '対応待ち'],
-  appointments: ['予約一覧', '予約一覧'], labImport: ['検査結果の取り込み', '検査結果の取り込み'], unread: ['栄養指導の記録・未読', '栄養指導の記録・未読'],
+  appointments: ['予約一覧', '予約一覧'], labImport: ['検査結果の取り込み', '検査結果の取り込み'], unread: ['栄養指導の記録・未読', '栄養指導の記録・未読'], drafts: ['記録の下書き', '記録の下書き'],
   unbooked: ['次回の目安・予約なし', '次回の目安があり、予約がない患者'], search: ['患者を探す', '患者を探す'], register: ['新しい患者を登録する', '新しい患者を登録する'],
   corrections: ['処方の訂正の下書き', '処方の訂正の下書き'], slips: ['処方箋の対応待ち', '処方箋の対応待ち'], reviews: ['訂正の確かめ待ち', '訂正の確かめ待ち'],
   links: ['同一人物の疑いの一覧', '同一人物の疑いの一覧'], care: ['継続管理（対応候補）', '継続管理'], metrics: ['集計', '継続管理の集計'], templates: ['記録のテンプレート', '記録のテンプレート'],
 } as const satisfies Record<string, Entry>
 const notices = (nth: number): Entry => ['知らせ', '対応待ち', nth]
 const reach: [Role, Entry[]][] = [
-  [doctor, [E.reception, E.pending, E.pendingAll, E.pendingNotices, E.unmatched, E.followUps, notices(1), E.appointments, E.labImport, E.unread, E.unbooked, E.search, E.register, E.corrections, E.slips, E.reviews, E.links, E.care, E.metrics, E.templates]],
+  [doctor, [E.reception, E.pending, E.pendingAll, E.pendingNotices, E.unmatched, E.followUps, notices(1), E.appointments, E.labImport, E.unread, E.drafts, E.unbooked, E.search, E.register, E.corrections, E.slips, E.reviews, E.links, E.care, E.metrics, E.templates]],
   [nurse, [E.reception, E.unmatched, E.followUps, notices(0), E.appointments, E.labImport, E.unbooked, E.search, E.links, E.care, E.metrics, E.templates]],
   [clerk, [E.reception, E.receipt, E.unmatched, E.followUps, notices(0), E.appointments, E.labImport, E.unbooked, E.search, E.register, E.slips, E.reviews, E.links, E.care, E.metrics]],
-  [dietitian, [E.nutrition, E.appointments, E.search, E.care, E.metrics, E.templates]],
+  [dietitian, [E.nutrition, E.appointments, E.drafts, E.search, E.care, E.metrics, E.templates]],
 ]
 test('#1365 受入条件2・UI-7-2：1366×660 で患者を開いた状態でも、医師・看護師・医事職員・管理栄養士の業務の項目（0件のものも）の全部を押せて、その画面が出て、現在の項目が見える。医師は Tab だけで、業務 → 患者の順に最後の項目まで届き、フォーカスのある項目が見える', async ({ browser, page }) => {
   await sameDay(page, 420_000)

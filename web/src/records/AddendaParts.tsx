@@ -2,6 +2,7 @@
 // 元の記録のカードの直下に置く。要求の patientId・encounterId は、呼ぶ側がカードを出した応答の値（画面X は開いた受付、画面H は行の受付）だけを渡す（AD-1）。
 // 追記の baseVersionId はカードに出ている元の版の ID、訂正の baseVersionId は押した追記のカードの版の ID を送る（元の記録の版ではない。HZ-147）。
 // 下書きのカードと確定・破棄の窓は AddendumDraftEditor.tsx。出し分けは表示の補助で、許可はサーバーが決める（ADR-0005。書いた医師でなければ 403）。
+import { ReopenText } from './ReopenText'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
@@ -303,7 +304,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
       )}
       {canWrite && !original.voided && hasCorrection && <p className={parts.hint}>追記の訂正の下書きを確定するか破棄すると、新しい追記を書けます</p>}
       <div ref={noticeRef} tabIndex={-1} className="addenda-notice">
-        {shownMessage !== null && <Notice kind={shownMessage.kind}>{shownMessage.text}</Notice>}
+        {shownMessage !== null && <Notice kind={shownMessage.kind}><ReopenText>{shownMessage.text}</ReopenText></Notice>}
       </div>
 
       {voidTarget !== null && (

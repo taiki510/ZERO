@@ -6,6 +6,10 @@
 //
 // 「患者を開く」はどの経路からでも openPatient を通る（2.2節）：詳細を1回で読み、開く理由が要れば選ばせ、
 // 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
+import { emptyMemo, type DraftMemo, type DraftMemory } from '../records/draftMark'
+import { AllDraftsScreen } from '../unfinalizedRecords/AllDraftsScreen'
+import { fetchMyDraftCount, NUTRITION_GUIDANCE, PHYSICIAN_ADDENDUM, type MyDraftRow } from '../unfinalizedRecords/api'
+import { MyDraftsScreen, type DraftKey } from '../unfinalizedRecords/MyDraftsScreen'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { PermissionProvider } from '../auth/Can'
@@ -189,6 +193,9 @@ type View =
   | 'nutritionRequest'
   | 'nutritionRecord'
   | 'nutritionUnread'
+  /** 記録の下書き（RD1。自分の分）・全職員の記録の下書き（RD2。管理者）（unfinalized-records.md 12節。#1599）。 */
+  | 'recordDrafts'
+  | 'allRecordDrafts'
   | 'nutritionReading'
   | 'documentWrite'
   | 'documents'
@@ -299,6 +306,8 @@ const CORRECTED = '基本情報を訂正しました'
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
 
+const BACK_TO_DRAFTS = '記録の下書きに戻る'
+
 const PERM = {
   read: 'patient.basic.read',
   register: 'patient.register',
@@ -321,6 +330,10 @@ const PERM = {
   labUnmatched: 'lab_result.import.view',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
+  /** 栄養指導の記録を書く（管理栄養士）。どちらかを持つ職員に、自分の下書きの一覧（RD1）と件数を出す（unfinalized-records.md 12.1）。 */
+  nutritionWrite: 'record.nutrition.write',
+  /** 全職員の記録の下書きの一覧（RD2。管理者）。 */
+  allRecordDrafts: 'record.unfinalized.read_all',
   /** 確定した記録の版を印刷する（画面H の［この版を印刷する］。documents.md 7.4・8節。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordPrint: 'record.version.print',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
@@ -463,6 +476,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     openingLeft.current = null
     left?.()
   }, [dropWaitingReasons])
+  /** 記録の下書きの一覧（RD1）を開いた回と、開いた画面から戻ったときに選ぶ行（左の列から開いたときは null）。 */
+  const [draftsVisit, setDraftsVisit] = useState<{ n: number; start: DraftKey | null }>({ n: 0, start: null })
+  /**
+   * RD1 から開いた受付（token は患者を開いた回の印）。here は、開いたその画面（screen）にまだいるか：いる間だけ、戻るボタンを［記録の下書きに戻る］にする。
+   * ほかの画面へ移ったら戻るボタンは元に戻すが、開き直しを頼む文の行き先（前の日の受付は受付一覧にない）は、この受付を開いている間替えておく（12.6）。
+   */
+  const [draftsOpened, setDraftsOpened] = useState<{ token: number; encounterId: string; serviceDate: string; row: DraftKey; screen: 'exam' | 'nutritionRecord'; here: boolean } | null>(null)
   /** 最後に移った画面（離れる前の確かめに答えた後、移った先を見るため）。 */
   const viewNow = useRef(view)
   const setView = useCallback((next: View) => {
@@ -474,6 +494,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setLabSearched(null)
       setLabLinked(null)
     }
+    setDraftsOpened((d) => (d !== null && d.here && d.screen !== next ? { ...d, here: false } : d))
     setViewOnly(next)
   }, [cancelOpening])
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -565,6 +586,30 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [insuranceFocus, setInsuranceFocus] = useState<(InsuranceFocus & { patientId: PatientId }) | null>(null)
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  /**
+   * 診察画面が最後に出していた下書きの印（unfinalized-records.md 12.6）。患者を開いた回と受付に結び付けて1つだけ持つ。画面だけのメモリに置き、
+   * 保存領域には入れない（ロック・ログアウトでは、この枠ごと消える。UI-6-12）。
+   */
+  const examDrafts = useRef<{ token: number; encounterId: string; memo: DraftMemo } | null>(null)
+  const openedTokenNow = opened?.token ?? null
+  const examEncounterId = exam?.encounterId ?? null
+  const examMemory = useMemo<DraftMemory>(() => {
+    const own = () => (examDrafts.current !== null && examDrafts.current.token === openedTokenNow && examDrafts.current.encounterId === examEncounterId ? examDrafts.current : null)
+    return {
+      get: () => own()?.memo ?? emptyMemo,
+      // 別の受付・別の患者に替わった後に届いた、前の画面の続きでは、今の印を上書きしない
+      set: (memo) => {
+        const cur = own()
+        if (cur !== null) examDrafts.current = { ...cur, memo }
+      },
+    }
+  }, [openedTokenNow, examEncounterId])
+  // 別の受付の診察画面を開いた・患者を開き直した・閉じたら、前の印は捨てる（戻っても使わない）
+  useLayoutEffect(() => {
+    const cur = examDrafts.current
+    if (cur !== null && cur.token === openedTokenNow && cur.encounterId === examEncounterId) return
+    examDrafts.current = openedTokenNow === null || examEncounterId === null ? null : { token: openedTokenNow, encounterId: examEncounterId, memo: emptyMemo }
+  }, [openedTokenNow, examEncounterId])
   const [examDirty, setExamDirty] = useState(false)
   /** 診察画面の追記の下書きに、保存していない入力があるか（離れる前の確かめの文を、出ている間に終わった保存に合わせる。UI-4-7）。 */
   /**
@@ -1192,6 +1237,49 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }, [loadNutritionUnread])
 
   /**
+   * 自分の記録の下書きの件数（unfinalized-records.md 12.2）。呼ぶのは RD1 を使える職員の画面だけ（ほかの職員が呼ぶと、そのたびに拒否の記録が残る）。
+   * 403 ならセッションを問い直す：職種を外されていれば、権限が消えて項目も読みも止まる（60秒ごとに拒否の記録を積み続けない）。
+   */
+  const showsDrafts = can(PERM.recordWrite) || can(PERM.nutritionWrite)
+  const [draftCount, setDraftCount] = useState<number | 'error' | null>(null)
+  /** 件数の口で断られたときの権限の一覧。問い直した後も同じ権限のままなら、もう一度は呼ばない。 */
+  const [draftsDenied, setDraftsDenied] = useState<string | null>(null)
+  const permissionKey = session.permissions.join(' ')
+  const readsDrafts = showsDrafts && draftsDenied !== permissionKey
+  const draftCountRound = useRef(0)
+  const loadDraftCount = useCallback(() => {
+    if (!readsDrafts) return
+    const mine = ++draftCountRound.current
+    const settle = (next: number | 'error') => {
+      if (mine === draftCountRound.current) setDraftCount(next)
+    }
+    fetchMyDraftCount()
+      .then((r) => settle(r.ok ? r.value : 'error'))
+      .catch((e: unknown) => {
+        if (!alive.current) return
+        if (e instanceof UnauthorizedError) return onUnauthorized()
+        settle('error')
+        if (e instanceof ForbiddenError) {
+          setDraftsDenied(permissionKey)
+          onForbidden?.()
+        }
+      })
+  }, [readsDrafts, permissionKey, onUnauthorized, onForbidden])
+  /** 一覧（RD1）が読んだ件数を、左の列にもそのまま当てる。その前に頼んだ左の列の読みは捨てる。 */
+  const applyDraftCount = useCallback((next: number | 'error') => {
+    draftCountRound.current++
+    setDraftCount(next)
+  }, [])
+  useEffect(() => {
+    // 一覧を開いたときは、一覧が読んだ件数を当てる（同じ件数を2つの口から読んで食い違わせない）
+    if (view !== 'recordDrafts') loadDraftCount()
+  }, [view, loadDraftCount])
+  useEffect(() => {
+    const timer = window.setInterval(loadDraftCount, 60_000)
+    return () => window.clearInterval(timer)
+  }, [loadDraftCount])
+
+  /**
    * 処方の訂正の下書きの件数（医師だけ。prescriptions-ui.md 14.9）。患者の識別情報を返す口なので、時間ごとの自動の読み直しはしない。
    * 読むのは、最初の表示（ログイン・ロックを解いた後）、受付一覧を開いた・読み直したとき、訂正の作成・確定・破棄の後。
    * 一覧の画面は自分で読んだ件数を当てる（applyOpenCorrectionCount）。後から頼んだ読みだけを当てる。
@@ -1592,6 +1680,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
         if (next === 'nutritionList') setNutritionOpen(null)
         if (next === 'nutritionUnread') setNutritionUnreadVisit((n) => n + 1)
+        if (next === 'recordDrafts' || next === 'allRecordDrafts') setDraftsVisit((v) => ({ n: v.n + 1, start: null }))
         if (next === 'history') setHistoryFilter((h) => ({ filter: noHistoryFilter, n: h.n + 1 }))
         // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
         if (next === 'care') {
@@ -1953,6 +2042,50 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView('exam')
       })
     }, `${target.name}さん`)
+  }
+
+  /**
+   * 記録の下書きの一覧（RD1）の行から（unfinalized-records.md 12.6）：患者を開く口をそのまま通し、開けたら、選んだ下書き（記録・版）を渡してその受付の画面を開く。
+   * 渡さないと、同じ受付にある別の下書き（先頭）が出て、選んだものと違う記録に書く（HZ-104・HZ-187）。
+   */
+  const openDraftRow = (row: MyDraftRow) => {
+    const nutrition = row.recordType === NUTRITION_GUIDANCE
+    const key: DraftKey = { recordId: row.recordId, versionNumber: row.versionNumber }
+    const { encounterId, serviceDate } = row
+    const { patientId } = row.patient
+    guard(() => {
+      void openPatient(patientId, identityText(row.patient), nutrition ? undefined : { encounterId }).then((ok) => {
+        if (!ok) return
+        const token = openedToken.current
+        if (nutrition) {
+          setNutritionRecord({ token, entry: { kind: 'record', encounterId, recordId: row.recordId, draft: true }, n: ++nutritionRound.current })
+          setView('nutritionRecord')
+        } else {
+          examDrafts.current = {
+            token,
+            encounterId,
+            memo: row.recordType === PHYSICIAN_ADDENDUM ? { ...emptyMemo, addendum: key } : { ...emptyMemo, mark: { ...key, attemptNumber: null }, fromList: true },
+          }
+          setExam({ encounterId, patientId })
+          setView('exam')
+        }
+        setDraftsOpened({ token, encounterId, serviceDate, row: key, screen: nutrition ? 'nutritionRecord' : 'exam', here: true })
+      })
+    }, `${row.patient.name}さん`)
+  }
+  /** ［記録の下書きに戻る］：一覧を読み直し、開いた行が残っていれば選んだ形で出す。 */
+  const backToDrafts = (start: DraftKey) => {
+    cancelOpening()
+    guard(
+      () => {
+        setOpenError(null)
+        setDraftsVisit((v) => ({ n: v.n + 1, start }))
+        setView('recordDrafts')
+      },
+      undefined,
+      'move',
+      true,
+    )
   }
 
   /**
@@ -2341,6 +2474,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const questionnaireLabel = questionnaireStatus === null ? '問診' : `問診（${questionnaireStatus}）`
   /** 開いている患者の回で開いた、栄養指導の依頼（別の患者・別の回のものは出さない）。 */
   const nutritionHere = opened !== null && nutritionOpen !== null && nutritionOpen.token === opened.token ? nutritionOpen : null
+  /** RD1 から開いた受付を、まだ開いているか（患者を開き直した・別の受付の画面を開いたら、前の回のものは使わない）。 */
+  const draftsOpenedHere = opened !== null && draftsOpened !== null && draftsOpened.token === opened.token ? draftsOpened : null
+  const draftsExam = draftsOpenedHere !== null && exam !== null && draftsOpenedHere.encounterId === exam.encounterId ? draftsOpenedHere : null
   const nutritionRecordHere = opened !== null && nutritionRecord !== null && nutritionRecord.token === opened.token ? nutritionRecord : null
   const nutritionReadingHere = opened !== null && nutritionReading !== null && nutritionReading.token === opened.token ? nutritionReading : null
   const slipsHere = opened !== null && slips !== null && slips.patientId === opened.ref.patientId
@@ -2577,6 +2713,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('labImport', '検査結果の取り込み', PERM.labImport)}
                 {/* 依頼した医師の未読（NU1。nutrition-records.md 15.8）：医師にだけ */}
                 {showsNutritionUnread && navItem('nutritionUnread', `栄養指導の記録・未読${nutritionUnread === null ? '' : nutritionUnread === 'error' ? '（件数を読み込めません）' : `（${nutritionUnread}件）`}`, PERM.nutritionRead)}
+                {readsDrafts &&
+                  navItem('recordDrafts', `記録の下書き${draftCount === null ? '' : draftCount === 'error' ? '（件数を読み込めません）' : `（${draftCount}件）`}`, can(PERM.recordWrite) ? PERM.recordWrite : PERM.nutritionWrite)}
                 {navItem('unbooked', '次回の目安・予約なし', PERM.appointments)}
                 {navItem('search', '患者を探す（F2）', PERM.read)}
                 {navItem('register', '新しい患者を登録する', PERM.register)}
@@ -2628,6 +2766,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   </li>
                 )}
                 {/* 安全設定の確かめ（SM6）：設定と職員の両方の中身を出すので、両方を読める人だけ */}
+                {navItem('allRecordDrafts', '全職員の記録の下書き', PERM.allRecordDrafts)}
                 {canSeeStaff && navItem('securityReview', '安全設定の確かめ', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：呼び出す画面のある職種（医師・看護師・管理栄養士）に。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
@@ -2738,7 +2877,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）、検査結果・結果への対応・過去の記録（#1415）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labResults' || view === 'labFollowUps' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'history' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labResults' || view === 'labFollowUps' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'recordDrafts' || view === 'allRecordDrafts' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'history' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2879,6 +3018,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   accessReason={opened.ref.accessReason}
                   myName={session.displayName}
                   onBack={() => go('nutritionList')}
+                  back={draftsOpenedHere !== null && draftsOpenedHere.here ? { label: BACK_TO_DRAFTS, run: () => backToDrafts(draftsOpenedHere.row) } : null}
+                  onDraftsChanged={loadDraftCount}
                   onOpenLabResults={() => openLabResults(null)}
                   onOpenHistory={openNutritionHistory}
                   registerFlush={registerNutritionFlush}
@@ -2948,6 +3089,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 denied
               ))}
             {view === 'nutritionUnread' && (showsNutritionUnread ? <NutritionUnreadScreen key={nutritionUnreadVisit} onOpen={openUnreadNutrition} onLoaded={loadNutritionUnread} /> : denied)}
+            {view === 'recordDrafts' && (readsDrafts ? <MyDraftsScreen key={draftsVisit.n} permissions={session.permissions} start={draftsVisit.start} onOpen={openDraftRow} onCount={applyDraftCount} /> : denied)}
+            {view === 'allRecordDrafts' && (can(PERM.allRecordDrafts) ? <AllDraftsScreen key={draftsVisit.n} canWriteOwn={showsDrafts} /> : denied)}
             {view === 'nutritionReading' &&
               opened !== null &&
               nutritionReadingHere !== null &&
@@ -3205,7 +3348,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 key={`${exam.encounterId}:${opened.token}:${examReopen.at === `${exam.encounterId}:${opened.token}` ? examReopen.n : 0}`}
                 encounterId={exam.encounterId}
                 patient={opened.detail}
-                onBack={() => go('reception')}
+                onBack={() => (draftsExam !== null && draftsExam.here ? backToDrafts(draftsExam.row) : go('reception'))}
+                backLabel={draftsExam !== null && draftsExam.here ? BACK_TO_DRAFTS : undefined}
+                draftMemory={examMemory}
+                openedFromDrafts={draftsExam !== null && draftsExam.serviceDate !== todayIso()}
+                onDraftsChanged={loadDraftCount}
                 onReopen={(notice) => {
                   const at = `${exam.encounterId}:${opened.token}`
                   setExamReopen((r) => ({ n: r.n + 1, at, notice }))

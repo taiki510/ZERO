@@ -1,6 +1,7 @@
 // 追記の下書きのカードと、確定・破棄の窓（#548・#658。docs/specs/record-addenda.md 6・9節、チケット #658 の画面の設計 2・4・5節）。
 // 新しい追記（第1版）と、追記の訂正（第2版以降）で同じ部品を使う。要求の版・試み・revision は、このカードの下書きの値をそのまま送る（RC-2）。
 // 結果が分からないとき（応答がない・5xx・符号のない 400）は「できなかった」と言い切らず、確定は同じ requestId・同じ revision で送り直す。
+import { ReopenText } from './ReopenText'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
@@ -422,7 +423,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
 
   return (
     <article className={`addendum addendum-draft ${styles.card} ${styles.draft} ${parts.draft}`} data-addendum-record-id={draft.recordId}>
-      <h5>{title}</h5>
+      <h5 tabIndex={-1} data-addendum-heading={draft.recordId}>{title}</h5>
       <PatientLine patient={patient} />
       {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
       <p className={parts.hint}>{addendumBillingNote}</p>
@@ -488,7 +489,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       <div ref={messageRef} tabIndex={-1} className="addenda-notice">
         {message !== null && (
           <Notice kind={message.kind}>
-            {message.text}
+            <ReopenText>{message.text}</ReopenText>
             {locked !== null && (
               // 直前に押したボタン（左端の［下書きを保存する］など）の場所に出さない：知らせの次の行の右端に置く（2度押しで入力を捨てない）。
               <div className={styles.abandon}>
