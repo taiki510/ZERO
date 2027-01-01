@@ -594,9 +594,10 @@ for (const { height, label, name } of [
       })
     await expect(run, '開いた直後に［予約する］が全部見えない').toBeInViewport({ ratio: 1 })
     await expect(panel.getByRole('button', { name: 'やめる' })).toBeInViewport({ ratio: 1 })
-    await snap(page, `booking-open-${height}`)
     // 開いた直後にフォーカスのある欄は、下に留めた行に隠れない
     expect(await covered(), '開いた直後のフォーカスの欄が操作の行に隠れている').toBeNull()
+    // 撮影集には短い氏名だけを撮る（撮ると画面の大きさを変えるので、開いた直後の確かめより後）
+    if (label === '短い氏名') await snap(page, `booking-open-${height}`)
 
     // 合わない生年月日を打った直後（別の患者かもしれない、の文の全体が読める）
     const heard = panel.getByLabel('聞いた生年月日')
@@ -624,7 +625,6 @@ for (const { height, label, name } of [
     await run.click()
     await expect(panel.getByRole('button', { name: 'それでも予約する' })).toBeInViewport({ ratio: 1 })
     await expect(panel.getByText('すでに予約があります')).toBeInViewport({ ratio: 1 })
-    await snap(page, `booking-same-day-${height}-${name.length}`)
     // 知らせから Shift+Tab で戻る（最後の欄から順に）
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press('Shift+Tab')
