@@ -221,6 +221,9 @@ export function isDirty(e: Editing | null): boolean {
   return e.choosing !== null || !nothingToSend(e) || errors.timeError !== null || errors.minutesError !== null
 }
 
+/** 重なった後、保存するものがなくなった（保存し直しが断られた後に、書いた文を元に戻したなど）：確かめることも残っていないので、「確かめています」を終える。 */
+export const settled = (e: Editing): Editing => (e.unsettled && e.unread === null && !isDirty(e) ? { ...e, unsettled: false } : e)
+
 /** 書き始めた時刻のままか（値だけで決める。訂正の下書きでは出さない。15.6 の3）。at は比べる時刻。 */
 export function isStartTime(e: Editing, at: string | null): boolean {
   return e.versionNumber === 1 && !e.outside && at !== null && e.draftStartedAt !== null && formatTime(e.draftStartedAt) === at

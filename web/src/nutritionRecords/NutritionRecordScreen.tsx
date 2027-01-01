@@ -4,7 +4,7 @@
 // - 応答の patientId・encounterId を、開いている患者・頼んだ受付と照らし、違えば出さない。
 // - 入力の欄を持つ書きかけは、いつも1つ。別の書きかけ・訂正を開くのは、今の入力を保存できてから（HZ-110・HZ-532）。
 // - 送る患者・受付・記録は、画面に出している下書き・札のもの（ID は、読んだ応答のものをそのまま使う）。
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
@@ -437,13 +437,18 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const selectTab = (id: string) => {
     const held = peek()
     if (id === 'done' && (held === null || held.held !== held.values)) void saveDraftNow() // 画面を離れるときと同じ保存（続けて重なったときは、職員が押すまで送らない。#1598）。保存できなくても、訂正・取消に着けるように切り替えは止めない（15.2）
-    setTab(id === 'done' ? 'done' : 'draft')
     // 過去の記録から札で来たときは、まだ書きかけを開いていない。1件だけなら並びを挟まずに開く（フォーカスはタブに残す。15.12）
     const only = myDrafts.length === 1 ? myDrafts[0] : undefined
     if (id !== 'done' && only !== undefined && shown !== null && peek() === null) {
-      setListing(false)
-      openInEditor(only, shown.encounter)
+      const openOnly = () => {
+        setTab('draft')
+        setListing(false)
+        openInEditor(only, shown.encounter)
+      }
+      if (!askKept(openOnly)) openOnly()
+      return
     }
+    setTab(id === 'done' ? 'done' : 'draft')
   }
 
   /** 手で保存した後：保存できなかったら、その理由（欄の上の知らせか、誤りのある欄）へフォーカスを移す（15.11・15.12）。from は、押した後にフォーカスがあった所。 */
@@ -487,6 +492,13 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     if (choosingSet === undefined || document.querySelector('[role="dialog"]') !== null || (active !== null && active !== document.body)) return
     screenRef.current?.querySelector<HTMLElement>('[data-focus="conflict"]')?.focus()
   }, [choosingSet])
+  // 重なった知らせが欄の上に出ると、その分だけ欄が下がる。打っている欄が面の外へ出たら、見える所まで送る（U4。visit-flow.md 14.6.1 の2。フォーカスは動かさない）
+  const mergeCount = editor.editing?.merges
+  const notRead = (editor.editing?.unread ?? null) !== null
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.matches('input, textarea') && screenRef.current?.contains(active) === true) active.scrollIntoView?.({ block: 'nearest' })
+  }, [mergeCount, notRead])
   const reread = async () => {
     await editor.refresh()
     const e = peek()

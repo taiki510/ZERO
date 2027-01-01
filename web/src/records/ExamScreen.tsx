@@ -79,6 +79,7 @@ import { DraftMergeChooser, TakenMark } from './DraftMergeChooser'
 import { keptCautions } from './keptCautions'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { usePressGuard } from './pressGuard'
+import { useHeldWhileIn } from './useHeldWhileIn'
 import { useTypingSettled } from './useTypingSettled'
 import { useAddendaDirty, type AddendaChanged } from './addendaDirty'
 import {
@@ -666,6 +667,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     setMergeView(next)
   }, [])
   const mergeNoticeRef = useRef<HTMLDivElement>(null)
+  /** 確定・破棄・［状態を戻す］を止めたので、次に描いたときに知らせへ移す（1回だけ。知らせの中身が変わるたびに移すと、知らせに頼まれて欄を直し始めた人からフォーカスを奪う）。 */
+  const moveToMergeNotice = useRef(false)
+  /** 打っている欄を見える所まで送ったときの、重なった回数（印を外しただけの描き直しでは送らない）。 */
+  const keptInView = useRef(0)
   /** 重なって読み直した回数。確定・破棄・［状態を戻す］は、待つ間に増えていたら進めない（押した人が見ていない内容のまま進めない）。 */
   const merges = useRef(0)
   /** 取り込んだ直後・選び終えた直後の、続けての押しを受けない守り。 */
@@ -691,7 +696,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   })
   /** 重なった保存が、まだ片付いていない（409 を受けてから、解き終えて保存できるまで）。 */
   const unsettled = useRef(false)
-  const tellWatch = useCallback(() => watchRef.current?.set(encounterId, unsettled.current || keptRef.current.some((k) => k.kind === 'choice')), [encounterId])
+  const tellWatch = useCallback(() => {
+    // 画面が消えた後（ロックなど）に届いた応答では知らせない：消えるときに外した印が付き直し、次のロックのたびに、何も失っていないのに「消えています」と出る
+    if (alive.current) watchRef.current?.set(encounterId, unsettled.current || keptRef.current.some((k) => k.kind === 'choice'))
+  }, [encounterId])
   const setUnsettled = useCallback(
     (now: boolean) => {
       if (unsettled.current === now) return
@@ -1199,7 +1207,11 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
     if (!(stopped || focusIsLost() || focusedIsOff() || (conflict && barRef.current?.contains(document.activeElement) === true)) || dialogIsOpen()) return
     if (block === null) {
       // ［選んだ内容で書き続ける］：押したボタンが並べた表示ごと消える。選んだ最初の欄へ、4欄になければ、これから保存する状態の文へ（UI-7-6、#1598）
-      if (resume !== null) (resume === 'state' ? saveStateRef.current : document.getElementById(`soap-${resume}`))?.focus()
+      // 先に「選ばなかった文」まで戻してから移す：選んでいた所から移すと、要るより下へ送られて、残した文の知らせが面の上に隠れる（画面の確認 R1）
+      if (resume !== null) {
+        revealBelowHeader(keptBoxRef.current)
+        ;(resume === 'state' ? saveStateRef.current : document.getElementById(`soap-${resume}`))?.focus()
+      }
       return
     }
     if (blockNoticeRef.current === null) return
@@ -1212,9 +1224,11 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   useLayoutEffect(() => {
     const undone = undoHadFocus.current
     undoHadFocus.current = false
+    const move = moveToMergeNotice.current
+    moveToMergeNotice.current = false
     if (mergeView === null) return
     const notice = mergeNoticeRef.current
-    if (mergeView.stopped !== null && notice !== null) {
+    if (move && notice !== null) {
       revealBelowHeader(notice)
       if (dialogIsOpen()) return
       notice.focus({ preventScroll: true })
@@ -1226,6 +1240,8 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       return () => window.clearTimeout(timer)
     }
     if (undone && focusIsLost()) templateButtonRef.current?.focus({ preventScroll: true })
+    if (keptInView.current === merges.current) return
+    keptInView.current = merges.current
     const now = document.activeElement
     if (now instanceof HTMLElement && now.closest('[data-record-editor]') !== null) now.scrollIntoView?.({ block: 'nearest' })
   }, [mergeView])
@@ -1304,7 +1320,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         ...(correction ? [{ key: 'reason', label: '訂正の理由', short: '理由', noun: '理由', base: d.savedReason, server: savedReason, mine: reasonRef.current, sent: sent.map((x) => x.reason) } as const] : []),
       ]
       const merged = mergeFields(fields)
-      const quotes = mergeQuotes(d.quotations, server.quotations, pendingRef.current, sent.flatMap((x) => x.quotations))
+      const quotes = mergeQuotes(d.quotations, server.quotations, pendingRef.current, sent.map((x) => x.quotations))
       const at = formatTime(server.lastDraftedAt)
       const view = viewOf(merged, at, mergeViewRef.current, correction, quotes)
       const takes = (key: string) => merged.decisions[key] === 'server'
@@ -1362,7 +1378,10 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
       const next: Block = { ...now, stopped }
       blockRef.current = next
       setBlock(next)
-    } else if (mergeViewRef.current !== null) changeMergeView({ ...mergeViewRef.current, stopped })
+    } else if (mergeViewRef.current !== null) {
+      moveToMergeNotice.current = true
+      changeMergeView({ ...mergeViewRef.current, stopped })
+    }
   }
 
   /** 失敗の応答を受ける（保存・作成で共通）。別の画面の保存と重なって、読み直した内容を当てたときだけ、その結果を返す。 */
@@ -2437,7 +2456,9 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   const writeRef = useRef<HTMLDivElement>(null)
   const layoutReady = encounter !== null && records !== null && draft !== null && loadError === null
   /** 残す文を選ぶ間は、左右の文を見比べるので、指示の面を下限の高さにして記録の面を広げる（#1598。戻した受付の知らせと同じ割り当て）。 */
-  const comparing = block?.kind === 'conflict'
+  const ordersRef = useRef<HTMLElement>(null)
+  /** 指示の面を操作している間は、縮めるのも戻すのも待つ（U3。候補の一覧が動いて、別の薬を選ばせない）。 */
+  const comparing = useHeldWhileIn(block?.kind === 'conflict', ordersRef)
   const noticeInColumn = encounter !== null && encounter.status === 'in_examination' && revertedNoticeOf(encounter) !== null
   // 診察終了以後で、記録の下書き（訂正の下書きを含む）がない：記録は読むだけなので、1600px 未満では指示の面を広くする（prescriptions-ui.md 14.3）
   const recordFinished =
@@ -2640,7 +2661,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
   )
   /** 指示の面（5.2 の X.指示）。処方・検査・病名の面は同時に作り、切り替えでは隠すだけにする（見えていなくても保存を続ける）。 */
   const ordersPane = (items: TabItem[] | null) => (
-    <section aria-label="今回の指示" className={styles.pane}>
+    <section ref={ordersRef} aria-label="今回の指示" className={styles.pane}>
       {items === null ? (
         <p className={styles.paneNote}>処方・検査の指示・病名・次回の目安は、この職種では表示しません。</p>
       ) : (
@@ -2969,14 +2990,18 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
 
   // ［テンプレート］の2つのボタンがある見出しの行を1行に収めるため、入りきらない状態では括弧の補足を画面には出さない（V-02。
   // record-templates.md 14.2）。読み上げの文は全文のまま。最後に保存した時刻は確定の帯にも出る。
-  const recordStateShort = !showEditor
+  const recordStateShort = choosing !== null
+    ? // 残す文を選ぶ間は、選んでいない欄の名前とボタンを1段に並べるので短くする（版・保存の時刻は読み上げの文が持つ。CF-V4）
+      isCorrection
+      ? '訂正の下書き'
+      : draft.rewriteOf !== null
+        ? '下書き・書き直し'
+        : '下書き'
+    : !showEditor
     ? null
     : isCorrection
       ? draft.lastDraftedAt !== null
-        ? // 残す文を選ぶ間は、選んでいない欄の名前とボタンを1段に並べるので短くする（版は読み上げの文が持つ。CF-V4）
-          choosing !== null
-          ? '訂正の下書き'
-          : `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
+        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
         : null
       : draft.rewriteOf !== null && draft.versionNumber === 1
         ? null

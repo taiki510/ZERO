@@ -13,7 +13,7 @@ import { usePressGuard, type PressGuard } from '../records/pressGuard'
 import { useTypingSettled } from '../records/useTypingSettled'
 import type { MergeWatch } from '../shell/mergeLoss'
 import { fetchEncounterRecords, saveDraft, type EncounterView, type MyDraft } from './api'
-import { absorb, contentToSave, inputErrors, isDirty, nothingToSend, toEditing, withPicks, withStopped, withUnknown, type Editing, type Values } from './draftEdit'
+import { absorb, contentToSave, inputErrors, isDirty, nothingToSend, settled, toEditing, withPicks, withStopped, withUnknown, type Editing, type Values } from './draftEdit'
 import { deniedText, problemText } from './text'
 
 /** 自動の保存：最後の入力から3秒（診察画面の記録と同じ）。 */
@@ -142,7 +142,7 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
       const e = now.current
       if (e === null) return true
       if (!isDirty(e)) {
-        if (e.unsettled && e.unread === null) patch({ unsettled: false })
+        put(settled(e))
         return true
       }
       if (e.ended !== null || e.unread !== null || e.choosing !== null) return false
@@ -203,11 +203,11 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
     if (running.current !== null) return running.current
     const run = loop().finally(() => {
       running.current = null
-      if (alive.current) patch({ saving: false })
+      if (alive.current && now.current !== null) put(settled({ ...now.current, saving: false }))
     })
     running.current = run
     return run
-  }, [loop, patch])
+  }, [loop, put])
 
   const values = editing?.values
   const stopped = paused || editing === null || editing.ended !== null || editing.unread !== null || editing.choosing !== null
@@ -224,7 +224,8 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
       if (e === null || e.choosing !== null) return
       // 書き始めた欄の「別の画面の内容」の印は外す
       const view = (Object.keys(over) as (keyof Values)[]).filter((k) => over[k] !== e.values[k]).reduce(withoutMark, e.view)
-      put({ ...e, view, values: { ...e.values, ...over }, ...('time' in over ? { timeError: null } : {}), ...('minutes' in over ? { minutesError: null } : {}) })
+      const next = { ...e, view, values: { ...e.values, ...over }, ...('time' in over ? { timeError: null } : {}), ...('minutes' in over ? { minutesError: null } : {}) }
+      put(e.saving ? next : settled(next))
     },
     [put],
   )

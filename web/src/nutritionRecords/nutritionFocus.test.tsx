@@ -241,6 +241,26 @@ describe('保存の応答を待つ間に別の操作をしたとき：断られ�
     expect(focused()).toBe('conflict')
   })
 
+  it.each([
+    ['保存できた', () => json({ revision: 4, lastDraftedAt: '2026-12-12T02:05:00Z', clinicalAtOutsideServiceDate: false })],
+    ['429 で断られた', () => problem(429, 'too-many-requests')],
+  ])('M7 ［下書きを破棄する］を押した（重ならず、%s）：保存の答えの後に開いた破棄の窓の見出しにあり、Esc で窓が閉じて［下書きを破棄する］に戻る', async (_name, reply) => {
+    const w = oneDraft()
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), 'この画面の文')
+    const { answer } = await savingSlowly(w, () => pressByKey('下書きを保存する'))
+    await pressByKey('下書きを破棄する')
+    expect(document.activeElement, '待つ間は押せなくなり、フォーカスが body に落ちる（ブラウザと同じ）').toBe(document.body)
+    await answer(reply())
+    const win = await screen.findByRole('dialog')
+    await settle()
+    expect(document.activeElement).toBe(within(win).getAllByRole('heading')[0])
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(button('下書きを破棄する'))
+  })
+
   it('M7 別の書きかけを開く前の保存が断られ、「保存できていません」の知らせが出た：開いている取消の窓の後ろへは移さない', async () => {
     const w = world({ requests: [req('甲', p1)], records: [draftRecord('続き', { requestId: '甲' }), correctingRecord('直し中', { requestId: '甲' }), finalizedRecord('済', { requestId: '甲' })] })
     serve(w)

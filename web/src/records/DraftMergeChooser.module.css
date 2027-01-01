@@ -66,8 +66,16 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 「まだ選んでいません」：欄の見出しのすぐ下。留めるか（position・top）は、面の高さを測って部品が決める。低い面でも文が見えるよう、余白を詰める */
 .unseen {
-  grid-column: 1 / -1;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  background: var(--zero-color-surface);
+}
+
+.unseen > * {
+  margin: 0;
+  padding-block: var(--zero-space-half);
+  line-height: var(--zero-line-height-dense);
 }
 
 .texts {

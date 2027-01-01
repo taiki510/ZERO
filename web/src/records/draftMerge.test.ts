@@ -117,6 +117,11 @@ describe('#1598・HZ-182：引用の取り込み（この画面の並びをそ�
     expect(m.changed).toBeNull()
   })
   it('結果の分からない保存で送った引用が入っていた：別の画面で足したとは書かない', () => {
-    expect(mergeQuotes([], [stored(pulse)], { adds: [add(pulse)], removes: [] }, [pulse]).changed).toBeNull()
+    expect(mergeQuotes([], [stored(pulse)], { adds: [add(pulse)], removes: [] }, [[pulse]]).changed).toBeNull()
+  })
+  it('結果の分からない保存で外した引用が、サーバーで外れていた：「別の画面で外した」と書かない（1件だけの引用を外して、送った並びが空のときも）。別の画面が外した引用は、そう書く', () => {
+    expect(mergeQuotes([stored(weight), stored(pulse)], [stored(pulse)], noPending, [[pulse]]).changed).toBeNull()
+    expect(mergeQuotes([stored(weight)], [], noPending, [[]]).changed).toBeNull()
+    expect(mergeQuotes([stored(weight), stored(pulse)], [], noPending, [[pulse]]).changed).toMatch(/^O の引用（外した 脈拍 72[^、]*）$/)
   })
 })

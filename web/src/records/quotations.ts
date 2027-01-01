@@ -355,14 +355,16 @@ const sameItem = (a: QuotedValue, b: QuotedValue): boolean =>
   a.sourceKind === b.sourceKind && (a.standardKind === null && b.standardKind === null ? a.itemName === b.itemName : a.standardKind === b.standardKind)
 
 /**
- * base は重なる前に読んだ引用、server は読み直した引用、sent は結果の分からない保存で送った引用（なければ空）。
+ * base は重なる前に読んだ引用、server は読み直した引用、sent は結果の分からない保存で送った引用の並び（保存1回ごとに1つ。なければ空）。
  * この画面の丸ごとの並びは残さない：残すと、別の画面で足した引用が消え、外した引用（取り消された検査結果など）が戻る（HZ-182）。
  */
-export function mergeQuotes(base: readonly Quotation[], server: readonly Quotation[], pending: PendingQuotes, sent: readonly SourceRef[]): MergedQuotes {
+export function mergeQuotes(base: readonly Quotation[], server: readonly Quotation[], pending: PendingQuotes, sent: readonly (readonly SourceRef[])[]): MergedQuotes {
   const stored = new Set(server.map(sourceKey))
   const before = new Set(base.map(sourceKey))
-  const addedHere = new Set([...pending.adds.flatMap((a) => a.values), ...sent].map(sourceKey))
-  const removedHere = new Set([...pending.removes, ...pending.adds.flatMap((a) => a.replaces)])
+  const addedHere = new Set([...pending.adds.flatMap((a) => a.values), ...sent.flat()].map(sourceKey))
+  // 送った並びにない元の引用は、この画面で外した（その保存が届いていたとき、「別の画面で外した」と書かない。4欄の「送った文」と同じ。#1521）
+  const leftOut = sent.flatMap((one) => base.filter((q) => !one.some((v) => sourceKey(v) === sourceKey(q)))).map((q) => q.sourceId)
+  const removedHere = new Set([...pending.removes, ...pending.adds.flatMap((a) => a.replaces), ...leftOut])
   const there = new Set(server.map((q) => q.sourceId))
 
   const adds = pending.adds.filter((a) => a.values.some((v) => !stored.has(sourceKey(v)))).map((a): QuoteAdd => ({ ...a, state: 'unsent' }))
