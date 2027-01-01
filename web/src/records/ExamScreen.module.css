@@ -468,10 +468,14 @@
 }
 
 .choosing > .recordHead .headActs {
+  flex: none;
   align-items: center;
+  font-size: var(--zero-font-size-sub);
 }
 
+/* 3列の幅でも、選んでいない欄の名前とボタンを1段に収める。ボタンは縮めない（CF-V4） */
 .choosing > .recordHead button {
+  flex: none;
   min-height: var(--zero-control-height-small);
 }
 

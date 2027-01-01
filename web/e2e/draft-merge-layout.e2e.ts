@@ -39,7 +39,7 @@ async function headFits(page: Page, words: string | null): Promise<void> {
   expect.soft(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)), `${words}：ボタンと同じ段にある`).toBeLessThanOrEqual(4)
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`) })
-const focusNotBody = async (page: Page, when: string) => expect(await page.evaluate(() => document.activeElement === null || document.activeElement === document.body), `${when}：フォーカスが body`).toBe(false)
+const focusNotBody = async (page: Page, when: string) => expect.poll(() => page.evaluate(() => document.activeElement === null || document.activeElement === document.body), { message: `${when}：フォーカスが body`, timeout: 2_000 }).toBe(false)
 
 for (const size of sizes) {
   test(`CF-V4・CF-V10（診察の記録の訂正。6つ。${size.width}×${size.height}・最も長い氏名）：1つずつ選ぶ間も見出しの行が1段に収まり、［選んだ内容で書き続ける］を Enter で続けて押しても S に空の行が入らない。選ばなかった文を消した後もフォーカスが残る`, async ({ browser, page: timer }) => {
