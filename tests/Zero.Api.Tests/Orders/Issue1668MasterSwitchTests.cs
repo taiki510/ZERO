@@ -81,7 +81,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
 
         // 書きかけ：写し済みの行には印が付き、確定は止まる。古い版の行は足せない
         var mine = (await ListRxOkAsync(s.Physician, encounter))["myDrafts"]!.AsArray().Single(d => (string)d!["prescriptionId"]! == draft)!;
-        Assert.Contains("release-outdated", ReviewLine(mine, 1).ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("\"availability\":\"release-outdated\"", mine.ToJsonString(), StringComparison.Ordinal);
         var stopped = await FinalizeRxAsync(s.Physician, draft, patient, encounter, draftRevision);
         Assert.Equal(HttpStatusCode.Conflict, stopped.StatusCode);
         var (another, anotherRevision) = await CreateRxOkAsync(s.Physician, encounter, patient);

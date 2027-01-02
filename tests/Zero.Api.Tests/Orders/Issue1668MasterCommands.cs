@@ -354,7 +354,7 @@ internal sealed class CommitCuttingProxy : IAsyncDisposable
             {
                 var chunk = tail + Encoding.Latin1.GetString(buffer, 0, read);
                 wrote |= Regex.IsMatch(chunk, @"\b(INSERT\s+INTO|UPDATE)\s+orders\.", RegexOptions.IgnoreCase);
-                if (_armed && wrote && chunk.Contains("COMMIT", StringComparison.OrdinalIgnoreCase))
+                if (_armed && wrote && Regex.IsMatch(chunk, @"\bCOMMIT\b", RegexOptions.IgnoreCase))
                 {
                     _armed = false;
                     Cuts++;

@@ -219,7 +219,7 @@ public sealed class Issue1668MasterLoadTests : Issue1668TestBase
         await AssertUnchangedSinceAsync(before, "読み込み直し");
     }
 
-    public static TheoryData<string> Changes => ["含量", "単位の桁", "用法の回数", "カナ", "項目の順番"];
+    public static TheoryData<string> Changes => ["含量", "単位の桁", "用法の回数", "カナ", "項目の順番", "公開日"];
 
     [Theory]
     [MemberData(nameof(Changes))]
@@ -237,6 +237,7 @@ public sealed class Issue1668MasterLoadTests : Issue1668TestBase
             case "含量": drug["strength"]!["amount"] = "25"; break;
             case "単位の桁": drug["units"]![1]!["decimals"] = 2; break;
             case "用法の回数": (file["usages"]![0]!["timings"], file["usages"]![0]!["timesPerDay"]) = (new JsonArray(), 4); break;
+            case "公開日": file["publishedOn"] = "2027-01-02"; break;
             case "カナ": drug["nameKana"] = "カクウノチガウクスリ"; break;
             default: (drug["strength"]!.AsObject()["amount"], drug["strength"]) = ("250", new JsonObject { ["unit"] = "mg", ["amount"] = "250" }); break; // 同じ中身でも、書き方が違えば要約値が違う（4.1節）
         }
