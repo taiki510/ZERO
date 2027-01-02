@@ -73,6 +73,7 @@
 | [0065](0065-staff-change-approval-and-admin-counting.md) | 職種の変更はすべて申請と決定の組で行い、管理者の付け外しなどの守る変更は兼務を許していても別の管理者の承認を要する。管理者の利用停止は1人で即時にできるが、停止した人も「別の管理者」に数え続ける。申請の後に申請者の状態・職種・資格情報が変わった申請は、二度と承認できない | 提案 | #84（設計メモ `docs/specs/staff-administration.md`。`authorization.md` 7.1節の限界を塞ぐ） |
 | [0066](0066-measurement-item-name-is-immutable.md) | 測定の項目の名前も、単位・桁と同じく、作った後に変えない。版に名前の写しは持たせず、API と DB のトリガーで断る | 提案 | #1244（設計メモ `docs/specs/preinterview.md` 17節。ADR-0043 の決定2に名前を足す） |
 | [0067](0067-screen-user-match-on-every-authenticated-request.md) | 画面が表示している利用者を、認証の要る全部の要求（読みを含む）でヘッダーに申告させ、セッションの利用者（医療機関を含む）と違えば共通の入口で断る。1回のページの読み込みは1人の利用者にだけ結び付ける | 採用 | #1287（設計メモ `docs/specs/session-user-match.md`） |
+| [0068](0068-lab-order-number-and-specimen-collection.md) | 検査の指示に短い依頼番号（検査用の数字つき）を付けて結果の照合のキーにし、採取は検体の種類ごとの追記だけの行で持つ。取り違えで無効にした採取がある指示には自動で結び付けない。提出の記録と、採取をきっかけにした会計への送信は後に回す | 提案 | #1629（設計メモ `docs/specs/specimen-collection.md`。ADR-0045 の決定4の照合に番号の読み方と条件を足す） |
 
 ## 書き方
 

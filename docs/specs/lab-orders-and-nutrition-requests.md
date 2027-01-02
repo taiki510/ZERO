@@ -482,7 +482,7 @@ API：
 | 後のもの | 受け方 |
 | --- | --- |
 | 検査結果（M3-04） | 結果は `lab_order_id` と `patient_id` で指示を指す（`UNIQUE (tenant_id, id, patient_id)` を参照先に）。`progress` の `ResultAvailable` を結果の事実から決める（4.3） |
-| 検体の採取・提出（REQ-411） | 追記だけの出来事の表を足し、`progress` に値を足す（4.3）。ラベルは `lab_test.specimen` と指示の ID を使う |
+| 検体の採取・提出（REQ-411） | 追記だけの出来事の表を足し、`progress` に値を足す（4.3）。ラベルは `lab_test.specimen` と指示の ID を使う。→ #1629 で決めた：事実ごとの表に分け、ラベルには指示の ID でなく短い依頼番号を刷る。提出は後に回す（`specimen-collection.md`、ADR-0068） |
 | 検査の指示の訂正 | 処方メモ 15.5 の形（下書きの試みの番号、生きている下書きの一意、勧告ロックとトリガー）を足し、`CHECK (version_number = 1)` を外す。結果との関係は M3-04 の設計に従う |
 | 栄養指導の記録（M3-09） | 記録が依頼を `(nutrition_request_id, patient_id)` で指す（記録の患者と依頼の患者の照合）。一覧に「記録あり」を Orders → Records の読みで足す。（#538 で決めた：記録の行に依頼の ID と依頼した医師の写しを持ち、Records が定め Orders が実装する口で、2つの受付の行のロックの下で患者・状態を照らす。スキーマをまたぐ外部キーは張らない。`nutrition-records.md` 3.2・6.1、ADR-0053） |
 | 会計連携（M3-14） | `lab_test` に請求用のコードを足し、確定した指示を Orders の公開の読みで BillingLink に渡す。→ #543 で決めた：送るのは検査の日が「当日」の指示だけ。「次回の受診時」「日付」は送らない（REQ-411 の採取の記録で足す）。栄養指導の依頼は送らず、記録を送る（`billing-medical-data.md` 12節、ADR-0058） |
