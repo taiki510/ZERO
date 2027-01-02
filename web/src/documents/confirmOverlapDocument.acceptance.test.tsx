@@ -58,6 +58,15 @@ const goOther = () => click(within(banner()).getByRole('button', { name: '患者
 const logout = () => click(screen.getByRole('button', { name: 'ログアウト' }))
 const toConfirm = () => click(checkButton())
 const finalizeTitle = () => /確定する/
+/**
+ * 窓が出るまで待ち、開いた直後の副作用まで流す。waitFor は窓が DOM に入った時点で戻るが、窓へフォーカスを移すのは Dialog の useEffect で、
+ * 次のタスクになりうる（混んだ CI で、フォーカスが後ろのボタンに残ったまま照らして落ちた。#1686）。
+ */
+async function waitForWindow(find: () => HTMLElement | null) {
+  await waitFor(() => expect(find()).not.toBeNull())
+  await pause()
+}
+const anyWindow = () => screen.queryByRole('dialog')
 
 function expectNeverConfirmed(desk: Desk) {
   expect(shownWindows().filter((t) => /確定する/.test(t)), `出た窓：${shownWindows().join(' → ')}`).toEqual([])
@@ -68,7 +77,7 @@ function expectNeverConfirmed(desk: Desk) {
 async function confirmAgain(desk: Desk) {
   expect(box('行動の目標').value).toBe(written)
   toConfirm()
-  await waitFor(() => expect(finalizeDialog()).not.toBeNull())
+  await waitForWindow(finalizeDialog)
   const d = expectOnly(finalizeTitle())
   expect(d.textContent).toContain(written)
   press('確定する', d)
@@ -153,8 +162,7 @@ describe('#1322 文書の確定：離れる前の確かめが出る（保存で�
     await waitFor(() => expect(save.arrived()).toBe(true))
     desk.answer(savePut, server500)
     await save.release()
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull())
-    await pause()
+    await waitForWindow(anyWindow)
     const d = expectOnly(title)
     expectNeverConfirmed(desk)
     press('この画面に残る', d)
@@ -224,11 +232,11 @@ describe('#1322 文書の確定：準備の間に、開く理由の窓が出た�
     const { desk } = await writingNow()
     desk.answer(documentRead, reasonNeeded)
     toConfirm()
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull())
+    await waitForWindow(anyWindow)
     expectOnly(reasonTitle)
     expectNeverConfirmed(desk)
     await choose()
-    await waitFor(() => expect(finalizeDialog()).not.toBeNull())
+    await waitForWindow(finalizeDialog)
     const d = expectOnly(finalizeTitle())
     expect(d.textContent).toContain(written)
     expect(shownWindows().filter((t) => /確定する/.test(t))).toHaveLength(1)
@@ -246,7 +254,7 @@ describe('#1322 文書の確定：ほかの窓がなく、離れてもいない�
     fireEvent.click(checkButton())
     await waitFor(() => expect(save.arrived()).toBe(true))
     await save.release()
-    await waitFor(() => expect(finalizeDialog()).not.toBeNull())
+    await waitForWindow(finalizeDialog)
     const d = expectOnly(finalizeTitle())
     const send = within(d).getByRole('button', { name: '確定する' })
     fireEvent.click(send)
