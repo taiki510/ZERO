@@ -1,5 +1,6 @@
 // #1641（会計連携の診療科・医師の対応づけ。管理者）の通し試験。患者・診療科はすべて架空。
 //   - 足した診療科の受付は、対応がないので会計へ送れない → 管理者が画面で対応づける → 同じ受付が送れる（本物のサーバー・レセコンの模擬）
+//   - 別の管理者が先に変えた（409）直後の2回目の Enter・2度押しは送らない。［もう一度読み込む］で読めたら見出しへ移る
 //   - 1366×660 と 1920×1080 で、開いた欄の入力欄・注意の全文・［保存する］が手で送らずに一緒に見える
 // 診療科は医療機関で1つの設定なので、足したものは終わりに「使わない」にする。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e billing-mappings
@@ -84,3 +85,57 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1920, height: 1080 }]
     }
   })
 }
+
+test('#1641：別の管理者が先に変えた直後の2回目の Enter・2度押しは、上書きしない。読み直した後のフォーカスは見出し', async ({ browser }) => {
+  const name = `架空の科${suffix()}`
+  const code = suffix().slice(0, 5)
+  const admin = await staffPage(browser, 'dev-admin')
+  const page = admin.page
+  await page.setViewportSize({ width: 1366, height: 660 })
+  const made = (await apiOk(page, 'POST', '/api/admin/departments', { requestId: crypto.randomUUID(), name, displayOrder: 9100 })) as unknown as { departmentId: string; displayOrder: number; revision: number }
+  try {
+    await relink(page, made.departmentId, `A${code}`)
+    await page.reload()
+    await button(nav(page), /^会計連携の設定/).click()
+    await button(page, `「${name}」を変える`).click()
+    const group = page.getByRole('group', { name: `「${name}」の対応` })
+    await group.getByRole('textbox', { name: 'レセコンの診療科コード' }).fill(`E${code}`)
+    const reason = group.getByRole('textbox', { name: /^変える理由/ })
+    await reason.fill('架空の理由')
+    const notice = group.getByText('ほかの変更が先に保存されています。保存していません。')
+
+    await relink(page, made.departmentId, `B${code}`)
+    await reason.press('Enter')
+    await expect(group.getByText(`今のコードは「B${code}」です。`)).toBeVisible()
+    await expect(button(group, '保存する')).toBeEnabled()
+    await expect.poll(() => notice.evaluate((el) => document.activeElement?.contains(el) ?? false), { message: '知らせへ移る' }).toBe(true)
+    await page.keyboard.press('Enter')
+
+    // 知らせが出たままのもう一度の 409 は、ボタンの位置が動かないので、2度押しが同じボタンに届く
+    await relink(page, made.departmentId, `C${code}`)
+    await page.waitForTimeout(1_100) // 応答から1秒の内の押しは受けない
+    await button(group, '保存する').click()
+    await expect(group.getByText(`今のコードは「C${code}」です。`)).toBeVisible()
+    await relink(page, made.departmentId, `D${code}`)
+    await button(group, '保存する').scrollIntoViewIfNeeded()
+    const box = (await button(group, '保存する').boundingBox())!
+    await page.waitForTimeout(1_100)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(group.getByText(`今のコードは「D${code}」です。`)).toBeVisible()
+    await expect(button(group, '保存する')).toBeEnabled()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForTimeout(500)
+    expect(await departmentCode(page, made.departmentId), '2回目は送らない').toBe(`D${code}`)
+
+    await page.route('**/api/billing/mappings', (route) => route.fulfill({ status: 500, body: '' }))
+    await page.reload()
+    await button(nav(page), /^会計連携の設定/).click()
+    await expect(page.getByText('診療科と医師の対応を読み込めませんでした（対応がないのではありません）。')).toBeVisible()
+    await page.unroute('**/api/billing/mappings')
+    await button(page, 'もう一度読み込む').press('Enter')
+    await expect(page.getByRole('heading', { name: '診療科の対応' })).toBeFocused()
+  } finally {
+    await apiOk(page, 'PUT', `/api/admin/departments/${made.departmentId}`, { name, displayOrder: made.displayOrder, active: false, expectedRevision: made.revision })
+    await admin.close()
+  }
+})
