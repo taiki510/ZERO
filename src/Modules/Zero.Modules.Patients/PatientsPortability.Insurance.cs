@@ -317,7 +317,9 @@ internal sealed partial class PatientsPortableSection
 
             _ = row.Uuid("requestId");
             var recordedAt = row.Timestamp("recordedAt");
-            if (row.Date("verifiedOn") > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(recordedAt, ClinicTimeZone)))
+            // 確かめた日はアプリの時計、記録した日時は DB の時計で書く。記録した日時に幅を足した時刻の日本の日付より後なら拒む（tenant-import-retry.md 7.2節の (2)。#337、#1634）。
+            var verifiedFrom = TimeZoneInfo.ConvertTimeToUtc(row.Date("verifiedOn").ToDateTime(TimeOnly.MinValue), ClinicTimeZone);
+            if (!tolerance.Accepts(row.Source("verifiedOn", VerifiedOnAfterRecordedRule), verifiedFrom > recordedAt ? verifiedFrom - recordedAt : TimeSpan.Zero))
             {
                 throw row.Violation("verifiedOn", VerifiedOnAfterRecordedRule);
             }

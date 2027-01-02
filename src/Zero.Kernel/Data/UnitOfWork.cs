@@ -223,7 +223,21 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
 
     public async Task CommitAsync(CancellationToken cancellationToken)
     {
-        var transaction = _transaction ?? throw NotActive();
+        await RunBeforeCommitAsync(cancellationToken);
+        await SendCommitAsync();
+    }
+
+    /// <summary>
+    /// コミットの直前の処理（監査の記録など）を行う。失敗したら取り消して例外を出す。医療機関の取り込み（<see cref="ImportUnitOfWork"/>）は、
+    /// この後に DB の役割を戻してから <see cref="SendCommitAsync"/> を呼ぶ（docs/specs/tenant-import-retry.md 4節の T6〜T9）。
+    /// </summary>
+    internal async Task RunBeforeCommitAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is null)
+        {
+            throw NotActive();
+        }
+
         try
         {
             foreach (var step in _beforeCommit.ToList())
@@ -236,7 +250,12 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
             await RollbackQuietlyAsync();
             throw;
         }
+    }
 
+    /// <summary>COMMIT を送る（<see cref="RunBeforeCommitAsync"/> の後）。</summary>
+    internal async Task SendCommitAsync()
+    {
+        var transaction = _transaction ?? throw NotActive();
         try
         {
             // COMMIT は要求の取り消し（接続の切断）で止めない。止めると、送った後に結果が分からない状態を自分で作る。

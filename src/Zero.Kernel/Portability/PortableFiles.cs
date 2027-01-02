@@ -367,15 +367,22 @@ public sealed class PortableFolderReader : IPortableReader
     private readonly JsonObject _manifest;
     private readonly string _folder;
 
-    private PortableFolderReader(string folder, JsonObject manifest, Dictionary<string, IReadOnlyList<PortableRow>> rows, Dictionary<string, IReadOnlyList<PortableBlob>> blobs)
+    private PortableFolderReader(string folder, JsonObject manifest, string manifestSha256, Dictionary<string, IReadOnlyList<PortableRow>> rows, Dictionary<string, IReadOnlyList<PortableBlob>> blobs)
     {
         _folder = folder;
         _manifest = manifest;
+        ManifestSha256 = manifestSha256;
         _rows = rows;
         _blobs = blobs;
     }
 
     public JsonObject Manifest => _manifest;
+
+    /// <summary>
+    /// 目録のファイルの SHA-256（小文字の16進64桁）。目録はほかの全部のファイルのハッシュ値を持つので、どれか1つでも違えば変わる
+    /// （取り込みの記録 tenancy.import_event。docs/specs/tenant-import-retry.md 6.1節）。
+    /// </summary>
+    public string ManifestSha256 { get; }
 
     public IReadOnlyList<PortableRow> Rows(PortableItemType itemType)
     {
@@ -397,9 +404,10 @@ public sealed class PortableFolderReader : IPortableReader
         }
 
         JsonObject manifest;
+        var manifestBytes = await File.ReadAllBytesAsync(manifestFile, cancellationToken);
         try
         {
-            manifest = JsonNode.Parse(StrictUtf8.GetString(await File.ReadAllBytesAsync(manifestFile, cancellationToken)))?.AsObject()
+            manifest = JsonNode.Parse(StrictUtf8.GetString(manifestBytes))?.AsObject()
                        ?? throw new PortableImportException(ManifestPath, null, null, "manifest.not_object");
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or DecoderFallbackException)
@@ -514,7 +522,7 @@ public sealed class PortableFolderReader : IPortableReader
             rows[type.Name] = ParseLines(type, bytes, count, formatVersion);
         }
 
-        return new PortableFolderReader(folder, manifest, rows, blobs.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PortableBlob>)kv.Value, StringComparer.Ordinal));
+        return new PortableFolderReader(folder, manifest, Convert.ToHexStringLower(SHA256.HashData(manifestBytes)), rows, blobs.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PortableBlob>)kv.Value, StringComparer.Ordinal));
     }
 
     public IReadOnlyList<PortableBlob> Blobs(PortableItemType itemType)

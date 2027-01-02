@@ -185,8 +185,9 @@ internal sealed partial class OrdersPortableSection
         }
 
         await staffCheck.RequireAllAsync(uses, cancellationToken);
-        var waiverStaff = await staffCheck.CheckAsync(
-            waivers.Select(w => Use(w.Row.Id<StaffId>("recordedBy"), w.Row.Timestamp("recordedAt"), Operation.OrderConfirm)).ToList(), cancellationToken);
+        var waiverStaff = await staffCheck.CheckRowsAsync(
+            [.. waivers.Select(w => (w.Row, "recordedBy", Use(w.Row.Id<StaffId>("recordedBy"), w.Row.Timestamp("recordedAt"), Operation.OrderConfirm)))],
+            OrdersPortability.SlipWaiverMismatchRule, cancellationToken);
         for (var i = 0; i < waivers.Count; i++)
         {
             if (waiverStaff[i] != PortableStaffCheckResult.Ok)
