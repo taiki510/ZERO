@@ -67,8 +67,8 @@ case "$all" in
       *sbom-image.cdx.json:*)
         if [[ -n "${FAKE_FOUND:-}" ]]; then
           m="$( { hit libc6 CVE-1 High fixed; hit libc-bin CVE-1 High fixed; hit perl-base CVE-2 Low not-fixed; hit perl-modules CVE-2 Critical not-fixed; hit zlib1g CVE-3 Unknown not-fixed; } | jq -cs .)"
-          base "$m"
-        else base '[]' "${FAKE_IMAGE_DEBIAN:-13}"; fi ;;
+          base "$m" 13.8
+        else base '[]' "${FAKE_IMAGE_DEBIAN:-13.8}"; fi ;;
       *) base '[]' ;;
     esac ;;
   *) echo "偽の docker：知らない呼び出し：$*" >&2; exit 99 ;;
@@ -174,7 +174,7 @@ cannot "脆弱性の情報を取れないと止まる" "脆弱性の情報を取
 cannot "照らし合わせが失敗すると止まる" "照らし合わせに失敗した" FAKE_SCAN_RC=1
 cannot "情報が有効でないと止まる" "照らし合わせの結果を読めない" FAKE_DB_VALID=false
 cannot "部品表から OS の種類を読めないと止まる" "OS の種類（Debian）を読めていない" FAKE_DISTRO=
-cannot "イメージの Debian の版が見本と違うと止まる" "イメージの Debian の版が見本と違う" FAKE_IMAGE_DEBIAN=14
+cannot "イメージの Debian の大きい版が見本と違うと止まる（13.8 と 13 は同じとみなす）" "イメージの Debian の大きい版が見本と違う" FAKE_IMAGE_DEBIAN=14.1
 for p in libssl3t64 Microsoft.AspNetCore.App.Runtime.linux-x64 Newtonsoft.Json lodash; do
   cannot "見本の $p を見つけられないと止まる" "見本の $p の" "FAKE_SAMPLE_MISS=$p"
   jq -e --arg p "$p" 'any(.components[]; .name == $p)' "$src/scripts/release-sample.cdx.json" >/dev/null || ng "見本に $p がない"

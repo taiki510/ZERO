@@ -241,10 +241,10 @@ cmd_check() {
   step "部品表の照らし合わせ"
   scan "$dir/sbom-image.cdx.json" "$work/image.json"
   scan "$dir/sbom-app.cdx.json" "$work/app.json"
-  # OS の種類を読めないと、OS の部品の脆弱性が1件も出ない。版が見本と違うと、その版の情報があることを見本で確かめたことにならない
+  # OS の種類を読めないと、OS の部品の脆弱性が1件も出ない。大きい版（13.8 なら 13）が見本と違うと、その版の情報があることを見本で確かめたことにならない
   jq -e '.distro.name == "debian" and (.distro.version | length > 0)' "$work/image.json" >/dev/null || die "部品表から OS の種類（Debian）を読めていない"
-  jq -es '.[0].distro.version == .[1].distro.version' "$work/image.json" "$work/sample.json" >/dev/null \
-    || die "イメージの Debian の版が見本と違う。土台の版を上げたなら、$sample と sample_expected も同じ版の部品に直す"
+  jq -es 'map(.distro.version | split(".")[0]) | .[0] == .[1]' "$work/image.json" "$work/sample.json" >/dev/null \
+    || die "イメージの Debian の大きい版が見本と違う。土台の版を上げたなら、$sample と sample_expected も同じ版の部品に直す"
   mkdir -p "$out"
   cp "$work"/*.json "$out/"
 
