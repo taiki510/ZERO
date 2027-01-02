@@ -341,7 +341,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);          // order.confirm を持たない
         await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を外す）", Role.Dietitian);            // lab_result.import を持たない
         await PutRolesApprovedAsync(s.Admin2, s.Admin1, s.AdminStaff1.StaffId, "試験のため（管理者の職種を外す）", Role.Physician); // 管理者を外すので、もう1人の管理者（本人）の承認が要る（#84）。         // settings.update を持たない
-        var roleGapAt = await PassRoleGapAsync((s.Admin2, s.AdminStaff2));
+        var roleGapAt = await PassRoleGapAsync(s.Everyone);
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
         await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を戻す）", Role.Clerk);
         await PutRolesAsync(s.Admin2, s.AdminStaff1.StaffId, "試験のため（管理者の職種を戻す）", Role.Admin, Role.Physician);

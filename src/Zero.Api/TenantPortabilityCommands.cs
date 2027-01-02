@@ -350,7 +350,7 @@ internal static class TenantPortabilityCommands
         switch (exception)
         {
             case PortableImportException refused:
-                await output.WriteLineAsync($"{refused.Message}。{TryAgain}");
+                await output.WriteLineAsync(refused.Message + TryAgain);
                 await WriteWidenGuidanceAsync(tolerance, refused, output);
                 return RecordableRule(refused.Rule);
 

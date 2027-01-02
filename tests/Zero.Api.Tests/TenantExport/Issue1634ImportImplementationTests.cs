@@ -54,6 +54,13 @@ public sealed class Issue1634ImportImplementationTests : Issue1634ImportRetryTes
         AssertOneImport(await EventsAsync(target.Database), folder, s.Tenant.Id, "failed", "import.interrupted");
         await AssertNoContentLeaksAsync(target, s, output);
 
+        // 規則で拒んだときは、拒んだ行と規則に続けて、取り消したことと、やり直せることを1つの文章で出す（8節）
+        var tampered = Clone(folder);
+        TamperAttendingPhysician(tampered, s);
+        var (refusedExit, refused) = await ImportAsync(target, tampered);
+        Assert.Equal(1, refusedExit);
+        Assert.Contains($"規則 role.not_held_at_time に反しています。{RolledBack}。原因を直せば、同じ DB でもう一度取り込めます。", refused, StringComparison.Ordinal);
+
         await ImportOkAsync(target, folder);
         await AssertImportedAsync(target, s.Tenant.Id);
     }

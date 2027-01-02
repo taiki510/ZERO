@@ -254,7 +254,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         // 時点の職種の細工のため、管理栄養士が職種を持たなかった間を変更の履歴に作る（NX3。変更は管理者二）
         Clock.Advance(TimeSpan.FromMinutes(1));
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を外す）", Role.Clerk);
-        var roleGapAt = await PassRoleGapAsync((s.Admin2, s.AdminStaff2));
+        var roleGapAt = await PassRoleGapAsync(s.Everyone);
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を戻す）", Role.Dietitian);
 
         return new NgScenario(s, dietitian, eA, eB, q1, q2, q3, q4, g1, g1v1, g1v2, g2, g2v1, g3, g3v1, g4, g4v1, g5, g6, p1Version, roleGapAt);

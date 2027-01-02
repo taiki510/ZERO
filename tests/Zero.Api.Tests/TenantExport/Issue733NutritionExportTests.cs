@@ -179,7 +179,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
         Clock.Advance(TimeSpan.FromMinutes(1));
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);   // order.nutrition_request.confirm を持たない
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を外す）", Role.Clerk);          // record.nutrition.write を持たない
-        var roleGapAt = await PassRoleGapAsync((s.Admin2, s.AdminStaff2));
+        var roleGapAt = await PassRoleGapAsync([.. s.Everyone, (dietitianBrowser, dietitian)]);
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を戻す）", Role.Dietitian);
 
