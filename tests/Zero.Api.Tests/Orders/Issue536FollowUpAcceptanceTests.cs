@@ -585,7 +585,7 @@ public sealed partial class Issue536FollowUpAcceptanceTests : Issue536LabFollowU
     public async Task Issue1670_updating_a_kind_without_the_values_seen_before_is_refused_and_physicians_cannot_update()
     {
         var f = await LfSetupAsync();
-        JsonObject Body(JsonNode? expected) => new()
+        static JsonObject Body(JsonNode? expected) => new()
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["name"] = "後から送った名前", ["active"] = true, ["displayOrder"] = 2, ["expected"] = expected,
         };
