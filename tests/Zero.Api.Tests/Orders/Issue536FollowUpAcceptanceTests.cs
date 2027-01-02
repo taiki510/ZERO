@@ -538,6 +538,29 @@ public sealed partial class Issue536FollowUpAcceptanceTests : Issue536LabFollowU
 
     // ---------- #1670 ----------
 
+    [Fact]
+    [Trait("Req", "REQ-605-1")]
+    public async Task Issue1670_without_seeded_kinds_a_kind_registered_with_the_screen_body_can_be_chosen_and_instructed_by_a_physician()
+    {
+        var v = await LvSetupAsync(); // 種類を1件も入れない（種まきなしで開業した医療機関）
+        var reportId = await LinkedReportAsync(v, "Z1670-1", 1);
+        await ReviewCurrentOkAsync(v.DoctorB, reportId, v.C.P1);
+        var before = JsonNode.Parse(await (await v.Admin.GetAsync("/api/admin/lab-followup-kinds")).Content.ReadAsStringAsync(Ct))!;
+        Assert.Empty(before["items"]!.AsArray());
+
+        var created = await v.Admin.PostAsync("/api/admin/lab-followup-kinds", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["code"] = "k_" + Guid.NewGuid().ToString("N")[..30], ["name"] = "受診時に説明",
+            ["handling"] = "explain_at_visit", ["assigneeRole"] = "physician", ["active"] = true, ["displayOrder"] = 10,
+        });
+        AssertSuccess(created);
+
+        var choices = JsonNode.Parse(await (await v.DoctorA.GetAsync("/api/lab-followup-kinds")).Content.ReadAsStringAsync(Ct))!;
+        var kind = Assert.Single(choices["items"]!.AsArray())!;
+        Assert.Equal("受診時に説明", (string?)kind["name"]);
+        await InstructOkAsync(v.DoctorA, reportId, v.C.P1, Guid.Parse((string)kind["kindId"]!));
+    }
+
     [Theory]
     [Trait("Req", "REQ-605-2")]
     [InlineData("別の名前", true, 2)]
