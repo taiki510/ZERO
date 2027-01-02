@@ -44,7 +44,7 @@ public sealed class Issue1629LabOrderNumberUnitTests
     [Theory]
     [InlineData("K0000013")]
     [InlineData("k0000013")]
-    [InlineData("Ｋ００００００１３")]
+    [InlineData("Ｋ０００００１３")]
     [InlineData("ｋ0000013")]
     [InlineData(" K 000-0013 ")]
     [InlineData("K　0000013")]
