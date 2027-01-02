@@ -4,10 +4,11 @@
 // 患者と受付は本物のサーバーに作る。照らしの答えと待ちは、ブラウザの中で応答だけを差し替える（書き込みはサーバーに届けない）。架空のデータだけを使う。
 // 模擬のレセコンの台帳に置く4人（通る・違う・いない・性別を比べられない）が要るもの（OA-V1 の目印の値、OA-V5、OA-V17(b) の通し）は、台帳の架空データができる実装の PR で足す。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e --grep 1636
-import type { Locator, Page, Route } from '@playwright/test'
+import type { Browser, Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { layoutSettled } from './support/layout.ts'
+import { physicianRecord, soap, staffPage, startExamination } from './support/nutrition.ts'
 import { expectSeen, unseen } from './support/visible.ts'
 import { hiddenBecause as hiddenInWindow } from './support/visibleInWindow.ts'
 
@@ -42,7 +43,7 @@ async function prepare(page: Page, sex: 'male' | 'unknown' = 'male'): Promise<Vi
   }
   const p = await register('1958-03-14')
   await register('1958-03-15') // 同じ読みの印
-  const options = (await (await page.request.get('/api/reception/options')).json()) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const options = (await (await page.request.get('/api/reception/options', { headers: await apiHeaders(page) })).json()) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
   const encounter = await post(page, '/api/encounters', {
     requestId: crypto.randomUUID(),
     patientId: p.patientId,
@@ -53,6 +54,15 @@ async function prepare(page: Page, sex: 'male' | 'unknown' = 'male'): Promise<Vi
   })
   expect(encounter.status, '準備：受付').toBeLessThan(400)
   return { patientId: String(p.patientId), encounterId: String(encounter.json.encounterId), raw: String(p.patientNumber), number: String(p.patientNumber).padStart(7, '0'), name: '試験　長名太郎左衛門', birthDate: '1958-03-14' }
+}
+
+/** 医師が診察を始め、記録を確定する（来院を送れるのは「診察終了」の受付だけ。visit-flow.md）。 */
+async function finishExamination(browser: Browser, v: Visit): Promise<void> {
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const own = { ...v, kana: '' }
+  await startExamination(doctor.page, own)
+  await physicianRecord(doctor.page, own, soap('架空'))
+  await doctor.close()
 }
 
 async function overlay(page: Page, url: string, change: (body: Json) => Json): Promise<void> {
@@ -147,9 +157,10 @@ for (const size of sizes) {
     await expectSeen([[`${when}：確かめの欄`, d.getByRole('checkbox')]])
   })
 
-  test(`#1636 OA-V7・V10・V16（来院。合わない）・HZ-106・HZ-107：${when} で、止まった直後と、応答なしの後の確かめ直しで止まり「未送信」と分かった後のどちらでも、理由と「レセコンにも入れないで」の全部が見え、フォーカスが残る`, async ({ page }) => {
+  test(`#1636 OA-V7・V10・V16（来院。合わない）・HZ-106・HZ-107：${when} で、止まった直後と、応答なしの後の確かめ直しで止まり「未送信」と分かった後のどちらでも、理由と「レセコンにも入れないで」の全部が見え、フォーカスが残る`, async ({ browser, page }) => {
     await page.setViewportSize(size)
     const v = await prepare(page)
+    await finishExamination(browser, v)
     await linked(page, v)
     let count = 0
     await answer(page, `**/api/encounters/${v.encounterId}/billing-submissions`, async (route) => {
@@ -177,9 +188,10 @@ for (const size of sizes) {
     expect(count).toBe(3)
   })
 
-  test(`#1636 OA-V11（来院。位置とフォーカス）・HZ-107：${when} で、照会の待ちが終わっても、［照会する］・次の節の位置とフォーカスが動かず、手で入れないよう言う文が見え続ける`, async ({ page }) => {
+  test(`#1636 OA-V11（来院。位置とフォーカス）・HZ-107：${when} で、照会の待ちが終わっても、［照会する］・次の節の位置とフォーカスが動かず、手で入れないよう言う文が見え続ける`, async ({ browser, page }) => {
     await page.setViewportSize(size)
     const v = await prepare(page)
+    await finishExamination(browser, v)
     await linked(page, v)
     await overlay(page, `**/api/encounters/${v.encounterId}/billing-submissions`, (body) => {
       const last = { submissionId: '00000000-0000-4000-8000-000000001636', attemptNumber: 1, mode: 'send', startedAt: new Date().toISOString(), finishedAt: null, outcome: 'unknown', errorCode: null, unknownCause: 'timeout' }
