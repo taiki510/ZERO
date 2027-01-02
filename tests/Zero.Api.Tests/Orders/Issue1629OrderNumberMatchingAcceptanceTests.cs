@@ -53,7 +53,7 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
         Assert.Null(await ImportOneAsync(c, "NO-1", rows[0], c.O1, c.P1));
         Assert.Null(await ImportOneAsync(c, "NO-2", rows[1], c.O2, c.P2));
         Assert.Equal("K0000013", await ScalarAdminAsync("SELECT order_ref_text FROM orders.lab_report WHERE accession_no = 'NO-1'")); // 届いた文字のまま残る
-        Assert.Equal("resulted", await ProgressOfAsync(c.S.Physician, c.E1, c.O1));
+        Assert.Equal("ResultAvailable", await ProgressOfAsync(c.S.Physician, c.E1, c.O1));
 
         var before = await RowsAsync(c.S.Tenant);
         var again = await ImportOkAsync(c.S.Clerk, Batch(rows));
