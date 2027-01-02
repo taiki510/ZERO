@@ -21,7 +21,7 @@ public enum TenantEnvironmentKind
 }
 
 /// <summary>
-/// 3つの門（職員・患者番号・外部への送信）が共通に使う判定（5.3、ADR-0071）。門ごとの確かめの行は、門を持つモジュールが自分の表から読む。
+/// 3つの門（職員・患者番号・外部への送信）が共通に使う判定（5.3、ADR-0072）。門ごとの確かめの行は、門を持つモジュールが自分の表から読む。
 /// <see cref="Round"/> は「回」（環境の記録の行の ID）。<see cref="TenantEnvironmentKind.Unknown"/> では null。
 /// </summary>
 public sealed record TenantEnvironment(TenantEnvironmentKind Kind, Guid? Round, DateTimeOffset? RecoveredTo)
