@@ -16,7 +16,7 @@ internal sealed record EnvironmentNotice(bool Reviewing, DateTimeOffset? Restore
 }
 
 /// <summary>
-/// 職員を入れる門（docs/specs/db-backup-restore.md 5.3・6.2、ADR-0071、#1643）。ログインと、要求ごとのセッションの確かめの両方が見る。
+/// 職員を入れる門（docs/specs/db-backup-restore.md 5.3・6.2、ADR-0072、#1643）。ログインと、要求ごとのセッションの確かめの両方が見る。
 /// 閉じている間に入れるのは、この回の見直し役（運用者のコマンドが戻した・作った管理者）だけ。
 /// </summary>
 internal sealed record StaffDoor(TenantEnvironment Environment, bool IsOpen, bool IsReviewer)

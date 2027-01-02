@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 namespace Zero.Api.Tests.Access;
 
 /// <summary>
-/// 環境の記録（platform.environment_event）の行を書き直す移行と、この表への外部キーを止める（docs/specs/db-backup-restore.md 5.2、ADR-0071、#1643）。
+/// 環境の記録（platform.environment_event）の行を書き直す移行と、この表への外部キーを止める（docs/specs/db-backup-restore.md 5.2、ADR-0072、#1643）。
 /// 行を書き直すと、行を書いたトランザクション（xmin）が残した番号と合わなくなり、動いている環境の門が閉じて、診療を始められなくなる。
 /// 許す文だけを並べる（並べていない文は、書き直さないものでも落ちる。足すときは、行の xmin が変わらないことを確かめてからここに足す）。
 /// 移行の外で表を書き直す操作（手での UPDATE など）は見ていない。

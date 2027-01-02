@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Zero.Modules.Platform.Migrations
 {
     /// <summary>
-    /// 環境の記録（#1643、docs/specs/db-backup-restore.md 5.2、ADR-0071）。表は EF のモデルに入れない（<see cref="EnvironmentRecords"/> の説明）。
+    /// 環境の記録（#1643、docs/specs/db-backup-restore.md 5.2、ADR-0072）。表は EF のモデルに入れない（<see cref="EnvironmentRecords"/> の説明）。
     /// <para>この表の行を書き直す移行（列の型の変更、UPDATE、書き直す既定値の付いた列の追加）を後から作ってはならない：行の xmin が変わり、
     /// 動いている環境の門が閉じる。足してよいのは、NULL でよい列だけ。この表へ、ほかの表から外部キーを張らない（pg_restore --clean が作り直せなくなる）。</para>
     /// <para>始めからの環境の行（initial）は、ここに書かない：この表ができる前の世代を戻して移行したときに、門が最初から開く。書くのは DatabaseMigrator。</para>

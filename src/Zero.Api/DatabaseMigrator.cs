@@ -35,7 +35,7 @@ internal static class DatabaseMigrator
         if (empty)
         {
             // 空の DB に初めて移行を当てたときだけ、始めからの環境として記録する。移行の SQL には書かない：この表ができる前の世代を戻して移行したときに、
-            // 門が最初から開くため（docs/specs/db-backup-restore.md 5.2、ADR-0071）。この後で移行が止まったら、もう一度 --migrate を動かせば続きから当たる。
+            // 門が最初から開くため（docs/specs/db-backup-restore.md 5.2、ADR-0072）。この後で移行が止まったら、もう一度 --migrate を動かせば続きから当たる。
             // ここより前（Platform の移行と、この記録の間）で止まった DB は、記録がなく門が閉じるので、作り直す。
             await EnvironmentRecords.RecordInitialAsync(connectionString, cancellationToken);
         }

@@ -10,7 +10,7 @@ namespace Zero.Modules.Platform;
 public sealed record CurrentEnvironment(Guid Round, bool IsRecovery, DateTimeOffset? RecoveredTo);
 
 /// <summary>
-/// 環境の記録 <c>platform.environment_event</c>（docs/specs/db-backup-restore.md 5.2、ADR-0071）。DB が「どの環境のものか」を持ち、今いる環境と照らす。
+/// 環境の記録 <c>platform.environment_event</c>（docs/specs/db-backup-restore.md 5.2、ADR-0072）。DB が「どの環境のものか」を持ち、今いる環境と照らす。
 /// 書くのは所有者の接続で動く運用者のコマンドだけで、アプリは読むだけ。追記だけ（書き換え・削除はトリガーが管理者にも断る）。
 /// <para>
 /// 表は移行の SQL で作り、EF のモデルに入れない：EF の保存はトランザクションの中で自動のセーブポイントを置き、行の <c>xmin</c> が

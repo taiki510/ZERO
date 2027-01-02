@@ -35,7 +35,7 @@
 | HZ-001〜099 | 患者の識別（登録・検索・患者を開く・切り替え・基本情報の訂正・二重登録） | REQ-201〜204・208・209、REQ-205 の7、NFR-014、NFR-015、NFR-027 |
 | HZ-101〜199 | 受付・診療録・会計連携の流れ（受付の作成と取消、診察の記録の下書きと確定、受付の状態、レセコンへの送信） | REQ-103、REQ-105、REQ-301、REQ-303、REQ-320、REQ-501〜503・505、NFR-012 の3・4、NFR-027 の3・4 |
 | HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断と検査漏れの抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜813（`care.md`。#555 で #273 の設計と実装から書き起こした。検査漏れは #562、`missed-lab-follow-up.md`） |
-| HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し）、バックアップからの復旧（HZ-317〜319） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028。復旧は NFR-040、`docs/specs/db-backup-restore.md`（#1632・#1643）、ADR-0071 |
+| HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し）、バックアップからの復旧（HZ-317〜319） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028。復旧は NFR-040、`docs/specs/db-backup-restore.md`（#1632・#1643）、ADR-0072 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
 | HZ-501〜600 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認）。処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056）。文書の作成と出力（HZ-583〜600。REQ-324 の3・5、REQ-330〜333、`documents.md`、ADR-0063。#550。続きの番号の HZ-600 もここに含める） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
 | HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示、問診の項目の設定） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |
@@ -3565,7 +3565,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 一度戻して番号を進めた後に、同じ世代か、もっと古い世代からもう一度戻す（1回目の復旧の後に渡した番号が、もう一度出る）。
   - 復元の始末を通らずに起動する。先に立ち上げた環境へ写しを流し込んだ場合や、環境の記録ができる前の世代を戻した場合を含む。
 - 害：X が前の診察券を出すと、Y の記録が開く。Y のアレルギー・処方を X のものとして診療する、X の会計が Y に付く（HZ-002・HZ-106 と同じ害）。X の行がないので、DB の一意の制約では止まらない。
-- 対策（`db-backup-restore.md` 5・6.3、ADR-0071）：DB が「どの環境のものか」の記録を持ち、合わなければ登録を 409 `patient-number-not-confirmed` で断る。連番も進めない。開けるには、運用者が `--confirm-patient-number` で、これまでに渡した最も大きい患者番号を3か所（診察券・T の後に刷った紙・前に戻した環境）について1つずつ答える。新しい番号は、戻した連番と3つの答えの最も大きいものに 1000 を足した所から始める。検査数字の合わない番号は断り、大きすぎる番号は打ち直しを求める。患者が1人でもいれば「なし」3つでは開かない。取り込んだ医療機関も、確かめるまで登録できない。画面は、登録の画面を開いた時点で止まりを知らせ、入力を残す。
+- 対策（`db-backup-restore.md` 5・6.3、ADR-0072）：DB が「どの環境のものか」の記録を持ち、合わなければ登録を 409 `patient-number-not-confirmed` で断る。連番も進めない。開けるには、運用者が `--confirm-patient-number` で、これまでに渡した最も大きい患者番号を3か所（診察券・T の後に刷った紙・前に戻した環境）について1つずつ答える。新しい番号は、戻した連番と3つの答えの最も大きいものに 1000 を足した所から始める。検査数字の合わない番号は断り、大きすぎる番号は打ち直しを求める。患者が1人でもいれば「なし」3つでは開かない。取り込んだ医療機関も、確かめるまで登録できない。画面は、登録の画面を開いた時点で止まりを知らせ、入力を残す。
 - 確かめている試験（`tests/Zero.Api.Tests/Access/Issue1643<略号>Tests.cs`）：
   - 3つの道：PatientNumberDoor `BR11_numbers_given_after_T_are_never_given_to_another_patient_even_when_the_same_or_an_older_generation_is_restored_again`・`Whatever_the_order_of_registering_restoring_and_confirming_no_number_is_given_to_two_patients`（登録・復元・確かめを乱数の順で並べる）、EnvironmentRecord `BR23_every_order_of_restoring_a_copy_leaves_the_staff_and_patient_number_doors_closed_until_the_recovery_is_done`（戻し方の順番ごと。実際の `pg_restore`）・`BR17_a_generation_taken_before_the_gate_tables_existed_gets_no_initial_row_when_restored_by_hand_and_migrated_and_stays_closed`、DoorState `BR24_each_row_of_the_state_table_without_recovery_opens_or_closes_the_two_doors`。
   - 答えの確かめ：PatientNumberDoor `The_new_start_is_the_largest_of_the_restored_counter_and_the_three_answers_plus_the_margin_and_is_recorded`・`BR11_an_answer_that_cannot_be_right_is_refused_and_neither_the_counter_nor_the_door_moves`・`An_answer_far_above_the_counter_is_accepted_when_the_same_number_is_typed_again`・`Three_times_none_is_accepted_only_when_the_restored_database_has_no_patient_and_then_numbers_start_above_the_margin`。
@@ -3584,7 +3584,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 環境の記録の行を書き直す移行を後から作り、更新した全部の環境の門が閉じる。
   - 門が開いた朝に、閉じている間に何度も試した職員が、失敗の数のためにロックされている。
 - 害：アレルギー・服薬中の薬・前回の検査値を見られないまま診療する。全員が紙に切り替わり、後の書き写しで誤る。
-- 対策（`db-backup-restore.md` 6.2・9節、ADR-0071）：`--begin-recovery` は、DB の名前と T の打ち直しを求め、終わらせるセッションの数を先に出す。閉じた環境は、`--begin-recovery` から同じ手順で開けられる（別の道具は要らない）。見直し役でない人の失敗は数えない。ログインの知らせは「利用者IDやパスワードの誤りとは限りません」と、次にすること（管理者に聞く・紙で続ける）を出し、「時間をおいて」とは書かない。環境の記録を書き直す移行は試験で止める。
+- 対策（`db-backup-restore.md` 6.2・9節、ADR-0072）：`--begin-recovery` は、DB の名前と T の打ち直しを求め、終わらせるセッションの数を先に出す。閉じた環境は、`--begin-recovery` から同じ手順で開けられる（別の道具は要らない）。見直し役でない人の失敗は数えない。ログインの知らせは「利用者IDやパスワードの誤りとは限りません」と、次にすること（管理者に聞く・紙で続ける）を出し、「時間をおいて」とは書かない。環境の記録を書き直す移行は試験で止める。
 - 確かめている試験：
   - StaffDoor `Failed_attempts_of_a_person_who_is_not_a_reviewer_change_nothing_about_them_and_they_enter_at_the_first_try_after_the_door_opens`、EnvironmentRecord `Begin_recovery_refuses_a_missing_future_or_mistyped_answer_and_changes_nothing`・`Begin_recovery_shows_how_many_sessions_it_will_end_and_records_T_and_who_ran_it`、`An_empty_database_gets_exactly_one_initial_row_on_the_first_migrate_and_a_clinic_made_there_opens_both_doors`（始めからの環境は閉じない）。
   - `tests/Zero.Api.Tests/Access/EnvironmentRecordTableShapeTests.cs` の `No_migration_after_the_first_one_rewrites_the_environment_record_or_points_a_foreign_key_at_it`。移行の文だけを見る。

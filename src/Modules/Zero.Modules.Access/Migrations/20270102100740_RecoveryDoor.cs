@@ -6,7 +6,7 @@ using Zero.Kernel.Data;
 namespace Zero.Modules.Access.Migrations
 {
     /// <summary>
-    /// 戻した環境の、職員を入れる門（#1643、docs/specs/db-backup-restore.md 5.3・6.2、ADR-0071）。門を開けた記録と、この回の見直し役。
+    /// 戻した環境の、職員を入れる門（#1643、docs/specs/db-backup-restore.md 5.3・6.2、ADR-0072）。門を開けた記録と、この回の見直し役。
     /// 2つの表は EF のモデルに入れない（書くのは運用者のコマンド、読むのは StaffDoor の1文だけ）。回（environment_event_id）に外部キーは張らない（5.2）。
     /// セッションの終わりの理由に environment_recovered を足す。
     /// </summary>

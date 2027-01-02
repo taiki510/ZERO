@@ -11,7 +11,7 @@ using Zero.Modules.Tenancy;
 namespace Zero.Modules.Patients;
 
 /// <summary>
-/// 患者番号の門（docs/specs/db-backup-restore.md 5.3・6.3、ADR-0071、#1643）。戻した DB の連番は T の時点のもので、そのまま進めると、
+/// 患者番号の門（docs/specs/db-backup-restore.md 5.3・6.3、ADR-0072、#1643）。戻した DB の連番は T の時点のもので、そのまま進めると、
 /// T の後に渡した番号が別の患者に付く。この回の確かめの行ができるまで、新しい患者の登録だけを断る（今いる患者の診療は止めない）。
 /// </summary>
 internal static class PatientNumberDoor
