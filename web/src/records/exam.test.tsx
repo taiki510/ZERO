@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, within } from '@tes
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { choice, choices, resumeName, sides } from './draftMergeKit.test'
 
 // CI のランナーが混んでいると、受付一覧 → 患者を開く → 診察画面の往復が既定の待ち（findBy 1秒・試験 5秒）を超える（PR #269 の CI で起きた）。
 // この試験の中身は待ち時間に頼らないので、待ちの上限だけを広げる。
@@ -320,7 +321,7 @@ describe('SU-19（#1287。HZ-102）：下書きの保存・確定が 403 not-dra
 })
 
 describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.md 14.6節）', () => {
-  it('HZ-104：409 draft-revision-conflict なら、保存されている内容とこの画面の入力を並べ、選ぶまで自動の保存を止める。［この画面の入力で保存する］は読み直した revision で送る', async () => {
+  it('HZ-104：409 draft-revision-conflict で同じ欄が両方で変わっていれば、2つの文を並べ、選ぶまで自動の保存を止める。選んだ後は、読み直した revision で送る', async () => {
     const calls = fakeServer({ saves: [() => json({ revision: 2, lastDraftedAt: '2026-12-04T01:31:00Z', clinicalAtOutsideServiceDate: false }), () => problem(409, 'draft-revision-conflict', { currentRevision: 1 })] })
     await openExamOf(/架空　太郎/)
     await screen.findByRole('heading', { name: /診察　対象/ })
@@ -330,16 +331,16 @@ describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.m
     fireEvent.change(field(/S（患者の訴え）/), { target: { value: 'この画面の入力' } })
     fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
     await screen.findByText(/別の画面であなたが/)
-    expect(screen.getByRole('heading', { name: '保存されている内容' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'この画面の入力' })).toBeTruthy()
+    expect(choices()).toEqual(['S（患者の訴え）'])
+    expect(choice('S（患者の訴え）').textContent).toContain('この画面の入力')
     const puts = calls.filter((c) => c.method === 'PUT').length
     await act(async () => {
       await new Promise((r) => setTimeout(r, 3300))
     })
     expect(calls.filter((c) => c.method === 'PUT').length).toBe(puts) // 選ぶまで送らない
 
-    fireEvent.click(screen.getByRole('button', { name: 'この画面の入力で保存する' }))
-    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    fireEvent.click(sides('S（患者の訴え）').mine)
+    fireEvent.click(screen.getByRole('button', { name: resumeName }))
     await act(async () => {})
     const last = calls.filter((c) => c.method === 'PUT').at(-1)!
     expect(last.body).toMatchObject({ subjective: 'この画面の入力', expectedRevision: 1 }) // 一覧で読み直した保存済みの revision

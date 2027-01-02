@@ -449,23 +449,43 @@
   margin-top: var(--zero-space-half);
 }
 
-/* ---- 衝突の見比べ：左右の同じ行を同じ高さから始める（行ごとの高さを、2つの列で分け合う） ---- */
-.conflictActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--zero-space-2) var(--zero-space-5);
-  margin-block: var(--zero-space-1);
+/* ---- 両方の画面で変わった欄を選ぶ間（#1598）：見出しの行（［選んだ内容で書き続ける］）は面の上に留め、知らせと選ぶ欄だけを送る ---- */
+.recordPane.choosing {
+  /* 見出しの行と、欄の名前・2つの見出しの行の下まで送る（フォーカスを移したボタン・区画が隠れない） */
+  scroll-padding-top: calc(var(--layout-record-head-height) + 2 * var(--zero-control-height));
+  padding-top: 0;
 }
 
-.conflictColumns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0 var(--zero-space-4);
+.choosing > .recordHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  height: var(--layout-record-head-height);
+  background: var(--zero-color-surface);
+  white-space: nowrap;
 }
 
-.conflictSide {
-  display: grid;
-  grid-template-rows: subgrid;
+.choosing > .recordHead .headActs {
+  flex: none;
+  align-items: center;
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 3列の幅でも、選んでいない欄の名前とボタンを1段に収める。ボタンは縮めない（CF-V4） */
+.choosing > .recordHead button {
+  flex: none;
+  min-height: var(--zero-control-height-small);
+}
+
+.choosing {
+  --layout-merge-head-top: var(--layout-record-head-height);
+}
+
+/* 1366×660・長い氏名でも、選ぶ前に左右の文の1行目が見えるよう、知らせと欄の間を詰める */
+.choosing .choosingNotice > * {
+  margin-block: 0;
 }
 
 /* 1920 の幅：参照・記録・指示の3列（5.2） */

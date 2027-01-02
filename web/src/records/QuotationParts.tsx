@@ -24,10 +24,8 @@ import {
   type QuotationPlace,
   type QuotedValue,
   type Quotation,
-  type QuoteLine,
 } from './quotations'
 import styles from './quotations.module.css'
-import parts from './recordParts.module.css'
 import { PreinterviewView } from './PreinterviewView'
 import { QuoteButton } from './QuoteButton'
 
@@ -61,30 +59,6 @@ function WithdrawnLab({ children }: { children: ReactNode }) {
   return (
     <div className={styles.withdrawnLab}>
       <b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。{children}
-    </div>
-  )
-}
-
-/** 保存の衝突の見比べの「引用した値」（#1508・#1521）。値の行は文で出し、状態の印は O の欄の引用と同じ文・同じ形で添える（14.7）。操作は置かない。 */
-export function ConflictQuotes({ lines }: { lines: readonly QuoteLine[] }) {
-  return (
-    <div className={`${parts.text} ${styles.conflictQuotes}`}>
-      <strong>引用した値</strong>：{lines.length === 0 && '（なし）'}
-      {lines.map((l, i) => (
-        <div key={i}>
-          {l.withdrawnLab && <WithdrawnLab>選んだ後に、この引用を外してください。</WithdrawnLab>}
-          {l.text}
-          {l.marks.length > 0 && (
-            <span className={styles.marks}>
-              {l.marks.map((m) => (
-                <span key={m} className={styles.mark}>
-                  {m}
-                </span>
-              ))}
-            </span>
-          )}
-        </div>
-      ))}
     </div>
   )
 }

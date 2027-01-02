@@ -1,0 +1,120 @@
+/*
+ * 下書きの保存が別の画面の保存と重なったときに、両方で変わった欄を選ぶところ（#1598。docs/specs/visit-flow.md 14.6.1、見本 design/mocks/cf-choose.html・cf.css）。
+ * 送る区画（面）は使う画面の側が持つ。欄の名前と2つの見出しは、文を送っている間も区画の上に留まる。
+ */
+.field {
+  flex: none;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.head {
+  position: sticky;
+  /* 使う画面の側が、上に留めた見出しの行の高さを渡す */
+  top: var(--layout-merge-head-top, 0);
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 var(--zero-space-3);
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface-muted);
+}
+
+/* 診察の記録の面の見出しの余白の決まり（.recordPane h3）に勝つよう、欄の見出しの中で指す */
+.head .name {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.tag,
+.mark {
+  display: inline-block;
+  margin-inline-start: var(--zero-space-2);
+  padding: 0 var(--zero-space-1);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-2);
+}
+
+.side .pick {
+  flex: none;
+  min-height: var(--zero-control-height-small);
+  white-space: nowrap;
+}
+
+/* 選んだほう：文字（「選んだ文」）・太い枠・地の色の3つで示す（色だけにしない） */
+.side .picked {
+  border-width: var(--zero-border-width-strong);
+  border-color: var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+  color: var(--zero-color-text);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 「まだ選んでいません」：欄の見出しのすぐ下。留めるか（position・top）は、面の高さを測って部品が決める。低い面でも文が見えるよう、余白を詰める */
+.unseen {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  background: var(--zero-color-surface);
+}
+
+.unseen > * {
+  margin: 0;
+  padding-block: var(--zero-space-half);
+  line-height: var(--zero-line-height-dense);
+}
+
+.texts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 var(--zero-space-3);
+  padding: var(--zero-space-1) var(--zero-space-2);
+}
+
+.text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.text > * {
+  display: block;
+}
+
+.same {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 違う文：太字と左の線（色だけにしない） */
+.diff {
+  padding-inline-start: var(--zero-space-2);
+  border-inline-start: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.diff > * {
+  display: block;
+}
+
+.none {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.more {
+  padding: 0 var(--zero-space-2) var(--zero-space-1);
+}

@@ -4,18 +4,21 @@
 // - 応答の patientId・encounterId を、開いている患者・頼んだ受付と照らし、違えば出さない。
 // - 入力の欄を持つ書きかけは、いつも1つ。別の書きかけ・訂正を開くのは、今の入力を保存できてから（HZ-110・HZ-532）。
 // - 送る患者・受付・記録は、画面に出している下書き・札のもの（ID は、読んだ応答のものをそのまま使う）。
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
+import { keptCautions } from '../records/keptCautions'
+import { KeptInputs } from '../records/KeptInputs'
 import { isEncounterStatus } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { useWindowGate } from '../shell/leaving'
-import { Button, formatTime, Notice, PatientNumber, StateLabel, Tabs, ZeroLook, type NoticeKind } from '../ui'
+import type { MergeWatch } from '../shell/mergeLoss'
+import { Button, Dialog, DialogActions, formatTime, holdRepress, holdRepressKey, Notice, PatientNumber, StateLabel, Tabs, ZeroLook, type NoticeKind } from '../ui'
 import { createRecord, fetchEncounterRecords, fetchLinkable, startCorrection, type EncounterRecords, type EncounterView, type FinalizedRecord, type Linkable, type MyDraft, type RequestLink } from './api'
 import { conclude, type Conclusion, type Outcome } from './conclusion'
-import { cannotFinalize } from './draftEdit'
+import { cannotFinalize, letterNames, type Letter } from './draftEdit'
 import { DraftPane } from './DraftPane'
 import styles from './nutrition.module.css'
 import { RecordCards } from './RecordCards'
@@ -47,18 +50,22 @@ type Props = {
   onOpenLabResults: () => void
   /** ［過去の栄養指導をすべて見る］。 */
   onOpenHistory: () => void
-  /** 画面を離れる前の保存（枠が呼ぶ。残さず保存できたら true）と、保存していない入力があるか。 */
-  registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  /** 画面を離れる前の保存（枠が呼ぶ）と、離れると失われるもの（保存していない入力・選ばなかった文）があるか。 */
+  registerFlush: (flush: (() => Promise<NutritionFlushResult>) | null) => void
   onDirtyChange: (dirty: boolean) => void
+  /** 画面のロックで消えるもの（まだ選んでいない欄・選ばなかった文）があるか。ロックを解いた後に枠が知らせる（#1598）。 */
+  mergeWatch?: MergeWatch
 }
+
+/** 離れる前の保存の結果。saved：残さず保存できた。kept：選ばなかった文が残っている。 */
+export type NutritionFlushResult = { readonly saved: boolean; readonly kept: boolean }
 
 type View = { readonly kind: 'wait' } | { readonly kind: 'drafts' } | { readonly kind: 'start' } | { readonly kind: 'encounter'; readonly encounterId: string }
 type Message = { readonly kind: NoticeKind; readonly text: string; readonly open?: { readonly encounterId: string; readonly recordId: string } }
 
 const notSavedText = '今の書きかけを保存できていないため、開いていません。［書きかけ］のタブで直してください。'
-const conflictText = 'この下書きは、あなたが別の画面で先に保存しています。'
 
-export function NutritionRecordScreen({ patient, entry, accessReason, myName, onBack, back = null, onDraftsChanged, onOpenLabResults, onOpenHistory, registerFlush, onDirtyChange }: Props) {
+export function NutritionRecordScreen({ patient, entry, accessReason, myName, onBack, back = null, onDraftsChanged, onOpenLabResults, onOpenHistory, registerFlush, onDirtyChange, mergeWatch }: Props) {
   const env = useContext(PatientsEnvContext)
   const statusLabels = useStatusLabels()
   const patientId = patient.patientId
@@ -84,7 +91,10 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   /** ［下書きを保存する］を押した回数（［入れる前に戻す］を消す合図。15.5）。 */
   const [saves, setSaves] = useState(0)
   const [focus, setFocus] = useState<{ readonly what: string; readonly n: number; readonly from: Element | null | 'anywhere' }>({ what: 'heading', n: 0, from: 'anywhere' })
-  const editor = useDraftEditor(patientId, accessReason, win !== null)
+  const editor = useDraftEditor(patientId, accessReason, win !== null, mergeWatch)
+  /** 選ばなかった文が残っているまま、別の書きかけを開こうとした：確かめてから続ける。 */
+  const [leavingKept, setLeavingKept] = useState<{ readonly go: () => void } | null>(null)
+  const keptBoxRef = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
   const linkRound = useRef(0)
   const recordsRound = useRef(0)
@@ -167,7 +177,22 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
 
   // ---- 面を開く ----
 
-  const { open: openInEditor, close: closeEditor, save: saveDraftNow, peek } = editor
+  const { open: openInEditor, close: closeEditor, save: saveDraftNow, peek, peekKept, dropKept } = editor
+  const openDraftAgain = useRef<typeof openDraft>(null)
+  /** 選ばなかった文が残っていれば、続ける前に確かめる（別の記録の面に出さない。HZ-006）。確かめを出したら true。 */
+  const askKept = useCallback(
+    (go: () => void): boolean => {
+      if (peekKept().length === 0) return false
+      setLeavingKept({
+        go: () => {
+          dropKept()
+          go()
+        },
+      })
+      return true
+    },
+    [peekKept, dropKept],
+  )
   /**
    * 書きかけを開く。別の書きかけの入力が残っていれば、先に保存する（できなければ開かない）。
    * 保存した後は、読み直しを待つ前に前の欄を閉じる。
@@ -181,6 +206,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
         return false
       }
       if (!alive.current) return false
+      if (before?.recordId !== recordId && askKept(() => void openDraftAgain.current?.(inEncounter, recordId, null, focusTo))) return false
       setMessage(null)
       setTab('draft')
       setListing(false)
@@ -208,8 +234,11 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
       focusOn(focusTo)
       return true
     },
-    [peek, saveDraftNow, closeEditor, loadRecords, openInEditor, say, focusOn],
+    [peek, saveDraftNow, askKept, closeEditor, loadRecords, openInEditor, say, focusOn],
   )
+  useEffect(() => {
+    openDraftAgain.current = openDraft
+  }, [openDraft])
 
   const showStart = useCallback(
     (keep: { encounterId: string; today: boolean } | null) => {
@@ -328,9 +357,9 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     return createId.current
   }
 
-  const start = () =>
+  const start = (): Promise<void> =>
     once(async () => {
-      if (chosenEncounter === null || chosenRequest === undefined) return
+      if (chosenEncounter === null || chosenRequest === undefined || askKept(() => void start())) return
       const target = chosenEncounter.encounterId
       const id = idFor(`create:${target}:${chosenRequest ?? ''}`)
       const unclearText = '書き始められたか確かめられませんでした。もう一度［栄養指導の記録を書き始める］を押してください。'
@@ -406,14 +435,20 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const reads = useRequestReads(typeof requestIds === 'string' ? [] : requestIds, patientId, accessReason)
 
   const selectTab = (id: string) => {
-    if (id === 'done') void saveDraftNow() // 画面を離れるときと同じ保存。保存できなくても、訂正・取消に着けるように切り替えは止めない（15.2）
-    setTab(id === 'done' ? 'done' : 'draft')
+    const held = peek()
+    if (id === 'done' && (held === null || held.held !== held.values)) void saveDraftNow() // 画面を離れるときと同じ保存（続けて重なったときは、職員が押すまで送らない。#1598）。保存できなくても、訂正・取消に着けるように切り替えは止めない（15.2）
     // 過去の記録から札で来たときは、まだ書きかけを開いていない。1件だけなら並びを挟まずに開く（フォーカスはタブに残す。15.12）
     const only = myDrafts.length === 1 ? myDrafts[0] : undefined
     if (id !== 'done' && only !== undefined && shown !== null && peek() === null) {
-      setListing(false)
-      openInEditor(only, shown.encounter)
+      const openOnly = () => {
+        setTab('draft')
+        setListing(false)
+        openInEditor(only, shown.encounter)
+      }
+      if (!askKept(openOnly)) openOnly()
+      return
     }
+    setTab(id === 'done' ? 'done' : 'draft')
   }
 
   /** 手で保存した後：保存できなかったら、その理由（欄の上の知らせか、誤りのある欄）へフォーカスを移す（15.11・15.12）。from は、押した後にフォーカスがあった所。 */
@@ -421,7 +456,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     const e = peek()
     if (saved || !alive.current || e === null) return
     if (e.ended !== null) focusIfStill('ended', from)
-    else if (e.conflict !== null) focusIfStill('conflict', from)
+    else if (e.unread !== null || e.choosing !== null) focusIfStill('conflict', from)
     else if (e.timeError !== null) focusIfStill('time', from)
     else if (e.minutesError !== null) focusIfStill('minutes', from)
   }
@@ -429,38 +464,71 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     setMessage(null)
     setSaves((n) => n + 1)
     const pressed = document.activeElement
-    showWhyNotSaved(await saveDraftNow(), pressed)
+    const merges = peek()?.merges
+    const saved = await saveDraftNow()
+    // 取り込みの知らせは、その後に改めて押して保存できたら消す（きっかけになった押しと、その保存し直しでは消さない）
+    if (saved && alive.current && peek()?.merges === merges) editor.clearView()
+    showWhyNotSaved(saved, pressed)
   }
-  // 衝突の知らせのボタンは、押すと知らせごと消える。どちらの内容にしても、続きを書く S の欄へ移す（15.12）
-  const takeLatest = () => {
-    editor.takeLatest()
-    focusOn('S')
-  }
-  const keepMine = async () => {
-    const saving = editor.keepMine()
-    focusOn('S')
+  /** ［選んだ内容で書き続ける］：選んだ文を欄に入れ、選ばなかった文を残して、すぐ保存する（visit-flow.md 14.6.1 の3・4）。 */
+  const resumeWriting = async (click: { readonly detail: number; readonly clientX: number; readonly clientY: number }) => {
+    const first = editor.applyPicks()
+    if (first === null) return
+    setMessage(null)
+    const to = first in letterNames ? letterNames[first as Letter] : first
+    focusOn(to)
+    // 同じ場所に［テンプレート］が戻る。続けての押しを当てない（UI-5-6）
+    if (click.detail === 0) holdRepressKey()
+    else holdRepress(click)
     const written = peek()?.values
-    const saved = await saving
-    // S の欄に残っていても、待つ間に書き足していれば、書いている途中なので移さない
-    showWhyNotSaved(saved, peek()?.values === written ? (screenRef.current?.querySelector('[data-focus="S"]') ?? null) : null)
+    const saved = await saveDraftNow()
+    // 移した先の欄に残っていても、待つ間に書き足していれば、書いている途中なので移さない
+    showWhyNotSaved(saved, peek()?.values === written ? (screenRef.current?.querySelector(`[data-focus="${to}"]`) ?? null) : null)
   }
-  const rereadConflict = async () => {
+  // 選ぶ欄が出ると、書いていた欄が消える。フォーカスが body に落ちたら、知らせへ移す（UI-7-6）
+  const choosingSet = editor.editing?.choosing?.set
+  useEffect(() => {
+    const active = document.activeElement
+    if (choosingSet === undefined || document.querySelector('[role="dialog"]') !== null || (active !== null && active !== document.body)) return
+    screenRef.current?.querySelector<HTMLElement>('[data-focus="conflict"]')?.focus()
+  }, [choosingSet])
+  // 重なった知らせが欄の上に出ると、その分だけ欄が下がる。打っている欄が面の外へ出たら、見える所まで送る（U4。visit-flow.md 14.6.1 の2。フォーカスは動かさない）
+  const mergeCount = editor.editing?.merges
+  const notRead = (editor.editing?.unread ?? null) !== null
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.matches('input, textarea') && screenRef.current?.contains(active) === true) active.scrollIntoView?.({ block: 'nearest' })
+  }, [mergeCount, notRead])
+  const reread = async () => {
     await editor.refresh()
     const e = peek()
     if (!alive.current || e === null) return
     if (e.ended !== null) focusIfStill('ended')
-    else if (e.conflict?.latest != null) focusIfStill('conflict')
+    else if (e.unread !== null || e.choosing !== null) focusIfStill('conflict')
+    else {
+      focusIfStill('merge')
+      showWhyNotSaved(await saveDraftNow(), null)
+    }
+  }
+  /** 重なったために、頼んだ操作を止めた：知らせに書き、そこへ移す（読む前に、続けての Enter で次の操作を始めない）。 */
+  const tellStopped = (stopped: 'finalize' | 'discard') => {
+    editor.stopFor(stopped)
+    const e = peek()
+    focusOn(e !== null && (e.unread !== null || e.choosing !== null) ? 'conflict' : 'merge')
+    holdRepressKey()
   }
 
-  const askFinalize = () => {
+  const askFinalize = (clicks: number) => {
     const e = peek()
-    if (e === null || cannotFinalize(e) !== null) return
+    if (e === null || !editor.guard.takes(clicks) || cannotFinalize(e) !== null) return
     setMessage(null)
-    setWin({ kind: 'finalize', editing: e, current: e.versionNumber > 1 ? (done.find((r) => r.recordId === e.recordId) ?? null) : null })
+    setWin({ kind: 'finalize', editing: e, current: e.versionNumber > 1 ? (done.find((r) => r.recordId === e.recordId) ?? null) : null, cautions: keptCautions(editor.kept) })
   }
   const windowGate = useWindowGate()
-  const askDiscard = () =>
+  const askDiscard = (clicks: number) =>
     once(async () => {
+      if (!editor.guard.takes(clicks)) return
+      const before = peek()
       const mayOpen = windowGate()
       const pressed = document.activeElement
       await saveDraftNow() // 送っている途中の保存を終わらせ、版をそろえる。保存できなくても破棄は止めない
@@ -468,20 +536,22 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
       if (!alive.current || e === null) return
       // 保存を送って、別の画面で確定・破棄されていたと分かった：破棄の窓を出さず、欄の知らせを読ませる
       if (e.ended !== null) return focusIfStill('ended', pressed)
+      // 保存を待つ間に、別の画面の保存と重なった：読んでいない内容を破棄させない（選ぶ欄があるときも、読み直せなかったときも）
+      if (e.merges !== before?.merges || (e.unread !== null && before.unread === null)) return tellStopped('discard')
       // 待つ間に離れようとした・ほかの窓が出た：破棄の窓を開かない（UI-5-11。#1322）
       if (!mayOpen()) return focusIfStill('discard', pressed)
       setMessage(null)
       flushSync(() => setWin({ kind: 'discard', editing: e }))
     })
 
-  const correct = (r: FinalizedRecord) =>
+  const correct = (r: FinalizedRecord): Promise<void> =>
     once(async () => {
       if (encounterId === null) return
       if (peek() !== null && !(await saveDraftNow())) {
         if (alive.current) say('warning', notSavedText)
         return
       }
-      if (!alive.current) return
+      if (!alive.current || askKept(() => void correct(r))) return
       setMessage(null)
       const id = idFor(`correct:${r.recordId}:${r.versionId}`)
       try {
@@ -537,14 +607,14 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     }
   }
 
-  /** 別の画面で先に保存されていた（409 draft-revision-conflict）。欄の側に、先に保存した内容を出す。 */
-  const showConflict = async () => {
+  /** 別の画面で先に保存されていた（409 draft-revision-conflict）：窓を閉じ、取り込んで、確定・破棄を止めたことを知らせる。 */
+  const showConflict = async (w: RecordWindow) => {
     setWin(null)
     await editor.refresh()
     if (!alive.current) return
     // 読み直したら、もう確定・破棄されていた：欄の知らせ（もう保存できない）に任せ、「先に保存しています」と食い違わせない
     if (peek()?.ended != null) focusOn('ended')
-    else say('warning', conflictText)
+    else tellStopped(w.kind === 'discard' ? 'discard' : 'finalize')
   }
   const conflicted = (w: RecordWindow, o: Outcome | null) => w.kind !== 'void' && o?.kind === 'refused' && o.problem.type === 'draft-revision-conflict'
 
@@ -554,7 +624,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
       setWin(null)
       return say('error', deniedText)
     }
-    if (conflicted(w, o)) return showConflict()
+    if (conflicted(w, o)) return showConflict(w)
     const r = await loadRecords(encounterId)
     if (alive.current) await settle(w, conclude(w, o, r), r)
   }
@@ -563,7 +633,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const onCheck = async (w: RecordWindow, o: Outcome | null): Promise<boolean> => {
     if (encounterId === null) return false
     if (conflicted(w, o)) {
-      await showConflict()
+      await showConflict(w)
       return true
     }
     const r = await loadRecords(encounterId)
@@ -576,17 +646,27 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   // ---- 枠への知らせ ----
 
   useEffect(() => {
-    registerFlush(saveDraftNow)
+    registerFlush(async () => {
+      const saved = await saveDraftNow()
+      return { saved, kept: peekKept().length > 0 }
+    })
     return () => registerFlush(null)
-  }, [registerFlush, saveDraftNow])
+  }, [registerFlush, saveDraftNow, peekKept])
   const dirty = editor.dirty
+  const keepsText = editor.kept.length > 0
   useEffect(() => {
-    onDirtyChange(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange(dirty || keepsText)
+  }, [dirty, keepsText, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
   useEffect(() => {
     if (records !== null) onDraftsChanged?.()
   }, [records, onDraftsChanged])
+  // この受付の記録を開けた：前のロックで失われた文の知らせ（枠の上）は、役目を終える
+  const openedIn = shown?.encounterId ?? null
+  const onShown = mergeWatch?.shown
+  useEffect(() => {
+    if (openedIn !== null) onShown?.(openedIn)
+  }, [openedIn, onShown])
 
   // ---- 描画 ----
 
@@ -612,6 +692,21 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     if (alive.current) focusIfStill('heading')
   }
 
+  const keptInputs = (
+    <KeptInputs
+      inputs={editor.kept}
+      boxRef={keptBoxRef}
+      onRemove={(id) => {
+        editor.removeKept(id)
+        // 押したボタンは窓ごと消える。フォーカスが body に落ちていたら、残りの文、なければ S の欄（なければ画面の見出し）へ移す（UI-7-6）
+        window.setTimeout(() => {
+          if (document.activeElement !== null && document.activeElement !== document.body) return
+          if (keptBoxRef.current !== null) keptBoxRef.current.focus()
+          else focusOn('S')
+        }, 0)
+      }}
+    />
+  )
   const draftPanel =
     here !== null && !listing ? (
       <DraftPane
@@ -622,9 +717,9 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
         patient={patient}
         paused={win !== null || busy || !writable}
         saves={saves}
-        onTakeLatest={takeLatest}
-        onKeepMine={() => void keepMine()}
-        onRereadConflict={() => void rereadConflict()}
+        kept={keptInputs}
+        onResume={(click) => void resumeWriting(click)}
+        onReread={() => void reread()}
         onDrop={() => {
           editor.close()
           setListing(false)
@@ -698,6 +793,8 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
                 </Notice>
               </div>
             )}
+            {/* 確定・破棄して欄がなくなった後も、選ばなかった文は、消すか離れるまで残す */}
+            {editing === null && keptInputs}
             <div className={styles.paneBody}>
               {failure !== null && !opening ? (
                 <div className={styles.pad}>
@@ -801,18 +898,18 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
           {view.kind === 'start' && link !== null && link.encounters.length === 0 && <Button onClick={() => void rereadThenFocus(rereadAll)}>読み直す</Button>}
           {view.kind === 'encounter' && side === 'draft' && here !== null && !listing && writable && (
             <>
-              <Button variant="primary" disabled={here.ended !== null} onClick={() => void manualSave()}>
+              <Button variant="primary" disabled={here.ended !== null || here.choosing !== null} onClick={() => void manualSave()}>
                 下書きを保存する
               </Button>
               <span role="status" className={`${styles.sub} ${styles.saveState}`}>
-                {here.saving ? '保存しています…' : dirty ? '保存していない入力があります' : here.savedHere ? `保存しました（${formatTime(here.lastDraftedAt)}）` : `最後に保存 ${formatTime(here.lastDraftedAt)}`}
+                {here.choosing !== null ? 'まだ保存していません' : here.saving ? '保存しています…' : dirty ? '保存していない入力があります' : here.savedHere ? `保存しました（${formatTime(here.lastDraftedAt)}）` : `最後に保存 ${formatTime(here.lastDraftedAt)}`}
               </span>
-              <Button data-focus="discard" disabled={busy || here.ended !== null} onClick={() => void askDiscard()}>
+              <Button data-focus="discard" disabled={busy || here.ended !== null || here.choosing !== null} onClick={(x) => void askDiscard(x.detail)}>
                 {here.versionNumber > 1 ? '訂正をやめる（下書きを破棄）' : '下書きを破棄する'}
               </Button>
               <span className={styles.finalize}>
                 {reason !== null && <span className={styles.sub}>{reason}</span>}
-                <Button variant="heavy" disabled={reason !== null || here.saving} onClick={askFinalize}>
+                <Button variant="heavy" disabled={reason !== null || here.saving} onClick={(x) => askFinalize(x.detail)}>
                   {here.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
                 </Button>
               </span>
@@ -865,6 +962,25 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
             onCheck={(o) => onCheck(win, o)}
             onFailure={onFailure}
           />
+        )}
+        {leavingKept !== null && (
+          <Dialog title="別の書きかけを開く前に確かめてください" onCancel={() => setLeavingKept(null)}>
+            <p>選ばなかった文が、記録の面に残っています。別の書きかけを開くと消えます。要る文は、先に写してください。</p>
+            <DialogActions
+              cancel={<Button onClick={() => setLeavingKept(null)}>この記録に残る</Button>}
+              action={
+                <Button
+                  variant="heavy"
+                  onClick={() => {
+                    setLeavingKept(null)
+                    leavingKept.go()
+                  }}
+                >
+                  文を消して開く
+                </Button>
+              }
+            />
+          </Dialog>
         )}
       </section>
     </ZeroLook>

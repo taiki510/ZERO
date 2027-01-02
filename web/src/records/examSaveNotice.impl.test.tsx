@@ -7,6 +7,7 @@ import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PermissionContext } from '../auth/permissions'
 import type { PatientDetail } from '../patients/api'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 // 処方の面は、「保存できない入力があり、通信をせずに保存を断る」形だけに替える（処方の面は open の stoppedRx のときだけ出る）
@@ -237,7 +238,7 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     server.saves.push(conflict(server))
     focus()
     await pressSave()
-    expect(screen.getByRole('button', { name: 'この画面の入力で保存する' })).toBeTruthy()
+    expect(choices()).toEqual(['S（患者の訴え）'])
     expect(document.activeElement).not.toBe(document.body) // body の文にも衝突の文が入っているので、先に照らす
     expect(document.activeElement?.textContent).toMatch(conflictText)
   })
@@ -338,36 +339,33 @@ describe('#1361 保存の後にフォーカスが body に落ちない（UI-7-6�
     expect(document.activeElement).toBe(saveState())
   })
 
-  it('別の画面での保存と衝突した後に［この画面の入力で保存する］を押した：押したボタンが消えるので保存の状態の文へ移り、保存できた後もそこに残る', async () => {
+  it('別の画面での保存と重なった後に、この画面の文を選んで［選んだ内容で書き続ける］を押した：押したボタンが消えるので S の欄へ移り、保存できた後もそこに残る', async () => {
     const server = serve()
     await open()
     write('この画面の訴え')
     server.saves.push(conflict(server))
     await pressSave()
-    const mine = screen.getByRole('button', { name: 'この画面の入力で保存する' })
-    act(() => mine.focus())
-    fireEvent.click(mine)
+    fireEvent.click(sides('S（患者の訴え）').mine)
+    const resume = screen.getByRole('button', { name: resumeName })
+    act(() => resume.focus())
+    fireEvent.click(resume)
+    expect(document.activeElement).toBe(box('subjective'))
     await settle()
     expect(box('subjective').value).toBe('この画面の訴え')
-    expect(saveState().textContent).toBe('保存していない変更があります')
-    expect(document.activeElement).toBe(saveState())
-    await pressSave()
     expect(saveState().textContent).toMatch(/^保存しました（/)
-    expect(document.activeElement).toBe(saveState())
+    expect(document.activeElement).toBe(box('subjective'))
   })
 
-  it('別の画面での保存と衝突した後に、保存されている内容に切り替えた：押したボタンは窓ごと消えるので、切り替えた後の S の欄へ移る', async () => {
+  it('別の画面での保存と重なった後に、別の画面の文を選んで［選んだ内容で書き続ける］を押した：その文の入った S の欄へ移る', async () => {
     const server = serve()
     await open()
     write('この画面の訴え')
     server.saves.push(conflict(server))
     await pressSave()
-    const toServer = screen.getByRole('button', { name: '保存されている内容に切り替える' })
-    act(() => toServer.focus())
-    fireEvent.click(toServer)
-    const discard = within(await screen.findByRole('dialog', { name: 'この画面の入力を捨てます' })).getByRole('button', { name: '入力を捨てて切り替える' })
-    act(() => discard.focus())
-    fireEvent.click(discard)
+    fireEvent.click(sides('S（患者の訴え）').other)
+    const resume = screen.getByRole('button', { name: resumeName })
+    act(() => resume.focus())
+    fireEvent.click(resume)
     await settle()
     expect(box('subjective').value).toBe('別の画面の訴え')
     expect(document.activeElement).toBe(box('subjective'))
@@ -410,7 +408,7 @@ describe('#1361 保存を断られた後に、下の帯を「保存していま�
     expect(document.activeElement?.textContent).toMatch(reason)
   })
 
-  it('保存はサーバーに届いて応答だけ失われ、もう一度の保存が衝突した。この画面の入力を選ぶと、サーバーの内容と同じなので送るものはなく、サーバーに保存した時刻で「保存しました」と出す', async () => {
+  it('保存はサーバーに届いて応答だけ失われ、もう一度の保存が重なった。サーバーの内容と同じなので、選ばせず、送るものもなく、サーバーに保存した時刻で「保存しました」と出す', async () => {
     const server = serve()
     await open()
     write('届いていた訴え')
@@ -423,13 +421,10 @@ describe('#1361 保存を断られた後に、下の帯を「保存していま�
     expect(pageText()).not.toContain('保存できませんでした')
     server.saves.push(() => problem(409, 'draft-revision-conflict', { currentRevision: 4 }))
     await pressSave()
-    const mine = screen.getByRole('button', { name: 'この画面の入力で保存する' })
-    act(() => mine.focus())
-    fireEvent.click(mine)
-    await settle()
+    expect(choices()).toEqual([])
+    expect(server.saves).toEqual([])
     expect(saveState().textContent).toBe('保存しました（10:12）')
     expect(saveButton().disabled).toBe(true)
-    expect(document.activeElement).toBe(saveState())
     // 続けて書けば、読み直した下書きとして保存できる
     write('届いていた訴えと続き')
     expect(saveState().textContent).toBe('保存していない変更があります')

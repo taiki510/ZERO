@@ -1,4 +1,4 @@
-// #1508（リスクA）の受入テスト（実装前。テスト担当）：診察の記録の、保存・確定の失敗の文、引用の断り、衝突の見比べ（受入条件2〜9）。
+// #1508（リスクA）の受入テスト（実装前。テスト担当）：診察の記録の、保存・確定の失敗の文、引用の断り、別の画面の保存との重なり（受入条件2〜9。受入条件7・8の画面は #1598 で欄ごとに取り込み・選ぶ形に替わり、試験も書き換えた）。
 // 見せ方は #821 の画面の設計のコメントの6節の表。文は表の原文で照らし、置き場・部品・class は決めない。
 // 「診療の日時」の欄の形とラベルは #777 が同時に変えているので、欄は操作しない。日時の違いは、別の画面の保存（サーバー側の下書き）で作る。
 // 検査の取消・作成（受入条件1）は labOrders/labOutcomeUnknown.acceptance.test.tsx。架空の患者・架空の値だけを使う。
@@ -6,6 +6,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
+import { choice, choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -461,16 +462,16 @@ describe('#1508 受入条件5：引用が入っていない知らせは、送り
     expect(shows(cannotTellSaved)).toBe(true)
   })
 
-  it('引用が断られ、送り直しが衝突した（別の画面が保存していた）：衝突を見比べている間も、［この画面の入力で保存する］の後も、引用が入っていないことが残る', async () => {
+  it('引用が断られ、送り直しが別の画面の保存と重なった：欄を選んでいる間も、書き続けた後も、引用が入っていないことが残る', async () => {
     const { server } = await open()
     type('objective', '架空の所見')
     const release = server.hold('put', notCurrent)
     await press(await screen.findByRole('button', { name: quoteWeight }))
-    server.otherScreen({ soap: { ...before, subjective: '別の画面の訴え' } })
+    server.otherScreen({ soap: { ...before, objective: '別の画面の所見' } })
     await release()
-    expect(button('この画面の入力で保存する')).toBeTruthy()
+    expect(choices()).toEqual(['O（診察・検査で分かったこと）'])
     expect(shows(notQuoted)).toBe(true)
-    await press(button('この画面の入力で保存する'))
+    await choose('mine')
     expect(shows(notQuoted)).toBe(true)
     expect(field('objective').value).toBe('架空の所見')
   })
@@ -507,178 +508,160 @@ describe('#1508 受入条件6：続けて引用し直したとき、O の文を�
 })
 
 // ---- 受入条件7 ----
+// #1598：丸ごと「保存されている内容」か「この画面の入力」を選ぶ形から、欄ごとに取り込み・選ぶ形に替わった（visit-flow.md 14.6.1）。
+// 診療の日時・訂正の理由・引用の違いに気づけること、画面に見せたとおりに保存されることは、そのまま確かめる。
 
 /** 別の画面が保存した中身と、この画面の中身の違うところ。 */
 type Differ = { clinicalAt?: string; reason?: string; quotations?: Json[] }
 const mineS = 'この画面の訴え'
 const theirS = '別の画面の訴え'
+const S = 'S（患者の訴え）'
+const later = '2026-12-12T01:20:00Z' // 10:20（日本時間）
+/** 両方で変わった欄を全部同じ側で選び、続きを書く。 */
+async function choose(side: 'other' | 'mine') {
+  for (const label of choices()) await press(sides(label)[side])
+  await press(button(resumeName))
+}
+/** S を両方の画面で変えて重なったところ（S だけを選ばせている）。 */
 async function conflict(options: Options, differ: Differ) {
   const opened = await open(options)
   opened.server.otherScreen({ soap: { ...before, subjective: theirS }, ...differ })
   type('subjective', mineS)
   await pressSave()
   expect(opened.server.puts).toHaveLength(1)
-  return { ...opened, view: conflictView() }
+  expect(choices()).toEqual([S])
+  return opened
 }
-/** 見比べの範囲：［この画面の入力で保存する］から上へたどり、両方の画面の S を含む最も内側の要素（置き場や class は決めない）。 */
-function conflictView(): HTMLElement {
-  let el: HTMLElement | null = button('この画面の入力で保存する')
-  while (el !== null && !(text(el).includes(mineS) && text(el).includes(theirS))) el = el.parentElement
-  if (el === null) throw new Error('見比べに両方の画面の内容が出ていない')
-  return el
-}
+const takes = (what: string) => `${what}は、別の画面の内容を取り込みます。`
 const onlyQuotes = '（文はありません。引用した値だけです）'
-const rowWords = ['診療の日時', '訂正の理由', '引用'] as const
+const sourcesOf = (quotations: readonly Json[]) => quotations.map((q) => q.sourceId).sort()
 
-describe('#1508 受入条件7：記録の衝突の見比べに、診療の日時・訂正の理由・引用のうち違うものの行が出る', () => {
-  const later = '2026-12-12T01:20:00Z' // 10:20（日本時間）
-
-  it('診療の日時だけが違う：両方の日時が出て、訂正の理由・引用の行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の入力として見せた日時', async () => {
-    const { server, view } = await conflict({}, { clinicalAt: later })
-    expect(text(view)).toContain('診療の日時')
-    expect(text(view)).toContain('09:55')
-    expect(text(view)).toContain('10:20')
-    expect(text(view)).not.toContain('訂正の理由')
-    expect(text(view)).not.toContain('引用')
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
+describe('#1508 受入条件7・#1598：記録の保存が重なったとき、別の画面で変わった診療の日時・訂正の理由・引用に気づけて、元に戻らない', () => {
+  it('診療の日時も、別の画面で変わっていた：選ぶ前の知らせに出て、書き続けた後の日時は、別の画面のもの', async () => {
+    const { server } = await conflict({}, { clinicalAt: later })
+    expect(shows(takes('診療の日時'))).toBe(true)
+    await choose('mine')
     expect(server.state.draft!.soap.subjective).toBe(mineS)
-    expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse(acceptedAt))
+    expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse(later))
+    expect(text()).toContain('10:20')
   })
 
-  it('訂正の理由だけが違う：両方の理由が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の理由', async () => {
-    const { server, view } = await conflict({ correction: true }, { reason: '別の画面で直した理由' })
-    expect(text(view)).toContain('訂正の理由')
-    expect(text(view)).toContain('前の理由')
-    expect(text(view)).toContain('別の画面で直した理由')
-    expect(text(view)).not.toContain('診療の日時')
-    expect(text(view)).not.toContain('引用')
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
-    expect(server.state.draft!.reason).toBe('前の理由')
+  it('訂正の理由も、別の画面で変わっていた：選ぶ前の知らせに出て、理由は別の画面のもの。理由が直したところの全部に合うか確かめさせる', async () => {
+    const { server } = await conflict({ correction: true }, { reason: '別の画面で直した理由' })
+    expect(shows(takes('訂正の理由'))).toBe(true)
+    expect(shows('訂正の理由が、直したところの全部に合っているか、確かめてください。')).toBe(true)
+    await choose('mine')
+    expect(server.state.draft!.reason).toBe('別の画面で直した理由')
+    expect((document.getElementById('correction-reason') as HTMLTextAreaElement).value).toBe('別の画面で直した理由')
   })
 
-  it('引用だけが違う：両方の引用の値が出て、ほかの行は出ない。［この画面の入力で保存する］の後に保存されるのは、この画面の引用', async () => {
-    const { server, view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [quotation('m-pulse')] })
-    expect(text(view)).toContain('体重 64.2')
-    expect(text(view)).toContain('脈拍 72')
-    expect(text(view)).not.toContain('診療の日時')
-    expect(text(view)).not.toContain('訂正の理由')
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
-    expect(server.state.draft!.quotations.map((q) => q.sourceId)).toEqual(['m-weight'])
+  it('引用も、別の画面で替わっていた：足した値・外した値が知らせに出て、元の引用は戻らない', async () => {
+    const { server } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [quotation('m-pulse')] })
+    expect(shows(/O の引用（足した 脈拍 72[^）]*外した 体重 64.2[^）]*）は、別の画面の内容を取り込みます。/)).toBe(true)
+    await choose('mine')
+    expect(sourcesOf(server.state.draft!.quotations)).toEqual(['m-pulse'])
   })
 
-  it('別の画面で引用を外していた：引用の行が出て、この画面にだけ引用があることが分かる', async () => {
-    const { view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [] })
-    expect(text(view)).toContain('引用')
-    expect(text(view)).toContain('体重 64.2')
+  it('別の画面で引用を外していた：外したことが分かる', async () => {
+    await conflict({ quotations: [quotation('m-weight')] }, { quotations: [] })
+    expect(shows(/O の引用（外した 体重 64.2[^）]*）/)).toBe(true)
   })
 
-  it('3つとも違う：3つの行が全部出る。［保存されている内容に切り替える］と、別の画面の内容（日時・理由・引用を含む）がそのまま残る', async () => {
-    const { server, view } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, { clinicalAt: later, reason: '別の画面で直した理由', quotations: [quotation('m-pulse')] })
-    for (const word of rowWords) expect(text(view)).toContain(word)
-    for (const value of ['09:55', '10:20', '前の理由', '別の画面で直した理由', '体重 64.2', '脈拍 72']) expect(text(view)).toContain(value)
-    await press(button('保存されている内容に切り替える'))
-    await press(button('入力を捨てて切り替える'))
+  it('3つとも別の画面で変わっていて、S も別の画面の文を選んだ：別の画面の内容がそのまま残る', async () => {
+    const { server } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, { clinicalAt: later, reason: '別の画面で直した理由', quotations: [quotation('m-pulse')] })
+    for (const word of ['診療の日時', '訂正の理由', 'O の引用']) expect(shows(word), word).toBe(true)
+    await choose('other')
     expect(field('subjective').value).toBe(theirS)
     await pressSave()
     expect(server.state.draft).toMatchObject({ soap: { subjective: theirS }, clinicalAt: later, reason: '別の画面で直した理由', quotations: [{ sourceId: 'm-pulse' }] })
   })
 
-  it('どれも同じ（4欄だけ違う）：3つの行は出ない（今も通る）', async () => {
-    const { view } = await conflict({ correction: true, quotations: [quotation('m-weight')] }, {})
-    // 引用だけで文のない O の「（文はありません。引用した値だけです）」（受入条件9）は、引用の行ではないので除いて見る
-    for (const word of rowWords) expect(text(view).replaceAll(onlyQuotes, '')).not.toContain(word)
+  it('S のほかは同じ：日時・引用を取り込むとは書かない', async () => {
+    await conflict({ correction: true, quotations: [quotation('m-weight')] }, {})
+    expect(shows('別の画面の内容を取り込みます')).toBe(false)
+    expect(shows('診療の日時')).toBe(false)
+    expect(shows('O の引用')).toBe(false)
   })
 })
 
-describe('#1508 受入条件7：この画面で入れて、まだ保存していない理由・引用も、衝突の見比べに「この画面の入力」として出て、見せたとおりに保存される', () => {
-  /** O に文を入れておく（引用だけの O の書き方（受入条件9）が、引用の行の照らしに混ざらないように）。 */
+describe('#1508 受入条件7・#1598：この画面で入れて、まだ保存していない理由・引用も、見せたとおりに保存される', () => {
   const withText = { soap: { ...before, objective: '架空の所見' } }
   const theirs: Soap = { ...withText.soap, subjective: theirS }
-  const sourcesOf = (quotations: readonly Json[]) => quotations.map((q) => q.sourceId).sort()
-  async function saveMine(server: ReturnType<typeof serve>) {
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
-    expect(server.state.draft!.soap).toEqual({ ...theirs, subjective: mineS })
-  }
+  const saved: Soap = { ...theirs, subjective: mineS }
 
   it.each([
-    ['別の画面は理由を変えていない', undefined, '前の理由'],
-    ['別の画面も理由を変えていた', '別の画面で直した理由', '別の画面で直した理由'],
-  ] as const)('訂正の理由を書き換えて衝突した（%s）：書き換えた理由と、保存されている理由の両方が出て、書き換えた理由が保存される', async (_, reason, stored) => {
+    ['別の画面は理由を変えていない', undefined],
+    ['別の画面も理由を変えていた', '別の画面で直した理由'],
+  ] as const)('訂正の理由を書き換えて重なった（%s）：この画面の理由を残すと、書き換えた理由が保存される', async (_, reason) => {
     const { server } = await open({ correction: true, draft: withText })
     server.otherScreen({ soap: theirs, ...(reason === undefined ? {} : { reason }) })
     type('subjective', mineS)
     fireEvent.change(document.getElementById('correction-reason')!, { target: { value: 'この画面で書き換えた理由' } })
     await pressSave()
-    const view = conflictView()
-    expect(text(view)).toContain('訂正の理由')
-    expect(text(view)).toContain('この画面で書き換えた理由')
-    expect(text(view)).toContain(stored)
-    await saveMine(server)
+    expect(choices()).toEqual(reason === undefined ? [S] : [S, '訂正の理由'])
+    if (reason !== undefined) {
+      expect(text(choice('訂正の理由'))).toContain('この画面で書き換えた理由')
+      expect(text(choice('訂正の理由'))).toContain(reason)
+    }
+    await choose('mine')
+    expect(server.state.draft!.soap).toEqual(saved)
     expect(server.state.draft!.reason).toBe('この画面で書き換えた理由')
   })
 
   it.each([
     ['ほかに引用はない', [], [], ['m-weight']],
-    ['前からの引用を、別の画面が外していた', ['m-pulse'], [], ['m-pulse', 'm-weight']],
-    ['別の画面が、別の引用を足していた', [], ['m-pulse'], ['m-weight']],
-  ] as const)('引用を足す保存が衝突した（%s）：足した引用が見比べに出て、この画面の引用がそのまま保存される', async (_, base, stored, mine) => {
+    ['前からの引用を、別の画面が外していた', ['m-pulse'], [], ['m-weight']],
+    ['別の画面が、別の引用を足していた', [], ['m-pulse'], ['m-pulse', 'm-weight']],
+  ] as const)('引用を足す保存が重なった（%s）：足した引用は入り、別の画面の引用の足し・外しは元に戻らない', async (_, base, stored, want) => {
     const { server } = await open({ draft: withText, quotations: base.map((id) => quotation(id)) })
     server.otherScreen({ soap: theirs, quotations: stored.map((id) => quotation(id)) })
     type('subjective', mineS)
     await press(await screen.findByRole('button', { name: quoteWeight }))
     expect(server.puts).toHaveLength(1)
-    const view = conflictView()
-    expect(text(view)).toContain('引用')
-    expect(text(view)).toContain('体重 64.2')
-    // 脈拍は、どの場合も片方の画面にだけある。あれば、それも出る
-    if (base.length + stored.length > 0) expect(text(view)).toContain('脈拍 72')
-    await saveMine(server)
-    expect(sourcesOf(server.state.draft!.quotations)).toEqual(mine)
+    // 脈拍は、どの場合も片方の画面にだけある。あれば、それも分かる
+    if (base.length + stored.length > 0) expect(shows(/O の引用（(足した|外した) 脈拍 72/)).toBe(true)
+    await choose('mine')
+    expect(server.state.draft!.soap).toEqual(saved)
+    expect(sourcesOf(server.state.draft!.quotations)).toEqual(want)
     expect(text()).not.toContain('保存していない引用')
   })
 
   it.each([
-    ['別の画面は引用を変えていない', ['m-weight']],
-    ['別の画面が、別の引用を足していた', ['m-weight', 'm-pulse']],
-  ] as const)('引用を［外す］保存が衝突した（%s）：引用の行が出て、外した引用は保存されている側にだけ出る。この画面の入力で保存すると、外れている', async (_, stored) => {
+    ['別の画面は引用を変えていない', ['m-weight'], []],
+    ['別の画面が、別の引用を足していた', ['m-weight', 'm-pulse'], ['m-pulse']],
+  ] as const)('引用を［外す］保存が重なった（%s）：この画面で外した引用は外れ、別の画面で足した引用は残る', async (_, stored, want) => {
     const { server } = await open({ draft: withText, quotations: [quotation('m-weight')] })
     server.otherScreen({ soap: theirs, quotations: stored.map((id) => quotation(id)) })
     type('subjective', mineS)
     await press(button(/^外す　体重/))
     expect(server.puts).toHaveLength(1)
-    const view = conflictView()
-    expect(text(view)).toContain('引用')
-    expect(count(text(view), '体重 64.2'), '外した引用が、この画面の入力にも出ている').toBe(1)
-    await saveMine(server)
-    expect(server.state.draft!.quotations).toEqual([])
+    await choose('mine')
+    expect(server.state.draft!.soap).toEqual(saved)
+    expect(sourcesOf(server.state.draft!.quotations)).toEqual(want)
   })
 })
 
-describe('#1508 受入条件7・5：［この画面の入力で保存する］の後、この画面の引用がサーバーに断られた（別の画面が外した引用の出所が、取消されていた）', () => {
-  /** 体重の出所が取消され、別の画面はその引用を外して保存した。この画面には、まだ体重の引用がある。 */
+describe('#1508 受入条件7・5・#1598：重なった後の保存で、この画面で足した引用がサーバーに断られた（出所が取消されていた）', () => {
+  /** 体重の出所が取消されている。この画面は、まだ保存していない体重の引用を持っている。 */
   async function withdrawnElsewhere(base: readonly string[], stored: readonly string[]) {
     const { server } = await open({ quotations: base.map((id) => quotation(id)) })
-    server.withdrawn.add('m-weight')
     server.otherScreen({ soap: { ...before, subjective: theirS }, quotations: stored.map((id) => quotation(id)) })
     type('subjective', mineS)
     type('objective', '架空の所見')
-    await pressSave()
-    expect(text(conflictView())).toContain('体重 64.2')
+    await press(await screen.findByRole('button', { name: quoteWeight }))
+    expect(choices()).toEqual([S])
+    server.withdrawn.add('m-weight')
     return server
   }
   const saved: Soap = { ...before, subjective: mineS, objective: '架空の所見' }
 
   it.each([
-    ['引用はそれだけ', ['m-weight'], [], []],
-    ['断られない引用もある', ['m-weight', 'm-pulse'], ['m-pulse'], ['m-pulse']],
-    ['断られない引用もあり、別の画面は両方を外していた', ['m-weight', 'm-pulse'], [], ['m-pulse']],
+    ['引用はそれだけ', [], [], []],
+    ['別の画面の引用もある', [], ['m-pulse'], ['m-pulse']],
+    ['前からの引用を、別の画面が外していた', ['m-pulse'], [], []],
   ] as const)('%s：4欄は保存され、断られた引用だけが入らず、「引用できませんでした：…」が出る。次の保存は、断られた引用を送らずに通る', async (_, base, stored, left) => {
     const server = await withdrawnElsewhere(base, stored)
-    await press(button('この画面の入力で保存する'))
+    await choose('mine')
     await pressSave()
     expect(server.state.draft!.soap).toEqual(saved)
     expect(server.state.draft!.quotations.map((q) => q.sourceId)).toEqual(left)
@@ -693,9 +676,10 @@ describe('#1508 受入条件7・5：［この画面の入力で保存する］�
     expect(server.state.draft!.soap).toEqual({ ...saved, plan: '架空の方針' })
   })
 
-  it('［この画面の入力で保存する］の後、応答を待たずに［内容を確かめて確定する］を押した：4欄は保存されるが窓は開かず、引用が入っていないことを出す', async () => {
-    const server = await withdrawnElsewhere(['m-weight'], [])
-    fireEvent.click(button('この画面の入力で保存する'))
+  it('［選んだ内容で書き続ける］の後、応答を待たずに［内容を確かめて確定する］を押した：4欄は保存されるが窓は開かず、引用が入っていないことを出す', async () => {
+    const server = await withdrawnElsewhere([], [])
+    for (const label of choices()) await press(sides(label).mine)
+    fireEvent.click(button(resumeName))
     await press(button(toConfirm))
     await settle()
     expect(dialog()).toBeNull()
@@ -705,13 +689,11 @@ describe('#1508 受入条件7・5：［この画面の入力で保存する］�
   })
 })
 
-// ---- 受入条件7（PR #1528 のレビューで足した試験。上の試験は変えていない） ----
-
-describe('#1508 受入条件7：この画面で診療の日時を書き換えて衝突した（欄は #777 の「診療の日」と「時刻」）', () => {
+describe('#1508 受入条件7・#1598：この画面で診療の日時を書き換えて重なった（欄は #777 の「診療の日」と「時刻」）', () => {
   it.each([
-    ['別の画面は日時を変えていない', undefined, '09:55'],
-    ['別の画面も日時を変えていた', '2026-12-12T01:20:00Z', '10:20'],
-  ] as const)('%s：書き換えた日時と、保存されている日時の両方が見比べに出て、［この画面の入力で保存する］で書き換えた日時が保存される', async (_, clinicalAt, stored) => {
+    ['別の画面は日時を変えていない', undefined],
+    ['別の画面も日時を変えていた', later],
+  ] as const)('%s：書き換えた日時を残すと、その日時が保存される', async (_, clinicalAt) => {
     const { server } = await open()
     server.otherScreen({ soap: { ...before, subjective: theirS }, ...(clinicalAt === undefined ? {} : { clinicalAt }) })
     type('subjective', mineS)
@@ -719,78 +701,78 @@ describe('#1508 受入条件7：この画面で診療の日時を書き換えて
     fireEvent.change(screen.getByLabelText('診療の日'), { target: { value: '2026/12/11' } })
     fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:05' } })
     await pressSave()
-    const view = conflictView()
-    expect(text(view)).toContain('診療の日時')
-    expect(text(view)).toMatch(/2026\/12\/11[^/]*10:05/)
-    expect(text(view)).toMatch(new RegExp(`2026/12/12[^/]*${stored}`))
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
+    expect(choices()).toEqual(clinicalAt === undefined ? [S] : [S, '診療の日時'])
+    if (clinicalAt !== undefined) {
+      expect(text(choice('診療の日時'))).toMatch(/2026\/12\/11[^/]*10:05/)
+      expect(text(choice('診療の日時'))).toMatch(/2026\/12\/12[^/]*10:20/)
+    }
+    await choose('mine')
     expect(server.state.draft!.soap.subjective).toBe(mineS)
     expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse('2026-12-11T01:05:00Z'))
   })
 })
 
-describe('#1508 受入条件7：日時・訂正の理由・引用の3つを、この画面で変えて衝突した', () => {
-  it('3つとも見比べに出て、［この画面の入力で保存する］で、3つとも見せたとおりに保存される', async () => {
+describe('#1508 受入条件7・#1598：日時・訂正の理由・引用の3つを、この画面で変えて重なった', () => {
+  it('両方で変わった日時・理由は並べて選ばせ、引用は足し・外しを合わせ、見せたとおりに保存される', async () => {
     const { server } = await open({ correction: true, quotations: [quotation('m-pulse')], candidates: ['m-weight', 'm-pulse'] })
-    server.otherScreen({ soap: { ...before, subjective: theirS }, clinicalAt: '2026-12-12T01:20:00Z', reason: '別の画面で直した理由', quotations: [] })
+    server.otherScreen({ soap: { ...before, subjective: theirS }, clinicalAt: later, reason: '別の画面で直した理由', quotations: [] })
     type('subjective', mineS)
     fireEvent.change(document.getElementById('correction-reason')!, { target: { value: 'この画面で書き換えた理由' } })
     await press(button('直す'))
     fireEvent.change(screen.getByLabelText('時刻'), { target: { value: '10:05' } })
     await press(await screen.findByRole('button', { name: quoteWeight }))
-    const view = conflictView()
-    for (const value of ['10:05', '10:20', 'この画面で書き換えた理由', '別の画面で直した理由', '脈拍 72', '体重 64.2']) expect(text(view)).toContain(value)
-    await press(button('この画面の入力で保存する'))
+    expect(choices()).toEqual([S, '診療の日時', '訂正の理由'])
+    for (const value of ['10:05', '10:20']) expect(text(choice('診療の日時'))).toContain(value)
+    for (const value of ['この画面で書き換えた理由', '別の画面で直した理由']) expect(text(choice('訂正の理由'))).toContain(value)
+    expect(shows(/O の引用（外した 脈拍 72/)).toBe(true)
+    await choose('mine')
     await pressSave()
     expect(server.state.draft).toMatchObject({ reason: 'この画面で書き換えた理由', soap: { subjective: mineS } })
     expect(Date.parse(server.state.draft!.clinicalAt)).toBe(Date.parse('2026-12-12T01:05:00Z'))
-    expect(server.state.draft!.quotations.map((q) => q.sourceId).sort()).toEqual(['m-pulse', 'm-weight'])
+    expect(sourcesOf(server.state.draft!.quotations)).toEqual(['m-weight'])
   })
 })
 
-describe('#1508 受入条件7：衝突が続けて2回起きても、見比べに「この画面の入力」として出した引用が、そのまま保存される', () => {
+describe('#1508 受入条件7・#1598：続けて2回重なっても、この画面で足した引用は1回だけ入り、別の画面で外した引用は戻らない', () => {
   const sent = (put: Json) => ((put.quotations ?? []) as { sourceId: string }[]).map((q) => q.sourceId)
-  /** 1回目の見比べで［この画面の入力で保存する］を選んだ後、その保存が届く前に、別の画面がもう一度保存していた。 */
-  async function chooseMineTwice(server: ReturnType<typeof serve>, shown: string) {
-    expect(text(conflictView())).toContain(shown)
-    server.otherScreen({ soap: { ...before, subjective: theirS, plan: '別の画面の計画' } })
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
-    expect(text(conflictView()), '2回目の見比べにも、この画面の引用が出る').toContain(shown)
-    await press(button('この画面の入力で保存する'))
-    await pressSave()
-    expect(server.state.draft!.soap.subjective).toBe(mineS)
+  /** 1回目に S を選んで書き続けた後、その保存が届く前に、別の画面がもう一度保存していた。 */
+  async function chooseMineTwice(server: ReturnType<typeof serve>) {
+    expect(choices()).toEqual([S])
+    server.otherScreen({ soap: { ...before, subjective: `${theirS}2`, plan: '別の画面の計画' } })
+    await choose('mine')
+    expect(choices(), '2回目も S を選ばせる').toEqual([S])
+    await choose('mine')
+    expect(server.state.draft!.soap).toMatchObject({ subjective: mineS, plan: '別の画面の計画' })
     for (const put of server.puts) expect(new Set(sent(put)).size, '同じ引用を2つ送らない').toBe(sent(put).length)
     expect(text()).not.toContain('引用できませんでした')
     expect(text()).not.toContain('保存していない引用')
-    return server.state.draft!.quotations.map((q) => q.sourceId).sort()
+    return sourcesOf(server.state.draft!.quotations)
   }
 
   it.each([
-    ['体重', ['m-weight'], [], '体重 64.2'],
-    ['血圧（上と下の1組）', ['m-high', 'm-low'], [], '血圧 138/82'],
-    ['体重。別の画面は、代わりに脈拍を引用していた', ['m-weight'], ['m-pulse'], '体重 64.2'],
-  ] as const)('保存してあった引用（%s）を、別の画面が外していた', async (_, base, stored, shown) => {
+    ['体重', ['m-weight'], []],
+    ['血圧（上と下の1組）', ['m-high', 'm-low'], []],
+    ['体重。別の画面は、代わりに脈拍を引用していた', ['m-weight'], ['m-pulse']],
+  ] as const)('保存してあった引用（%s）を、別の画面が外していた', async (_, base, stored) => {
     const { server } = await open({ quotations: base.map((id) => quotation(id)) })
     server.otherScreen({ soap: { ...before, subjective: theirS }, quotations: stored.map((id) => quotation(id)) })
     type('subjective', mineS)
     await pressSave()
-    expect(await chooseMineTwice(server, shown)).toEqual([...base])
+    expect(await chooseMineTwice(server)).toEqual([...stored])
   })
 
-  it('まだ保存していない引用（体重）を足す保存が衝突した', async () => {
+  it('まだ保存していない引用（体重）を足す保存が重なった', async () => {
     const { server } = await open()
     server.otherScreen({ soap: { ...before, subjective: theirS } })
     type('subjective', mineS)
     await press(await screen.findByRole('button', { name: quoteWeight }))
-    expect(await chooseMineTwice(server, '体重 64.2')).toEqual(['m-weight'])
+    expect(await chooseMineTwice(server)).toEqual(['m-weight'])
   })
 })
 
 // ---- 受入条件8 ----
 
-describe('#1508 受入条件8：［入力を捨てて切り替える］の後の続けての押しを受けない（UI-5-6）', () => {
+describe('#1508 受入条件8・#1598：［選んだ内容で書き続ける］の後の続けての押しを受けない（UI-5-6）', () => {
   /** 本物のブラウザの Enter：フォーカスのある要素が、ボタンなら押し、書ける複数行の欄なら改行を入れる（keydown を止められたら何もしない）。 */
   async function pressEnter() {
     const el = document.activeElement
@@ -804,15 +786,16 @@ describe('#1508 受入条件8：［入力を捨てて切り替える］の後の
   }
   const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
   async function switched() {
+    await wait(1100) // 前の試験の［選んだ内容で書き続ける］が、続けての押しを受けない間を過ぎてから始める
     const opened = await conflict({}, {})
-    await press(button('保存されている内容に切り替える'))
-    act(() => button('入力を捨てて切り替える').focus())
+    await press(sides(S).other)
+    act(() => button(resumeName).focus())
     await pressEnter()
     expect(field('subjective').value).toBe(theirS)
     return opened
   }
 
-  it.each([0, 150, 400])('Enter で切り替え、%d ミリ秒後にもう一度 Enter：S にも、ほかの欄にも空の行が入らず、改行の入った保存も送らない。フォーカスは body に落ちない', async (ms) => {
+  it.each([0, 150, 400])('Enter で書き続け、%d ミリ秒後にもう一度 Enter：S にも、ほかの欄にも空の行が入らず、改行の入った保存も送らない。フォーカスは body に落ちない', async (ms) => {
     const { server } = await switched()
     await wait(ms)
     await pressEnter()
@@ -864,12 +847,6 @@ describe('#1508 受入条件9：引用だけで文のない O の書き方', () 
     await screen.findAllByText(/確定しました（10:12）/)
     expect(text()).not.toContain(onlyQuotes)
     expect(count(text(), empty)).toBe(2) // O と P
-  })
-
-  it('衝突の見比べ：引用のある側の O だけに「（文はありません。引用した値だけです）」が出て、引用のない側の O は「（空）」', async () => {
-    const { view } = await conflict({ quotations: [quotation('m-weight')] }, { quotations: [] })
-    expect(count(text(view), onlyQuotes)).toBe(1)
-    expect(count(text(view), empty)).toBe(3) // 引用のない側の O と、両方の P
   })
 
   it('確定の窓：O に文も引用もない → 「（空）」のまま。O に文があれば、どちらも出ない（今も通る）', async () => {

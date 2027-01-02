@@ -273,8 +273,3 @@
   cursor: pointer;
   font-weight: var(--zero-font-weight-bold);
 }
-
-/* 保存の衝突の見比べ：値の行と印の間・行の間を空け、どの値の印かを分ける（O の欄の引用の行と同じ余白） */
-.conflictQuotes > div {
-  margin-top: var(--zero-space-half);
-}

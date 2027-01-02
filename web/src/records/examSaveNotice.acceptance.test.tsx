@@ -5,6 +5,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
+import { choices, resumeName, sides } from './draftMergeKit.test'
 import { ExamScreen } from './ExamScreen'
 
 configure({ asyncUtilTimeout: 5000 })
@@ -384,7 +385,7 @@ describe('#1361 受入条件2：まだ保存できていない内容があるの
     expectSaved()
   })
 
-  it('失敗の後の保存が、別の画面での保存と衝突した（409）：「保存しました」と出さず入力を残す。この画面の入力を選んで保存できたら、失敗の知らせは消える', async () => {
+  it('失敗の後の保存が、別の画面での保存と衝突した（409）：「保存しました」と出さず入力を残す。この画面の文を選んで保存できたら、失敗の知らせは消える', async () => {
     const server = serve('下書き')
     await open()
     server.failNext()
@@ -392,9 +393,11 @@ describe('#1361 受入条件2：まだ保存できていない内容があるの
     await pressSave()
     server.drafts['e-1'] = { ...server.drafts['e-1']!, revision: 9, soap: { ...before, objective: '別の画面の所見' } }
     await pressSave()
-    const mine = await screen.findByRole('button', { name: 'この画面の入力で保存する' })
+    await screen.findByRole('button', { name: resumeName })
+    expect(choices()).toEqual(['O（診察・検査で分かったこと）'])
     expect(pageText()).not.toContain('保存しました')
-    fireEvent.click(mine)
+    fireEvent.click(sides(choices()[0]!).mine)
+    fireEvent.click(screen.getByRole('button', { name: resumeName }))
     await settle()
     expect(four().objective).toBe('この画面の所見')
     await pressSave()

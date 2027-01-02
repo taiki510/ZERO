@@ -19,6 +19,7 @@ import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type Access
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
 import { PatientScreen, type ReloadPatient } from '../patients/PatientScreen'
+import { mergeLostText, type MergeLoss, type MergeWatch } from './mergeLoss'
 import { CANDIDATE_CLOSED, RECORDING_BLOCKED, registerLostText, type CompareStage, type RegisterLoss } from '../patients/compareStep'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
@@ -103,7 +104,7 @@ import { DocumentWriteScreen } from '../documents/DocumentWriteScreen'
 import type { LateWrite } from '../documents/draftSession'
 import { addDocumentLate, type DocumentLate } from '../documents/lateNotices'
 import { LATE_SAVE_FAILED } from '../documents/text'
-import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
+import { NutritionRecordScreen, type NutritionEntry, type NutritionFlushResult } from '../nutritionRecords/NutritionRecordScreen'
 import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRecords/NutritionUnreadScreen'
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
 import { QuestionnaireItemsScreen } from '../questionnaires/QuestionnaireItemsScreen'
@@ -145,6 +146,12 @@ type Props = {
   onStaffValueShown?: (value: ShownValue | null) => void
   /** 患者の登録の途中の入力が、同じ利用者のロックで消えた後か（あったかどうかだけ。中身も、照らし合わせていた候補の患者も持たない。patients-ui.md 4.3。#1510）。 */
   registerLost?: RegisterLoss
+  /** ロックで消えた、まだ選んでいない欄・選ばなかった文（どの記録の・どの受付か）。閉じたか、その受付の記録を開いたら onMergeLostSeen で外す（#1598）。 */
+  mergeLost?: readonly MergeLoss[]
+  onMergeLostSeen?: (gone: readonly MergeLoss[]) => void
+  /** ロックで消えるものの今（診察・栄養指導の記録の画面が知らせる）と、画面が消えた後に分かったもの。 */
+  onMergeLeft?: (loss: MergeLoss, left: boolean) => void
+  onMergeLate?: (loss: MergeLoss) => void
   /** 患者の登録の途中か（ロックで消えたことを、解いた後に知らせるため）。 */
   onRegisterInputChange?: (loss: RegisterLoss) => void
   /** 帯1の「ロック」（UI-2-3）。自動ロックと同じ経路で、サーバーにロックを知らせてロック画面に移す（App が行う）。 */
@@ -433,7 +440,9 @@ const noLockGuard: LockGuard = { register: () => () => {}, setDirty: () => {} }
 /** 文書の件数を読み直す画面（docs/specs/documents.md 20.6・20.13）。 */
 const countingViews: readonly View[] = ['patient', 'exam', 'billing', 'slips']
 
-export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, documentLost = false, staffValueLost = null, onStaffValueShown, documentLock = noLockGuard, onQuestionnaireDirtyChange, registerLost = 'none', onRegisterInputChange, onLock, onLogout }: Props) {
+const noLosses: readonly MergeLoss[] = []
+
+export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, documentLost = false, staffValueLost = null, onStaffValueShown, documentLock = noLockGuard, onQuestionnaireDirtyChange, registerLost = 'none', onRegisterInputChange, mergeLost = noLosses, onMergeLeft, onMergeLate, onMergeLostSeen, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
   const [view, setViewOnly] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
@@ -443,6 +452,24 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [labLinked, setLabLinked] = useState<LinkedNotice | null>(null)
   /** ロックで問診の書きかけが消えた知らせ。問診を開いた・別の患者を開いた・患者を閉じたら消す（時間では消さない。UI-4-7）。 */
   const [lostNotice, setLostNotice] = useState(questionnaireLost)
+  // 業務画面ごと消えた後（ロックなど）に分かったものだけを伝える。画面を離れただけなら、離れる前の確かめで知らせている
+  const workspaceGone = useRef(false)
+  useEffect(() => {
+    workspaceGone.current = false
+    return () => {
+      workspaceGone.current = true
+    }
+  }, [])
+  const mergeWatch = useMemo(() => {
+    const watch = (which: MergeLoss['which']): MergeWatch => ({
+      set: (encounterId, left) => onMergeLeft?.({ which, encounterId }, left),
+      late: (encounterId) => {
+        if (workspaceGone.current) onMergeLate?.({ which, encounterId })
+      },
+      shown: (encounterId) => onMergeLostSeen?.([{ which, encounterId }]),
+    })
+    return { exam: watch('exam'), nutrition: watch('nutrition') }
+  }, [onMergeLeft, onMergeLate, onMergeLostSeen])
   const [documentLostSeen, setDocumentLostSeen] = useState(false)
   const [staffValueSeen, setStaffValueSeen] = useState(false)
   /** ロックで登録の入力が消えた知らせ。閉じるか、登録の画面を開いたら消す。 */
@@ -537,8 +564,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 医師が読んでいる栄養指導の記録（NV。15.9）。 */
   const [nutritionReading, setNutritionReading] = useState<{ token: number; recordId: string; n: number } | null>(null)
   const [nutritionDirty, setNutritionDirty] = useState(false)
-  const nutritionFlush = useRef<(() => Promise<boolean>) | null>(null)
-  const registerNutritionFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+  const nutritionFlush = useRef<(() => Promise<NutritionFlushResult>) | null>(null)
+  const registerNutritionFlush = useCallback((flush: (() => Promise<NutritionFlushResult>) | null) => {
     nutritionFlush.current = flush
   }, [])
   /** 書いている文書（DW。documents.md 20.4）。token は患者を開いた回の印で、別の回には当てない。n は開いた回（開くたびに作り直す）。 */
@@ -1522,11 +1549,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 栄養指導の記録（N）も、診察画面と同じく先に保存し、終わってから移る。保存できなければ確かめる（nutrition-records.md 15.2・15.5。HZ-110）。
       if (unsaved.has('nutrition') && nutritionFlush.current !== null) {
         const flushed = leaving.begin()
-        void nutritionFlush.current().finally(flushed).then((saved) => {
-          if (saved) return askRest(askAfterWait, proceed)
+        void nutritionFlush.current().finally(flushed).then(({ saved, kept }) => {
+          if (saved && !kept) return askRest(askAfterWait, proceed)
           askAfterWait({
             action,
-            message: `${opened === null ? '' : `${opened.detail.name}さんの`}栄養指導の書きかけに、保存できていない入力があります。${action === 'logout' ? 'ログアウトすると' : '離れると'}、その入力は失われます。`,
+            message: `${opened === null ? '' : `${opened.detail.name}さんの`}栄養指導の${saved ? '記録：' : '書きかけに、保存できていない入力があります。'}${kept ? '選ばなかった文が、記録の面に残っています。' : ''}${action === 'logout' ? 'ログアウトすると' : '離れると'}、${saved ? 'その文' : kept ? 'その入力と文' : 'その入力'}は失われます。`,
             proceed: onward,
           })
         })
@@ -2911,6 +2938,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </Notice>
             ))}
             {lostNotice && <Notice kind="warning">{lostOnLockText}</Notice>}
+            {(['exam', 'nutrition'] as const).map((which) => {
+              const gone = mergeLost.filter((l) => l.which === which)
+              if (gone.length === 0) return null
+              return (
+                <Notice key={which} kind="warning">
+                  {mergeLostText(which)} <Button onClick={() => closeLate(() => onMergeLostSeen?.(gone))}>この知らせを閉じる</Button>
+                </Notice>
+              )
+            })}
             {registerLost !== 'none' && !registerLostSeen && (
               <Notice kind="warning">
                 {registerLostText[registerLost]} <Button onClick={() => closeLate(() => setRegisterLostSeen(true))}>この知らせを閉じる</Button>
@@ -3023,6 +3059,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onOpenLabResults={() => openLabResults(null)}
                   onOpenHistory={openNutritionHistory}
                   registerFlush={registerNutritionFlush}
+                  mergeWatch={mergeWatch.nutrition}
                   onDirtyChange={setNutritionDirty}
                 />
               ) : (
@@ -3362,6 +3399,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onAddendaChange={examAddendaChanged}
                 onOpenLabReport={can(PERM.history) ? (reportId) => openLabResults(reportId) : undefined}
                 registerFlush={registerExamFlush}
+                mergeWatch={mergeWatch.exam}
                 canPrescribe={can(PERM.prescription)}
                 askReason={askSlipReason}
                 onCorrectionsChanged={loadOpenCorrections}
