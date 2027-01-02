@@ -418,8 +418,12 @@ const clinicalText = (typed: ClinicalText): string => {
   const iso = fromClinicInputValue(readClinical(typed) ?? '')
   return iso === null ? `${typed.date} ${typed.time}`.trim() : formatDateTime(iso)
 }
-/** 保存で送った内容（結果が分からない間、読み直した内容がこの画面の保存かを見分ける。#1521）。 */
-type Sent = { readonly soap: Soap; readonly clinicalAt: string; readonly reason: string; readonly quotations: readonly SourceRef[] }
+/**
+ * 保存で送った内容（結果が分からない間、読み直した内容がこの画面の保存かを見分ける。#1521）。
+ * quotations は、引用を送らなかった保存（足す・外すがなく、サーバーは変えない）では null。全部外した空の並びと分ける：
+ * 空で控えると、別の画面が外した引用を「この画面で外した」と数え、消えたことを知らせない（HZ-182、PR #1617 の M4）。
+ */
+type Sent = { readonly soap: Soap; readonly clinicalAt: string; readonly reason: string; readonly quotations: readonly SourceRef[] | null }
 
 /** フォーカスがどこにもない（あった要素が消えると、ブラウザは body に落とす）。 */
 const focusIsLost = (): boolean => document.activeElement === null || document.activeElement === document.body
@@ -1320,7 +1324,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         ...(correction ? [{ key: 'reason', label: '訂正の理由', short: '理由', noun: '理由', base: d.savedReason, server: savedReason, mine: reasonRef.current, sent: sent.map((x) => x.reason) } as const] : []),
       ]
       const merged = mergeFields(fields)
-      const quotes = mergeQuotes(d.quotations, server.quotations, pendingRef.current, sent.map((x) => x.quotations))
+      const quotes = mergeQuotes(d.quotations, server.quotations, pendingRef.current, sent.flatMap((x) => (x.quotations === null ? [] : [x.quotations])))
       const at = formatTime(server.lastDraftedAt)
       const view = viewOf(merged, at, mergeViewRef.current, correction, quotes)
       const takes = (key: string) => merged.decisions[key] === 'server'
@@ -1601,7 +1605,7 @@ function ExamScreenBody({ encounterId, patient, onBack, onDirtyChange, onAddenda
         let result: ApiResult<Saved>
         for (let attempt = 0; ; attempt++) {
           const sources = adds.length > 0 || quotes.removes.length > 0 ? sourcesToSend(d.quotations, adds, quotes.removes) : undefined
-          sent = { soap: content, clinicalAt, reason, quotations: sources ?? [] }
+          sent = { soap: content, clinicalAt, reason, quotations: sources ?? null }
           try {
             result = await saveDraft(recordId, {
               patientId: patient.patientId,

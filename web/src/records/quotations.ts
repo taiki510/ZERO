@@ -355,7 +355,7 @@ const sameItem = (a: QuotedValue, b: QuotedValue): boolean =>
   a.sourceKind === b.sourceKind && (a.standardKind === null && b.standardKind === null ? a.itemName === b.itemName : a.standardKind === b.standardKind)
 
 /**
- * base は重なる前に読んだ引用、server は読み直した引用、sent は結果の分からない保存で送った引用の並び（保存1回ごとに1つ。なければ空）。
+ * base は重なる前に読んだ引用、server は読み直した引用、sent は結果の分からない保存で送った引用の並び（保存1回ごとに1つ。引用を送らなかった保存は入れない。なければ空）。
  * この画面の丸ごとの並びは残さない：残すと、別の画面で足した引用が消え、外した引用（取り消された検査結果など）が戻る（HZ-182）。
  */
 export function mergeQuotes(base: readonly Quotation[], server: readonly Quotation[], pending: PendingQuotes, sent: readonly (readonly SourceRef[])[]): MergedQuotes {
