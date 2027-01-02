@@ -1,0 +1,37 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": { "bom-ref": "sample", "type": "container", "name": "zero-release-sample", "version": "既知の脆弱性のある古い部品だけを並べた見本。配布しない。scripts/release.sh が照らし合わせの確かめに使う（#1628）" }
+  },
+  "components": [
+    {
+      "bom-ref": "os:debian@13", "type": "operating-system", "name": "debian", "version": "13",
+      "properties": [
+        { "name": "syft:distro:id", "value": "debian" },
+        { "name": "syft:distro:versionID", "value": "13" }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/libssl3t64@3.5.1-1?arch=amd64&distro=debian-13&upstream=openssl", "type": "library", "name": "libssl3t64", "version": "3.5.1-1",
+      "purl": "pkg:deb/debian/libssl3t64@3.5.1-1?arch=amd64&distro=debian-13&upstream=openssl",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "pkg:nuget/Microsoft.AspNetCore.App.Runtime.linux-x64@8.0.20", "type": "library", "name": "Microsoft.AspNetCore.App.Runtime.linux-x64", "version": "8.0.20",
+      "purl": "pkg:nuget/Microsoft.AspNetCore.App.Runtime.linux-x64@8.0.20",
+      "properties": [{ "name": "syft:package:type", "value": "dotnet" }]
+    },
+    {
+      "bom-ref": "pkg:nuget/Newtonsoft.Json@12.0.1", "type": "library", "name": "Newtonsoft.Json", "version": "12.0.1",
+      "purl": "pkg:nuget/Newtonsoft.Json@12.0.1",
+      "properties": [{ "name": "syft:package:type", "value": "dotnet" }]
+    },
+    {
+      "bom-ref": "pkg:npm/lodash@4.17.20", "type": "library", "name": "lodash", "version": "4.17.20",
+      "purl": "pkg:npm/lodash@4.17.20",
+      "properties": [{ "name": "syft:package:type", "value": "npm" }]
+    }
+  ]
+}
