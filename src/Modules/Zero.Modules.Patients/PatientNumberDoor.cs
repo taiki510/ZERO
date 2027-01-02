@@ -85,7 +85,7 @@ internal static class PatientNumberDoorOperator
         RunAsync(ownerConnectionString, tenant, async (unitOfWork, _) =>
         {
             var round = await RequireConfirmableAsync(unitOfWork, tenant, cancellationToken);
-            var body = await ScalarAsync(unitOfWork, BodySql, tenant, cancellationToken) as long? ?? 0;
+            var body = await ScalarAsync(unitOfWork, new NpgsqlCommand(BodySql), tenant, cancellationToken) as long? ?? 0;
             await unitOfWork.RollbackAsync(cancellationToken);
             return (round, body);
         }, cancellationToken);
@@ -94,13 +94,13 @@ internal static class PatientNumberDoorOperator
     public static Task<long> ConfirmAsync(string ownerConnectionString, TenantId tenant, Guid round, PatientNumberAnswers answers, string by, CancellationToken cancellationToken) =>
         RunAsync(ownerConnectionString, tenant, async (unitOfWork, audit) =>
         {
-            var last = await ScalarAsync(unitOfWork, BodySql + " FOR UPDATE", tenant, cancellationToken) as long? ?? 0;
+            var last = await ScalarAsync(unitOfWork, new NpgsqlCommand(BodySql + " FOR UPDATE"), tenant, cancellationToken) as long? ?? 0;
             if (await RequireConfirmableAsync(unitOfWork, tenant, cancellationToken) != round)
             {
                 throw new InvalidOperationException("確かめている間に、--begin-recovery がもう一度動きました。何も変えていません。初めからやり直してください。");
             }
 
-            if (answers.AllNone && (bool)(await ScalarAsync(unitOfWork, AnyPatientSql, tenant, cancellationToken))!)
+            if (answers.AllNone && (bool)(await ScalarAsync(unitOfWork, new NpgsqlCommand(AnyPatientSql), tenant, cancellationToken))!)
             {
                 throw new InvalidOperationException(
                     "患者が登録されている医療機関では、3つとも「なし」にはできません。T の後に渡した番号が分からなければ、門を閉じたままにして、診察券や刷った紙を調べてください。何も変えていません。");
@@ -114,7 +114,7 @@ internal static class PatientNumberDoorOperator
             }
 
             var next = highest + Margin;
-            await using (var advance = Command(unitOfWork, AdvanceSql, tenant))
+            await using (var advance = Bind(unitOfWork, new NpgsqlCommand(AdvanceSql), tenant))
             {
                 advance.Parameters.AddWithValue("body", next);
                 if (await advance.ExecuteNonQueryAsync(cancellationToken) != 1)
@@ -123,7 +123,7 @@ internal static class PatientNumberDoorOperator
                 }
             }
 
-            await using (var record = Command(unitOfWork, RecordSql, tenant))
+            await using (var record = Bind(unitOfWork, new NpgsqlCommand(RecordSql), tenant))
             {
                 record.Parameters.AddWithValue("round", round);
                 record.Parameters.AddWithValue("previous", last);
@@ -162,18 +162,18 @@ internal static class PatientNumberDoorOperator
         return environment is { CanBeConfirmed: true, Round: { } round } ? round : throw new RecoveryRequiredException();
     }
 
-    private static NpgsqlCommand Command(IUnitOfWork unitOfWork, string sql, TenantId tenant)
+    /// <summary>作業の単位の接続とトランザクションに結び付け、医療機関を渡す。文は呼び出し側で固定の文から作る（文字列で受けない）。</summary>
+    private static NpgsqlCommand Bind(IUnitOfWork unitOfWork, NpgsqlCommand command, TenantId tenant)
     {
-#pragma warning disable CA2100 // 呼び出し元は、このファイルの固定の文だけ（値はパラメータで渡す）
-        var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
-#pragma warning restore CA2100
+        command.Connection = (NpgsqlConnection)unitOfWork.Connection;
+        command.Transaction = (NpgsqlTransaction)unitOfWork.Transaction;
         command.Parameters.AddWithValue("tenant", tenant.Value);
         return command;
     }
 
-    private static async Task<object?> ScalarAsync(IUnitOfWork unitOfWork, string sql, TenantId tenant, CancellationToken cancellationToken)
+    private static async Task<object?> ScalarAsync(IUnitOfWork unitOfWork, NpgsqlCommand statement, TenantId tenant, CancellationToken cancellationToken)
     {
-        await using var command = Command(unitOfWork, sql, tenant);
+        await using var command = Bind(unitOfWork, statement, tenant);
         return await command.ExecuteScalarAsync(cancellationToken);
     }
 
