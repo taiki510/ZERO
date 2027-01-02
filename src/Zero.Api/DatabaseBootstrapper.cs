@@ -18,7 +18,8 @@ internal static class DatabaseBootstrapper
 
     /// <summary>
     /// ロールの属性・所属・パスワード（サーバー全体に効く部分）。パスワードのないログインする役割は NOLOGIN にする。
-    /// 所属は zero_app_login → zero_app（ADMIN FALSE, INHERIT TRUE, SET FALSE）だけにそろえ、ほかの所属は取り除く。
+    /// 所属は zero_app_login → zero_app（ADMIN FALSE, INHERIT TRUE, SET FALSE）と、zero_owner → zero_app（ADMIN FALSE, INHERIT FALSE, SET TRUE。
+    /// 取り込みが、データを入れる間だけ実行用の役割に切り替えるため。ADR-0069、docs/specs/tenant-import-retry.md 6.2節）の2つだけにそろえ、ほかの所属は取り除く。
     /// </summary>
     private const string EnsureRolesSql = """
         DO $bootstrap$
@@ -57,6 +58,7 @@ internal static class DatabaseBootstrapper
             EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', spec.granted, spec.member, spec.grantor);
           END LOOP;
           GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;
+          GRANT zero_app TO zero_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
         END
         $bootstrap$;
         """;

@@ -18,10 +18,81 @@ namespace Zero.Modules.Tenancy.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("tenancy")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Zero.Modules.Tenancy.ImportEventRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ClockToleranceMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("clock_tolerance_minutes");
+
+                    b.Property<string>("Event")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("event");
+
+                    b.Property<Guid>("ExportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("export_id");
+
+                    b.Property<Guid>("ImportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("import_id");
+
+                    b.Property<string>("ManifestSha256")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("manifest_sha256");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at")
+                        .HasDefaultValueSql("clock_timestamp()");
+
+                    b.Property<string>("Rule")
+                        .HasColumnType("text")
+                        .HasColumnName("rule");
+
+                    b.Property<Guid>("TargetTenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_import_event");
+
+                    b.HasIndex("ImportId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_import_event_import_id_finished")
+                        .HasFilter("event <> 'started'");
+
+                    b.HasIndex("TargetTenantId")
+                        .HasDatabaseName("ix_import_event_target_tenant_id");
+
+                    b.HasIndex("ImportId", "Event")
+                        .IsUnique()
+                        .HasDatabaseName("ix_import_event_import_id_event");
+
+                    b.ToTable("import_event", "tenancy", t =>
+                        {
+                            t.HasCheckConstraint("ck_import_event_clock_tolerance", "clock_tolerance_minutes BETWEEN 10 AND 1440");
+
+                            t.HasCheckConstraint("ck_import_event_event", "event IN ('started', 'failed', 'succeeded')");
+
+                            t.HasCheckConstraint("ck_import_event_manifest_sha256", "manifest_sha256 ~ '^[0-9a-f]{64}$'");
+
+                            t.HasCheckConstraint("ck_import_event_rule_format", "rule IS NULL OR (length(rule) <= 200 AND rule ~ '^[a-z0-9_]+(\\.[a-z0-9_]+)*$')");
+
+                            t.HasCheckConstraint("ck_import_event_rule_only_when_failed", "(event = 'failed') = (rule IS NOT NULL)");
+                        });
+                });
 
             modelBuilder.Entity("Zero.Modules.Tenancy.TenantRecord", b =>
                 {
