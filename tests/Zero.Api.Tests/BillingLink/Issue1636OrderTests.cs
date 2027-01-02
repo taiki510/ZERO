@@ -21,7 +21,7 @@ public sealed class Issue1636OrderTests : Issue1636Base
     private static readonly string[] Operations =
     [
         "送信", "送信（遅れて届く）", "照会", "送り直し", "送り直し（遅れて届く）", "中途の送信", "中途の送信（遅れて届く）", "中途の照会", "中途の送り直し", "中途の削除",
-        "記録の取消", "取消", "取消（遅れて届く）", "取消の照会", "60秒たつ", "相手の患者が別人になる", "相手の患者が戻る",
+        "取消", "取消（遅れて届く）", "取消の照会", "60秒たつ", "相手の患者が別人になる", "相手の患者が戻る",
     ];
 
     /// <summary>決まった並び（受付の番号, 操作）。遅れて届く送信の直後の照会と、別人の間の送信を必ず通る。</summary>
@@ -29,8 +29,8 @@ public sealed class Issue1636OrderTests : Issue1636Base
     [
         (0, "相手の患者が別人になる"), (0, "送信"), (0, "相手の患者が戻る"), (0, "送信（遅れて届く）"), (0, "照会"), (0, "送り直し"), (0, "60秒たつ"), (0, "照会"),
         (0, "中途の送信（遅れて届く）"), (0, "中途の照会"), (0, "中途の送り直し"), (0, "60秒たつ"), (0, "中途の照会"), (0, "相手の患者が別人になる"), (0, "中途の削除"),
-        (0, "記録の取消"), (0, "取消（遅れて届く）"), (0, "取消の照会"), (0, "60秒たつ"), (0, "取消の照会"),
-        (1, "送信"), (1, "相手の患者が別人になる"), (1, "中途の送信"), (1, "相手の患者が戻る"), (1, "中途の送信"), (1, "中途の削除"), (1, "記録の取消"), (1, "取消"),
+        (3, "相手の患者が別人になる"), (3, "取消（遅れて届く）"), (3, "取消の照会"), (3, "60秒たつ"), (3, "取消の照会"),
+        (1, "送信"), (1, "相手の患者が別人になる"), (1, "中途の送信"), (1, "相手の患者が戻る"), (1, "中途の送信"), (1, "中途の削除"), (4, "取消"),
     ];
 
     private sealed class Model(Ready431 r, int person)
@@ -38,8 +38,6 @@ public sealed class Issue1636OrderTests : Issue1636Base
         public Ready431 R { get; } = r;
         public int Person { get; } = person;
         public bool Stranger { get; set; }
-        /// <summary>記録を取り消した（記録のある受付は、レセコンの受付を取り消せない）。</summary>
-        public bool Voided { get; set; }
         public int Visits { get; set; }
         public int MedicalData { get; set; }
         /// <summary>まだ相手に届いていない（60秒たつと届く）呼び出し。</summary>
@@ -63,7 +61,9 @@ public sealed class Issue1636OrderTests : Issue1636Base
     {
         var s = await SetUpReceptionAsync();
         var all = new List<Model>();
-        for (var i = 1; i <= 5; i++) all.Add(new Model(await Ready431Async(setup: s, person: i, link: false), i));
+        for (var i = 1; i <= 3; i++) all.Add(new Model(await Ready431Async(setup: s, person: i, link: false), i));
+        // 記録や処方のある受付は取り消せないので、取消は、来院が受理済みで取り消せる受付（番号 3・4）で必ず通す
+        for (var i = 4; i <= 5; i++) all.Add(new Model(await CancellableAsync(s, i), i) { Visits = 1 });
         PatientInquiry = (m, _, _) =>
         {
             var number = AskedNumbers.Last()!;
@@ -114,12 +114,6 @@ public sealed class Issue1636OrderTests : Issue1636Base
             };
             if (response is not null) await NoteAsync(response, op);
             if (op == "60秒たつ") await PassAsync(m);
-            if (op == "記録の取消" && !m.Voided)
-            {
-                await VoidRecordAsync(r, r.RecordVersionId);
-                m.Voided = true;
-            }
-
             if (op == "相手の患者が別人になる") m.Stranger = true;
             if (op == "相手の患者が戻る") m.Stranger = false;
         }
