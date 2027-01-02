@@ -686,7 +686,7 @@ API（受入条件ごと）：
 11. `IEncounterRecordPresence` の両方の登録の確かめを、Reception ではなく宿主（`Zero.Api`）か各モジュールの側に置く（Reception が右のモジュールの名前を知らないように）：P-4。
 12. `prescription_draft` の `finalized_version_id`・`discarded_at`・`discarded_by` を、NULL から値へ一度だけ入れられるトリガーにする（記録の `record_draft.finalized_version_id` の既存の問題と一緒に）：P-2。→ #540 で 15.5 のトリガーに入れた。
 13. 変換の先の単位がその薬の `drug_unit` にないときの扱い（`NotConvertible` の `no-target-unit` にするか、含量の単位の桁を `drug` に持つか）：P-1 の `DoseRules` の単体試験で。
-14. 散剤で両方の基準を同じ単位（`g`）で書く薬を足すときの `drug_unit` の主キー（単位の符号を分けるか、主キーに基準を入れるか）：13節の2と一緒に、散剤をマスタに足すとき。
+14. 散剤で両方の基準を同じ単位（`g`）で書く薬を足すときの `drug_unit` の主キー（単位の符号を分けるか、主キーに基準を入れるか）：13節の2と一緒に、散剤をマスタに足すとき。 → #1668 で「主キーに基準を入れる」に絞った（符号を分けると、違う符号が同じ表示になる。`order-master-loading.md` 12節の6）。
 15. 読みの権限（`order.confirm.view` が医師だけ）を、看護師・医事職員が処方を見る場面に合わせて見直す：P-5・REQ-511。→ #541 で決めた（`prescription-slips.md` 8.1、ADR-0056 の決定6）：`order.confirm.view` は変えず、処方箋の印刷を許された職員に、受付の処方箋の一覧で今の確定版と取消した版の印字の行だけを見せる。印刷・交付・始末は `prescription.print`（医師・医事職員。看護師は設定 `staff.prescription_print_roles` で足す）、読みは `prescription.print.view` で、#541 で実装した。
 16. `ModuleStructureTests.AllowedReferences` に、依存の向きどおりに `Zero.Modules.Orders` の行を足し、`BillingLink`・`Zero.Api` の許可に `Orders` を足す（関門を広げる変更ではない）：P-1・P-4。
 17. `acknowledged_note_lines` の要素の範囲（1〜50）の CHECK：見送ってよい（行の番号の取り違えは 409 の照合で先に止まる）。
@@ -699,7 +699,7 @@ API（受入条件ごと）：
 21. `orders.usage` の時点と回数の CHECK を `cardinality(timings) = 0 OR (times_per_day IS NOT NULL AND times_per_day = cardinality(timings))` にする（`times_per_day` が NULL だと今の式は通る）：P-1。
 22. 確定の要求の `acknowledgedNoteLines` は、補足の量が当たった行の番号のうち重複のないものだけを受け、それ以外は 400 にする（確かめていない行の番号や大量の値が、変えられない版に「医師が確かめた行」として残らないように。17 の CHECK の見送りとは別に、アプリの境界で確かめる）：P-2。
 23. トリガーの例外の文言（`ZR001`・`ZR002`）には表と列の名前だけを入れ、行の値を入れない（Npgsql が伏せるのは DETAIL だけで、RAISE の文言はアプリのログに出る）：P-1・P-2。
-24. 本物のマスタの読み込みのコマンド（OQ-09、M4 の前）は外から来るファイルを受ける境界として設計する：項目ごとの検証（符号の書式、名前・表示名の長さと制御文字、含量の範囲）、アプリの処理と分けた実行（所有者の接続を使うため）、読み込みの監査：そのチケットの設計で。
+24. 本物のマスタの読み込みのコマンド（OQ-09、M4 の前）は外から来るファイルを受ける境界として設計する：項目ごとの検証（符号の書式、名前・表示名の長さと制御文字、含量の範囲）、アプリの処理と分けた実行（所有者の接続を使うため）、読み込みの監査：そのチケットの設計で。 → #1668 で決めた（`order-master-loading.md`。実装はこれから）。
 
 ## 14. 画面と操作の流れ
 
