@@ -632,7 +632,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
 | `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員（`staffId`・表示名。表示名は画面Bの「対応づけ：氏名 日時」のため #289 で足した）と日時・確かめの有無）。なければ `null` |
-| `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない） |
+| `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない）。#1636 から、レセコンの患者と照らして足す：本文に `sexNotComparedConfirmed`（省けば偽）、返す 409・503 は `orca-adapter.md` 4.1 の表 |
 | `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」。409 `same-day-visit-already-submitted`：同じ患者番号・診療日・診療科の来院を別の受付で既に送っている（その送信の患者が今の受付の患者と同じときだけ、その受付の `encounterId` を返す。違えば返さない。画面は「同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください」の趣旨を出す。6.5 の手順5） |
 | `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない。「レセコンで直した」の前に見た内容の印 `correctionContentsVersion`（#1327）は `billing-link-m3.md` 12.5 |
 | `POST /api/billing-submissions/{submissionId}/inquiries` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
@@ -1421,7 +1421,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 見出し（UI-3-7）は画面X と同じ形。患者を開いてから描く（14.2）。
 - **1. レセコンの患者番号**（REQ-501 の5、13節の5）：（M4-10 の A で、対応づけるときにレセコンの患者と照らす。窓の文・止まったときの文・「未確認」の意味は `billing-link-m3-ui.md` 15.2 を正とする。#1636）
   - 対応がないとき：入力の欄と［対応づける…］。欄は半角の英数字1〜20文字（5.3）だけを受け付け、条件を欄の近くに先に書く（UI-6-4）。全角の英数字は半角に直して欄に見せる。番号は ID・数値の字体（0とO、1とl を見分けやすい。UI-8-5）で出す。
-  - 対応があるとき：番号、「未確認：レセコンの患者情報とは照らしていません」（`verification = not_verified`。M2.5 は常に未確認）、対応づけた職員と日時。付け替える操作は M2.5 にない（5.3。409 `patient-link-exists`）ので、誤りに気づいたときの文を添える：「番号の誤りに気づいたら、送信しないで管理者に知らせてください（付け替えは今の版ではできません）」【推測：付け替えの運用は M3】。
+  - 対応があるとき：番号、`not_verified` のときだけ「未確認：…」（M2.5 は常に未確認だった。#1636 からは、対応づけるときにレセコンの患者と照らし、3項目が合えば `matched` で「未確認」を出さない。文は `billing-link-m3-ui.md` 15.2）、対応づけた職員と日時。付け替える操作は M2.5 にない（5.3。409 `patient-link-exists`）ので、誤りに気づいたときの文を添える：「番号の誤りに気づいたら、送信しないで管理者に知らせてください（付け替えは今の版ではできません）」【推測：付け替えの運用は M3】。
   - **対応づけは重い操作**とし、確かめのダイアログ（画面B2）を出す。M2.5 では付け替えられず、別の患者の会計に付く誤りが送信のたびに続くため（ui-guidelines 5節の表には無いが「記録に残り、元に戻せない」に当たる）。
     ```
     | レセコンの患者番号を対応づける                                                    |

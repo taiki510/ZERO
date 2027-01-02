@@ -164,9 +164,10 @@ public sealed record ReceiptVisitListItem(
     ExternalVisitRef Ref, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
     ReceiptVisitFacts Facts,
     ReceiptPatientIdentity? PatientIdentity);   // 相手が返す患者の識別情報（氏名カナ・生年月日。6.4）
-public sealed record ReceiptPatientIdentity(string? NameKana, DateOnly? BirthDate); // ToString() は値を伏せる
+public sealed record ReceiptPatientIdentity(string? NameKana, DateOnly? BirthDate, ReceiptSex? Sex); // ToString() は値を伏せる。性別は #1636 で足した
 public sealed record ReceiptVisitListQuery(TenantId Tenant, DateOnly ServiceDate);   // TenantId は必ず持つ
 Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, CancellationToken ct);  // 「会計待ち」の印（BL-4 で使う）
+// 患者の照会 FindPatientAsync と、部品が省ける照会の申告 DescribeTraits は #1636 で足した（orca-adapter.md 4.1）
 ```
 
 - `ReceiptPhysicianCode`：`^[0-9A-Za-z]{1,20}\z`、`ToString()` は値を伏せる（billing-link.md 4.2 の値の型と同じ決まり）。
@@ -255,10 +256,10 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
   - 調べ方：「誰がどの日付の一覧を見たか」は、表を `service_date` で引き、行のIDで監査の記録を照らす。「この患者がどの日付の一覧で示されたか」は、監査の記録を `patient_id` と操作の種類で引き、`target_id` で表の行の `service_date` を読む。
 
 - 画面が要る項目（`billing-link-m3-ui.md` 10節。#429 の実装PRで足した）：一覧の各行に、患者の対応がある行だけ、その患者のその日の取消でない ZERO の受付（`zeroEncounters`：受付ID・受付時刻・診療科・担当医・来院の種類・状態・結び付けの有無 `linked`・来院の送信の有無 `submitted`・レセコンの受付と同じ診療科か `sameDepartment`）を付ける（10節の1。過去の日も返す。見せる範囲は行の ZERO の患者と同じで、閲覧の記録はその患者ごとの記録が覆う）。レセコンの診療科コード・医師コードは、対応から引いた ZERO の診療科（ID・名前）・医師（職員ID・表示名）を添える（`receiptDepartment`・`receiptPhysician`）。受付一覧の会計連携（`BillingLinkStatusView`）と画面B の台帳の応答に、会計連携の形 `mode`（`submission`・`receipt_visit_link`）と結び付けの有無 `linked`、不明の原因 `unknownCause` を足し、画面B には結び付けの中身 `visitLink`（識別子・持ち主・結び付けた日時と職員）を足す（10節の2・5）。形は、送信の行があれば送信の形、なければ結び付けの持ち主、どちらもなければ今の設定で決める（6.1 の順）。持ち主の設定の今の値は `GET /api/billing/settings`（`billing.operate.view` か `settings.read`）で読む（10節の6。表示の補助だけで、守りはサーバーの 409）。
-- `GET /api/billing/receipt-visits?date=YYYY-MM-DD`：部品の `ListVisitsAsync` を呼び、その日のレセコンの受付を返す。各行に、相手が返した患者の識別情報（`receiptIdentity`：氏名カナ・生年月日・性別。性別 `sex` は #1636 で足す。`male`・`female` だけで、相手が返さない・読めない値は `null`。相手の生の文字を写さない。権限と閲覧の記録は変わらない）、患者番号から引いた ZERO の患者（患者の対応があるときだけ。患者ID・患者番号・氏名・カナ・生年月日・同じ読みの患者の有無・同一人物の疑いの印の有無。閲覧の記録は上の項のとおり）、2つの識別情報が合うか（`identityMatch`：`match`・`mismatch`・`not_comparable`）、結び付いた ZERO の受付の有無を付ける。保存はしない（一覧は毎回相手から読む。相手が止まっていれば 503 で「取得できなかった」と出し、空の一覧と区別する。REQ-510 の3 と同じ考え）。
+- `GET /api/billing/receipt-visits?date=YYYY-MM-DD`：部品の `ListVisitsAsync` を呼び、その日のレセコンの受付を返す。各行に、相手が返した患者の識別情報（`receiptIdentity`：氏名カナ・生年月日・性別。性別 `sex` は #1636 で足した。`male`・`female` だけで、相手が返さない・読めない値は `null`。相手の生の文字を写さない。権限と閲覧の記録は変わらない）、患者番号から引いた ZERO の患者（患者の対応があるときだけ。患者ID・患者番号・氏名・カナ・生年月日・同じ読みの患者の有無・同一人物の疑いの印の有無。閲覧の記録は上の項のとおり）、2つの識別情報が合うか（`identityMatch`：`match`・`mismatch`・`not_comparable`）、結び付いた ZERO の受付の有無を付ける。保存はしない（一覧は毎回相手から読む。相手が止まっていれば 503 で「取得できなかった」と出し、空の一覧と区別する。REQ-510 の3 と同じ考え）。
 - 患者の識別情報の照らし合わせ（HZ-108。作る・結び付けるの両方に当てる）：
   - **性別も比べる**（#1636 で足す。`orca-adapter.md` 4.1）：両方が男か女で、違えば `mismatch`。どちらかにない・ZERO が「その他」「不明」なら比べず、下の2項目だけで決める（`not_comparable` にしない）。
-  - 比べるのは生年月日と、カナの読みの鍵（Patients の重複の候補と同じ正規化。REQ-202 の3。Patients の公開の読みに、患者の今の版の読みの鍵と生年月日を返す口を足す）。どちらかが違うときは `mismatch`、比べられないとき（レセコンの側のカナ・生年月日が欠ける、ZERO の患者の側のカナ・生年月日が欠ける、どちらかの側でカナの読みの鍵が作れない）は `not_comparable` とし、どちらも作る・結び付けるを 409 `receipt-patient-identity-mismatch` で止める（何も書かない。職員の確かめでは越えられない。患者の対応の誤りを疑い、対応を直してから行う。付け替えの口は M3 の 5.3）。
+  - 比べるのは生年月日と、カナの読みの鍵（Patients の重複の候補と同じ正規化。REQ-202 の3。Patients の公開の読みに、患者の今の版の読みの鍵と生年月日を返す口を足す）。どちらかが違うときは `mismatch`、比べられないとき（レセコンの側のカナ・生年月日が欠ける、ZERO の患者の側のカナ・生年月日が欠ける、どちらかの側でカナの読みの鍵が作れない）は `not_comparable` とし、どちらも作る・結び付けるを 409 `receipt-patient-identity-mismatch` で止める（何も書かない。職員の確かめでは越えられない。患者の対応の誤りを疑い、対応を直してから行う。付け替えの口は M3 の 5.3）。 #1636 から性別も比べる：両方が男か女で、違えば `mismatch`。どちらかに性別がない・ZERO が「その他」「不明」なら、性別は結果に使わない（`orca-adapter.md` 4.1、OR-29）。
   - 合っていても、画面は2つの識別情報を並べて示し、職員が確かめた印 `identityConfirmed: true` を本文に入れて送る。ないときは 400（画面を通らない呼び出しで確かめを省かせない。画面での並べ方は画面設計担当）。
   - サーバーは、トランザクションの外で部品から相手の受付を読み直し（`ListVisitsAsync` の該当の行）、その値で比べる（画面が送った値は使わない）。
 - `POST /api/encounters/{encounterId}/receipt-visit-link`（既存の ZERO の受付に結び付ける。本文：`patientId`、`serviceDate`、`externalVisitRef`、`identityConfirmed`。冪等は中身で決める。6.4.2）：
@@ -998,7 +999,7 @@ visit-flow.md 10.1 の「状態を足す」の形のとおりに足す。表の�
 | 1 | 部品が `Unknown`・`NotDelivered`・`AuthFailure` を返した | `unavailable`（原因の符号） |
 | 2 | 部品が `PatientNotFound`（相手にその患者番号がない） | `patient_mismatch`（`patient_not_found`） |
 | 3 | 応答の患者番号が、照会した患者番号と同じ | `patient_mismatch`（`patient_number_differs`） |
-| 4 | 応答の患者の識別情報（氏名カナの読みの鍵・生年月日）が、ZERO の患者の今の版と合う（6.4.3 の `PatientReading.TryCreateKey` と `IPatientDirectory.GetIdentityKeyAsync`。比べ方は 6.4 と同じ） | 合わない：`patient_mismatch`（`identity_differs`）。どちらかが欠けて比べられない：`patient_mismatch`（`identity_not_comparable`） |
+| 4 | 応答の患者の識別情報（氏名カナの読みの鍵・生年月日）が、ZERO の患者の今の版と合う（6.4.3 の `PatientReading.TryCreateKey` と `IPatientDirectory.GetIdentityKeyAsync`。比べ方は 6.4 と同じで、#1636 から性別も比べる） | 合わない：`patient_mismatch`（`identity_differs`）。どちらかが欠けて比べられない：`patient_mismatch`（`identity_not_comparable`） |
 | 5 | 伝票のうち、診療日が受付の `service_date`・外来・診療科が `visit_link.receipt_department_code` のものを候補にする。候補をまとめ伝票番号で組に分ける（まとめ伝票番号がない伝票は1つで1組） | ― |
 | 6 | 候補が0件で、相手の伝票の一覧が途切れている（`IncomeTruncated`） | `unavailable`（`income_list_truncated`。「伝票はない」と言い切れない） |
 | 7 | 候補が0件 | `not_found`（会計がまだ確定していない、または伝票がない） |
