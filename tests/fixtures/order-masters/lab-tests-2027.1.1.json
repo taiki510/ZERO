@@ -1,0 +1,15 @@
+{
+  "comment": "外から読み込む検査のマスタの見本（#1668、docs/specs/order-master-loading.md 11節）。符号（ZL と4桁）と請求用コード（19 で始まる9桁）はすべて架空。CASE-01 に要る検査を含む。一度置いたら中身を変えず、消さない（4.4節）。",
+  "source": "架空の外部マスタ",
+  "version": "2027.1.1",
+  "publishedOn": "2027-01-01",
+  "labTests": [
+    { "code": "ZL5001", "claimCode": "190100001", "name": "HbA1c", "nameKana": "ヘモグロビンエーワンシー", "specimen": "blood", "available": true },
+    { "code": "ZL5002", "claimCode": "190100002", "name": "空腹時血糖", "nameKana": "クウフクジケットウ", "specimen": "blood", "available": true },
+    { "code": "ZL5003", "claimCode": "190100003", "name": "血清クレアチニン", "nameKana": "ケッセイクレアチニン", "specimen": "blood", "available": true },
+    { "code": "ZL5004", "claimCode": "190100004", "name": "LDLコレステロール", "nameKana": "エルディーエルコレステロール", "specimen": "blood", "available": true },
+    { "code": "ZL5005", "claimCode": "190100005", "name": "尿定性", "nameKana": "ニョウテイセイ", "specimen": "urine", "available": true },
+    { "code": "ZL5006", "claimCode": "190100006", "name": "尿中アルブミン", "nameKana": "ニョウチュウアルブミン", "specimen": "urine", "available": true },
+    { "code": "ZL5901", "name": "架空の廃止検査K", "nameKana": "", "specimen": "other", "available": false }
+  ]
+}

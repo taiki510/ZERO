@@ -1,0 +1,24 @@
+{
+  "comment": "外から読み込むマスタの見本の2つ目の版（#1668、docs/specs/order-master-loading.md 11節）。すべて架空。2027.1.1 からの違い：架空降圧薬Z錠 10 が使えなくなる、4.3節が許す最も長い名前・表示名（全角の空白、記号、第3水準の漢字、補助の面の漢字を含む）の薬と用法を足す。一度置いたら中身を変えず、消さない（4.4節）。",
+  "source": "架空の外部マスタ",
+  "version": "2027.2.1",
+  "publishedOn": "2027-02-01",
+  "drugs": [
+    {"code": "KX0001", "claimCode": "990100001", "name": "架空経口血糖降下薬X錠 50", "nameKana": "カクウケイコウケットウコウカヤクエックスジョウ50", "productUnit": "tablet", "strength": {"amount": "50", "unit": "mg"}, "route": "oral", "available": true, "units": [{"code": "tablet", "label": "錠", "substance": "product", "decimals": 1}, {"code": "mg", "label": "mg", "substance": "ingredient", "decimals": 0}]},
+    {"code": "KX0002", "claimCode": "990100002", "name": "架空降圧薬Y錠 2.5", "nameKana": "カクウコウアツヤクワイジョウ2.5", "productUnit": "tablet", "strength": {"amount": "2.5", "unit": "mg"}, "route": "oral", "available": true, "units": [{"code": "tablet", "label": "錠", "substance": "product", "decimals": 1}, {"code": "mg", "label": "mg", "substance": "ingredient", "decimals": 2}]},
+    {"code": "KX0003", "claimCode": "990100003", "name": "架空降圧薬Z錠 10", "nameKana": "カクウコウアツヤクゼットジョウ10", "productUnit": "tablet", "strength": {"amount": "10", "unit": "mg"}, "route": "oral", "available": false, "units": [{"code": "tablet", "label": "錠", "substance": "product", "decimals": 1}, {"code": "mg", "label": "mg", "substance": "ingredient", "decimals": 1}]},
+    {"code": "KX0004", "claimCode": "990100004", "name": "架空整腸薬Vカプセル", "nameKana": "カクウセイチョウヤクブイカプセル", "productUnit": "capsule", "strength": null, "route": "oral", "available": true, "units": [{"code": "capsule", "label": "カプセル", "substance": "product", "decimals": 0}]},
+    {"code": "KX0101", "claimCode": "990100101", "name": "架空インスリン注K", "nameKana": "カクウインスリンチュウケー", "productUnit": "unit", "strength": null, "route": "injection", "available": true, "units": [{"code": "unit", "label": "単位", "substance": "product", "decimals": 0}], "totalUnits": [{"code": "kit", "label": "キット", "decimals": 0}]},
+    {"code": "KX0201", "claimCode": "990100201", "name": "架空軟膏K", "nameKana": "カクウナンコウケー", "productUnit": "g", "strength": null, "route": "external", "available": true, "units": [{"code": "g", "label": "g", "substance": "product", "decimals": 1}], "totalUnits": [{"code": "g", "label": "g", "decimals": 1}, {"code": "tube", "label": "本", "decimals": 0}]},
+    {"code": "KX0901", "name": "架空旧薬K錠（販売中止）", "nameKana": "", "productUnit": "tablet", "strength": null, "route": "oral", "available": false, "units": [{"code": "tablet", "label": "錠", "substance": "product", "decimals": 1}]},
+    {"code": "KX999999999999999999999999999999", "claimCode": "990100999", "name": "架空長名薬　俱𠮟（〈①〉・～％＆）長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長", "nameKana": "カクウチョウメイヤク　ーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーーー", "productUnit": "kakuu_long_unit", "strength": null, "route": "oral", "available": true, "units": [{"code": "kakuu_long_unit", "label": "架空単位　俱𠮟長長長長長長長長長長長長長", "substance": "product", "decimals": 3}]}
+  ],
+  "usages": [
+    {"code": "KU0101", "name": "1日1回 朝食後", "timings": ["morning"], "timesPerDay": 1, "durationKind": "days", "available": true},
+    {"code": "KU0102", "name": "1日2回 朝夕食後", "timings": ["morning", "evening"], "timesPerDay": 2, "durationKind": "days", "available": true},
+    {"code": "KU0103", "name": "1日3回 毎食後", "timings": ["morning", "noon", "evening"], "timesPerDay": 3, "durationKind": "days", "available": true},
+    {"code": "KU0301", "name": "1日2回 患部に塗布", "timings": [], "timesPerDay": 2, "durationKind": "days", "available": true},
+    {"code": "KU0900", "name": "頓用 痛いとき", "timings": [], "timesPerDay": null, "durationKind": "times", "available": true},
+    {"code": "KU0999", "name": "架空の用法　俱𠮟（〈①〉・～％＆）長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長", "timings": ["morning", "noon", "evening", "bedtime"], "timesPerDay": 4, "durationKind": "days", "available": true}
+  ]
+}

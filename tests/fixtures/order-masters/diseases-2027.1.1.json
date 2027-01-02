@@ -1,0 +1,16 @@
+{
+  "comment": "外から読み込む病名・修飾語のマスタの見本（#1668、docs/specs/order-master-loading.md 11節）。符号と請求用コードはすべて架空（9 で始まる）。CASE-01 に要る病名を含む。一度置いたら中身を変えず、消さない（4.4節）。",
+  "source": "架空の外部マスタ",
+  "version": "2027.1.1",
+  "publishedOn": "2027-01-01",
+  "diseases": [
+    { "code": "KD0001", "claimCode": "9100101", "name": "2型糖尿病", "nameKana": "ニガタトウニョウビョウ", "available": true },
+    { "code": "KD0002", "claimCode": "9100102", "name": "本態性高血圧症", "nameKana": "ホンタイセイコウケツアツショウ", "available": true },
+    { "code": "KD0003", "claimCode": "9100103", "name": "脂質異常症", "nameKana": "シシツイジョウショウ", "available": true },
+    { "code": "KD0901", "claimCode": "9100901", "name": "架空の廃止病名K", "nameKana": "", "available": false }
+  ],
+  "modifiers": [
+    { "code": "KM0001", "claimCode": "9501", "name": "慢性", "nameKana": "マンセイ", "position": "prefix", "available": true },
+    { "code": "KM0101", "claimCode": "9601", "name": "術後", "nameKana": "ジュツゴ", "position": "suffix", "available": true }
+  ]
+}
