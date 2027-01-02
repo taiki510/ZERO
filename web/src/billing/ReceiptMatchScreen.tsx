@@ -19,6 +19,7 @@ import { namesakeUserId, physicianLabel } from '../reception/physicianLabel'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { usePressGuard } from '../records/pressGuard'
 import { focusLost, reveal } from './focus'
+import { sexComparable } from './patientCheck'
 import { linkCandidates, otherEncounters, preselectedAppointment, problemText, receiptDepartmentText, receiptPhysicianText } from './receiptFormat'
 import styles from './ReceiptMatchScreen.module.css'
 import { createFromReceiptVisit, linkReceiptVisit, type LinkAnswer, type ReceiptVisitRow, type ZeroEncounter } from './receiptVisitsApi'
@@ -383,7 +384,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
           {compareRow('氏名', '―（レセコンは氏名カナだけ）', patient.name)}
           {compareRow('氏名カナ', row.receiptIdentity.nameKana ?? '（なし）', patient.nameKana)}
           {compareRow('生年月日', row.receiptIdentity.birthDate === null ? '（なし）' : formatDate(row.receiptIdentity.birthDate), formatBirth(patient.birthDate, patient.age))}
-          {compareRow('性別', notReturned, sexLabels[patient.sex])}
+          {compareRow('性別', row.receiptIdentity.sex === null ? '―（レセコンが返していない）' : sexLabels[row.receiptIdentity.sex], sexLabels[patient.sex])}
           {compareRow('住所', notReturned, patient.address === null || patient.address === '' ? '（登録なし）' : orNone(patient.address))}
           {compareRow(
             '照らし合わせ',
@@ -391,7 +392,8 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
             mismatch ? (
               <Mark kind="caution">{identityStop ? '合わない（直前にサーバーが比べ直した結果）' : row.identityMatch === 'mismatch' ? '合わない' : '比べられない'}</Mark>
             ) : (
-              '合う（生年月日と読みが同じ）'
+              // 性別を比べたと書くのは、両方が男か女のときだけ（ZERO が「その他」「不明」・レセコンに性別がない受付では比べていない。billing-link-m3-ui.md 15.6）
+              row.receiptIdentity.sex !== null && sexComparable(patient.sex) ? '合う（生年月日・読み・性別が同じ）' : '合う（生年月日と読みが同じ）'
             ),
             '',
           )}
@@ -406,11 +408,11 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
         <div ref={reasonRef} tabIndex={-1} className={styles.reason}>
           <Notice kind="warning">
             <p>
-              要対応：レセコンの受付の患者と、ZERO の患者の識別情報が{row.identityMatch === 'not_comparable' && !identityStop ? '比べられません（カナか生年月日が欠けているか、読みの形が違います）' : '合いません（生年月日か読みが違います）'}。
+              要対応：レセコンの受付の患者と、ZERO の患者の識別情報が{row.identityMatch === 'not_comparable' && !identityStop ? '比べられません（カナか生年月日が欠けているか、読みの形が違います）' : '合いません（生年月日・読み・性別のどれかが違います）'}。
             </p>
             <p>ZERO の受付を作ることも、結び付けることもできません。レセコンの患者番号 {row.externalPatientNumber} の対応づけが誤っているかもしれません。</p>
             <ol>
-              <li>レセコンの画面で、{row.externalPatientNumber} の患者の氏名・生年月日を確かめてください</li>
+              <li>レセコンの画面で、{row.externalPatientNumber} の患者の氏名・生年月日・性別を確かめてください</li>
               <li>
                 {row.identityMatch === 'not_comparable' && !identityStop
                   ? '欠けている側（レセコンの患者情報か、ZERO の患者の情報）に、カナと生年月日を入れてください'

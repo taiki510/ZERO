@@ -196,7 +196,8 @@ describe('#429 画面L2：照らし合わせて作る・結び付ける（billin
     const table = screen.getByRole('table', { name: /並べた表/ })
     expect(within(table).getAllByText(/^カクウ.タロウ$/).length).toBe(2)
     expect(within(table).getByText('RS0001')).toBeTruthy() // レセコンの患者番号は ZERO の患者IDの7桁の形にしない
-    expect(within(table).getAllByText('―（レセコンの受付は返さない）').length).toBe(2)
+    expect(within(table).getAllByText('―（レセコンの受付は返さない）').length).toBe(1) // 住所
+    expect(within(table).getByText('―（レセコンが返していない）')).toBeTruthy() // 性別（#1636。billing-link-m3-ui.md 15.6）
     expect(within(table).getByText('架空県架空市1-2-3')).toBeTruthy()
     const create = screen.getByRole('button', { name: 'ZERO の受付を作る' }) as HTMLButtonElement
     expect(create.disabled).toBe(true)

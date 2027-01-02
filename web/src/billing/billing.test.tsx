@@ -241,7 +241,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/receipt-system-link'))!
     expect(post.url).toBe('/api/patients/p-2/receipt-system-link')
     expect(post.body).toEqual({ externalPatientNumber: '99003', confirmedPatientNumber: '789' })
-    expect(screen.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeTruthy()
+    expect(screen.getByText(/未確認：対応づけたときは、レセコンの患者と照らし終えていません。送る前に照らします/)).toBeTruthy()
     expect(screen.getByText(/対応づけ：架空 医事/)).toBeTruthy()
   })
 
@@ -252,7 +252,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     fireEvent.change(input, { target: { value: 'ZQ1' } })
     fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '対応づける' }))
-    await screen.findByText('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
+    await screen.findByText('この番号は、既に別の患者に対応づけられています（先頭の 0 や、大文字・小文字だけが違う番号も同じ番号とみなします）。番号を確かめてください。番号が正しいときは、管理者に知らせてください。')
     expect(input.value).toBe('ZQ1')
   })
 
@@ -514,7 +514,7 @@ describe('画面B・B2のフォーカス（UI-7-6、visit-flow.md 14.11節）', 
     fireEvent.change(input, { target: { value: 'ZQ1' } })
     fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '対応づける' }))
-    await screen.findByText('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
+    await screen.findByText('この番号は、既に別の患者に対応づけられています（先頭の 0 や、大文字・小文字だけが違う番号も同じ番号とみなします）。番号を確かめてください。番号が正しいときは、管理者に知らせてください。')
     await waitFor(() => expect(active()).toBe(input))
   })
 

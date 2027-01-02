@@ -396,7 +396,7 @@ for (const size of [small, standard]) {
       await expect(d).toContainText('ZF822ZF822ZF822ZF822')
       await expectWindow(page, v, title, '開いた直後', when)
       await d.getByRole('button', { name: '対応づける', exact: true }).click()
-      await expect(d.getByText('対応づけています…')).toBeVisible()
+      await expect(d.getByText('レセコンの患者と照らして、対応づけています…')).toBeVisible()
       await expectWindow(page, v, title, '送信中', when)
       release()
       await expect(d).toBeHidden()
