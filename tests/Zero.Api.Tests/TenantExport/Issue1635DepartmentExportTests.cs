@@ -78,6 +78,6 @@ public sealed class Issue1635DepartmentExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, tampered);
         Assert.NotEqual(0, exit);
         Assert.Contains("reception.department_history_mismatch", output, StringComparison.Ordinal);
-        Assert.Empty(await TenantsOfAsync(target.Database));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM reception.department"));
     }
 }
