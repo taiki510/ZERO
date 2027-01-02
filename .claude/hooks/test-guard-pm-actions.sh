@@ -24,6 +24,7 @@ export PATH="$T/bin:$PATH"
 # 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt（$F/issue.fail があれば失敗）、
 # run list → $F/runs.json、api --paginate repos/o/r/issues/<番号>/events?… → $F/events-<番号>.json（なければ失敗）、
 # api --paginate repos/o/r/activity?ref=refs/heads/feat/7-x&… → $F/activity.json（なければ失敗）。
+# api --paginate repos/o/r/pulls/<番号>/files?… → $F/files-<番号>.json（なければ失敗）、api repos/o/r/pulls/<番号> → $F/pull-<番号>.json（同）。
 # $F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -32,6 +33,14 @@ if [[ "$1" == api ]]; then
   if [[ "$2" == --paginate && "$3" == "repos/o/r/activity?ref=refs/heads/feat/7-x&per_page=100" ]]; then
     [[ -f "$F/activity.json" ]] || exit 1
     exec cat "$F/activity.json"
+  fi
+  if [[ "$2" == --paginate && "$3" =~ ^repos/o/r/pulls/([0-9]+)/files\?per_page=100$ ]]; then
+    [[ -f "$F/files-${BASH_REMATCH[1]}.json" ]] || exit 1
+    exec cat "$F/files-${BASH_REMATCH[1]}.json"
+  fi
+  if [[ $# == 2 && "$2" =~ ^repos/o/r/pulls/([0-9]+)$ ]]; then
+    [[ -f "$F/pull-${BASH_REMATCH[1]}.json" ]] || exit 1
+    exec cat "$F/pull-${BASH_REMATCH[1]}.json"
   fi
   [[ "$2" == --paginate && "$3" =~ ^repos/o/r/issues/([0-9]+)/events\?per_page=100$ ]] || { echo "偽の gh が知らない呼び出し: $*" >&2; exit 1; }
   [[ -f "$F/events-${BASH_REMATCH[1]}.json" ]] || exit 1
@@ -291,7 +300,54 @@ expect 0 "#626：別のブランチの実行（同じコミットの、より新
 checks_pass
 
 CHANGED=101 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
-WANT="触ったファイルを全部は読めません" expect 3 "触ったファイルの数が gh の返した件数より多ければ「確かめられない」" check
+WANT="触ったファイルを全部は読めません（1 / 101件。ファイルの一覧（REST）の問い合わせに失敗）" \
+  expect 3 "触ったファイルの数が gh の返した件数より多く、REST でも読めなければ「確かめられない」" check
+# #1694：100件を超えるPRは、gh pr view が先頭の100件しか返さないので、REST の全ページを読む
+# many <全部の件数> <最後のファイル> [それ以外のファイルの形（N が番号に替わる）]：直前の view.json を、その件数のPR
+# （files は先頭の100件だけ）に変え、全ページ（files-7.json）といまのPR（pull-7.json）を書く。最後のファイルは必ず101件目以降
+many() {
+  jq -nc --argjson n "$1" --arg last "$2" --arg p "${3:-src/FN.cs}" \
+    '[range(1; $n) as $i | {filename: ($p | sub("N"; $i | tostring)), status: "modified"}] + [{filename: $last, status: "modified"}]' >"$F/all.json"
+  jq -c '[range(0; length; 100) as $i | .[$i:$i + 100]][]' "$F/all.json" >"$F/files-7.json"
+  jq --slurpfile a "$F/all.json" '.changedFiles = ($a[0] | length) | .files = ($a[0][:100] | map({path: .filename}))' "$F/view.json" >"$F/view.tmp"
+  mv "$F/view.tmp" "$F/view.json"
+  jq '{head: {sha: .headRefOid}, changed_files: .changedFiles}' "$F/view.json" >"$F/pull-7.json"
+}
+view x "risk:B" "$(rv "$AFTER" コード 承認)"; many 241 src/Z.cs
+expect 0 "#1694：241件のPRでも、全部読めて承認とCIがそろえば取り込める" check
+view x "risk:B" "$(rv "$AFTER" コード 承認)"; many 241 .github/workflows/ci.yml
+WANT="関門のファイルに触っているのに gate-change-approved ラベルがない" expect 1 "#1694：101件目以降にだけ関門のファイルがあるPRは、関門に触るPRとして止める" check
+WANT="セキュリティ のレビュー結果がない" expect 1 "#1694：101件目以降にだけ関門のファイルがあるPRは、セキュリティの承認も求める" check
+view x "risk:B" "$(rv "$AFTER" コード 承認)"; many 101 docs/process/authority.md
+WANT="方針の文書（docs/process/authority.md）に触っているのに owner-approved ラベルがない" expect 1 "#1694：101件目にだけ方針の文書があるPRは、owner-approved を求める" check
+view x "" "$(rv "$AFTER" 設計 承認)"; many 241 src/Z.cs docs/research/xN.md
+WANT="コード のレビュー結果がない" expect 1 "#1694：101件目以降にだけコードがあるPRは、文書だけのPRとして扱わない" check
+# 一覧が長くても（grep の書き込みが1回で終わらない長さ）、コードに触るPRに CI を、文書のPRに承認を求める
+runs "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
+view x "risk:B" "$(rv "$AFTER" コード 承認)"; many 2900 src/Z.cs "src/a-long-directory-name-to-make-the-list-longer-than-a-pipe/FN.cs"
+WANT="CI のワークフローが動いていない" expect 1 "#1694：2900件のコードのPRで、CI が動いていなければ取り込めない" check
+view x ""; many 2900 docs/research/z.md "docs/research/a-long-directory-name-to-make-the-list-longer-than-a-pipe/xN.md"
+WANT="どの役割の承認もない" expect 1 "#1694：2900件の文書のPRで、承認がなければ取り込めない" check
+checks_pass
+# 全部読めたと確かめられなければ、今までどおり止める
+view x "risk:B" "$(rv "$AFTER" コード 承認)"; many 241 src/Z.cs
+head -n 2 "$F/files-7.json" >"$F/files.tmp"; mv "$F/files.tmp" "$F/files-7.json"
+WANT="全部は読めません（200 / 241件）" expect 3 "#1694：REST で読めた件数が足りなければ「確かめられない」" check
+many 241 src/Z.cs; jq -c 'if length == 41 then .[40] = .[0] else . end' "$F/files-7.json" >"$F/files.tmp"; mv "$F/files.tmp" "$F/files-7.json"
+WANT="全部は読めません（240 / 241件）" expect 3 "#1694：件数が合っていても、同じファイルが重なっていれば（抜けがあるので）「確かめられない」" check
+echo '{"message":"Not Found"}' >"$F/files-7.json"
+WANT="一覧（REST）の形が想定と違う" expect 3 "#1694：REST の答えが配列でなければ「確かめられない」" check
+many 241 src/Z.cs; rm -f "$F/files-7.json"
+WANT="一覧（REST）の問い合わせに失敗" expect 3 "#1694：REST の問い合わせに失敗したら「確かめられない」" check
+many 241 src/Z.cs; jq --arg h "$HOLD" '.head.sha = $h' "$F/pull-7.json" >"$F/pull.tmp"; mv "$F/pull.tmp" "$F/pull-7.json"
+WANT="読んでいる間にPRが更新された" expect 3 "#1694：読んでいる間に先端が動いたら「確かめられない」" check
+many 241 src/Z.cs; jq '.changed_files = 242' "$F/pull-7.json" >"$F/pull.tmp"; mv "$F/pull.tmp" "$F/pull-7.json"
+WANT="読んでいる間にPRが更新された" expect 3 "#1694：読んでいる間にファイルの数が変わったら「確かめられない」" check
+many 241 src/Z.cs; rm -f "$F/pull-7.json"
+WANT="読んだ後のPRの先端を確かめられない" expect 3 "#1694：読んだ後の先端を読めなければ「確かめられない」" check
+many 3000 src/Z.cs
+WANT="GitHub の API で読めるのは3000件まで" expect 3 "#1694：API の上限（3000件）に届くPRは「確かめられない」" check
+rm -f "$F/files-7.json" "$F/pull-7.json"
 HEADOID="$HOLD" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 WANT="コミットを最後まで読めません" expect 3 "読めたコミットの最後がPRの先端でなければ「確かめられない」" check
 if command -v timeout >/dev/null 2>&1; then

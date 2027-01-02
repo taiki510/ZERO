@@ -98,9 +98,36 @@ vision_regex='^docs/vision/'
 info="$(tmo gh pr view "$pr" --json headRefOid,headRefName,isCrossRepository,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences,body 2>/dev/null)" \
   || cannot "PR #$pr の情報を読めません（gh pr view）"
 jq -e '.commits | length > 0' >/dev/null 2>&1 <<<"$info" || cannot "PR #$pr のコミットを読めません"
-# gh pr view はファイルとコミットを途中まで（100件ほど）しか返さない。取りこぼしたまま判定すると緩い側に倒れるので止める
-jq -e '(.files | length) == .changedFiles' >/dev/null 2>&1 <<<"$info" \
-  || cannot "PR #$pr の触ったファイルを全部は読めません（$(jq -r '"\(.files | length) / \(.changedFiles)"' <<<"$info" 2>/dev/null)件）。PRを分けてください"
+repo="$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')"
+# gh pr view はファイルを途中まで（100件）しか返さない。取りこぼしたまま判定すると緩い側に倒れるので、件数が changedFiles と
+# 合わなければ REST（pulls/<番号>/files）で全ページを読み直し、info の files を入れ替える（#1694）。どちらで読んでも、名前を
+# 変えたファイルは新しい名前の1件で、判定は同じ。次のどれかなら、全部は読めていないとして今までどおり止める
+#   - changedFiles が数でない、3000件以上（GitHub がこの API で返すのは3000件まで。ちょうど3000件も、切れたものと見分けられない）
+#   - 問い合わせの失敗、形の違い、読めた名前の数（重なりを除く。読む間にページがずれると、重なりと抜けが同時に起きる）の食い違い
+#   - 読み終えた後のPRの先端かファイルの数が、読み始めと違う（別の中身の一覧を、この先端のものとして判定しないため）
+read_all_files() {
+  local want all now
+  want="$(jq -r '.changedFiles | numbers' <<<"$info" 2>/dev/null)"
+  files_why="$(jq -r '"\(.files | length) / \(.changedFiles)"' <<<"$info" 2>/dev/null)件"
+  [[ "$want" =~ ^[0-9]+$ ]] || return 1
+  (( want < 3000 )) || { files_why+="。GitHub の API で読めるのは3000件まで"; return 1; }
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { files_why+="。リポジトリを読めない（url）"; return 1; }
+  all="$(tmo gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" 2>/dev/null)" \
+    || { files_why+="。ファイルの一覧（REST）の問い合わせに失敗"; return 1; }
+  all="$(jq -cs 'if length > 0 and all(.[]; type == "array") then add else error("形が違う") end
+                 | if all(.[]; .filename | type == "string" and . != "") then map({path: .filename}) | unique else error("形が違う") end' <<<"$all" 2>/dev/null)" \
+    || { files_why+="。ファイルの一覧（REST）の形が想定と違う"; return 1; }
+  files_why="$(jq length <<<"$all") / ${want}件"
+  [[ "$(jq length <<<"$all")" == "$want" ]] || return 1
+  now="$(tmo gh api "repos/$repo/pulls/$pr" 2>/dev/null)" || { files_why+="。読んだ後のPRの先端を確かめられない"; return 1; }
+  jq -es '.[0].headRefOid == .[1].head.sha and .[0].changedFiles == .[1].changed_files' >/dev/null 2>&1 <<<"$info"$'\n'"$now" \
+    || { files_why+="。読んでいる間にPRが更新された"; return 1; }
+  # 一覧は長いので、コマンドの引数（1つ128KBまで）でなく標準入力で渡す
+  info="$(jq -cs '.[0] + {files: .[1]}' <<<"$info"$'\n'"$all" 2>/dev/null)" || return 1
+}
+files_why=""
+jq -e '(.files | length) == .changedFiles' >/dev/null 2>&1 <<<"$info" || read_all_files \
+  || cannot "PR #$pr の触ったファイルを全部は読めません（$files_why）。もう一度流しても同じなら、PRを分けてください"
 jq -e '.commits[-1].oid == .headRefOid' >/dev/null 2>&1 <<<"$info" \
   || cannot "PR #$pr のコミットを最後まで読めません（コミットが多すぎるか、読んでいる間に更新された）"
 
@@ -161,7 +188,8 @@ if jq -e '(.author.is_bot // false) or (.author.login | test("dependabot"))' >/d
 fi
 if [[ "$risk" != C ]]; then
   if touches "$code_regex"; then required+=(コード)
-  elif grep -vE "$record_regex" <<<"$files" | grep -q .; then need_any=true
+  # grep -q につながない。-q は1行目で読むのをやめるので、一覧が長いと前の grep が書き込みに失敗し、pipefail で「ない」になる（#1694）
+  elif [[ -n "$(grep -vE "$record_regex" <<<"$files")" ]]; then need_any=true
   fi
 fi
 # ---- 承認してよいコミット ----
@@ -247,7 +275,6 @@ done
 content_oid="${reviewable[-1]}"
 
 # ---- 承認のラベル（gate-change-approved・owner-approved） ----
-repo="$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')"
 pr_events=""   # PR のイベント（全ページをまとめた配列）
 load_pr_events() {
   [[ -n "$pr_events" ]] && return 0
@@ -538,7 +565,7 @@ runs="$(jq -c --arg b "$head_branch" 'map(select(.headBranch == $b))' <<<"$runs"
   || cannot "CIの結果を読めません（実行のブランチを照らせない）"
 # 必ず動くはずのワークフロー（.github/workflows/ の on: の条件に合わせる）
 expected=("Gate guard" "Secrets")
-grep -vE '^docs/|\.md$' <<<"$files" | grep -q . && expected+=(CI)
+[[ -n "$(grep -vE '^docs/|\.md$' <<<"$files")" ]] && expected+=(CI)   # grep -q につながない（上の need_any と同じ。#1694）
 for w in "${expected[@]}"; do
   jq -e --arg w "$w" 'any(.[]; .workflowName == $w)' >/dev/null <<<"$runs" \
     || ng+=("最後のコミットで、PRのブランチ（$head_branch）での $w のワークフローが動いていない（ブランチの名前を変えた後なら、PRを閉じて開き直すなどして動かし直す）")
