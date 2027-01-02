@@ -239,6 +239,26 @@ describe('REQ-411 窓「検体の取り違えを記録する」（SP4。どの�
     expect(textOf(stage())).toMatch(/採取済み.*11:05/)
   })
 
+  it('SC-V5：［取り違えを記録する］を続けて押しても要求は1回。窓が閉じた直後の2回目が、同じ場所に来た別の採取の行の窓を開かない', async () => {
+    const server = serveSpecimens([
+      order({ state: { blood: state({ voids: [voided(first(), 'unusable', '2026-12-17T10:50:00'), voided(second(), 'unusable', '2026-12-17T11:07:00')] }) } }),
+    ])
+    const dialog = await open(await openStage(), record, mixupTitle, '10:42')
+    writeReason(dialog, '架空の理由')
+    const held = holder()
+    once(server.kit.server, 'POST', mixupPath, held.hold)
+    fireEvent.click(submit(dialog, record), { detail: 1 })
+    fireEvent.click(submit(dialog, record), { detail: 1 })
+    await settle()
+    expect(writes(server)).toBe(1)
+    await held.deliver(0, (c) => server.respond(c)!)
+    await waitFor(() => expect(dialogs()).toHaveLength(0))
+    for (const b of within(stage()).getAllByRole('button', { name: /取り違えを記録する$/ })) fireEvent.click(b, { detail: 1 })
+    await settle()
+    expect(dialogs()).toHaveLength(0)
+    expect(sent(server, mixupPath).map((c) => c.body.collectionId)).toEqual(['c-1'])
+  })
+
   it('10.6：窓を開いている間に別の職員が採り直していたら、完了の文は読み直した状態で選び直し、「まだ済んでいません」と言わない', async () => {
     const server = serveSpecimens([order({ state: { blood: state({ voids: [voided(first(), 'unusable', '2026-12-17T10:50:00')] }) } })])
     const dialog = await open(await openStage(), record, mixupTitle, '10:42')
