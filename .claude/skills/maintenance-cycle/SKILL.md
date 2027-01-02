@@ -14,6 +14,8 @@ description: ZEROプロジェクトの保守サイクル（依存部品の更新
    - 出し直しのPRでは、検査が確かめるのは「ワークフローと compose.yaml が同じ」ことだけで、両方を書くのは作り手になる。そこで、出し直しのPRの本文に元の Dependabot のPRの番号を書き、レビューでは、compose.yaml とワークフローの参照（タグとダイジェスト）が、元のPRの差分（`gh pr diff <元のPR番号>`）が提案したものと1文字も違わないことを確かめる。違えば、取り違えか悪意を疑って取り込まない。
    - ダイジェストで固定しているので、タグが同じでもイメージが作り直されるたびに更新が提案される（月に数回になりうる。cooldown と週1回の提案で、届くのはイメージごとに多くて週1件）。この負担は ADR-0009 で受け入れている。gitleaks のようなツールのイメージは、変更履歴（リリースノート）で検出規則の変更も確かめる。
 2. 脆弱性：`dotnet list package --vulnerable --include-transitive`、`cd web && npm audit`。GitHubの Dependabot alerts も確かめる（`gh api repos/{owner}/{repo}/dependabot/alerts --jq '.[] | select(.state=="open")'`）。実際に使う版に影響し、外から届きうるものは、直す・止める・対象機能を外すのどれかを、その日のうちにチケットにする。
+   - イメージの中の部品（Debian などの OS の部品と .NET の実行環境）は、上の2つでは見えない。今の main を対象に、`docs/operations/release.md` の3節のとおり `scripts/release.sh build weekly-<年月日> --since <記録の最後の、main にあるコミット> --no-image`（記録に「main にない試しの版」の行しかなければ `--since none`） と `scripts/release.sh check weekly-<年月日>` を流す。配ったリリースがあれば、それにも `check` を流す。
+   - 出た1行を、見つからなかったときも `docs/status/vulnerability-checks.md` に足し、最後の欄に対応（チケットの番号か、要らない理由）を書く。上の2つと Dependabot alerts で見つかったものも、同じ欄に書く。途中で止まったときは「見つからなかった」ではなく「確かめられなかった」と理由を書く。
 3. サポート期限：`docs/status/support-calendar.md` の各部品（.NET、ASP.NET Core、EF Core、Npgsql、PostgreSQL、Debian、Node.js、React、Vite、TypeScript）の期限を確かめる。期限の半年前を切ったものは、移行のチケットを作る。
 
 ## 毎月
