@@ -140,7 +140,10 @@ public abstract class Issue949FollowUpExportTestBase : TenantExportTestBase
         var clerkCall = await CreateKindAsync(s.Admin1, "clerk_phone", "受付から電話", "contact", "clerk", 4);
         var letter = await CreateKindAsync(s.Admin1, "letter", "手紙で連絡", "contact", "clerk", 5);
         await OkJsonAsync(await s.Admin1.SendAsync(HttpMethod.Put, $"/api/admin/lab-followup-kinds/{letter}", new JsonObject
-        { ["requestId"] = Guid.NewGuid().ToString(), ["name"] = "手紙で連絡（使わない）", ["active"] = false, ["displayOrder"] = 9 })); // 名前を変えて外した種類
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["name"] = "手紙で連絡（使わない）", ["active"] = false, ["displayOrder"] = 9,
+            ["expected"] = new JsonObject { ["name"] = "手紙で連絡", ["active"] = true, ["displayOrder"] = 5 },
+        })); // 名前を変えて外した種類
 
         var release = Guid.Parse((await TextsAsync(db, "SELECT id::text FROM orders.master_release WHERE tenant_id = @t AND kind = 'lab' AND version = @v",
             ("t", t), ("v", LabMasterVersion))).Single());
