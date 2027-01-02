@@ -369,7 +369,15 @@ internal static class TenantPortabilityCommands
         if (database is { SqlState: PostgresErrorCodes.UniqueViolation, SchemaName: "tenancy", TableName: "tenant" })
         {
             await output.WriteLineAsync(TenantExistsMessage + RolledBack);
-            await WriteWhatIsInAsync(owner, attempt, output, CancellationToken.None);
+            try
+            {
+                await WriteWhatIsInAsync(owner, attempt, output, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is NpgsqlException or IOException or TimeoutException)
+            {
+                await output.WriteLineAsync("何が入っているかを読めませんでした。もう一度流すと、入っている書き出しを確かめられます。");
+            }
+
             return TenantExistsRule;
         }
 
