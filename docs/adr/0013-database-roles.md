@@ -65,7 +65,7 @@
 | `zero_purge_login` | パスワードを受け取ったときだけする | `zero_app` と同じ | `zero_purge` の一員であることだけ | 破棄の手順（本番前に作る） |
 
 - 実行用の利用者（`zero_app_login`）は、どの表の所有者でもなく、`zero_owner` の一員でもなく、`BYPASSRLS` を持たない。属性は一員になっても受け継がれない（P2）ので、ログインする利用者そのものに付いていないことを確かめる。
-- 所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` のように、選択肢をすべて明示して作る（P12）。`zero_purge_login` も同じ。`SET FALSE` にするのは、受け皿の役割に `SET ROLE` で切り替える必要がないため。
+- 所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` のように、選択肢をすべて明示して作る（P12）。`zero_purge_login` も同じ。`SET FALSE` にするのは、受け皿の役割に `SET ROLE` で切り替える必要がないため。（ADR-0069 で足す：`zero_owner` を `zero_app` の一員にする。`ADMIN FALSE, INHERIT FALSE, SET TRUE`。医療機関の取り込みで、所有者から弱い役割へ切り替えるためだけに使う。）
 - ログインする役割は、パスワードを受け取らなかったときは `NOLOGIN` にする。パスワードを付けないだけでは、認証の方式が `trust` の経路（公式の PostgreSQL のコンテナの中のソケット接続など）からログインできてしまう（P14）。
 - 権限は、ログインしない役割（`zero_app`、`zero_purge`）に与え、ログインする利用者はその一員にする。資格情報を入れ替えるとき（NFR-046）や、将来、外部連携やAIの処理を別のプロセスに分けたとき（ADR-0002）に、移行ファイルの権限を書き換えずに、ログインする利用者だけを足し替えられるようにするため。
 - 所有者（`zero_owner`）はログインする役割のまま直接使う（選択肢5は採らない。理由は「根拠」）。
