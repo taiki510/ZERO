@@ -211,6 +211,7 @@ const DO_NOT_ENTER = '確かめが済むまで、レセコンにも入れない�
 const LOOK = '氏名（漢字）と住所も見て'
 const ZERO_ADDRESS = `この患者の住所（ZERO）：${ADDRESS}`
 const LABS_HOLD = 'この受付で採った検査も、まだレセコンに入れないでください。'
+const LABS_ENTER = 'この受付で採った検査だけ、' // 「レセコンで入れてください」「中途データが受理された後に、…」のどちらの文も、ここから始まる
 const ENTER_ALL = 'すべて、レセコンで入れてください'
 const ACCEPT_DIRECTLY = 'レセコンで直接受け付けてください'
 const NO_HAND = '照会で結果が分かるまで、レセコンに手で入れないでください。'
@@ -638,12 +639,17 @@ describe('OA-V10：結果が分からない送信の確かめ直しで返った�
     return s
   }
 
-  it.each(cases)('OA-V10・V16_%s：確かめ直しが「%s」で、台帳が「%s」：理由と「レセコンにも入れないで」が残り、最初の送信を送っていないと言い切らない', async (op, _name, a, reply, reason) => {
+  it.each(cases)('OA-V10・V16_%s：確かめ直しが「%s」で、台帳が「%s」：理由と「レセコンにも入れないで」が残り、最初の送信を送っていないと言い切らない。読み直せたら（未送信・受理・不明）、送らない検査も入れさせない', async (op, _name, a, reply, reason) => {
     await loseThenRetry(op, reply, a)
     await waitFor(() => expect(page()).toContain(reason.replace(/\s+/g, '')))
     await settle()
     const t = page()
     expect(t).toContain('確かめが済むまで、レセコンにも入れないでください。')
+    if (a !== '読み直せない') {
+      // 「止」の知らせが残る間は、台帳が「受理」でも、すぐ下の枠で逆の指示（入れてください）を出さない（15.3。PR #1666 の臨床安全 R1）
+      await has(3, LABS_HOLD)
+      await hasNot(3, LABS_ENTER)
+    }
     expect(t).not.toContain(ENTER_ALL)
     expect(t).not.toContain(STRANGER)
     if (a !== '未送信' || op === 'send') expect(t).not.toMatch(/来院を送っていません|1つも送っていません/)
