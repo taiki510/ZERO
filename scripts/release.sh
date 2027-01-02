@@ -26,14 +26,14 @@
 # 1 で止まる）。部品表やイメージを読む道具のコンテナは通信なしで動かす。通信するのは、何も渡さずに脆弱性の情報を取る回だけ。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-umask 077
+umask 022 # 取り出したソースの権限がイメージに移る。狭くすると、イメージの中の実行用の利用者がアプリのファイルを読めない
 
 die() { echo "release: $*" >&2; exit 1; }
 usage() { echo "使い方: $0 build <名前> --since <前のリリースの名前かコミット|none> [--no-image] | check <名前> | sample" >&2; exit 2; }
 step() { printf '\n== %s ==\n' "$1" >&2; }
 
-releases="${ZERO_RELEASES_DIR:-$HOME/zero-releases}"
-db_dir="${ZERO_GRYPE_DB_DIR:-$HOME/.cache/zero-grype}"
+releases="$(realpath -m -- "${ZERO_RELEASES_DIR:-$HOME/zero-releases}")"
+db_dir="$(realpath -m -- "${ZERO_GRYPE_DB_DIR:-$HOME/.cache/zero-grype}")"
 sample=scripts/release-sample.cdx.json
 # 見本で必ず見つかるべきもの（部品 脆弱性の番号）。OS・.NET の実行環境・サーバーの部品・画面の部品を1つずつ
 sample_expected=(
@@ -115,7 +115,7 @@ cmd_build() {
 
   mkdir -p "$releases"
   work="$(mktemp -d "$releases/.$name.XXXXXX")"
-  tag="zero:release-$name-$$"
+  tag="zero-release:$name" # docker load で戻したときの名前になる
   trap 'docker image rm -f "$tag" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
   local out="$work/out" src="$work/src" locks="$work/locks"
   mkdir "$out" "$src" "$locks" "$locks/api" "$locks/web"
@@ -128,6 +128,9 @@ cmd_build() {
   docker build --no-cache "${CLOUD_BUILD_ARGS[@]}" \
     --label "org.opencontainers.image.version=$name" --label "org.opencontainers.image.revision=$commit" \
     -f "$src/deploy/Dockerfile" -t "$tag" "$src" >&2
+  local unreadable
+  unreadable="$(docker run --rm --network none --read-only --entrypoint find "$tag" /app ! -readable)"
+  [[ -z "$unreadable" ]] || die "イメージの実行用の利用者が読めないファイルがある：$(head -n 3 <<<"$unreadable")"
   docker save -o "$out/image.tar" "$tag"
 
   step "部品表の作成"
