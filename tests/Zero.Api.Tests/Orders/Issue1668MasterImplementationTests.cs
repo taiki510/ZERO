@@ -148,6 +148,26 @@ public sealed class Issue1668MasterImplementationTests
 
         Assert.Equal((controlOrFormat, unseen), (UnseenText.IsControlOrFormat(rune), UnseenText.IsUnseenMark(rune)));
     }
+
+    [Theory]
+    [Trait("Req", "NFR-060-2")]
+    [InlineData(MasterCommand.Load, "file")]
+    [InlineData(MasterCommand.Diff, "drug", "架空の外部マスタ", "2027.2.1")]
+    [InlineData(MasterCommand.Use, "drug", "架空の外部マスタ", "2027.2.1")]
+    public async Task In_production_the_commands_stop_before_anything_when_a_connection_uses_the_password_of_the_development_database(string command, params string[] rest)
+    {
+        var connections = new Dictionary<string, string?>
+        {
+            ["ZeroMigration"] = "Host=127.0.0.1;Port=1;Username=zero_owner;Password=Kakuu-Pass-1668;Timeout=2", ["Zero"] = "Host=127.0.0.1;Port=1;Username=zero_app_login;Password=zero_app_dev;Timeout=2",
+        };
+        string[] args = [command, "kakuu-01", .. rest.Select(r => r == "file" ? PathOf(Drugs) : r)];
+
+        var run = (await MasterCommand.RunAsync(connections, new TypedLines("2027.1.1"), args, "Production")).AssertExit(1);
+
+        Assert.Contains("開発用", run.Text, StringComparison.Ordinal);
+        Assert.Equal(0, run.Asked);
+        Assert.DoesNotContain("読んだファイル", run.Text, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>同じく実装者の試験のうち、DB の要るもの。</summary>
