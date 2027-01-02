@@ -22,10 +22,15 @@ part_classes=(
   "Orders.Issue4* Orders.Issue5* Orders.Issue7*"
   "TenantExport.Issue3* TenantExport.Issue5* TenantExport.Issue9*"
   "Documents.*"
-  "Reception.* Auth.* BillingLink.Issue5*"
-  "CareSupport.* Authorization.* Orders.Issue1*"
-  "Records.* Audit.* Orders.Issue9* TenantExport.Issue7*"
-  "Patients.* FhirApi.* TenantExport.Issue1* TenantExport.Issue4*"
+  "Reception.* Auth.*"
+  "CareSupport.* Authorization.*"
+  "Records.* Audit.*"
+  "Patients.* FhirApi.*"
+  "TenantExport.Issue1* TenantExport.Issue4* TenantExport.Issue7*"
+  "BillingLink.Issue5* Orders.Issue9*"
+  "Orders.Issue1*"
+  "Access.*"
+  "TenantExport.Issue6* TenantExport.Issue8*"
 )
 # 同時に動かす試験の数。既定（tests/Zero.Api.Tests/TestParallelization.cs の16）は16コアの作業 VM で決めた値なので、4コアの
 # ホストランナーでは減らす（測った値は設計の 2節。#1054）
@@ -33,7 +38,7 @@ max_threads=8
 parts=$(( ${#part_classes[@]} + 1 ))  # 最後の組は、上の一覧の否定
 
 part="${1:-}"
-if (( $# != 1 )) || ! [[ "$part" =~ ^[1-9]$ ]] || (( part > parts )); then
+if (( $# != 1 )) || ! [[ "$part" =~ ^[1-9][0-9]?$ ]] || (( part > parts )); then
   echo "使い方: $0 <組の番号（1〜${parts}）>（今は「$*」）" >&2
   exit 2
 fi
@@ -127,7 +132,7 @@ sentinel=$!
 tail -n +1 -s 0.5 -f --pid="$sentinel" "$work/run.out" &
 tail_pid=$!
 run_rc=0
-dotnet test --no-build -c Release "${filter[@]}" --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
+dotnet test --no-build -c Release "${filter[@]}" --output Detailed --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
 kill "$sentinel" 2>/dev/null || true
 wait "$tail_pid" || true
 sentinel=""
