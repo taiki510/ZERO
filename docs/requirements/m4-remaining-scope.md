@@ -196,7 +196,8 @@ ROADMAP は、Notion 10 の終了条件のうち「再構築・復元・部品�
 - リスク区分案：A（外部連携）。設計：要る（部品を別のプロセスに出すか。ADR-0023・0038 の申し送り）。先に必要なもの：なし。大きければ、設計で患者の照会と対応づけ、受付、中途データに分ける。
 - 設計への申し送り：
   - 患者の同一性：`visit-flow.md` 13節の5、`billing-link.md` 13節の10。誤った対応の付け替え（`visit-flow.md` 13節の11）は M4-18 に分けた。
-  - 契約の試験：`ReceiptSystemAdapterContract` と、後から足した `ReceiptSystemAdapterContractM3`（C10〜C12）。中途データ・取消の分（C12〜C18。`Issue430…`・`Issue431…`・`Issue467…`・`Issue543ContractTests`）は、今は模擬だけに当てる試験なので、ORCA の部品にも当てられる形にする。C12 の番号は2つの試験で重なっている。
+  - 設計：`docs/specs/orca-adapter.md`（4つのチケットに分ける。11節）。
+  - 契約の試験：`ReceiptSystemAdapterContract` と、後から足した `ReceiptSystemAdapterContractM3`（C10〜C12）。中途データ・取消の分（C12〜C18。`Issue430…`・`Issue431…`・`Issue467…`・`Issue543ContractTests`）は、今は模擬だけに当てる試験なので、ORCA の部品にも当てられる形にする。C12 の番号は2つの試験で重なっている。会計の照会の C18（`billing-link-m3.md` 14.7：伝票は患者番号・診療日で引く、金額の欠けは `null`、別の医療機関の伝票を返さない）も、ORCA の部品の受入条件に含む。
   - ログと取り消しの合図：`billing-link.md` 13節の3・8。
   - 中途データの表し方：注射・外用の全量、用法の符号（`billing-medical-data.md` 11節の3・4）、栄養指導、検査の外注・院内（同 12節の未決事項の5・6）。表せない明細は `item-not-representable` で拒み、黙って落とさない。
   - 保険：レセコンから組合せの一覧を受け取り、ZERO の保険と照らす（`insurance.md` 9.4節）。来院の送信に組合せ番号を載せる（同 9.3節、REQ-501 の5）。

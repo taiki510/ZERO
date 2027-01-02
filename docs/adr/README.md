@@ -74,6 +74,7 @@
 | [0066](0066-measurement-item-name-is-immutable.md) | 測定の項目の名前も、単位・桁と同じく、作った後に変えない。版に名前の写しは持たせず、API と DB のトリガーで断る | 提案 | #1244（設計メモ `docs/specs/preinterview.md` 17節。ADR-0043 の決定2に名前を足す） |
 | [0067](0067-screen-user-match-on-every-authenticated-request.md) | 画面が表示している利用者を、認証の要る全部の要求（読みを含む）でヘッダーに申告させ、セッションの利用者（医療機関を含む）と違えば共通の入口で断る。1回のページの読み込みは1人の利用者にだけ結び付ける | 採用 | #1287（設計メモ `docs/specs/session-user-match.md`） |
 | [0069](0069-import-in-one-transaction-with-role-switch.md) | 医療機関の取り込みの書き込みを1つのトランザクションにし（失敗しても何も残さず、消す口を作らない）、所有者の接続の中でデータを書く間だけ実行用の役割に切り替える | 提案 | #1634（設計メモ `docs/specs/tenant-import-retry.md`。ADR-0028 の決定7と ADR-0039 の決定3を改め、ADR-0013 の初期化に所属を1つ足す） |
+| [0070](0070-orca-adapter-in-process-and-verify-before-send.md) | ORCA の部品は同じプロセスの中に置き（出す時点の条件を決める）、来院と中途データを送る前に毎回、相手の患者と照らす。取り消す操作は照らさない。患者番号は相手が返した番号を持つ | 提案 | #1636（設計メモ `docs/specs/orca-adapter.md`。ADR-0023・0038 が残した時期に答える） |
 
 ## 書き方
 
