@@ -15,6 +15,9 @@ public static class PlatformModule
     /// <summary>このモジュールが所有するDBスキーマ。</summary>
     public const string Schema = "platform";
 
+    /// <summary>追記だけの表（起動時の確かめ <c>DatabaseRoleGuard</c> が使う）。環境の記録（<see cref="EnvironmentRecords"/>、#1643）。アプリは読むだけで、INSERT も持たない。</summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables = ["platform.environment_event"];
+
     /// <summary>状態確認の入口にかける上限の方針の名前（Kernel の <c>AnonymousEntranceLimits.SystemStatusPolicy</c> と同じ値。#147）。</summary>
     public const string SystemStatusRateLimitPolicy = "zero.anonymous.system-status";
 

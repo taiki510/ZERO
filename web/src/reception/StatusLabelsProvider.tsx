@@ -8,13 +8,15 @@ import { fetchStatusLabels, type StatusLabels } from './api'
 import { statusLabels as defaultStatusLabels } from './format'
 import { sameStatusLabels, StatusLabelsContext } from './statusLabelsContext'
 
-export function StatusLabelsProvider({ children }: { children: ReactNode }) {
+/** reads が false なら読まない（戻した環境の見直し中は、受付の口が 403 になる。#1643）。既定の名前のまま。 */
+export function StatusLabelsProvider({ reads = true, children }: { reads?: boolean; children: ReactNode }) {
   const [labels, setLabels] = useState<StatusLabels>(defaultStatusLabels)
   const replace = useCallback((next: StatusLabels) => {
     setLabels((current) => (sameStatusLabels(current, next) ? current : next))
   }, [])
 
   useEffect(() => {
+    if (!reads) return
     let live = true
     fetchStatusLabels()
       .then((r) => {
@@ -26,7 +28,7 @@ export function StatusLabelsProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false
     }
-  }, [replace])
+  }, [reads, replace])
 
   const value = useMemo(() => ({ labels, replace }), [labels, replace])
   return <StatusLabelsContext.Provider value={value}>{children}</StatusLabelsContext.Provider>

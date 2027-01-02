@@ -34,6 +34,10 @@ export type RegState = {
   sentAt: string | null
   /** この識別子の前の送信の結果が分かっていない（既に登録されていることがある）。 */
   mayBeRegistered: boolean
+  /**
+   * 新しい患者の登録の止まり（患者番号の門。#1643、patients-ui.md 4.4節の4）。opened は画面を開いたときに分かった、sent は送って断られた（登録していない）。
+   */
+  stopped: 'opened' | 'sent' | null
 }
 
 export function newRegState(): RegState {
@@ -54,6 +58,7 @@ export function newRegState(): RegState {
     lastDecision: false,
     sentAt: null,
     mayBeRegistered: false,
+    stopped: null,
   }
 }
 

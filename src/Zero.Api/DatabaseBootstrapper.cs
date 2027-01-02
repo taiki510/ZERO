@@ -12,13 +12,16 @@ namespace Zero.Api;
 internal static class DatabaseBootstrapper
 {
     /// <summary>ADR-0013 で作る（作る予定の）ロール。DBの所有者がこのどれかなら、何も変えずに止める。</summary>
-    internal static readonly string[] ManagedRoles = ["zero_owner", "zero_app", "zero_app_login", "zero_purge", "zero_purge_login"];
+    internal static readonly string[] ManagedRoles = ["zero_owner", "zero_app", "zero_app_login", "zero_backup", "zero_purge", "zero_purge_login"];
 
-    internal sealed record Passwords(string? Owner, string? App);
+    /// <param name="Backup">バックアップを取る役割 zero_backup のパスワード。なければ、その役割はログインできない（docs/specs/db-backup-restore.md 3.2、#1643）。</param>
+    internal sealed record Passwords(string? Owner, string? App, string? Backup = null);
 
     /// <summary>
     /// ロールの属性・所属・パスワード（サーバー全体に効く部分）。パスワードのないログインする役割は NOLOGIN にする。
-    /// 所属は zero_app_login → zero_app（ADMIN FALSE, INHERIT TRUE, SET FALSE）だけにそろえ、ほかの所属は取り除く。
+    /// 所属は zero_app_login → zero_app と zero_backup → pg_read_all_data（どちらも ADMIN FALSE, INHERIT TRUE, SET FALSE）だけにそろえ、ほかの所属は取り除く。
+    /// BYPASSRLS を持つのは zero_backup だけ（全医療機関の行を読まないと写しに行が欠けるため。db-backup-restore.md 3.2）。守りの本体は書き込みの権限がないことで、
+    /// default_transaction_read_only は利用者が外せる二重の守り。
     /// </summary>
     private const string EnsureRolesSql = """
         DO $bootstrap$
@@ -27,9 +30,10 @@ internal static class DatabaseBootstrapper
           verifier text;
         BEGIN
           FOR spec IN SELECT * FROM (VALUES
-              ('zero_owner', 'zero_bootstrap.owner_verifier'),
-              ('zero_app', NULL),
-              ('zero_app_login', 'zero_bootstrap.app_verifier')) AS s(name, verifier_setting)
+              ('zero_owner', 'zero_bootstrap.owner_verifier', 'NOBYPASSRLS'),
+              ('zero_app', NULL, 'NOBYPASSRLS'),
+              ('zero_app_login', 'zero_bootstrap.app_verifier', 'NOBYPASSRLS'),
+              ('zero_backup', 'zero_bootstrap.backup_verifier', 'BYPASSRLS')) AS s(name, verifier_setting, row_security)
           LOOP
             verifier := CASE WHEN spec.verifier_setting IS NULL THEN '' ELSE coalesce(current_setting(spec.verifier_setting, true), '') END;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = spec.name) THEN
@@ -39,8 +43,8 @@ internal static class DatabaseBootstrapper
                 NULL; -- 同時に作られた（42710）。既にあるとして続ける。
               END;
             END IF;
-            EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT %s',
-                           spec.name, CASE WHEN verifier = '' THEN 'NOLOGIN' ELSE 'LOGIN' END);
+            EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE %s NOREPLICATION INHERIT %s',
+                           spec.name, spec.row_security, CASE WHEN verifier = '' THEN 'NOLOGIN' ELSE 'LOGIN' END);
             IF verifier <> '' THEN
               EXECUTE format('ALTER ROLE %I PASSWORD %L', spec.name, verifier);
             END IF;
@@ -52,21 +56,23 @@ internal static class DatabaseBootstrapper
             JOIN pg_roles g ON g.oid = a.roleid
             JOIN pg_roles m ON m.oid = a.member
             JOIN pg_roles gr ON gr.oid = a.grantor
-            WHERE m.rolname IN ('zero_owner', 'zero_app', 'zero_app_login')
+            WHERE m.rolname IN ('zero_owner', 'zero_app', 'zero_app_login', 'zero_backup')
           LOOP
             EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', spec.granted, spec.member, spec.grantor);
           END LOOP;
           GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;
+          GRANT pg_read_all_data TO zero_backup WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;
+          ALTER ROLE zero_backup SET default_transaction_read_only = on;
         END
         $bootstrap$;
         """;
 
-    /// <summary>DB単位の権限（DBを作るたびに要る部分）。PUBLIC の権限を取り消し、zero_owner・zero_app に CONNECT、zero_owner に CREATE。</summary>
+    /// <summary>DB単位の権限（DBを作るたびに要る部分）。PUBLIC の権限を取り消し、zero_owner・zero_app・zero_backup に CONNECT、zero_owner に CREATE。</summary>
     private const string ConfigureDatabaseSql = """
         DO $bootstrap$
         BEGIN
           EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
-          EXECUTE format('GRANT CONNECT ON DATABASE %I TO zero_owner, zero_app', current_database());
+          EXECUTE format('GRANT CONNECT ON DATABASE %I TO zero_owner, zero_app, zero_backup', current_database());
           EXECUTE format('GRANT CREATE ON DATABASE %I TO zero_owner', current_database());
           REVOKE ALL ON SCHEMA public FROM PUBLIC;
         END
@@ -107,11 +113,12 @@ internal static class DatabaseBootstrapper
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         await using (var set = new NpgsqlCommand(
-                         "SELECT set_config('zero_bootstrap.owner_verifier', @owner, true), set_config('zero_bootstrap.app_verifier', @app, true)",
+                         "SELECT set_config('zero_bootstrap.owner_verifier', @owner, true), set_config('zero_bootstrap.app_verifier', @app, true), set_config('zero_bootstrap.backup_verifier', @backup, true)",
                          connection, transaction))
         {
             set.Parameters.AddWithValue("owner", passwords.Owner is null ? string.Empty : ScramSha256Verifier(passwords.Owner));
             set.Parameters.AddWithValue("app", passwords.App is null ? string.Empty : ScramSha256Verifier(passwords.App));
+            set.Parameters.AddWithValue("backup", passwords.Backup is null ? string.Empty : ScramSha256Verifier(passwords.Backup));
             await set.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -132,11 +139,11 @@ internal static class DatabaseBootstrapper
     }
 
     /// <summary>
-    /// パスワードを環境変数（ZERO_DB_OWNER_PASSWORD・ZERO_DB_APP_PASSWORD）か、_FILE の付いた名前で指すファイルから読む。
+    /// パスワードを環境変数（ZERO_DB_OWNER_PASSWORD・ZERO_DB_APP_PASSWORD・ZERO_DB_BACKUP_PASSWORD）か、_FILE の付いた名前で指すファイルから読む。
     /// 起動引数では受け取らない（プロセスの一覧に出るため）。
     /// </summary>
     public static Passwords ReadPasswordsFromEnvironment() =>
-        new(ReadSecret("ZERO_DB_OWNER_PASSWORD"), ReadSecret("ZERO_DB_APP_PASSWORD"));
+        new(ReadSecret("ZERO_DB_OWNER_PASSWORD"), ReadSecret("ZERO_DB_APP_PASSWORD"), ReadSecret("ZERO_DB_BACKUP_PASSWORD"));
 
     private static string? ReadSecret(string name)
     {

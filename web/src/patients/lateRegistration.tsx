@@ -12,7 +12,7 @@ export type SentRegistration = { readonly requestId: string; readonly sentAt: st
 /** 登録の結果。unclear は、できたかどうか分からない。 */
 export type RegistrationResult =
   | { readonly kind: 'registered'; readonly patient: Registered }
-  | { readonly kind: 'candidates' | 'failed' | 'forbidden' | 'unclear' }
+  | { readonly kind: 'candidates' | 'failed' | 'forbidden' | 'stopped' | 'unclear' }
   | { readonly kind: 'reused'; readonly patient: Registered | null }
 
 export type LateRegistration = SentRegistration & { readonly result: RegistrationResult | { readonly kind: 'waiting' } }
@@ -38,7 +38,7 @@ export const latePatientId = ({ result }: LateRegistration): PatientId | null =>
   result.kind === 'registered' ? result.patient.patientId : result.kind === 'reused' ? (result.patient?.patientId ?? null) : null
 
 export const lateRegistrationKind = ({ result }: LateRegistration): NoticeKind =>
-  ({ waiting: 'info', registered: 'done', candidates: 'warning', failed: 'error', forbidden: 'error', reused: 'warning', unclear: 'warning' } as const)[result.kind]
+  ({ waiting: 'info', registered: 'done', candidates: 'warning', failed: 'error', forbidden: 'error', stopped: 'warning', reused: 'warning', unclear: 'warning' } as const)[result.kind]
 
 const strongNumber = (patient: Registered) => (
   <strong>
@@ -68,6 +68,8 @@ export function lateRegistrationText(late: LateRegistration, openedId: PatientId
       return `${at}は、できませんでした。入力は残っていません。［新しい患者を登録する］からもう一度入れてください。`
     case 'forbidden':
       return `${at}は、登録する権限がないため、できませんでした。入力は残っていません。必要なら管理者に頼んでください。`
+    case 'stopped':
+      return `${at}は、していません。いまは新しい患者を登録できないためです。入力は残っていません。紙で受け付け、管理者に知らせてください。`
     case 'reused':
       return result.patient === null ? (
         `${at}の画面から、既に患者が登録されています。入れ直さずに、［患者を探す］で探して、登録された内容を確かめてください。${cue}`

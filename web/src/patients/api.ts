@@ -350,6 +350,15 @@ export function registerPatient(body: RegisterBody): Promise<ApiResult<Registere
   return call('POST', '/api/patients', parseRegistered, body)
 }
 
+/** 新しい患者を登録できるか（患者番号の門。db-backup-restore.md 6.3）。患者の情報は返らない。実際の可否は登録の答えが決める。 */
+export function fetchRegistrationAccepting(): Promise<ApiResult<boolean>> {
+  return call('GET', '/api/patients/registration-status', (v) => {
+    const { accepting } = rec(v)
+    if (typeof accepting !== 'boolean') throw new UnexpectedResponseError('登録できるかの応答の形が違います')
+    return accepting
+  })
+}
+
 export type CorrectionBody = Demographics & { readonly expectedVersionId: string; readonly reason: string | null }
 
 export type Corrected = { readonly sameKanaAndBirthDatePatientCount: number | null }

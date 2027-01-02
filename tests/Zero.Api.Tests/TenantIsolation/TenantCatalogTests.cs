@@ -14,6 +14,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     private static readonly Dictionary<string, string> ExemptTables = new(StringComparer.Ordinal)
     {
         ["platform.instance"] = "システム全体で1行（docs/specs/m2-modules.md 5節）",
+        ["platform.environment_event"] = "この DB がどの環境のものかの記録。医療機関の ID も患者の情報も持たない（docs/specs/db-backup-restore.md 5.2、#1643）",
         ["tenancy.tenant"] = "医療機関の台帳そのもの（設計メモ 4.1節）",
         // 監査の「医療機関に結びつかない事象」の表は、#86 で名前を決めてここに足す（m2-modules.md 6節）。
     };

@@ -79,6 +79,21 @@ internal sealed class AuditChainVerifier(IUnitOfWork unitOfWork, ITenantContext 
     /// <summary>作業の単位のトランザクションの中で呼ぶ。コミットは呼び出し側が行う（検証の実行の記録はコミットの直前に書かれる）。</summary>
     public async Task<ChainVerificationRun> VerifyAsync(ChainKind kind, CancellationToken cancellationToken)
     {
+        var (result, lastEntryHash) = await CheckAsync(kind, cancellationToken);
+        long? checkpointSequence = null;
+        if (result.IsClean && result.VerifiedThrough > 0 && lastEntryHash is { } lastHash)
+        {
+            await checkpoints.WriteAsync(new ChainCheckpoint(tenantContext.Required, kind, result.VerifiedThrough, lastHash, DateTimeOffset.MinValue), cancellationToken);
+            checkpointSequence = result.VerifiedThrough;
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.ChainVerified, result.IsClean ? AuditOutcome.Succeeded : AuditOutcome.Failed));
+        return new ChainVerificationRun(result, checkpointSequence);
+    }
+
+    /// <summary>読むだけの部分（運用者の <c>--verify-audit-chains</c> も使う）。要約値も、検証の実行の記録も書かない。末尾の欠けは、保存済みの要約値と照らして見つける。</summary>
+    public async Task<(ChainVerificationResult Result, ChainHash? LastEntryHash)> CheckAsync(ChainKind kind, CancellationToken cancellationToken)
+    {
         var tenant = tenantContext.Required;
         var connection = (NpgsqlConnection)unitOfWork.Connection;
         var transaction = (NpgsqlTransaction)unitOfWork.Transaction;
@@ -118,16 +133,7 @@ internal sealed class AuditChainVerifier(IUnitOfWork unitOfWork, ITenantContext 
             }
         }
 
-        var result = verification.Finish();
-        long? checkpointSequence = null;
-        if (result.IsClean && last > 0 && verification.LastEntryHash is { } lastHash)
-        {
-            await checkpoints.WriteAsync(new ChainCheckpoint(tenant, kind, last, lastHash, DateTimeOffset.MinValue), cancellationToken);
-            checkpointSequence = last;
-        }
-
-        recorder.Record(new AuditEvent(AuditAction.ChainVerified, result.IsClean ? AuditOutcome.Succeeded : AuditOutcome.Failed));
-        return new ChainVerificationRun(result, checkpointSequence);
+        return (verification.Finish(), verification.LastEntryHash);
     }
 
     /// <summary>CHECK で入らない長さのハッシュ値も、検証では例外にせず「合わない値」として扱う。</summary>

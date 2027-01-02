@@ -17,7 +17,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [Fact]
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task BR11_numbers_given_after_T_are_never_given_to_another_patient_even_when_the_same_or_an_older_generation_is_restored_again()
     {
         var original = await InitialSiteAsync();
@@ -68,7 +67,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [InlineData(30, 40, 50)] // 前に戻した環境が最も大きい
     [InlineData(1, 2, 3)] // どの答えも、戻した DB の本体より小さい
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_new_start_is_the_largest_of_the_restored_counter_and_the_three_answers_plus_the_margin_and_is_recorded(long card, long paper, long previous)
     {
         var (site, clinic, clerk) = await OpenStaffOnlyAsync(patients: 5);
@@ -106,7 +104,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [InlineData("another-clinic-code")]
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task BR11_an_answer_that_cannot_be_right_is_refused_and_neither_the_counter_nor_the_door_moves(string mistake)
     {
         var (site, clinic, clerk) = await OpenStaffOnlyAsync(patients: 2);
@@ -138,7 +135,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task An_answer_far_above_the_counter_is_accepted_when_the_same_number_is_typed_again()
     {
         var (site, clinic, _) = await OpenStaffOnlyAsync(patients: 1);
@@ -151,7 +147,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Three_times_none_is_accepted_only_when_the_restored_database_has_no_patient_and_then_numbers_start_above_the_margin()
     {
         var (site, clinic, clerk) = await OpenStaffOnlyAsync(patients: 0);
@@ -164,7 +159,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task While_closed_a_registration_already_done_answers_200_bad_input_400_and_everything_else_409_without_candidates()
     {
         var site = await InitialSiteAsync();
@@ -213,7 +207,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Registration_status_tells_whether_this_clinic_accepts_new_patients_to_people_who_may_register_and_leaves_no_audit_row()
     {
         var site = await InitialSiteAsync();
@@ -249,7 +242,6 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [InlineData(1643)]
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task Whatever_the_order_of_registering_restoring_and_confirming_no_number_is_given_to_two_patients(int seed)
     {
         // 主な防御なので、操作の順番を乱数（種を固定）で入れ替える（design-and-verification.md 3.5）。

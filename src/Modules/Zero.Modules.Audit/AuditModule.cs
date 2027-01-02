@@ -1,9 +1,13 @@
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Kernel;
 using Zero.Kernel.Chain;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
 using Zero.Kernel.Settings;
+using Zero.Kernel.Tenancy;
 
 namespace Zero.Modules.Audit;
 
@@ -46,6 +50,38 @@ public static class AuditModule
         services.AddScoped<IAuditTrailLookup, AuditTrailLookup>();
         services.AddScoped<IPatientAccessAudit, PatientAccessAudit>();
         return services;
+    }
+
+    /// <summary>
+    /// 1つの医療機関の監査の連鎖（audit・auth）を、読むだけで確かめ、異常の数を返す（運用者の <c>--verify-audit-chains</c>。db-backup-restore.md 4節）。
+    /// 画面からの検証と違い、要約値も検証の記録も書かない：戻した直後の DB を、確かめただけで変えないため。返すのは件数だけで、記録の中身は返さない。
+    /// </summary>
+    public static async Task<IReadOnlyList<(string Chain, long VerifiedThrough, int Anomalies)>> CheckChainsReadOnlyAsync(
+        string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var registrations = new ServiceCollection();
+        registrations.AddZeroKernel(configuration);
+        registrations.AddAuditModule();
+        registrations.AddLogging();
+        await using var services = registrations.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginReadOnlySnapshotAsync(cancellationToken);
+        var verifier = scope.ServiceProvider.GetRequiredService<AuditChainVerifier>();
+        var checks = new List<(string, long, int)>();
+        foreach (var kind in new[] { ChainKind.Audit, ChainKind.Auth })
+        {
+            var (result, _) = await verifier.CheckAsync(kind, cancellationToken);
+            checks.Add((kind.Code, result.VerifiedThrough, result.Anomalies.Count));
+        }
+
+        await unitOfWork.RollbackAsync(cancellationToken);
+        return checks;
     }
 
     /// <summary>検索・出力・抽出・検証のAPIを足す（/api の下に）。</summary>

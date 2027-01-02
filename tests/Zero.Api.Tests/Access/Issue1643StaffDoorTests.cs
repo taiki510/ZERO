@@ -15,7 +15,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR16_staff_disabled_or_given_a_new_password_after_T_cannot_enter_before_the_review_and_only_the_recovered_admin_can()
     {
         // 元の環境：T の後に、医師を無効にし、医事職員がパスワードを変えた
@@ -60,7 +59,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
     [InlineData("again-during-the-review")] // 見直しの途中で、同じ環境でもう一度 --begin-recovery を動かした
     [InlineData("restored-a-later-generation")] // 前の回が済んだ後の世代を戻した。元の環境では、その後に前の見直し役を無効にしている
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR18_the_reviewer_of_the_previous_recovery_cannot_enter_after_a_new_begin_recovery_until_recovered_again(string how)
     {
         var first = await InitialSiteAsync();
@@ -101,7 +99,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task While_the_door_is_closed_every_failed_login_gets_the_same_answer_and_a_wrong_clinic_code_stays_401()
     {
         var site = await InitialSiteAsync();
@@ -138,7 +135,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Failed_attempts_of_a_person_who_is_not_a_reviewer_change_nothing_about_them_and_they_enter_at_the_first_try_after_the_door_opens()
     {
         var site = await InitialSiteAsync();
@@ -166,7 +162,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Failed_attempts_on_the_reviewer_are_counted_and_lock_as_usual()
     {
         var site = await InitialSiteAsync();
@@ -183,7 +178,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task A_session_row_that_lived_at_T_answers_401_everywhere_without_being_ended_by_the_reading()
     {
         var original = await InitialSiteAsync();
@@ -206,7 +200,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_reviewer_gets_403_environment_not_open_from_every_endpoint_outside_the_listed_ones()
     {
         // 見直し役が医師を兼ねていても、診療の口は閉じている（権限ではなく、門で断る）。
@@ -240,7 +233,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_listed_endpoints_let_the_reviewer_through_and_keep_their_own_rules()
     {
         var site = await InitialSiteAsync();
@@ -283,7 +275,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
     [InlineData(true)]
     [InlineData(false)]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR19_the_session_answer_says_reviewing_and_T_and_lists_only_the_permissions_of_the_review(bool knowsT)
     {
         var site = await InitialSiteAsync();
@@ -309,7 +300,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR19_the_session_answer_says_open_and_T_to_every_role_after_the_door_opens_and_null_in_an_environment_from_the_start()
     {
         var site = await InitialSiteAsync();
@@ -346,7 +336,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
     [InlineData("another-T")]
     [InlineData("another-clinic-code")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR24_open_to_staff_refuses_without_a_reviewer_or_an_answer_and_changes_nothing(string mistake)
     {
         var site = await InitialSiteAsync();
@@ -377,7 +366,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Open_to_staff_ends_only_that_clinics_sessions_leaves_one_system_row_and_records_who_answered()
     {
         var site = await InitialSiteAsync();
@@ -402,7 +390,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task When_the_audit_cannot_be_written_opening_either_door_leaves_no_trace_and_the_door_stays_closed()
     {
         var site = await InitialSiteAsync();
@@ -435,7 +422,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
     [InlineData("no-record")]
     [InlineData("poured-into-initial")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Outside_a_recovery_a_closed_door_makes_the_three_admin_commands_refuse_without_touching_credentials(string state)
     {
         var original = await InitialSiteAsync();
@@ -474,7 +460,6 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task A_clinic_created_after_the_recovery_is_closed_and_its_first_admin_is_a_reviewer()
     {
         var site = await InitialSiteAsync();

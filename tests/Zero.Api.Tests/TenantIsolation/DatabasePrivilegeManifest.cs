@@ -25,8 +25,10 @@ internal static class DatabasePrivilegeManifest
     {
         ["platform.__ef_migrations_history"] = new(),
         ["platform.instance"] = new("SELECT"),
+        ["platform.environment_event"] = new(["SELECT"], [Finalized, Retention]), // #1643。環境の記録。書くのは運用者のコマンドだけ（db-backup-restore.md 5.2）
         ["tenancy.__ef_migrations_history"] = new(),
         ["tenancy.tenant"] = new("SELECT"),
+        ["tenancy.tenant_origin"] = new(["SELECT"], [Finalized, Retention]), // #1643。医療機関を作った場所
         ["access.__ef_migrations_history"] = new(),
         ["access.user_account"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.session"] = new("SELECT", "INSERT", "UPDATE"),
@@ -48,6 +50,8 @@ internal static class DatabasePrivilegeManifest
         ["access.second_factor_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #84 の実装D（docs/specs/staff-administration.md 5.10）。運用者がロックを解いた・管理者を戻した理由。書くのは所有者の接続の運用者のコマンドだけで、アプリは読むだけ。
         ["access.operator_account_action"] = new(["SELECT"], [Finalized, Retention]),
+        ["access.recovery_opening"] = new(["SELECT"], [Finalized, Retention]), // #1643。戻した環境の、職員を入れる門を開けた記録
+        ["access.recovery_reviewer"] = new(["SELECT"], [Finalized, Retention]), // #1643。この回の見直し役
         // #84 の実装E（docs/specs/staff-administration.md 5.8・9節）。本人が知らせを確かめた記録は追記だけ（性格「確定版・保存期間あり」。正本は DatabasePrivilegeRules）。
         ["access.user_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
@@ -76,6 +80,7 @@ internal static class DatabasePrivilegeManifest
         ["patients.__ef_migrations_history"] = new(),
         ["patients.patient"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.patient_number_counter"] = new("SELECT", "INSERT", "UPDATE"),
+        ["patients.patient_number_recovery"] = new(["SELECT"], [Finalized, Retention]), // #1643。患者番号を確かめた記録
         ["patients.demographics_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.registration_dismissed_candidate"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.correction_review_acknowledgement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),

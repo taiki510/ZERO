@@ -31,7 +31,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task An_empty_database_gets_exactly_one_initial_row_on_the_first_migrate_and_a_clinic_made_there_opens_both_doors()
     {
         var site = await MigratedSiteAsync();
@@ -52,7 +51,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [Fact]
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task BR17_a_generation_taken_before_the_gate_tables_existed_gets_no_initial_row_when_restored_by_hand_and_migrated_and_stays_closed()
     {
         // 門の表ができる前（このチケットの前の最後の移行）の形の DB を、移行を途中で止めて作る。
@@ -90,7 +88,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData(Order.OpenedThenCleanAnother)]
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task BR23_every_order_of_restoring_a_copy_leaves_the_staff_and_patient_number_doors_closed_until_the_recovery_is_done(Order order)
     {
         // 元の環境：T の時点で、患者が2人いて、医事職員のセッションが生きている。
@@ -168,7 +165,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR23_a_copy_poured_in_after_begin_recovery_needs_begin_recovery_again_to_kill_the_sessions_that_lived_at_T()
     {
         // 順番9の続き：--begin-recovery の後に流し込み、もう一度 --begin-recovery を動かさずに職員の門を開けた場合（6.2：--open-to-staff もセッションを終わらせる）。
@@ -192,7 +188,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR12_the_session_that_lived_at_T_works_in_a_copy_that_counts_as_the_same_environment_but_not_in_the_restored_one()
     {
         var original = await InitialSiteAsync();
@@ -221,7 +216,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR18_begin_recovery_on_a_running_environment_closes_both_doors_ends_every_session_and_old_confirmations_do_not_open_them()
     {
         var site = await InitialSiteAsync();
@@ -254,7 +248,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR18_when_T_is_unknown_neither_door_can_be_opened_until_begin_recovery_is_run_again_with_T()
     {
         var site = await InitialSiteAsync();
@@ -287,7 +280,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData("wrong-retype")]
     [InlineData("no-answer")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Begin_recovery_refuses_a_missing_future_or_mistyped_answer_and_changes_nothing(string mistake)
     {
         var site = await InitialSiteAsync();
@@ -316,7 +308,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Begin_recovery_shows_how_many_sessions_it_will_end_and_records_T_and_who_ran_it()
     {
         var site = await InitialSiteAsync();
@@ -339,7 +330,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData("access.recovery_reviewer")]
     [InlineData("patients.patient_number_recovery")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_five_record_tables_are_read_only_for_the_application_and_append_only_for_everyone(string table)
     {
         var site = await InitialSiteAsync();
@@ -372,7 +362,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData("access.recovery_reviewer")]
     [InlineData("patients.patient_number_recovery")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_application_sees_only_its_own_clinics_rows_of_the_door_records(string table)
     {
         var site = await InitialSiteAsync();
@@ -397,7 +386,6 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData("'recovery', now(), NULL, NULL")] // 戻した環境に、動かした人がない
     [InlineData("'other', NULL, NULL, '試験 運用者'")] // 知らない種類
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task The_database_refuses_an_environment_row_that_contradicts_its_kind(string values)
     {
         var site = await InitialSiteAsync();

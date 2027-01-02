@@ -99,12 +99,14 @@ internal static class DatabaseRoleGuard
     /// （<see cref="Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables"/>。visit-flow.md 5.3節）と、医療機関の届け出た情報の版
     /// （<see cref="Zero.Modules.Access.AccessModule.AppendOnlyTables"/>。#910、docs/specs/prescription-slips.md 5.1）と、問診の確定版
     /// （<see cref="Zero.Modules.Reception.ReceptionModule.AppendOnlyTables"/>。#546、docs/specs/questionnaire-intake.md 5節）と、
-    /// 文書の様式の版・確定した版・破棄・取消など（<see cref="Zero.Modules.Documents.DocumentsModule.AppendOnlyTables"/>。#550、docs/specs/documents.md 5.1）。
+    /// 文書の様式の版・確定した版・破棄・取消など（<see cref="Zero.Modules.Documents.DocumentsModule.AppendOnlyTables"/>。#550、docs/specs/documents.md 5.1）と、
+    /// 環境の記録と門の確かめ（Platform・Tenancy・Access・Patients の AppendOnlyTables。#1643、docs/specs/db-backup-restore.md 5節。これらは INSERT もアプリに与えない）。
     /// </summary>
     internal static IReadOnlyList<string> AppendOnlyTables { get; } =
         [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables, .. Zero.Modules.Orders.OrdersModule.AppendOnlyTables, .. Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables,
          .. Zero.Modules.Access.AccessModule.AppendOnlyTables, .. Zero.Modules.Reception.ReceptionModule.AppendOnlyTables,
-         .. Zero.Modules.Documents.DocumentsModule.AppendOnlyTables];
+         .. Zero.Modules.Documents.DocumentsModule.AppendOnlyTables,
+         .. Zero.Modules.Platform.PlatformModule.AppendOnlyTables, .. Zero.Modules.Tenancy.TenancyModule.AppendOnlyTables, .. Zero.Modules.Patients.PatientsModule.AppendOnlyTables];
 
     /// <summary>
     /// 7：追記だけの表（<see cref="AppendOnlyTables"/>：監査ログと、診療録の記録・確定した版）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
@@ -223,7 +225,7 @@ internal static class DatabaseRoleGuard
         return names;
     }
 
-    /// <summary>Development・Testing 以外で、実行用の起動に移行用・管理用の接続文字列が渡っていたら止める（ADR-0013）。</summary>
+    /// <summary>Development・Testing 以外で、実行用の起動に移行用・管理用・バックアップ用の接続文字列が渡っていたら止める（ADR-0013、db-backup-restore.md 3.2）。</summary>
     public static void EnsureNoExtraCredentials(IConfiguration configuration, IHostEnvironment environment)
     {
         if (environment.IsDevelopment() || environment.IsEnvironment("Testing"))
@@ -231,7 +233,7 @@ internal static class DatabaseRoleGuard
             return;
         }
 
-        foreach (var name in new[] { "ZeroMigration", "ZeroAdmin" })
+        foreach (var name in new[] { "ZeroMigration", "ZeroAdmin", "ZeroBackup" })
         {
             if (!string.IsNullOrWhiteSpace(configuration.GetConnectionString(name)))
             {

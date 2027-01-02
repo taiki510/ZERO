@@ -18,14 +18,17 @@ internal enum SessionState
 }
 
 /// <summary>検証を通ったセッション。職種（<paramref name="Roles"/>）は要求ごとに DB から読む（変更が次の要求から効く。REQ-701 の3）。</summary>
-internal sealed record ValidatedSession(SessionState State, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter);
+internal sealed record ValidatedSession(SessionState State, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter, EnvironmentNotice? Environment);
 
 /// <summary>ログインの結果。失敗の理由は外に出さない（応答はどの失敗も同じ。tenant-isolation.md 3.3節の3）。</summary>
 internal abstract record LoginOutcome
 {
     public sealed record Failed : LoginOutcome;
 
-    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter, DateTimeOffset SucceededAt) : LoginOutcome;
+    /// <summary>戻した環境の確かめが終わっていない医療機関（db-backup-restore.md 6.2）。この医療機関への失敗は、どれもこれになる（利用者の有無や、見直し役かどうかを見分けさせない）。</summary>
+    public sealed record EnvironmentNotOpen : LoginOutcome;
+
+    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter, DateTimeOffset SucceededAt, EnvironmentNotice? Environment) : LoginOutcome;
 }
 
 /// <summary>
@@ -90,6 +93,15 @@ internal sealed partial class AuthService(
             return null;
         }
 
+        // 戻した環境の、職員を入れる門（db-backup-restore.md 6.2）。手で戻した DB には、T に生きていたセッションの行が残っている。閉じている間は見直し役の
+        // ほかを認証していない要求として扱う。行は終えない（何も書かない。--begin-recovery と --open-to-staff がまとめて終える）。
+        var door = await StaffDoor.ReadAsync(unitOfWork, tenant, userId, cancellationToken);
+        if (!door.Admits)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return null;
+        }
+
         var now = clock.GetUtcNow();
         var policy = await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken);
         var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == session.UserId, cancellationToken);
@@ -130,7 +142,7 @@ internal sealed partial class AuthService(
 
         var (staff, roles) = await StaffOfAsync(user.Id, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
-        return new ValidatedSession(state, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter);
+        return new ValidatedSession(state, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter, door.Notice);
     }
 
     /// <summary>セッションを終える（ログインの入口で置き換える前のもの）。すでに終わっていれば何もしない。</summary>
@@ -170,11 +182,18 @@ internal sealed partial class AuthService(
     /// </summary>
     public async Task<LoginOutcome> LoginAsync(string? tenantCodeText, string? loginIdText, string? password, string? code, SourceKey source, string? clientAddress, CancellationToken cancellationToken)
     {
-        if (!TenantCode.TryParse(tenantCodeText, out var tenantCode) || !LoginId.TryParse(loginIdText, out var loginId))
+        if (!TenantCode.TryParse(tenantCodeText, out var tenantCode))
         {
             PasswordPolicy.VerifyAgainstDummy(password);
             LogLoginRejected(logger);
             return new LoginOutcome.Failed();
+        }
+
+        if (!LoginId.TryParse(loginIdText, out var loginId))
+        {
+            PasswordPolicy.VerifyAgainstDummy(password);
+            LogLoginRejected(logger);
+            return await FailureOfAsync(tenantCode, cancellationToken);
         }
 
         // tx1（読むだけ）：医療機関を引き、医療機関を設定し、利用者を引いて、取り消して接続を返す（#147）。
@@ -217,19 +236,23 @@ internal sealed partial class AuthService(
                 await unitOfWork.BeginAsync(cancellationToken);
                 Record("login.failed", clock.GetUtcNow(), clientAddress, subject: candidate.Id);
                 Audit(AuditAction.LoginFailed, candidate.Id, AuditOutcome.Failed);
+                var closed = !(await StaffDoor.ReadAsync(unitOfWork, tenant, candidate.Id, cancellationToken)).IsOpen;
                 await SaveAndCommitAsync(cancellationToken);
                 LogLoginFailed(logger, tenant!.Value.Value);
-                return new LoginOutcome.Failed();
+                return closed ? new LoginOutcome.EnvironmentNotOpen() : new LoginOutcome.Failed();
             }
 
             candidate = locked;
             verified = VerifyOutsideTransaction(locked, password);
         }
 
-        // 共通の並びの残り：設定の読み出し、接続元の行のロック（12.7節の2）。ここまでは3つの失敗で同じ文の並び。
+        // 共通の並びの残り：設定の読み出し、接続元の行のロック、職員を入れる門（12.7節の2）。ここまでは3つの失敗で同じ文の並び。
         var policy = await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken);
         var row = await LockSourceRowAsync(candidate?.Id ?? MissingUser, source, cancellationToken);
+        var door = await StaffDoor.ReadAsync(unitOfWork, tenant, candidate?.Id ?? MissingUser, cancellationToken);
         var now = clock.GetUtcNow();
+        // 門が閉じている医療機関では、どの失敗も同じ 403（db-backup-restore.md 6.2）。医療機関がないときは、今までどおり 401。
+        LoginOutcome failure = tenant is not null && !door.IsOpen ? new LoginOutcome.EnvironmentNotOpen() : new LoginOutcome.Failed();
 
         if (candidate is null)
         {
@@ -255,10 +278,21 @@ internal sealed partial class AuthService(
                 LogLoginRejected(logger);
             }
 
-            return new LoginOutcome.Failed();
+            return failure;
         }
 
         var userId = candidate.Id;
+        if (!door.Admits)
+        {
+            // 門が閉じていて、見直し役でない人：正しい入力でも入れない。本人の状態（失敗の回数・ロック・使ったコード）は何も変えず、試みだけを残す。
+            // 数えると、門が開いたときに、待たずに試した職員が全員ロックされている。
+            Record("login.failed", now, clientAddress, subject: userId);
+            Audit(AuditAction.LoginFailed, userId, AuditOutcome.Failed);
+            await SaveAndCommitAsync(cancellationToken);
+            LogLoginFailed(logger, tenant!.Value.Value);
+            return failure;
+        }
+
         var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
         row ??= await CreateSourceRowUnlessLockedAsync(tenant!.Value, user, source, now, cancellationToken);
         var familiar = row.IsFamiliar(now);
@@ -276,7 +310,7 @@ internal sealed partial class AuthService(
 
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenant!.Value.Value);
-            return new LoginOutcome.Failed();
+            return failure;
         }
 
         var passwordMatches = verified.Matches;
@@ -297,7 +331,7 @@ internal sealed partial class AuthService(
             await WriteSourceRowAsync(row, cancellationToken);
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenant!.Value.Value);
-            return new LoginOutcome.Failed();
+            return failure;
         }
 
         // 成功：その接続元の続けての失敗を0にし、なじみにする。なじみのない接続元の合計は戻さない（12.5節）。
@@ -319,7 +353,22 @@ internal sealed partial class AuthService(
         await WriteSourceRowAsync(row, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
         LogLoginSucceeded(logger, tenant!.Value.Value, user.Id.Value);
-        return new LoginOutcome.Succeeded(tenant.Value, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter, now);
+        return new LoginOutcome.Succeeded(tenant.Value, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter, now, door.Notice);
+    }
+
+    /// <summary>利用者IDの形が違うとき（照合に進まない）の失敗の種類。門が閉じている医療機関では、ほかの失敗と同じ 403 にする。</summary>
+    private async Task<LoginOutcome> FailureOfAsync(TenantCode code, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var tenant = await tenantDirectory.FindActiveByCodeAsync(code, cancellationToken);
+        if (tenant is { } found)
+        {
+            await tenantContext.SetAsync(found, cancellationToken);
+        }
+
+        var door = await StaffDoor.ReadAsync(unitOfWork, tenant, MissingUser, cancellationToken);
+        await unitOfWork.RollbackAsync(cancellationToken);
+        return tenant is not null && !door.IsOpen ? new LoginOutcome.EnvironmentNotOpen() : new LoginOutcome.Failed();
     }
 
     // ---- ログイン後の操作（いまの医療機関はミドルウェアが Cookie から設定済み） ----

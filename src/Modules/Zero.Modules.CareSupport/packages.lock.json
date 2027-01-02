@@ -281,13 +281,22 @@
           "Zero.Kernel": "[1.0.0, )"
         }
       },
+      "zero.modules.platform": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
+        }
+      },
       "zero.modules.tenancy": {
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
-          "Zero.Kernel": "[1.0.0, )"
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Platform": "[1.0.0, )"
         }
       },
       "Hl7.Fhir.R4": {

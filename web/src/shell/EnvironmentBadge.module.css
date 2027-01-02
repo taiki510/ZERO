@@ -1,0 +1,33 @@
+/* 帯1の札（#1643 の画面の設計 1・3節）。［自分のアカウント（知らせ N件）］と同じ注意の形。赤系にしない（UI-8-4） */
+.badge {
+  flex: none;
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font: inherit;
+  font-weight: var(--zero-font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.text {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.text :is(p, ul, ol) {
+  margin: 0;
+}
+
+.text :is(ul, ol) {
+  display: grid;
+  gap: var(--zero-space-2);
+  padding-inline-start: var(--zero-space-5);
+}
+
+.blocked {
+  display: block;
+  font-weight: var(--zero-font-weight-bold);
+}

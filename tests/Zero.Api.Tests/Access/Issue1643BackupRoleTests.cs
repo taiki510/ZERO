@@ -19,7 +19,6 @@ public sealed class Issue1643BackupRoleTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR15_bootstrap_creates_a_read_only_role_that_can_log_in_only_when_its_password_is_given_and_running_twice_changes_nothing()
     {
         var site = await InitialSiteAsync();
@@ -51,7 +50,6 @@ public sealed class Issue1643BackupRoleTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR15_the_backup_role_reads_every_clinic_but_cannot_write_any_table_or_run_a_definer_function()
     {
         var site = await InitialSiteAsync();
@@ -96,7 +94,6 @@ public sealed class Issue1643BackupRoleTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public void BR15_the_application_refuses_to_start_when_it_is_given_the_backup_connection_or_a_development_password_for_it()
     {
         static IConfiguration With(string value) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroBackup"] = value }).Build();

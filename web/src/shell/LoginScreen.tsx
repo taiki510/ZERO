@@ -5,7 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
-import { loginErrorMessage } from './loginMessages'
+import { LoginFailureNotice } from './LoginFailureNotice'
+import { loginFailureOf, type LoginFailure } from './loginMessages'
 import { useFocusAfterFailure } from './useFocusAfterFailure'
 
 type Props = {
@@ -30,7 +31,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice, user
   const [userId, setUserId] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<LoginFailure | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
   // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-003）の数え方が1回の操作で2つ進むため。
@@ -70,7 +71,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice, user
         onPasswordChangeRequired(e.user)
         return
       }
-      setError(loginErrorMessage(e))
+      setError(loginFailureOf(e))
       inFlight.current = false
       setSubmitting(false)
       focusAfterFailure({ origin, target: passwordField, cleared: [passwordField, codeField] })
@@ -142,7 +143,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice, user
           value={code}
           onChange={(event) => setCode(event.target.value)}
         />
-        {error !== null && <Notice kind="error">{error}</Notice>}
+        {error !== null && <LoginFailureNotice failure={error} />}
         <div className={styles.actions} ref={actionsRow}>
           <Button type="submit" variant="primary" busy={submitting} busyText="ログインしています…">
             ログイン

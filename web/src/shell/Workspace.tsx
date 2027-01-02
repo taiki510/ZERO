@@ -68,6 +68,7 @@ import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
 import { dialogIsOpen, LeavingContext, type Leaving } from './leaving'
 import { useNavScroll } from './navScroll'
 import { useReasonAsks } from './reasonAsks'
+import { EnvironmentBadge } from './EnvironmentBadge'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import { LeaveDialog } from './LeaveDialog'
 import { UnsavedContext, unsavedInputs, useBrowserLeavePrompt, useReportUnsaved, type BackgroundInput, type HoldUnsaved } from './unsaved'
@@ -444,8 +445,13 @@ const noLosses: readonly MergeLoss[] = []
 
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, documentLost = false, staffValueLost = null, onStaffValueShown, documentLock = noLockGuard, onQuestionnaireDirtyChange, registerLost = 'none', onRegisterInputChange, mergeLost = noLosses, onMergeLeft, onMergeLate, onMergeLostSeen, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
+  /**
+   * 戻した環境の、使い始める前の見直し中（見直し役の管理者だけが入れる。#1643）。最初の画面・左の列・帯1は、権限でなくこれで決める：
+   * 設定を読む権限があるので、権限だけで決めると、使えない設定の画面が並び、最初の画面も「会計連携の設定」になる。止めるのはサーバー。
+   */
+  const reviewing = session.environment?.phase === 'reviewing'
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
-  const [view, setViewOnly] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
+  const [view, setViewOnly] = useState<View>(() => (reviewing ? 'staffList' : patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
   /** 継続管理の作業から来たときの、探している患者（LM1 の上に出すだけ）。画面の中の値だけで持ち、URL・保存領域・要求に入れない（LI-V7）。 */
   const [labSearched, setLabSearched] = useState<SearchedPatient | null>(null)
   /** 結び付けた後に一覧（LM1）に出す知らせ。 */
@@ -2365,7 +2371,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   // F2：患者を探す画面を開き、患者IDの欄にフォーカスを置く（7.3節）。ダイアログが開いているときは働かない。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'F2' || document.querySelector('[role="dialog"]') !== null || !can(PERM.read)) return
+      if (reviewing || e.key !== 'F2' || document.querySelector('[role="dialog"]') !== null || !can(PERM.read)) return
       e.preventDefault()
       go('search')
     }
@@ -2610,7 +2616,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   return (
     <PermissionProvider permissions={session.permissions}>
-      <StatusLabelsProvider>
+      <StatusLabelsProvider reads={!reviewing}>
       <LeavingContext.Provider value={leaving}>
       <UnsavedContext.Provider value={holdUnsaved}>
       <PatientsEnvContext.Provider value={env}>
@@ -2620,15 +2626,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             <p className={styles.title}>
               ZERO（試作・架空データ専用）
             </p>
+            {session.environment !== null && <EnvironmentBadge environment={session.environment} />}
             <p className={styles.user}>
               <span>利用者：{session.displayName}</span>
               <span>職種：{rolesText(session.roles)}</span>
             </p>
             <div className={styles.sessionActions}>
               {/* システムの状態は、ログインの直後の画面から外したので、帯1から開く（experience-design.md 3.5。#819）。左の列の項目は選ばれていない形になる */}
-              <button type="button" onClick={() => go('home')}>
-                システムの状態
-              </button>
+              {!reviewing && (
+                <button type="button" onClick={() => go('home')}>
+                  システムの状態
+                </button>
+              )}
               {/* 自分のアカウント（SM7）。ログインの直後に自動では開かず、件数と形で気づかせる（staff-administration.md 20.2・20.9） */}
               <button type="button" className={unseenNotices ? styles.hasNotice : undefined} onClick={() => setAccountOpen(true)}>
                 {accountLabel}
@@ -2692,6 +2701,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 業務
               </h2>
               <ul className={styles.list}>
+                {/* 見直し中は、職員と権限の見直しに要る4つだけ（使えない項目を並べて 403 を見せない。UI-6-6） */}
+                {!reviewing && (<>
                 {navItem('reception', '受付一覧', PERM.reception)}
                 {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
                 {navItem('nutritionList', '栄養指導の一覧', PERM.nutrition)}
@@ -2780,6 +2791,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {/* 測定の項目の設定（画面MS。preinterview.md 15.8） */}
                 {navItem('measurementItems', '測定の項目の設定', PERM.settingsRead)}
                 {navItem('documentSettings', '文書の設定', PERM.settingsRead)}
+                </>)}
                 {/* 職員の管理（SM1）と、その下に字下げした申請（件数つき。0件でも出す）・管理者権限の一覧（staff-administration.md 20.2）：設定の画面の後ろ */}
                 {canSeeStaff && (
                   <li>
@@ -2793,10 +2805,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   </li>
                 )}
                 {/* 安全設定の確かめ（SM6）：設定と職員の両方の中身を出すので、両方を読める人だけ */}
-                {navItem('allRecordDrafts', '全職員の記録の下書き', PERM.allRecordDrafts)}
+                {!reviewing && navItem('allRecordDrafts', '全職員の記録の下書き', PERM.allRecordDrafts)}
                 {canSeeStaff && navItem('securityReview', '安全設定の確かめ', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：呼び出す画面のある職種（医師・看護師・管理栄養士）に。「業務」の組の最後 */}
-                {navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
+                {!reviewing && navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
               </ul>
             </div>
             {/*

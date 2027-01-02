@@ -13,7 +13,6 @@ public sealed class Issue1643AuditChainsCommandTests : AuditTestBase
     [InlineData("audit", true)]
     [InlineData("tail", false)]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task Verifying_every_clinics_audit_and_auth_chains_fails_when_one_row_was_changed_names_the_clinic_and_writes_nothing(string broken, bool deactivated)
     {
         var sound = await CreateTenantAsync("kakuu-43", "架空四三医院");

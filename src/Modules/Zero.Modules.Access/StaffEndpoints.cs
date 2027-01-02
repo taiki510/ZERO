@@ -18,12 +18,12 @@ internal static class StaffEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
-        api.MapPost("/admin/staff", StaffRegistrationEndpoints.RegisterAsync).RequireOperation(Operation.StaffManage);
+        api.MapPost("/admin/staff", StaffRegistrationEndpoints.RegisterAsync).RequireOperation(Operation.StaffManage).AllowWhileReviewing();
         var staff = api.MapGroup("/admin/staff/{staffId}");
-        staff.MapPut("/roles", ChangeRolesAsync).RequireOperation(Operation.StaffRolesUpdate);
-        staff.MapGet("/roles/history", HistoryAsync).RequireOperation(Operation.StaffRolesRead);
-        staff.MapPost("/usage", StaffUsageEndpoints.ChangeAsync).RequireOperation(Operation.StaffManage);
-        staff.MapGet("/usage/history", StaffUsageEndpoints.HistoryAsync).RequireOperation(Operation.StaffRead);
+        staff.MapPut("/roles", ChangeRolesAsync).RequireOperation(Operation.StaffRolesUpdate).AllowWhileReviewing();
+        staff.MapGet("/roles/history", HistoryAsync).RequireOperation(Operation.StaffRolesRead).AllowWhileReviewing();
+        staff.MapPost("/usage", StaffUsageEndpoints.ChangeAsync).RequireOperation(Operation.StaffManage).AllowWhileReviewing();
+        staff.MapGet("/usage/history", StaffUsageEndpoints.HistoryAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
     }
 
     private static async Task<IResult> ChangeRolesAsync(string staffId, JsonElement body, HttpContext context, StaffService service, CancellationToken cancellationToken)

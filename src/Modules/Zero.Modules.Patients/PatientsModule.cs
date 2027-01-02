@@ -17,6 +17,12 @@ public static class PatientsModule
     /// <summary>このモジュールが所有するDBスキーマ。</summary>
     public const string Schema = "patients";
 
+    /// <summary>追記だけの表（起動時の確かめ <c>DatabaseRoleGuard</c> が、実行用の利用者に書き換え・削除の権限がないことを見る）。</summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables =
+    [
+        "patients.patient_number_recovery", // 戻した環境・取り込んだ医療機関で、患者番号を確かめた記録（#1643、db-backup-restore.md 6.3。zero_app は SELECT だけ）
+    ];
+
     /// <summary>Kernel の作業の単位の接続を使う。AddZeroKernel と AddAccessModule・AddAuditModule の後に呼ぶ。</summary>
     public static IServiceCollection AddPatientsModule(this IServiceCollection services)
     {

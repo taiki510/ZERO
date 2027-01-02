@@ -46,8 +46,10 @@ internal static class TenantExportTableCatalog
     {
         ["platform.__ef_migrations_history"] = NotTenantData(Migrations),
         ["platform.instance"] = NotTenantData("システム全体の情報で、医療機関のデータではない（4.2節）"),
+        ["platform.environment_event"] = NotTenantData("この DB がどの環境のものかの記録で、医療機関のデータではない（#1643、db-backup-restore.md 5.2）。移した先の環境は、移した先の記録が表す"),
         ["tenancy.__ef_migrations_history"] = NotTenantData(Migrations),
         ["tenancy.tenant"] = new(Kind.Manifest, "tenant"),
+        ["tenancy.tenant_origin"] = Excluded("auth_history"), // #1643
 
         ["access.__ef_migrations_history"] = NotTenantData(Migrations),
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
@@ -64,6 +66,8 @@ internal static class TenantExportTableCatalog
         // #84 の実装C。書き出さない。鍵は持たず、認証の出来事の履歴（性格「確定版・保存期間あり」）なので、範囲の外として目録に見せる（staff-administration.md 14節、tenant-export.md 35節）
         ["access.second_factor_change"] = Excluded("auth_history"),
         ["access.operator_account_action"] = Excluded("auth_history"), // #84 の実装D。運用者の操作の理由と認めた接続元（staff-administration.md 14節）
+        ["access.recovery_opening"] = Excluded("auth_history"), // #1643。環境ごとの門の記録。移した先では、その環境の記録から始める（db-backup-restore.md 5.2）
+        ["access.recovery_reviewer"] = Excluded("auth_history"),
         ["access.user_notice_ack"] = Excluded("auth_history"), // #84 の実装E。本人が知らせを確かめた記録。知らせのもと（再設定・2つ目の要素・運用者の操作）も書き出さない（staff-administration.md 14節）
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
@@ -84,6 +88,7 @@ internal static class TenantExportTableCatalog
         ["patients.__ef_migrations_history"] = NotTenantData(Migrations),
         ["patients.patient"] = Same("patients.patient"),
         ["patients.patient_number_counter"] = Same("patients.patient_number_counter"),
+        ["patients.patient_number_recovery"] = Excluded("auth_history"), // #1643。移した先は、取り込んだ医療機関としてもう一度確かめる
         ["patients.demographics_version"] = Same("patients.demographics_version"),
         ["patients.registration_dismissed_candidate"] = Same("patients.registration_dismissed_candidate"),
         ["patients.correction_review_acknowledgement"] = Same("patients.correction_review_acknowledgement"),

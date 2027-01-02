@@ -22,6 +22,8 @@ namespace Zero.Api;
 /// （docs/specs/staff-administration.md 12節、<see cref="SelfApprovalCommand"/>。医療機関コードを標準入力で打ち直す）</item>
 /// <item><c>--unlock-user</c>・<c>--recover-admin</c>・<c>--disable-user</c>・<c>--reactivate-user</c>：ロックの解除、管理者の復旧、職員の無効化と戻し
 /// （同 12節、<see cref="StaffAccountCommands"/>。使う順番は docs/operations/staff-accounts.md）</item>
+/// <item><c>--begin-recovery</c>・<c>--open-to-staff</c>・<c>--confirm-patient-number</c>・<c>--verify-audit-chains</c>：写しから戻した環境を使い始めるまでの手順
+/// （docs/specs/db-backup-restore.md 5・6節、<see cref="RecoveryCommands"/>）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関・利用者・患者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164・#91）</item>
 /// <item><c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>：指定した医療機関に、同じ種から同じ架空の患者を入れる
 /// （開発・試験の構成で、開発用DBにだけ。docs/specs/synthetic-patients.md 5.3節、#91）</item>
@@ -44,9 +46,9 @@ internal static class OperatorCommands
             if (args.Contains("--bootstrap-db", StringComparer.Ordinal))
             {
                 var passwords = DatabaseBootstrapper.ReadPasswordsFromEnvironment();
-                DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment, ("ZERO_DB_OWNER_PASSWORD", passwords.Owner), ("ZERO_DB_APP_PASSWORD", passwords.App));
+                DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment, ("ZERO_DB_OWNER_PASSWORD", passwords.Owner), ("ZERO_DB_APP_PASSWORD", passwords.App), ("ZERO_DB_BACKUP_PASSWORD", passwords.Backup));
                 await DatabaseBootstrapper.RunAsync(Required(configuration, "ZeroAdmin"), passwords, cancellationToken);
-                await output.WriteLineAsync("初期化しました（zero_owner・zero_app・zero_app_login と、このDBの権限）。");
+                await output.WriteLineAsync("初期化しました（zero_owner・zero_app・zero_app_login・zero_backup と、このDBの権限）。");
                 return 0;
             }
 
@@ -58,6 +60,11 @@ internal static class OperatorCommands
             if (StaffAccountCommands.Matches(args))
             {
                 return await StaffAccountCommands.RunAsync(Required(configuration, "ZeroMigration"), args, input, output, cancellationToken);
+            }
+
+            if (RecoveryCommands.Matches(args))
+            {
+                return await RecoveryCommands.RunAsync(Required(configuration, "ZeroMigration"), args, input, output, cancellationToken);
             }
 
             if (args.Contains(DevelopmentSeed.Command, StringComparer.Ordinal))
@@ -117,6 +124,7 @@ internal static class OperatorCommands
                 var code = TenantCode.Parse(reissue[0]);
                 var tenant = await TenancyModule.FindTenantAsync(owner, code, cancellationToken)
                              ?? throw new InvalidOperationException("その医療機関コードの医療機関は見つかりません。");
+                await StaffDoorOperator.RequireRecoveryOrOpenAsync(owner, tenant.Id, cancellationToken);
                 await output.WriteLineAsync("取り込んだ管理者に設定するパスワードを1行で入力してください（本人と一緒に決めたもの。画面には表示せず、記録にも残しません）：");
                 var password = await ReadSecretLineAsync(input, cancellationToken);
                 var reissued = await AccessModule.ReissueImportedAdminAsync(owner, tenant.Id, code, reissue[1], password, cancellationToken);
@@ -142,6 +150,7 @@ internal static class OperatorCommands
                 var code = TenantCode.Parse(admin[0]);
                 var tenant = await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken)
                              ?? throw new InvalidOperationException("その医療機関コードの有効な医療機関は見つかりません。");
+                await StaffDoorOperator.RequireRecoveryOrOpenAsync(owner, tenant, cancellationToken);
                 await output.WriteLineAsync("初期の管理者のパスワードを1行で入力してください（画面には表示せず、記録にも残しません。パイプかリダイレクトでも渡せます）：");
                 var password = await ReadSecretLineAsync(input, cancellationToken);
                 var created = await AccessModule.CreateInitialAdminAsync(owner, tenant, code, admin[1], admin[2], password, cancellationToken);
@@ -151,6 +160,11 @@ internal static class OperatorCommands
                 await output.WriteLineAsync(created.OtpAuthUri);
                 return 0;
             }
+        }
+        catch (RecoveryRequiredException ex)
+        {
+            await output.WriteLineAsync(ex.Message); // 次に動かすコマンドの案内なので、標準出力に出す
+            return 1;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException or Npgsql.NpgsqlException)
         {
@@ -198,7 +212,7 @@ internal static class OperatorCommands
     }
 
     private static bool IsOperatorCommand(string[] args) =>
-        StaffAccountCommands.Matches(args) || args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
+        StaffAccountCommands.Matches(args) || RecoveryCommands.Matches(args) || args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
             or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or SelfApprovalCommand.Name or DevelopmentSeed.GenerateCommand);
 
     private static string[]? ValuesAfter(string[] args, string name, int count)

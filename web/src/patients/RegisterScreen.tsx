@@ -3,7 +3,7 @@
 // 状態（入力と requestId）は業務画面の枠が持つ。候補を開いて確かめる間（4.3節）も、入力と requestId を捨てないため。
 import { useEffect, useLayoutEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
+import { fetchRegistrationAccepting, ForbiddenError, NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
 import { identityText, useFailureText } from './env'
 import { formatBirth, normalizeKana, parseBirthDate, sameText, sexLabels, sexOrder } from './format'
 import type { RegistrationResult, SentRegistration } from './lateRegistration'
@@ -66,6 +66,37 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenReused, on
     if (openedPhase.current === 'input') focusField('name')
   }, [])
 
+  // 新しい患者の登録の止まりを、開いたときに1回だけ読む（書き終えてから止まると、患者を待たせて書き直しになる）。読めなければ何も出さず、［登録する］の答えに任せる。
+  const apply = useRef(setState)
+  useEffect(() => {
+    apply.current = setState
+  })
+  useEffect(() => {
+    let live = true
+    fetchRegistrationAccepting()
+      .then((r) => {
+        // 送って断られた知らせは、先に届いていれば置き換えない
+        if (live && r.ok) apply.current((s) => (s.stopped === 'sent' || s.phase !== 'input' ? s : { ...s, stopped: r.value ? null : 'opened' }))
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+
+  /** 断られて入力に戻ったときに、フォーカスを置くところ。押したボタンは送っている間に消えるので、戻った描画で置く。 */
+  const submitRef = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<'submit' | 'name' | null>(null)
+  useLayoutEffect(() => {
+    const target = returnTo.current
+    if (phase !== 'input' || target === null) return
+    returnTo.current = null
+    // 待つ間に窓や別の欄へ移っていれば動かさない
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    if (target === 'submit') submitRef.current?.focus()
+    else focusField('name')
+  })
+
   const set = (field: keyof RegForm, value: string) => setState((s) => ({ ...s, form: { ...s.form, [field]: value } }))
 
   const fixKana = () => {
@@ -106,11 +137,12 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenReused, on
       return
     }
     const fromUnknown = phase === 'unknown'
+    const fromCandidates = phase === 'candidates'
     const sent: SentRegistration = { requestId: state.requestId, sentAt: new Date().toISOString(), nameKana: body.nameKana, birthDate: body.birthDate }
     /** 登録されなかった答え。前の送信の結果が分からないままなら、送り直しの判定より前に断られただけのことがあるので、「できなかった」と言い切らない。 */
     const refused = (kind: 'failed' | 'forbidden'): RegistrationResult => ({ kind: state.mayBeRegistered ? 'unclear' : kind })
     const unknown = () => onAnswer(sent, { kind: 'unclear' }, () => setState((s) => ({ ...s, phase: 'unknown', mayBeRegistered: true })))
-    setState((s) => ({ ...s, form: { ...s.form, nameKana: body.nameKana }, errors: {}, formError: null, phase: 'sending', lastDecision: decision, sentAt: sent.sentAt }))
+    setState((s) => ({ ...s, form: { ...s.form, nameKana: body.nameKana }, errors: {}, formError: null, stopped: null, phase: 'sending', lastDecision: decision, sentAt: sent.sentAt }))
     try {
       const result = await registerPatient({
         ...body,
@@ -147,6 +179,14 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenReused, on
           registered = null
         }
         onAnswer(sent, { kind: 'reused', patient: registered }, () => setState((s) => ({ ...s, phase: 'reused', reused: registered })))
+        return
+      }
+      if (problem.status === 409 && problem.type === 'patient-number-not-confirmed') {
+        // サーバーは同じ識別子の登録を先に探すので、前の送信の結果が分からなかったときも、登録していないと言い切れる（db-backup-restore.md 6.3）
+        onAnswer(sent, { kind: 'stopped' }, () => {
+          returnTo.current = fromCandidates ? 'name' : 'submit'
+          setState((s) => ({ ...s, phase: 'input', stopped: 'sent', mayBeRegistered: false }))
+        })
         return
       }
       if (problem.status >= 500) {
@@ -313,13 +353,14 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenReused, on
                   : `この登録の画面から、既に患者が登録されています（患者ID ${state.reused.patientNumber.padStart(7, '0')}）。入力した内容とは違う内容で登録されています。その患者を開いて、登録された内容を確かめ、違っていれば訂正してください。`}
               </Notice>
             )}
+            {state.stopped !== null && <StoppedNotice sent={state.stopped === 'sent'} />}
             {state.formError !== null && <Notice kind="error">{state.formError}</Notice>}
           </div>
           <div className={frame.band}>
             <div className={frame.bandActions}>
               {phase === 'sending' && <p role="status">登録しています…</p>}
               {phase === 'input' && (
-                <Button type="submit" variant="primary">
+                <Button ref={submitRef} type="submit" variant="primary">
                   登録する
                 </Button>
               )}
@@ -334,6 +375,19 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenReused, on
         </form>
       </ZeroLook>
     </section>
+  )
+}
+
+/** 新しい患者の登録の止まり（患者番号の門。#1643 の画面の設計 5節）。門はいつでも開くので、欄も［登録する］も止めない。 */
+function StoppedNotice({ sent }: { sent: boolean }) {
+  return (
+    <Notice kind="warning">
+      <div className={styles.stopped}>
+        <p>{sent ? '登録していません。いまは' : 'いまは、'}新しい患者を登録できません。これまでに渡した患者番号の確かめが終わっていないためです。</p>
+        <p>{sent ? 'この' : '新しい'}患者は紙で受け付け、管理者に知らせてください。登録済みの患者の受付と診療は続けられます。</p>
+        {sent && <p>入力は残っていますが、画面がロックされると消えます。紙に控えてください。登録できるようになったら、［登録する］を押してください。</p>}
+      </div>
+    </Notice>
   )
 }
 

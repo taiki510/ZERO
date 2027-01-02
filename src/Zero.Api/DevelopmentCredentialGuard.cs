@@ -31,7 +31,7 @@ internal static class DevelopmentCredentialGuard
     /// <summary>実行用（zero_app_login）の開発用パスワード（#845 のレビュー R2：位置で取らず名前を付ける）。</summary>
     internal const string AppDevelopmentPassword = "zero_app_dev";
 
-    private static readonly string[] ConnectionStringNames = ["Zero", "ZeroMigration", "ZeroAdmin"];
+    private static readonly string[] ConnectionStringNames = ["Zero", "ZeroMigration", "ZeroAdmin", "ZeroBackup"];
 
     /// <summary>
     /// <paramref name="otherSecrets"/> は、接続文字列のほかに確かめる値（初期化で設定するロールのパスワード：名前と値）。

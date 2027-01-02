@@ -29,6 +29,7 @@ internal static class PatientEndpoints
     public static void Map(IEndpointRouteBuilder api)
     {
         api.MapPost("/patients", RegisterAsync).RequireOperation(Operation.PatientRegister);
+        api.MapGet("/patients/registration-status", RegistrationStatusAsync).RequireOperation(Operation.PatientRegister);
         api.MapPost("/patients/search", SearchAsync).RequireOperation(Operation.PatientBasicRead);
         api.MapGet("/patients/correction-reviews", ReviewsAsync).RequireOperation(Operation.PatientRegisterView);
         api.MapGet("/patients/correction-reviews/count", ReviewCountAsync).RequireOperation(Operation.PatientRegisterView);
@@ -133,6 +134,8 @@ internal static class PatientEndpoints
                     ? new { patientId = reusedId.Value, patientNumber = reusedNumber.ToString() }
                     : null;
                 return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この登録は既に別の内容で受け付けています", new() { ["registeredPatient"] = registered });
+            case PatientRegistrationKind.PatientNumberNotConfirmed:
+                return Problem(StatusCodes.Status409Conflict, "patient-number-not-confirmed", "患者番号の確かめが終わっていないため、新しい患者を登録できません");
             case PatientRegistrationKind.DuplicateCandidates:
                 // 候補の行は、口が返した後の読み取りのトランザクションで読む（synthetic-patients.md 4節）。口が patient.searched を積んでいる。
                 await unitOfWork.BeginAsync(ct);
@@ -148,6 +151,18 @@ internal static class PatientEndpoints
             default:
                 throw new InvalidOperationException("登録の結果の種類が一覧にありません。");
         }
+    }
+
+    /// <summary>
+    /// 新しい患者を登録できるか（患者番号の門。db-backup-restore.md 6.3）。画面が、入力を始める前に知らせるために読む。患者の情報を返さないので、監査に残さない。
+    /// 実際の可否は登録の要求が決める（この答えを見た後に変わりうる）。
+    /// </summary>
+    private static async Task<IResult> RegistrationStatusAsync(IUnitOfWork unitOfWork, ITenantContext tenant, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        var accepting = await PatientNumberDoor.IsOpenAsync(unitOfWork, tenant.Required, ct);
+        await unitOfWork.RollbackAsync(ct);
+        return Results.Ok(new { accepting });
     }
 
     private static HashSet<PatientId>? ReadDecision(JsonElement decision)

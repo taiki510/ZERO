@@ -25,7 +25,6 @@ public sealed class Issue1643DoorStateTests : RecoveryTestBase
     [InlineData("origin-of-another-clinic", false, false)] // 別の医療機関の tenant_origin だけ
     [Trait("Issue", "1643")]
     [Trait("Hazard", "HZ-106")]
-    [Trait("Status", "Pending")]
     public async Task BR24_each_row_of_the_state_table_without_recovery_opens_or_closes_the_two_doors(string state, bool staff, bool patients)
     {
         var site = await InitialSiteAsync();
@@ -66,7 +65,6 @@ public sealed class Issue1643DoorStateTests : RecoveryTestBase
     [InlineData("no-origin")]
     [InlineData("no-record")]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR24_outside_a_recovery_the_two_opening_commands_refuse_and_write_nothing(string state)
     {
         var site = await InitialSiteAsync();
@@ -95,7 +93,6 @@ public sealed class Issue1643DoorStateTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Status", "Pending")]
     public async Task BR24_in_a_recovery_each_clinic_opens_only_with_its_own_confirmation_and_the_two_doors_open_independently()
     {
         var site = await InitialSiteAsync();
