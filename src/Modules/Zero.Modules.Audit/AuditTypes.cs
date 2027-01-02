@@ -169,6 +169,9 @@ public sealed partial class AuditAction
     /// <summary>測定の項目の作成・変更（対象は records.measurement_item_change の行。患者IDなし）。</summary>
     public static readonly AuditAction MeasurementItemChanged = Define("measurement_item.changed", ChainKind.Audit);
 
+    /// <summary>診療科の追加・変更（対象は reception.department_change の行。患者IDなし。#1635）。</summary>
+    public static readonly AuditAction DepartmentChanged = Define("department.changed", ChainKind.Audit);
+
     // 問診の取り込みと確認（#546、docs/specs/questionnaire-intake.md 8節）。入力・理由・画像の中身・拒否の符号は入れない（REQ-704 の2）。
     public static readonly AuditAction QuestionnaireCreated = Define("questionnaire.created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction QuestionnaireImageAttached = Define("questionnaire.image_attached", ChainKind.Audit, requiresPatient: true);
@@ -720,6 +723,9 @@ public sealed class AuditTargetType
 
     /// <summary>受付の設定の変更の記録（reception.setting_change の行。#545）。</summary>
     public static readonly AuditTargetType ReceptionSettingChange = new("reception_setting_change");
+
+    /// <summary>診療科の変更の記録（reception.department_change の行。#1635）。</summary>
+    public static readonly AuditTargetType DepartmentChange = new("department_change");
 
     /// <summary>レセコンの受付の一覧を見た記録（billing_link.receipt_visit_list_view の行。見た日付と件数。#429）。</summary>
     public static readonly AuditTargetType ReceiptVisitListView = new("receipt_visit_list_view");

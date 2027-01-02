@@ -19,6 +19,46 @@ internal sealed class ReceptionOptionsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+// 診療科の設定（#1635）。確かめは Reception/Issue1635DepartmentSettingsTests の Another_tenants_department_is_not_found_and_not_listed。
+internal sealed class ListAdminDepartmentsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/admin/departments";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/admin/departments", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class CreateDepartmentCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/admin/departments";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/admin/departments", new { requestId = Guid.NewGuid(), name = "分離の確かめの科", displayOrder = 1 }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class UpdateDepartmentCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/admin/departments/{departmentId}";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/admin/departments/{b.ResourceIds["department"]}", Body, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/admin/departments/{Guid.NewGuid()}", Body, ct);
+
+    private static object Body => new { name = "分離の確かめの科", displayOrder = 1, active = false, expectedRevision = 1 };
+}
+
 internal sealed class CreateEncounterCase : ITenantIsolationCase
 {
     public string Method => "POST";
