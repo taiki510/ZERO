@@ -46,7 +46,7 @@ function Explanation({ title, onClose, children }: DialogProps & { title: string
 function RestoredDialog({ restoredTo, onClose }: DialogProps & { restoredTo: string }) {
   return (
     <Explanation title="戻した環境について" onClose={onClose}>
-      <p>この ZERO は、{formatDateTime(restoredTo)} の時点の内容に戻した環境です。</p>
+      <p>{`この ZERO は、${formatDateTime(restoredTo)} の時点の内容に戻した環境です。`}</p>
       <ul>
         <li>
           この時刻より後に入れた内容は、戻したときに失われました。記録、処方、アレルギー、検査結果、予約、患者の登録などです。見えるのは、その後に入れ直したものだけです。
@@ -65,7 +65,7 @@ function ReviewDialog({ restoredTo, onClose }: DialogProps & { restoredTo: strin
   return (
     <Explanation title="使い始める前の確かめ" onClose={onClose}>
       <p>いまは、職員と権限の見直しだけができます。患者の画面は開けません。ほかの職員はログインできません。</p>
-      <p>戻した時点：{restoredTo === null ? '分かっていません' : formatDateTime(restoredTo)}</p>
+      <p>{`戻した時点：${restoredTo === null ? '分かっていません' : formatDateTime(restoredTo)}`}</p>
       <ol>
         <li>
           {restoredTo === null ? '戻した時点より後に' : 'この時刻より後に'}
