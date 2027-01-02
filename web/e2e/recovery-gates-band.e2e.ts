@@ -22,10 +22,13 @@ for (const user of USERS) {
       })
       await page.goto('/')
       await loginByScreen(page, user)
-      const band = page.getByRole('banner')
-      await expect(band.getByRole('button', { name: badge, exact: true })).toBeVisible()
-      await expect(band.getByRole('button', { name: /知らせ 3件/ })).toBeVisible()
-      await expect.poll(async () => Math.round((await band.boundingBox())!.height)).toBe(40)
+      const banner = page.getByRole('banner') // 帯1と帯2の両方
+      const shown = banner.getByRole('button', { name: badge, exact: true })
+      await expect(shown).toBeVisible()
+      await expect(banner.getByRole('button', { name: /知らせ 3件/ })).toBeVisible()
+      const band1 = shown.locator('..') // 札は帯1の直下にある
+      await expect(band1.getByRole('button', { name: 'ログアウト', exact: true })).toBeVisible()
+      await expect.poll(async () => Math.round((await band1.boundingBox())!.height)).toBe(40)
     })
   }
 }

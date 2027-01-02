@@ -46,7 +46,7 @@ internal static class TenantExportTableCatalog
     {
         ["platform.__ef_migrations_history"] = NotTenantData(Migrations),
         ["platform.instance"] = NotTenantData("システム全体の情報で、医療機関のデータではない（4.2節）"),
-        ["platform.environment_event"] = NotTenantData("この DB がどの環境のものかの記録で、医療機関のデータではない（#1643、db-backup-restore.md 5.2）。移した先の環境は、移した先の記録が表す"),
+        ["platform.environment_event"] = Excluded("auth_history"), // #1643。この DB がどの環境のものかの記録。移した先の環境は、移した先の記録が表す（db-backup-restore.md 5.2）
         ["tenancy.__ef_migrations_history"] = NotTenantData(Migrations),
         ["tenancy.tenant"] = new(Kind.Manifest, "tenant"),
         ["tenancy.tenant_origin"] = Excluded("auth_history"), // #1643
