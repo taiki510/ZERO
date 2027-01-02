@@ -59,7 +59,9 @@ internal static class ReceiptSystemAdapterRegistration
 
                 // ZERO から送った受付の患者は、模擬の患者の台帳に識別情報がない。開発の環境・通し試験（CASE-01 の P1）で照会が伝票を見つけるよう、
                 // 架空の患者の識別情報を台帳に置く（レセコンでの患者登録を模す。billing-link-m3.md 14.7）。
+                // 患者の照会と照らし（#1636）を画面で見るための、通る・違う・性別を比べられない の3人も同じ台帳に置き、いない番号には「いない」と答える。
                 control.RegisterPatientsForEveryTenant(DevelopmentSeed.ReceiptRegisteredPatients());
+                control.AnswerNotFoundForEveryTenant([DevelopmentSeed.ReceiptMissingPatient()]);
             }
 
             return mock;

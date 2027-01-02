@@ -41,6 +41,9 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     /// </summary>
     private volatile IReadOnlyList<MockRegisteredPatient> _patientsForEveryTenant = [];
 
+    /// <summary>どの医療機関でも、患者の照会に「いない」と答える患者番号（開発の環境の組み立てだけが入れる。既定は空。#1636）。</summary>
+    private volatile IReadOnlyList<ExternalPatientNumber> _missingForEveryTenant = [];
+
     private int _arranged;
 
     /// <summary>開発の環境だけ：照会のときに、伝票のない受付の会計を確定させる（<see cref="MockReceiptSystemControl.SettleOnInquiryForEveryTenant"/>。billing-link-m3.md 14.7）。</summary>
@@ -201,7 +204,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
 
         var memory = For(query.Tenant);
         memory.RegisterIfAbsent(_patientsForEveryTenant);
-        return Task.FromResult(memory.FindPatient(query.Patient));
+        var found = memory.FindPatient(query.Patient);
+        return Task.FromResult(found is ReceiptPatientOutcome.NotSupported && _missingForEveryTenant.Any(n => n.IsSameNumberAs(query.Patient)) ? new ReceiptPatientOutcome.NotFound() : found);
     }
 
     /// <summary>省けること（4.5）。模擬の相手は、台帳にない患者の照会に答えない。医療機関の照会（#1636 の B）と保険の照らし（C）もまだ持たない。</summary>
@@ -231,6 +235,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     internal void SettleOnInquiryForEveryTenant() => _settleOnInquiry = true;
 
     internal void RegisterPatientsForEveryTenant(IReadOnlyList<MockRegisteredPatient> patients) => _patientsForEveryTenant = patients;
+
+    internal void AnswerNotFoundForEveryTenant(IReadOnlyList<ExternalPatientNumber> numbers) => _missingForEveryTenant = numbers;
 
     internal void Know(TenantId tenant, KnownCodes codes) => For(tenant).Know(codes);
 

@@ -220,6 +220,16 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         _mock.RegisterPatientsForEveryTenant([.. patients]);
     }
 
+    /// <summary>
+    /// 開発の環境の組み立てだけが使う：どの医療機関でも、この患者番号の照会に「いない」と答える（ほかの台帳にない番号は、今までどおり答えない。#1636）。
+    /// HTTP の口にしない。
+    /// </summary>
+    public void AnswerNotFoundForEveryTenant(IEnumerable<ExternalPatientNumber> numbers)
+    {
+        ArgumentNullException.ThrowIfNull(numbers);
+        _mock.AnswerNotFoundForEveryTenant([.. numbers]);
+    }
+
     // ---- 中途データ（billing-medical-data.md 5.2。試験の工場からだけ使う） ----
 
     /// <summary>
