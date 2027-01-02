@@ -14,8 +14,11 @@ internal sealed record LabResultSourceRow(Guid Id, string Code, string Name, str
 internal sealed record LabResultImportRow(Guid Id, Guid SourceId, byte[] FileSha256, int FileSize, string FileName, int ResultRowCount, int ReportCount, int NewReportCount,
     int LinkedCount, int UnmatchedCount, int DuplicateReportCount, Guid ImportedBy, DateTimeOffset ImportedAt, Guid RequestId, int CorrectedReportCount);
 
+/// <summary>
+/// 報告の行。OrderRefText は届いた文字のまま（訂正の識別の欄の比べと、画面に出す文字だけが使う）。指す指示は FileOrder（<see cref="LabFileOrderRef.Read"/> で解いたもの）を使う。
+/// </summary>
 internal sealed record LabReportRow(Guid Id, Guid SourceId, string AccessionNo, Guid ImportId, string? OrderRefText, string? PatientNumberText, string? SubjectName,
-    string SubjectNameKana, DateOnly SubjectBirthDate, string SubjectSex, DateOnly CollectedOn, DateOnly ReportedOn, string InitialOutcome, string? UnmatchedReason);
+    string SubjectNameKana, DateOnly SubjectBirthDate, string SubjectSex, DateOnly CollectedOn, DateOnly ReportedOn, string InitialOutcome, string? UnmatchedReason, LabFileOrderRef FileOrder);
 
 internal sealed record LabResultValueRow(Guid Id, string ItemCode, string ItemName, string ValueKind, LabResultValue Value, LabResultUnit Unit, decimal? ReferenceLow,
     decimal? ReferenceHigh, string ReferenceText, string LabFlag);
@@ -183,15 +186,42 @@ internal sealed partial class LabResultStore(PrescriptionStore db, IRecordVersio
 
     // ---- 報告と値（5.3） ----
 
-    private const string ReportColumns = """
+    private static readonly string ReportColumns = $"""
         r.id, r.source_id, r.accession_no, r.import_id, r.order_ref_text, r.patient_number_text, r.subject_name, r.subject_name_kana, r.subject_birth_date,
-        r.subject_sex, r.collected_on, r.reported_on, r.initial_outcome, r.unmatched_reason
+        r.subject_sex, r.collected_on, r.reported_on, r.initial_outcome, r.unmatched_reason, {LabFileOrderRef.NumberedOrderSql("r")}
         """;
 
     private static LabReportRow MapReport(DbDataReader r, int o = 0) =>
         new(r.GetGuid(o), r.GetGuid(o + 1), r.GetString(o + 2), r.GetGuid(o + 3), NullableString(r, o + 4), NullableString(r, o + 5), NullableString(r, o + 6),
             r.GetString(o + 7), r.GetFieldValue<DateOnly>(o + 8), r.GetString(o + 9), r.GetFieldValue<DateOnly>(o + 10), r.GetFieldValue<DateOnly>(o + 11),
-            r.GetString(o + 12), NullableString(r, o + 13));
+            r.GetString(o + 12), NullableString(r, o + 13), ReadFileOrder(r, o + 4, o + 14));
+
+    /// <summary>届いた指示の識別子の文字（<paramref name="text"/> 列目）と、番号として引いた指示（<paramref name="numbered"/> 列目。<see cref="LabFileOrderRef.NumberedOrderSql"/>）から読む。</summary>
+    private static LabFileOrderRef ReadFileOrder(DbDataReader r, int text, int numbered) =>
+        LabFileOrderRef.Read(NullableString(r, text), _ => Nullable<Guid>(r, numbered) is { } id ? LabOrderId.From(id) : null);
+
+    /// <summary>
+    /// 依頼番号の指示（この医療機関で付けた番号だけ。取消した指示を含む）。番号の行は追記だけで後から変わらないので、ロックの前に引いてよい
+    /// （取り込みが、ロックする受付を決めるのに使う。引いた後に付いた番号は「ない」と読む：その番号の紙はまだ検査会社に渡っていない）。
+    /// </summary>
+    public async Task<Dictionary<LabOrderNumber, LabOrderId>> OrdersByNumberAsync(IReadOnlyCollection<LabOrderNumber> numbers, CancellationToken ct)
+    {
+        var result = new Dictionary<LabOrderNumber, LabOrderId>();
+        if (numbers.Count == 0)
+        {
+            return result;
+        }
+
+        await using var batch = await BatchAsync("SELECT n.number, n.lab_order_id FROM orders.lab_order_number n WHERE n.number = ANY(@n)", ct,
+            Array("n", NpgsqlDbType.Bigint, numbers.Select(n => n.Value).Distinct().ToArray()));
+        await using var reader = await batch.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result[LabOrderNumber.FromValue(reader.GetInt64(0))] = LabOrderId.From(reader.GetGuid(1));
+        }
+
+        return result;
+    }
 
     public async Task<LabReportRow?> ReportAsync(Guid id, CancellationToken ct) =>
         (await db.QueryAsync($"SELECT {ReportColumns} FROM orders.lab_report r WHERE r.id = @i", r => MapReport(r), ct, ("i", id))).SingleOrDefault();
@@ -373,7 +403,8 @@ internal sealed partial class LabResultStore(PrescriptionStore db, IRecordVersio
         }
 
         await using var batch = await BatchAsync($"""
-            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, r.collected_on, r.order_ref_text, s.name, r.accession_no, y.unlinked_at, y.unlinked_by, y.reason,
+            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, r.collected_on, r.order_ref_text, {LabFileOrderRef.NumberedOrderSql("r")},
+                s.name, r.accession_no, y.unlinked_at, y.unlinked_by, y.reason,
                 EXISTS (SELECT 1 FROM orders.lab_result_link l
                         WHERE l.tenant_id = x.tenant_id AND l.report_id = x.report_id AND l.patient_id = x.patient_id AND {LiveLinkCondition})
             FROM orders.lab_result_link x
@@ -386,8 +417,8 @@ internal sealed partial class LabResultStore(PrescriptionStore db, IRecordVersio
         await using var reader = await batch.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            result.Add(new PatientUndoneLinkRow(MapLinkFacts(reader, 0), reader.GetString(7), reader.GetString(8), reader.GetFieldValue<DateTimeOffset>(9), reader.GetGuid(10),
-                reader.GetString(11), reader.GetBoolean(12)));
+            result.Add(new PatientUndoneLinkRow(MapLinkFacts(reader, 0), reader.GetString(8), reader.GetString(9), reader.GetFieldValue<DateTimeOffset>(10), reader.GetGuid(11),
+                reader.GetString(12), reader.GetBoolean(13)));
         }
 
         return result;
@@ -505,8 +536,8 @@ internal sealed partial class LabResultStore(PrescriptionStore db, IRecordVersio
             CROSS JOIN LATERAL {BlockedOfReport()} bc
             ORDER BY r.urgent DESC, i.imported_at, r.accession_no, r.id
             LIMIT @l
-            """, r => (new UnmatchedReportRow(MapReport(r), r.GetString(14), r.GetFieldValue<DateTimeOffset>(15), NullableString(r, 16) ?? "", r.GetBoolean(17),
-                r.GetBoolean(18), Nullable<DateTimeOffset>(r, 19), MapBlocked(r, 22)), r.GetInt64(20), r.GetInt64(21)), ct, ("l", limit));
+            """, r => (new UnmatchedReportRow(MapReport(r), r.GetString(15), r.GetFieldValue<DateTimeOffset>(16), NullableString(r, 17) ?? "", r.GetBoolean(18),
+                r.GetBoolean(19), Nullable<DateTimeOffset>(r, 20), MapBlocked(r, 23)), r.GetInt64(21), r.GetInt64(22)), ct, ("l", limit));
         if (rows.Count > 0)
         {
             return (rows[0].Item2, rows[0].Item3, rows.Select(x => x.Item1).ToList());

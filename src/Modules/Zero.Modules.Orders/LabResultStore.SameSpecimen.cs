@@ -22,10 +22,10 @@ internal sealed record RemainingReport(PatientLiveLinkRow Row, LabResultMatching
 internal sealed partial class LabResultStore
 {
     /// <summary>
-    /// 照合の規則の材料を、<paramref name="o"/> 列目から読む。列の順は、結び付けの ID・報告・番号・患者・結び付けの指示・採取日・ファイルの指示の識別子。
+    /// 照合の規則の材料を、<paramref name="o"/> 列目から読む。列の順は、結び付けの ID・報告・番号・患者・結び付けの指示・採取日・ファイルの指示の識別子の文字・それを番号として引いた指示（8列）。
     /// </summary>
     private static LabResultMatching.LinkFacts MapLinkFacts(DbDataReader r, int o) =>
-        new(r.GetGuid(o), r.GetGuid(o + 1), r.GetInt16(o + 2), r.GetGuid(o + 3), Opt<Guid>(r, o + 4), r.GetFieldValue<DateOnly>(o + 5), Text(r, o + 6));
+        new(r.GetGuid(o), r.GetGuid(o + 1), r.GetInt16(o + 2), r.GetGuid(o + 3), Opt<Guid>(r, o + 4), r.GetFieldValue<DateOnly>(o + 5), ReadFileOrder(r, o + 6, o + 7).Order);
 
     /// <summary>患者の生きている結び付けのすべて（採取日の新しい順、次に報告 ID）。</summary>
     public async Task<List<PatientLiveLinkRow>> LiveLinksOfPatientsAsync(IReadOnlyCollection<Guid> patients, CancellationToken ct)
@@ -37,7 +37,8 @@ internal sealed partial class LabResultStore
         }
 
         await using var batch = await BatchAsync($"""
-            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, s.name, r.accession_no, l.method, l.linked_at, l.linked_by,
+            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, {LabFileOrderRef.NumberedOrderSql("r")},
+                s.name, r.accession_no, l.method, l.linked_at, l.linked_by,
                 {ReviewStateOfLink},
                 EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
                 EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = l.tenant_id AND x.link_id = l.id AND x.instructed_by = @me)
@@ -50,8 +51,8 @@ internal sealed partial class LabResultStore
         await using var reader = await batch.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            result.Add(new PatientLiveLinkRow(MapLinkFacts(reader, 0), reader.GetString(7), reader.GetString(8), reader.GetString(9),
-                reader.GetFieldValue<DateTimeOffset>(10), reader.GetGuid(11), reader.GetString(12), reader.GetBoolean(13), reader.GetBoolean(14)));
+            result.Add(new PatientLiveLinkRow(MapLinkFacts(reader, 0), reader.GetString(8), reader.GetString(9), reader.GetString(10),
+                reader.GetFieldValue<DateTimeOffset>(11), reader.GetGuid(12), reader.GetString(13), reader.GetBoolean(14), reader.GetBoolean(15)));
         }
 
         return result;
@@ -92,11 +93,12 @@ internal sealed partial class LabResultStore
 
     private Task<List<MyLinkRow>> LinksInvolvingMeAsync(IReadOnlyCollection<Guid> patients, Guid[] printed, CancellationToken ct) => Db.QueryAsync($"""
         SELECT x.* FROM (
-            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, {InvolvesMe("l")} AS reviewed_or_instructed, l.id = ANY(@printed) AS printed
+            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, {LabFileOrderRef.NumberedOrderSql("r")} AS numbered_order,
+                {InvolvesMe("l")} AS reviewed_or_instructed, l.id = ANY(@printed) AS printed
             FROM orders.lab_result_link l JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             WHERE l.patient_id = ANY(@p)) x
         WHERE x.reviewed_or_instructed OR x.printed
-        """, r => new MyLinkRow(MapLinkFacts(r, 0), r.GetBoolean(7), r.GetBoolean(8)), ct, ("p", patients.ToArray()), ("me", CurrentStaff.Value), ("printed", printed));
+        """, r => new MyLinkRow(MapLinkFacts(r, 0), r.GetBoolean(8), r.GetBoolean(9)), ct, ("p", patients.ToArray()), ("me", CurrentStaff.Value), ("printed", printed));
 
     /// <summary>結び付け（別名 <paramref name="link"/>）を @me が確認したか、対応を指示したか。</summary>
     private static string InvolvesMe(string link) => $"""
