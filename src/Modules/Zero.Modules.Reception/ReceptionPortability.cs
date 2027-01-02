@@ -249,7 +249,20 @@ internal sealed partial class ReceptionPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableInsuranceCheck insuranceCheck)
     : ITenantPortableSection
 {
-    internal static readonly PortableItemType Department = new("reception.department", "reception/department.ndjson", ["id", "code", "name", "displayOrder", "active"]);
+    internal static readonly PortableItemType Department = new("reception.department", "reception/department.ndjson",
+        ["id", "code", "name", "displayOrder", "active", "revision"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["revision"] = DepartmentChangeSinceVersion });
+
+    /// <summary>診療科の版番号と変更の記録を足した形の版（#1635）。前の版の診療科は版1で、記録を持たない。</summary>
+    internal const int DepartmentChangeSinceVersion = 40;
+
+    /// <summary>診療科の変更の記録（誰が・いつ・前の名前。形の版40）。</summary>
+    internal static readonly PortableItemType DepartmentChange = new("reception.department_change", "reception/department_change.ndjson",
+        ["id", "departmentId", "kind", "name", "previousName", "displayOrder", "active", "revision", "changedAt", "changedBy"],
+        SinceFormatVersion: DepartmentChangeSinceVersion);
+
+    /// <summary>診療科の版番号と変更の記録が合わない（最後の記録が今の内容と違う、記録がないのに版が1でない、版の番号が範囲の外）。</summary>
+    internal const string DepartmentHistoryRule = "reception.department_history_mismatch";
 
     /// <summary>受付。appointmentId（予約への結び付き。NULL 可）は形の版3で足した（#368、appointments.md 5.3節）。版1・2の行は null として読む。</summary>
     internal static readonly PortableItemType Encounter = new("reception.encounter", "reception/encounter.ndjson",
@@ -439,13 +452,17 @@ internal sealed partial class ReceptionPortableSection(
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck, SettingChange,
+        [Department, DepartmentChange, Encounter,StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck, SettingChange,
          .. QuestionnaireItemTypes];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Department,
-            "SELECT id, code, name, display_order, active FROM reception.department WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+            "SELECT id, code, name, display_order, active, revision FROM reception.department WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, DepartmentChange, """
+            SELECT id, department_id, kind, name, previous_name, display_order, active, revision, changed_at, changed_by
+            FROM reception.department_change WHERE tenant_id = @tenant ORDER BY department_id, revision
+            """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Encounter, """
             SELECT id, patient_id, service_date, accepted_at, accepted_by, department_id, attending_physician, visit_kind, same_day_reason,
                    identity_link_acknowledged, create_request_id, appointment_id
@@ -491,6 +508,7 @@ internal sealed partial class ReceptionPortableSection(
         var formatVersion = FormatVersionOf(reader);
         var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
         var departments = reader.Rows(Department).Select(d => d.Id<DepartmentId>("id")).ToHashSet();
+        ValidateDepartmentHistory(reader, formatVersion, departments, staffUses);
 
         var encounters = new Dictionary<EncounterId, (PortableRow Row, PatientId Patient, DateOnly ServiceDate, AppointmentId? Appointment)>();
         foreach (var row in reader.Rows(Encounter))
@@ -636,9 +654,19 @@ internal sealed partial class ReceptionPortableSection(
 
         foreach (var row in reader.Rows(Department))
         {
-            await Exec("INSERT INTO reception.department (id, tenant_id, code, name, display_order, active) VALUES (@id, @tenant, @code, @name, @order, @active)",
+            await Exec("INSERT INTO reception.department (id, tenant_id, code, name, display_order, active, revision) VALUES (@id, @tenant, @code, @name, @order, @active, @revision)",
                 cancellationToken, ("id", row.Id<DepartmentId>("id").Value), ("code", row.Text("code")), ("name", row.Text("name")),
-                ("order", row.Number32("displayOrder")), ("active", row.Bool("active")));
+                ("order", row.Number32("displayOrder")), ("active", row.Bool("active")), ("revision", DepartmentRevisionOf(row, formatVersion)));
+        }
+
+        foreach (var row in reader.Rows(DepartmentChange))
+        {
+            await Exec("""
+                INSERT INTO reception.department_change (id, tenant_id, department_id, kind, name, previous_name, display_order, active, revision, changed_at, changed_by)
+                VALUES (@id, @tenant, @department, @kind, @name, @previous, @order, @active, @revision, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("department", row.Id<DepartmentId>("departmentId").Value), ("kind", row.Text("kind")),
+                ("name", row.Text("name")), ("previous", row.NullableText("previousName")), ("order", row.Number32("displayOrder")),
+                ("active", row.Bool("active")), ("revision", row.Number32("revision")), ("at", row.Timestamp("changedAt")), ("by", row.Id<StaffId>("changedBy").Value));
         }
 
         // 予約（appointments.md 5.3節の取り込みの順：予約 → 受付（受付が予約を指すので先に入れる）→ 予約の出来事 → いまの状態の作り直し）。
@@ -1063,6 +1091,60 @@ internal sealed partial class ReceptionPortableSection(
         }
 
         return System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(a), System.Text.Json.Nodes.JsonNode.Parse(b));
+    }
+
+    /// <summary>診療科の版番号。版39以下の診療科は版1（変更の記録がない）。</summary>
+    private static int DepartmentRevisionOf(PortableRow row, int formatVersion) =>
+        formatVersion >= DepartmentChangeSinceVersion ? row.Number32("revision") : 1;
+
+    /// <summary>
+    /// 診療科の変更の記録（#1635）：書き出しの中の診療科を指し、版の番号は診療科ごとに重ならず今の版以下。最後の記録は今の版で、今の内容と同じ。
+    /// 記録がない診療科は版1。版1の記録（作成）は created、ほかは updated。番号の抜けは拒まない（開発用データの診療科は、作成の記録を持たない）。
+    /// </summary>
+    private static void ValidateDepartmentHistory(
+        IPortableReader reader, int formatVersion, HashSet<DepartmentId> departments, List<(PortableRow Row, string Field, PortableStaffUse Use)> staffUses)
+    {
+        var changes = reader.Rows(DepartmentChange).ToList();
+        if (changes.FirstOrDefault(c => !departments.Contains(c.Id<DepartmentId>("departmentId"))) is { } orphan)
+        {
+            throw orphan.Violation("departmentId", "reference.missing");
+        }
+
+        var byDepartment = changes.ToLookup(c => c.Id<DepartmentId>("departmentId"));
+        var seen = new HashSet<(DepartmentId, int)>();
+        foreach (var department in reader.Rows(Department))
+        {
+            var id = department.Id<DepartmentId>("id");
+            var revision = DepartmentRevisionOf(department, formatVersion);
+            var history = byDepartment[id].OrderBy(c => c.Number32("revision")).ToList();
+            if (revision < 1 || (history.Count == 0 && revision != 1))
+            {
+                throw department.Violation("revision", DepartmentHistoryRule);
+            }
+
+            foreach (var change in history)
+            {
+                var number = change.Number32("revision");
+                if (number < 1 || number > revision || !seen.Add((id, number)) || (change.Text("kind") == "created") != (number == 1)
+                    || change.Text("kind") is not ("created" or "updated"))
+                {
+                    throw change.Violation("revision", DepartmentHistoryRule);
+                }
+
+                var at = new DateTimeOffset(change.Timestamp("changedAt"), TimeSpan.Zero);
+                staffUses.Add((change, "changedBy", new PortableStaffUse(change.Id<StaffId>("changedBy"), at, Operation.SettingsUpdate)));
+            }
+
+            if (history.Count > 0)
+            {
+                var latest = history[^1];
+                if (latest.Number32("revision") != revision || latest.Text("name") != department.Text("name")
+                    || latest.Number32("displayOrder") != department.Number32("displayOrder") || latest.Bool("active") != department.Bool("active"))
+                {
+                    throw latest.Violation("revision", DepartmentHistoryRule);
+                }
+            }
+        }
     }
 
     private Task Exec(string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>

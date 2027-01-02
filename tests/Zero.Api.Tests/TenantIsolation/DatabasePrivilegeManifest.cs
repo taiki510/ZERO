@@ -116,6 +116,9 @@ internal static class DatabasePrivilegeManifest
         // 受付の設定（状態の表示名）の変更の記録（#545、reception-list-remaining.md 6.3）。billing_link.setting_change と同じ「確定版」。
         // 性格の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じブランチで足す
         ["reception.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
+        // 診療科の変更の記録（#1635）。追記だけ（ReceptionModule.AppendOnlyTables で起動時にも確かめる）。性格「確定版」を付けるには、
+        // 正本の関門のファイル DatabasePrivilegeRules.cs の行が要る（この PR では変えていない）。
+        ["reception.department_change"] = new("SELECT", "INSERT"),
         // 問診の取り込みと確認（#546、questionnaire-intake.md 5.0）。項目の一覧と今の変更の番号は UPDATE まで（「その他」。書き換えさせない列はトリガーが拒む）。
         // ほかは追記だけで「確定版・保存期間あり」。DELETE はどの表にも与えない。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じブランチで足す。
         ["reception.questionnaire_item"] = new("SELECT", "INSERT", "UPDATE"),

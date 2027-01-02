@@ -306,7 +306,7 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         var w = await WorldAsync(catalogDrugs: true);
         await RecordPrintOkAsync(w.Doctor, await QuotedAsync(w, w.Doctor, await ValueAsync(await LabAsync(w.Q, "OV-A"))));
         var folder = await ExportOkAsync(w);
-        Assert.Equal((39, 1, 1), ((int)ManifestOf(folder)["formatVersion"]!, RowsOf(folder, Prints).Count, RowsOf(folder, Links).Count));
+        Assert.Equal((40, 1, 1), ((int)ManifestOf(folder)["formatVersion"]!, RowsOf(folder, Prints).Count, RowsOf(folder, Links).Count));
 
         var old = CopyOf(folder);
         Issue345FormatVersionTests.MakeVersion36(old);

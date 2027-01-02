@@ -367,7 +367,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `patients.correction_review_acknowledgement` | `id`, `patientId`, `version`, `acknowledgedAt`, `acknowledgedBy` | `patientId`, `version` |
 | `patients.identity_link` | `id`, `patientLow`, `patientHigh`, `generation`, `reason`, `createdAt`, `createdBy` | `id` |
 | `patients.identity_link_removal` | `linkId`, `reason`, `removedAt`, `removedBy` | `linkId` |
-| `reception.department` | `id`, `code`, `name`, `displayOrder`, `active` | `id` |
+| `reception.department` | `id`, `code`, `name`, `displayOrder`, `active`。版40から `revision`（版の番号。版39以下は1） | `id` |
+| `reception.department_change` | `id`, `departmentId`, `kind`, `name`, `previousName`, `displayOrder`, `active`, `revision`, `changedAt`, `changedBy`（版40から。36節） | `id` |
 | `reception.encounter` | `id`, `patientId`, `serviceDate`, `acceptedAt`, `acceptedBy`, `departmentId`, `attendingPhysician`, `visitKind`, `sameDayReason`, `identityLinkAcknowledged`, `createRequestId` | `id` |
 | `reception.encounter_status_change` | `id`, `encounterId`, `sequence`, `fromStatus`, `toStatus`, `cause`, `reason`, `sourceId`, `changedAt`, `changedBy`、`changedByKind`（版5から）、`requestId`（版21から。#545） | `encounterId`, `sequence` |
 | `reception.setting_change`（版21から。#545） | `id`, `key`, `revision`, `oldValue`, `value`, `reason`, `changedBy`, `changedAt` | `key`, `revision` |
@@ -431,6 +432,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版37（#550 の D。はじめ版36で作ったが、#84 が版36を先に使ったので、その次。`documents.md` 7.4.4）：記録の版の印刷の2つの項目の種類（`records/record_version_print.ndjson`・`record_version_print_lab_link.ndjson`）を足した。読める版は `[1, …, 37]`。版36以下の書き出しでは0件として読む（印刷の操作はこの版と同時に作ったので、知らせは出さない）。版36以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 33節。
 - 版38（#84 の実装B。`staff-administration.md` 14節）：権限の変更の申請と決定の2つの項目の種類（`access/staff_change_request.ndjson`・`staff_change_decision.ndjson`）と、職員の `rolesRevision`、職種の変更の履歴の `changeRequestId`・`approvedBy`・`approvalKind` を足した。読める版は `[1, …, 38]`。版37以下の書き出しは、職種の変更をすべて「申請と承認の仕組みより前」（`before_approval`）、`rolesRevision` を履歴の行数、申請と決定を0件として読む（その版には申請がなかったので、知らせは出さない）。版37以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 34節。
 - 版39（#84 の実装C。`staff-administration.md` 14節）：職員の `registeredBy`（API で登録した管理者）を足した。読める版は `[1, …, 39]`。版38以下の書き出しは、だれが登録したか分からないもの（null）として読む。版38以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 35節。
+- 版40（#1635）：診療科の `revision` と、`reception/department_change.ndjson` を足した。読める版は `[1, …, 40]`。版39以下の書き出しは、版の番号を1、変更の記録はないものとして読む。版39以下を名乗りながらこれらを持つ書き出しは、知らない項目・知らないファイルとして拒む。取り込みの確かめは 36節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1186,7 +1188,7 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 
 1. **病名を範囲に足す**：#466 の病名（`orders.disease` など）は、この節と同じ形（マスタは `orders.master_reference` の `kind = 'disease'` で参照し、病名の版の患者・受付を確かめる）で、別のチケットで足す（形の版をもう1つ上げる）。`diseases.md` の書き出しの行（「処方メモ 12節の P-5 と同じ形」）に沿う。足したら、15.6 の `excluded` の `orders_disease` と、病名の `externalReferences` を外す。→ #554 で決めた（16節）。
 2. **写した時点の今の確定版の確かめ**：REQ-405（訂正・取消）を作るチケットで、15.5 の (B) の「確かめない」の行を見直す。
-3. **マスタの目録を外から足す**：本物のマスタの読み込みのコマンド（OQ-09、M4 の前）を作るとき、取り込みのマスタの目録に、運用者が渡すマスタのファイルの置き場所（例：`--import-tenant <フォルダ> --masters <フォルダ>`）を足すかを、そのチケットで決める。そのときも、要約値の確かめ（15.5 の (M)）と、外から来るファイルの検証（`prescriptions.md` 13節の24）を通す。
+3. **マスタの目録を外から足す**：本物のマスタの読み込みのコマンド（OQ-09、M4 の前）を作るとき、取り込みのマスタの目録に、運用者が渡すマスタのファイルの置き場所（例：`--import-tenant <フォルダ> --masters <フォルダ>`）を足すかを、そのチケットで決める。そのときも、要約値の確かめ（15.5 の (M)）と、外から来るファイルの検証（`prescriptions.md` 13節の24）を通す。 → #1668 で決めた（`order-master-loading.md` 7節、ADR-0071。実装はこれから）。
 4. **要約値の計算の決まりと、ファイルから行への写し方**：要約値は `LoadMasterAsync` の正規化（JSON の直列化）で、マスタの**ファイル**から計算する。要約値が結び付けるのはファイルで、読み込んだ DB の行ではない。
    - 正規化を変えると、同じファイルの要約値が変わり、古い書き出しの取り込みが `orders.master_content_mismatch` で止まる（止める側に倒れる）。
    - ファイルから行への写し方を変えると（たとえば `claimCode` のように、読み込みのコードが新しい項目を読むようになる）、同じファイル（同じ要約値）からでも、元の DB と取り込み先で行の中身が違いうる。取り込みは要約値だけを照らすので、これは止まらない（HZ-309）。今の架空のマスタでは起きていない（`2026.12.1` には `claimCode` がなく、読み込みのコードもその後に変わっていない）。15.9 の1 の往復の試験は、同じコードの版の中でしか比べないので、これを見つけない。
@@ -2786,3 +2788,13 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **書き出さないもの**：`register_request_id`（取り込んだ先では、前の送り直しは新しい登録として扱われ、利用者IDの重なりで断られる）、`access.second_factor_change`（2つ目の要素の登録・再登録・解除の記録。鍵は持たない。追記だけで残す記録なので、`auth_event` と同じく範囲の外（目録の `scope.excluded` の `auth_history`）とし、移った先で欠けることが目録で分かるようにする。範囲に足すかは M4 で決める。12節の1）、資格情報の状態（`not_issued` の人も、取り込むと `awaiting_reissue` になる）。
 
 **試験**：受入 `Issue84RegistrationExportTests`（登録と承認の間に別の操作を挟んだ往復13とおり、どの状態の人も残る往復、指す人のいない細工、足す前の版、登録の口なら断る氏名・利用者IDの往復）、実装 `Issue84RegistrationImportRulesTests`（職員の行を1つ抜いた書き出し）。
+
+## 36. 診療科の版と変更の記録を範囲に足す（#1635）
+
+版40。欠けると、取り込んだ先で、誰がいつ診療科の名前や使う／使わないを変えたかをたどれなくなる。
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 変更の記録の診療科と、変えた人が、書き出しの中にいる | `reference.missing` |
+| 版の番号は1以上。記録がない診療科は版1。記録は版ごとに1つで、版は診療科の版以下。追加の記録は版1だけ。最後の記録は今の版で、名前・並び順・使う／使わないが今の値と同じ | `reception.department_history_mismatch` |
+| 変えた人は、変えた時点で設定を変える権限があった | 職員の権限の確かめ（3.3節の (B)） |
