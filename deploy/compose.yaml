@@ -112,6 +112,20 @@ services:
     working_dir: /repo
     command: ["git", "--redact", "--exit-code", "1", "."]
 
+  # 部品表（SBOM）の作成（syft）と、部品表と脆弱性の情報の照らし合わせ（grype）（#1628、ADR-0009 の追記）。
+  # 直接は使わない。scripts/release.sh が、ここに書いた参照を読んで docker run する（通信・書き込みの制限も
+  # そちらで付ける）。ここに置くのは、Dependabot に更新を提案させ、scripts/check-image-pins.sh にダイジェストでの固定を確かめさせるため。
+  syft:
+    profiles: ["tools"]
+    network_mode: none
+    image: anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+    restart: "no"
+  grype:
+    profiles: ["tools"]
+    network_mode: none
+    image: anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+    restart: "no"
+
   # 古い bash（macOS 標準の bash 3.2）でのフックの試験（#232）。オーナーの Mac の端末では、フックが /bin/bash の 3.2 で動く。
   # 直接は使わない。.claude/hooks/test-old-bash.sh が、ここに書いた参照を読んで docker run する（CI の ops-scripts も同じ）。
   # ここに置くのは、Dependabot に更新を提案させ、scripts/check-image-pins.sh にダイジェストでの固定を確かめさせるため。

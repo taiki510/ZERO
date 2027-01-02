@@ -561,7 +561,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 ### 9.4 番号の受け取り方
 
 - INS-2 では、職員がレセコンの画面で見た番号を入れる（`not_verified`）。患者番号の対応（`billing-link.md` 5.3節）と同じ始め方。
-- レセコンから組合せの一覧を受け取る口（`IReceiptSystemAdapter` に足す。ORCA の患者の照会 `patientgetv2`・`patientlst6v2`。`orca-weborca-api.md` 2.3節）と、受け取った内容と ZERO の保険の照らし（`matched`）は、ORCA との実接続（M4）で作る。模擬の相手に足すかは INS-2 で決める。
+- レセコンから組合せの一覧を受け取る口（`IReceiptSystemAdapter` に足す。ORCA の患者の照会 `patientgetv2`・`patientlst6v2`。`orca-weborca-api.md` 2.3節）と、受け取った内容と ZERO の保険の照らし（`matched`）は、ORCA との実接続（M4）で作る。模擬の相手に足すかは INS-2 で決める。→ 設計した：`docs/specs/orca-adapter.md` 8.1（患者の照会の応答で受け取る。`patientlst6v2` は使わない）
 
 ### 9.5 INS-2（#611）で決めた細部
 
