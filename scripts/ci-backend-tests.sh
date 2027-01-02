@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CI のバックエンドの試験を9つの組に分け、指定した組だけを流す（#947・#1054・#1258。設計は docs/specs/ci-backend-test-split.md）。
-# ci.yml の backend のジョブ（マトリクス part: [1, 2, 3, 4, 5, 6, 7, 8, 9]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
+# CI のバックエンドの試験を14の組に分け、指定した組だけを流す（#947・#1054・#1258・#1684。設計は docs/specs/ci-backend-test-split.md）。
+# ci.yml の backend のジョブ（マトリクス part: [1, …, 14]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
 # 使い方：scripts/ci-backend-tests.sh <組の番号>（先に dotnet build -c Release を済ませておく。テスト用DBは ZERO_TEST_DB）
 #
 # 分け方：最後の組のほかは下の一覧（part_classes）に当たるクラス、最後の組はその全部の否定（残りの全部）。最後の組は一覧を持たないので、
@@ -18,19 +18,19 @@ cd "$(dirname "$0")/.."
 # 組ごとのクラスの名前の模様（Zero.Api.Tests. の下。1行が1つの組で、上から組1・組2…）。ここだけに書く。
 # 末尾の * は続く何にでも当たる：「Records.*」は Records の名前空間とその下の全部、「TenantExport.Issue5*」は TenantExport の Issue5 で始まるクラス
 part_classes=(
-  "BillingLink.Issue1* BillingLink.Issue2* BillingLink.Issue4* BillingLink.Issue6* BillingLink.ReceiptSystemContract.*"
+  "BillingLink.Issue1* BillingLink.Issue4* BillingLink.Issue6* BillingLink.ReceiptSystemContract.*"
   "Orders.Issue4* Orders.Issue5* Orders.Issue7*"
-  "TenantExport.Issue3* TenantExport.Issue5* TenantExport.Issue9*"
-  "Documents.*"
-  "Reception.* Auth.*"
-  "CareSupport.* Authorization.*"
-  "Records.* Audit.*"
+  "TenantExport.Issue3* TenantExport.Issue5*"
+  "Documents.Issue1* Documents.Issue550C* Documents.Issue550D* Documents.Issue550E* Documents.Issue550F* Documents.Issue550H* Documents.Issue550I* Documents.Issue550N* Documents.Issue550O* Documents.Issue550S* Documents.Issue550T* Documents.Issue550W* BillingLink.Issue2*"
+  "Reception.* Audit.* TenantExport.Issue9*"
+  "CareSupport.* Access.Issue84A* Access.Issue84D* Access.Issue84O*"
+  "Records.* Authorization.*"
   "Patients.* FhirApi.*"
   "TenantExport.Issue1* TenantExport.Issue4* TenantExport.Issue7*"
-  "BillingLink.Issue5* Orders.Issue9*"
-  "Orders.Issue1*"
-  "Access.*"
-  "TenantExport.Issue6* TenantExport.Issue8*"
+  "Documents.Issue550P* Documents.Issue550R* Orders.Issue9*"
+  "Orders.Issue1* Auth.*"
+  "Access.Issue1643* Access.Issue84R* Access.Issue84S* Access.Issue84U*"
+  "TenantExport.Issue6* TenantExport.Issue8* BillingLink.Issue5*"
 )
 # 同時に動かす試験の数。既定（tests/Zero.Api.Tests/TestParallelization.cs の16）は16コアの作業 VM で決めた値なので、4コアの
 # ホストランナーでは減らす（測った値は設計の 2節。#1054）
@@ -132,7 +132,7 @@ sentinel=$!
 tail -n +1 -s 0.5 -f --pid="$sentinel" "$work/run.out" &
 tail_pid=$!
 run_rc=0
-dotnet test --no-build -c Release "${filter[@]}" --output Detailed --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
+dotnet test --no-build -c Release "${filter[@]}" --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
 kill "$sentinel" 2>/dev/null || true
 wait "$tail_pid" || true
 sentinel=""
