@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検体の取り違えを記録する窓：採り直した後に、前の採取の取り違えに気づいた（#1629）</title>
+<link rel="stylesheet" href="sc.css">
+</head>
+<body>
+<!--
+  docs/specs/specimen-collection.md 10節の見本。「使えない」で取消した 10:42 の採取の行から開いた窓 SP4。11:05 に採り直した採取は残る。
+  値・氏名・番号はすべて架空。外部から何も読み込まない。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:38 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#" aria-current="page">予診</a></li>
+          <li class="indent"><a href="#">問診</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>予診　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+      <section class="sc-stage" aria-label="本日の検査">
+        <div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）　対象：患者ID <span class="mono">0000101</span>　架空 春子　10:38 時点</h2><button>採取を記録する</button><button>読み直す</button></div>
+        
+        <div class="sc-order">
+          <div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　外注　指示済み</span><button>検査の紙を印刷する</button></div>
+          <div class="sc-spec"><span><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン</span><span><span class="state">採取済み</span> <span class="mono">11:05</span> 架空 護</span><span><button class="heavy">採取を取消にする</button></span></div>
+          <div class="sc-trace"><span class="sub"><span class="state voided">取消した採取</span> 血液 10:42 架空 看子（取消：架空 看子 10:55　区分：検体が使えない　理由：溶血）</span><button class="quiet">取り違えを記録する</button></div>
+          <div class="sc-spec"><span><b>尿</b>：尿一般、尿中アルブミン</span><span><span class="sc-todo">未採取</span></span><span></span></div>
+        </div>
+      </section>
+        <div class="pi-grid">
+          <div class="pi-col">
+            <article class="pi-card" aria-label="予診 10:03">
+              <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 10:03</span>）</h3><span class="spacer"></span><button class="quiet">訂正する</button><button class="heavy pi-apart">取消にする</button></div>
+              <ul class="pi-values"><li>血圧（上） 138 mmHg</li><li>血圧（下） 82 mmHg</li><li>脈拍 72 回/分</li><li>体重 58.4 kg</li></ul>
+            </article>
+            <section class="pi-card pi-form" aria-label="予診を記録する">
+              <h2>予診を記録する</h2>
+              <div class="pi-inputs">
+                <label>血圧（上）<input value="">mmHg</label><label>血圧（下）<input value="">mmHg</label><label>脈拍<input value="">回/分</label>
+                <label>体温<input value="">℃</label><label>身長<input value="">cm</label><label>体重<input value="">kg</label>
+              </div>
+              <div><label for="iv">聞き取り</label><textarea id="iv" rows="2"></textarea></div>
+            </section>
+          </div>
+          <aside class="pi-card" aria-label="右の面（今の病名）">
+            <h2>今の病名 <span class="sub">10:38 時点</span></h2>
+            <p>2型糖尿病　<span class="mark">主病</span></p><p>高血圧症</p><p>脂質異常症</p>
+          </aside>
+        </div>
+      </div>
+      <div class="screen-foot"><span class="spacer"></span><button class="primary">予診を記録する</button></div>
+    </main>
+  </div>
+<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true" aria-label="検体の取り違えを記録する">
+      <h2>検体の取り違えを記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div class="dialog-body" role="region" aria-label="取り違えた検体" tabindex="0">
+        <p>次の検体が別の患者のものだったことを記録します。元に戻せません。</p>
+        <p><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン<br>指示の番号 <span class="mono">K0000059</span>　指示の日 2026/12/12（土）　架空 一郎 医師</p>
+        <p>取り違えた検体：<b>血液　<span class="mono">2026/12/12 10:42</span> に採取</b> 架空 看子（取消：検体が使えない）</p>
+        <p class="sc-switch"><span>別の患者のものだったのが、<b>記録を忘れた別の検体</b>なら</span><button class="quiet">記録していない検体の方を記録する</button></p><div class="notice caution"><b>注意</b><div class="li-body"><span><b>もう一方の患者の検体も確かめてください。</b>入れ替わっているなら、その患者の画面でも取り違えを記録します。</span><span><b>11:05 の採取（架空 護）は、採取済みのまま残ります。</b></span><span>この指示に届く結果は、採り直した分も「照合できなかった結果」に入ります。検査に出していたら、検査会社に連絡してください。</span></div></div>
+      </div>
+      <div><label for="v">理由（500文字まで）</label><span class="sub">　相手の患者の氏名・患者IDは書かないでください。</span><textarea id="v" rows="1"></textarea></div><p class="cannot">理由を入れると［取り違えを記録する］を押せます。</p>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>取り違えを記録する</button></div>
+    </div></div>
+</div>
+</body>
+</html>
