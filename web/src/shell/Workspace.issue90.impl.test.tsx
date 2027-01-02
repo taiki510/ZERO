@@ -66,7 +66,7 @@ function fakeServer(rows: Row[], reads: Record<string, unknown[]>, options: { re
   return calls
 }
 
-const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, roles: ['clerk'], permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'insurance.record', 'insurance.record.view'], idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, roles: ['clerk'], permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'insurance.record', 'insurance.record.view'], idleTimeoutSeconds: 600, environment: null }
 
 const renderTab = () => render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 

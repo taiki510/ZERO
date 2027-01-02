@@ -9,7 +9,7 @@ const session = {
   displayName: '試験 太郎',
   roles: ['physician'],
   permissions: ['test.read'],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 function json(body: unknown, status = 200) {

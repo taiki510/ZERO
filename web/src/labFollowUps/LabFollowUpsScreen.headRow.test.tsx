@@ -17,7 +17,7 @@ const nurse: Session = {
   displayName: '架空 看子',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const patient = { patientId: 'p-1', patientNumber: '0000215', name: '架空　夏男', nameKana: 'カクウ　ナツオ', birthDate: '1961-07-02', sex: 'male', age: 65, hasSameKana: true } as unknown as PatientDetail

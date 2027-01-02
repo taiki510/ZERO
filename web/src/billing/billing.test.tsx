@@ -193,8 +193,8 @@ function fakeServer(server: Server = {}) {
 
 const basePermissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view']
 
-const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions: [...basePermissions, 'billing.operate'], idleTimeoutSeconds: 600 }
-const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看護', roles: ['nurse'], permissions: basePermissions, idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions: [...basePermissions, 'billing.operate'], idleTimeoutSeconds: 600, environment: null }
+const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看護', roles: ['nurse'], permissions: basePermissions, idleTimeoutSeconds: 600, environment: null }
 
 async function openBillingOf(name: RegExp, session: Session = clerk) {
   render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)

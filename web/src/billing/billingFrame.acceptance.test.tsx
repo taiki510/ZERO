@@ -45,7 +45,7 @@ function held() {
 }
 
 const permissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate']
-const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions, idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions, idleTimeoutSeconds: 600, environment: null }
 const admin: Session = { ...clerk, userId: 'dev-admin', roles: ['admin'], permissions: ['settings.read', 'settings.update'] }
 
 const detailOf = (p: Person) => {

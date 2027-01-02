@@ -137,7 +137,7 @@ export const physician: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: [...viewPermissions, 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
-export const clerk: Session = { userId: 'dev-clerk', displayName: '架空 事務', roles: ['medical_clerk'], permissions: viewPermissions, idleTimeoutSeconds: 600 }
-export const dietitian: Session = { userId: 'dev-dietitian', displayName: '架空 栄養', roles: ['dietitian'], permissions: ['patient.basic.read', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view'], idleTimeoutSeconds: 600 }
+export const clerk: Session = { userId: 'dev-clerk', displayName: '架空 事務', roles: ['medical_clerk'], permissions: viewPermissions, idleTimeoutSeconds: 600, environment: null }
+export const dietitian: Session = { userId: 'dev-dietitian', displayName: '架空 栄養', roles: ['dietitian'], permissions: ['patient.basic.read', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view'], idleTimeoutSeconds: 600, environment: null }

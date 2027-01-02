@@ -41,7 +41,7 @@ type Person = keyof typeof people
 const staff = { staffId: 's-1', displayName: '試験 医師' }
 const at = '2026-12-01T00:00:00Z'
 const session: Session = {
-  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600,
+  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
   permissions: [
     'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'appointment.manage.view', 'appointment.manage', 'record.history.read', 'record.history.read.view', 'lab_result.confirm.view',
   ],

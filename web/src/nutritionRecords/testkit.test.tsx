@@ -36,7 +36,7 @@ export const dietitian: Session = {
   tenantCode: 'kakuu',
   roles: ['dietitian'],
   permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.nutrition.write', 'record.nutrition.write.view', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 export const nurse: Session = {
   ...dietitian,

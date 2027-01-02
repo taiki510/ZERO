@@ -185,7 +185,7 @@ const session: Session = {
   displayName: '架空 事務',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 async function openPatient(number = '12340', name = '架空　太郎') {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: /患者を探す/ }))

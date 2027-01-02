@@ -36,7 +36,7 @@ const insurances = (): Json => {
 }
 
 const session: Session = {
-  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600,
+  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'allergy.record.view', 'allergy.record', 'insurance.record.view', 'insurance.record', 'record.history.read', 'record.history.read.view'],
 }
 

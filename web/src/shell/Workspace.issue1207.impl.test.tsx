@@ -93,7 +93,7 @@ const session: Session = {
   displayName: clerk.displayName,
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'prescription.print', 'prescription.print.view'],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 const squeeze = (text: string | null | undefined) => (text ?? '').replace(/\s/g, '')

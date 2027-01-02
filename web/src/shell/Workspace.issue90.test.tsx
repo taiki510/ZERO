@@ -285,9 +285,9 @@ function fakeServer(rows: Row[], store: Record<string, Ins[]>, options: Options 
 }
 
 const base = ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view']
-const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, roles: ['clerk'], permissions: [...base, 'insurance.record', 'insurance.record.view'], idleTimeoutSeconds: 600 }
-const physician: Session = { userId: 'dev-doctor', displayName: '架空 医師', roles: ['physician'], permissions: ['patient.basic.read', 'patient.register.view', 'patient.duplicate_flag.view', 'insurance.record.view'], idleTimeoutSeconds: 600 }
-const dietitian: Session = { userId: 'dev-dietitian', displayName: '架空 栄養士', roles: ['dietitian'], permissions: ['patient.basic.read'], idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, roles: ['clerk'], permissions: [...base, 'insurance.record', 'insurance.record.view'], idleTimeoutSeconds: 600, environment: null }
+const physician: Session = { userId: 'dev-doctor', displayName: '架空 医師', roles: ['physician'], permissions: ['patient.basic.read', 'patient.register.view', 'patient.duplicate_flag.view', 'insurance.record.view'], idleTimeoutSeconds: 600, environment: null }
+const dietitian: Session = { userId: 'dev-dietitian', displayName: '架空 栄養士', roles: ['dietitian'], permissions: ['patient.basic.read'], idleTimeoutSeconds: 600, environment: null }
 
 function renderTab(session: Session = clerk) {
   return render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)

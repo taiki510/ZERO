@@ -295,7 +295,7 @@ function reasonOfOrNull(id: string): HTMLElement | null {
 
 describe('#658 画面X：離れる前の窓に、残っているものを全部並べる（PR #656 の臨床安全の推奨2）', () => {
   const session: Session = {
-    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
     permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'],
   }
 
@@ -352,7 +352,7 @@ describe('#658 画面X：離れる前の窓に、残っているものを全部�
 describe('#658 画面H：追記の訂正を書きかけたまま、患者・画面を移る・ログアウトする前の確かめ（受入条件3の前半。画面の設計 6節。Workspace ごと開く）', () => {
   // 画面H が知らせた書きかけ（onDirtyChange）で、Workspace が実際に止めることを確かめる。黙って移ると、誤った追記が今の追記として読まれ続ける。
   const session: Session = {
-    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
     permissions: ['patient.basic.read', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view'],
   }
   const objective = '架空の所見を電話の内容で直しかけ'

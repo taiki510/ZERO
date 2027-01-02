@@ -68,7 +68,7 @@ function fakeServer(appointments: () => Response, post: (url: string, n: number)
 }
 
 const clerk = ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'appointment.manage', 'appointment.manage.view']
-const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerk, idleTimeoutSeconds: 600 }
+const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerk, idleTimeoutSeconds: 600, environment: null }
 const renderWorkspace = (permissions: readonly string[] = clerk) =>
   render(<Workspace session={{ ...session, permissions: [...permissions] }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 

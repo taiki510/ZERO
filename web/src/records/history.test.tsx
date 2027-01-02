@@ -67,7 +67,7 @@ const draft = (patientId: string, recordId: string, text: string) => ({
 type Call = { url: string }
 
 const permissions = ['patient.basic.read', 'appointment.manage.view', 'record.history.read', 'record.history.read.view']
-const session = (roles: string[], perms: string[] = permissions): Session => ({ userId: 'u', displayName: '架空 一郎', roles, permissions: perms, idleTimeoutSeconds: 600 })
+const session = (roles: string[], perms: string[] = permissions): Session => ({ userId: 'u', displayName: '架空 一郎', roles, permissions: perms, idleTimeoutSeconds: 600, environment: null })
 
 function fakeServer(history: (patientId: string, url: string) => Response | Promise<Response>) {
   const calls: Call[] = []

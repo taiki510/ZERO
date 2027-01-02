@@ -131,7 +131,7 @@ const nurse: Session = {
     'disease.read.view',
     'billing.operate.view',
   ],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const nav = () => screen.getByRole('navigation', { name: '業務の行き先' })

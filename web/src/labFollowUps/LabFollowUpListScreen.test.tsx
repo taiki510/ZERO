@@ -401,7 +401,7 @@ describe('HZ-572 取消の知らせの窓の、記録の結果の伝え方', () 
 })
 
 describe('HZ-570 一覧から開く指示（LF2 の initialFollowUpId）', () => {
-  const session: Session = { userId: 'dev-nurse', displayName: '架空 美咲', roles: ['nurse'], permissions: ['lab_result.respond'], idleTimeoutSeconds: 600 }
+  const session: Session = { userId: 'dev-nurse', displayName: '架空 美咲', roles: ['nurse'], permissions: ['lab_result.respond'], idleTimeoutSeconds: 600, environment: null }
 
   it('選んだ指示がこの患者の並びになければ、ほかの指示を代わりに開かずに知らせる。フォーカスは body に落とさない', async () => {
     const calls = serve({ list: () => json({ patientId: 'p-1', openCount: 1, reports: [{ reportId: 'r-1', followUps: [{ followUpId: 'f-1', name: '電話で連絡', state: 'pending', instructedAt: '2026-12-16T01:20:00+00:00', linkUnlinked: null, specimenDoubt: null }] }] }) })

@@ -137,7 +137,7 @@ export function deferred<T>() {
 
 export const clerkPermissions = ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'appointment.manage', 'appointment.manage.view']
 export const dietitianPermissions = ['patient.basic.read', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view']
-const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerkPermissions, idleTimeoutSeconds: 600 }
+const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerkPermissions, idleTimeoutSeconds: 600, environment: null }
 export function renderWorkspace(permissions: readonly string[] = clerkPermissions) {
   const signals = { unauthorized: vi.fn(), forbidden: vi.fn() }
   // onForbidden は枠の口。403 を受けたらセッションを問い直す（患者の詳細の読みと同じ）。

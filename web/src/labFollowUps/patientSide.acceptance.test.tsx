@@ -313,7 +313,7 @@ const nurse: Session = {
   displayName: '架空 美咲',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'lab_result.respond', 'lab_result.respond.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 const physician: Session = {
   ...nurse,

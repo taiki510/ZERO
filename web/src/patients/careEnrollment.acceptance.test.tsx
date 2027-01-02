@@ -40,7 +40,7 @@ const session = {
   tenantCode: 'kakuu-dev',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'care.task.read', 'care.task.handle', 'care.enrollment.manage'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 /** 確かめの応答（6.1）。値は、呼ばれた時点の偽のサーバーの患者。 */

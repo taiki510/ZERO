@@ -70,7 +70,7 @@ function fakeServer(linked = false) {
 }
 
 const base = ['patient.basic.read', 'appointment.manage.view', 'preinterview.record.height_weight', 'preinterview.record.height_weight.view']
-const sessionOf = (role: string, permissions: readonly string[]): Session => ({ userId: `dev-${role}`, displayName: '架空 看子', roles: [role], permissions: [...permissions], idleTimeoutSeconds: 600 }) as Session
+const sessionOf = (role: string, permissions: readonly string[]): Session => ({ userId: `dev-${role}`, displayName: '架空 看子', roles: [role], permissions: [...permissions], idleTimeoutSeconds: 600, environment: null }) as Session
 const nurse = sessionOf('nurse', [...base, 'preinterview.record'])
 
 const nav = () => screen.getByRole('navigation', { name: '業務の行き先' })

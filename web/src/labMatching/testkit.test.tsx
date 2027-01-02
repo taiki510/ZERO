@@ -31,7 +31,7 @@ export const doctor: Staff = { staffId: 'd-1', displayName: '架空 一郎' }
 export const doctor2: Staff = { staffId: 'd-2', displayName: '架空 二郎' }
 
 const matching = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'lab_result.import', 'lab_result.import.view']
-export const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, tenantCode: 'kakuu', roles: ['clerk'], permissions: matching, idleTimeoutSeconds: 600 }
+export const clerk: Session = { userId: 'dev-clerk', displayName: me.displayName, tenantCode: 'kakuu', roles: ['clerk'], permissions: matching, idleTimeoutSeconds: 600, environment: null }
 export const nurse: Session = { ...clerk, userId: 'dev-nurse', roles: ['nurse'], permissions: [...matching, 'record.history.read', 'record.history.read.view'] }
 export const physician: Session = { ...nurse, userId: 'dev-doctor', roles: ['physician'] }
 export const dietitian: Session = { ...clerk, userId: 'dev-dietitian', roles: ['dietitian'], permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view'] }

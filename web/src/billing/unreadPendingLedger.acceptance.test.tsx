@@ -202,7 +202,7 @@ const clerk: Session = {
   displayName: '架空 医事',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 /** 会計連携を見るだけの職員（billing.operate がない）。 */
 const viewer: Session = { ...clerk, userId: 'dev-nurse', displayName: '架空 看護', roles: ['nurse'], permissions: ['patient.basic.read', 'appointment.manage.view', 'billing.operate.view'] }

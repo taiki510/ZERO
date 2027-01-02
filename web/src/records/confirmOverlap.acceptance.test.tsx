@@ -59,7 +59,7 @@ function expectOnly(title: string | RegExp): HTMLElement {
 // ---- 場面：患者 p-1（p-2 と「同一人物の疑い」で結び付く）の受付 e-1 に、確定した記録 r-1 と、その追記の下書き、書いている記録 r-9 ----
 
 const session: Session = {
-  userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+  userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view'],
 }
 const p1: Json = {

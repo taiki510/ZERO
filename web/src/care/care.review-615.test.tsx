@@ -66,7 +66,7 @@ const nurse: Session = {
   displayName: '試験 看護師A',
   roles: ['nurse'],
   permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 function renderWorkspace() {

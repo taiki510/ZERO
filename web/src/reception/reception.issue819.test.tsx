@@ -131,7 +131,7 @@ function fakeServer(server: Server) {
 const clerkPermissions = ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view']
 
 function session(roles: string[], permissions: string[]): Session {
-  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600 }
+  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600, environment: null }
 }
 
 function renderWorkspace(s: Session = session(['clerk'], clerkPermissions)) {

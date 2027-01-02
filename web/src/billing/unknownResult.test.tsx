@@ -167,7 +167,7 @@ const clerk: Session = {
   displayName: '架空 医事',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const section = () => screen.findByRole('region', { name: /^3\. 中途データ/ })

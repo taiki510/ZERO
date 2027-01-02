@@ -336,7 +336,7 @@ const base = ['patient.basic.read', 'appointment.manage', 'appointment.manage.vi
 const print = ['prescription.print', 'prescription.print.view']
 
 function session(roles: string[], permissions: string[]): Session {
-  return { userId: 'dev-x', displayName: clerkA.displayName, roles, permissions, idleTimeoutSeconds: 300 }
+  return { userId: 'dev-x', displayName: clerkA.displayName, roles, permissions, idleTimeoutSeconds: 300, environment: null }
 }
 
 const clerk = session(['clerk'], [...base, ...print])

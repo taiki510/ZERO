@@ -11,7 +11,7 @@ const baseSession = {
   displayName: '試験 太郎',
   tenantCode: 'kakuu-dev',
   permissions: ['patient.register'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 function json(body: unknown, status = 200) {

@@ -221,7 +221,7 @@ const nurse: Session = {
   displayName: '架空 美咲',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'lab_result.respond', 'lab_result.respond.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 const clerk: Session = { ...nurse, userId: 'dev-clerk', displayName: '架空 花子', roles: ['clerk'], permissions: ['patient.basic.read', 'lab_result.respond', 'lab_result.respond.view'] }
 const physician: Session = { ...nurse, userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], permissions: [...nurse.permissions, 'lab_result.confirm', 'lab_result.confirm.view'] }

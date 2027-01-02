@@ -33,7 +33,7 @@ type Key = keyof typeof patients
 const keys = Object.keys(patients) as Key[]
 const num7 = (k: Key) => patients[k].patientNumber.padStart(7, '0')
 const session: Session = {
-  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600,
+  userId: 'doctor-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
   permissions: [
     'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'record.history.read', 'record.history.read.view', 'allergy.record.view', 'lab_result.respond.view', 'prescription.print.view',
     'document.write.view', 'document.print.view', 'record.nutrition.write', 'care.task.read', 'lab_result.confirm.view',

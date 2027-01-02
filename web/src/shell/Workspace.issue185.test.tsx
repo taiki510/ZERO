@@ -11,7 +11,7 @@ const baseSession = {
   tenantCode: 'kakuu-dev',
   // 権限の一覧は広くしておく（職種を権限から推し量る実装を見つけるため）。
   permissions: ['patient.view', 'patient.register', 'visit.register', 'staff.roles.update'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 function json(body: unknown, status = 200) {

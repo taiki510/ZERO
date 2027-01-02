@@ -13,7 +13,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const row = (id: string, scope: 'own' | 'tenant', name: string): Json => ({ templateId: id, scope, target: 'physician_soap', name, displayOrder: 1, active: true, revision: 7 })
 const items = [{ section: 'subjective', kind: 'text', body: '架空の文', label: null, selection: null, choices: [], unit: null, decimalPlaces: null }]
 
-const sessionOf = (role: string, permissions: readonly string[]): Session => ({ userId: `dev-${role}`, displayName: '架空 看子', roles: [role], permissions: [...permissions], idleTimeoutSeconds: 600 }) as Session
+const sessionOf = (role: string, permissions: readonly string[]): Session => ({ userId: `dev-${role}`, displayName: '架空 看子', roles: [role], permissions: [...permissions], idleTimeoutSeconds: 600, environment: null }) as Session
 /** 管理者と医師の兼務。 */
 const both = sessionOf('admin', ['patient.basic.read', 'record.physician.write', 'preinterview.record', 'settings.read', 'settings.update'])
 

@@ -160,7 +160,7 @@ const clerk: Session = {
   displayName: '架空 事務',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 function renderWorkspace(permissions = clerk.permissions) {

@@ -84,7 +84,7 @@ const session: Session = {
   displayName: '架空 医師',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'allergy.record', 'allergy.record.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 afterEach(() => {

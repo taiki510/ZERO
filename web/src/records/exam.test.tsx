@@ -143,7 +143,7 @@ const physician: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 async function openExamOf(name: RegExp, onLogout: () => Promise<void> = async () => undefined) {

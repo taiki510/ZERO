@@ -37,7 +37,7 @@ const nurse: Session = {
   displayName: '架空 看子',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const clerk: Session = {
@@ -45,7 +45,7 @@ const clerk: Session = {
   displayName: '架空 花子',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'lab_result.respond'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const p1 = {

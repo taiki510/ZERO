@@ -474,7 +474,7 @@ export const adminPermissions = [
   'billing.mapping.manage', 'access.admin',
 ]
 export const sessionOf = (userId: string, displayName: string, roles: readonly Role[], permissions: readonly string[]): Session =>
-  ({ userId, displayName, staffId: staffIdOf(userId), tenantCode: 'kakuu', roles, permissions, idleTimeoutSeconds: 3600 })
+  ({ userId, displayName, staffId: staffIdOf(userId), tenantCode: 'kakuu', roles, permissions, idleTimeoutSeconds: 3600, environment: null })
 export const asKanriko = sessionOf('kanriko', '架空 管理子', ['admin'], adminPermissions)
 
 export const spies = { onUnauthorized: vi.fn(), onForbidden: vi.fn() }

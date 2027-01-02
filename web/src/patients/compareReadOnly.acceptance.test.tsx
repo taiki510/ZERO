@@ -202,7 +202,7 @@ const allergyWrite = ['allergy.record', 'allergy.record.food']
 const insuranceRead = ['insurance.record.view']
 const appointmentRead = ['appointment.manage.view']
 const everything = [...basic, ...allergyRead, ...allergyWrite, ...insuranceRead, 'insurance.record', ...appointmentRead, 'appointment.manage', 'care.task.read', 'care.enrollment.manage']
-const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: [], idleTimeoutSeconds: 600 }
+const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: [], idleTimeoutSeconds: 600, environment: null }
 const show = (permissions: readonly string[] = everything) =>
   render(<Workspace session={{ ...session, permissions: [...permissions] }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 

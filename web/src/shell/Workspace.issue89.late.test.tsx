@@ -146,7 +146,7 @@ const session: Session = {
     'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view',
     'allergy.record', 'allergy.record.view', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view',
   ],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 afterEach(async () => {

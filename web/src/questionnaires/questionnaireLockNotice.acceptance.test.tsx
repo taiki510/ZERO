@@ -13,8 +13,8 @@ import { asClerk, asNurse, footButton, jst, nav, openFromReception, openQuestion
 
 const lostText = '問診の画面に、保存していない入力がありました。画面のロックで消えています。問診を開き直して、直した内容が入っているか確かめてください。'
 const idleSeconds = 300
-const clerkHere = { ...asClerk, tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds, permissions: [...asClerk.permissions, 'patient.register'] } as Session
-const nurseHere = { ...asNurse, tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds } as Session
+const clerkHere = { ...asClerk, tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds, environment: null, permissions: [...asClerk.permissions, 'patient.register'] } as Session
+const nurseHere = { ...asNurse, tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds, environment: null } as Session
 const clerkElsewhere = { ...clerkHere, tenantCode: 'kakuu-02', displayName: '架空 別事務子', staffId: 'c-9' } as Session
 
 const chief = () => screen.getByRole('textbox', { name: '主訴' }) as HTMLInputElement

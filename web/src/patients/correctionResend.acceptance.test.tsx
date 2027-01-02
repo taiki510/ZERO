@@ -186,7 +186,7 @@ const session: Session = {
   displayName: '架空 事務',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const clock = { now: 0 }
