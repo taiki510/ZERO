@@ -252,6 +252,7 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     [InlineData("same-id-without-data")]
     [InlineData("same-code-without-data")]
     [InlineData("another-clinic-by-id")]
+    [InlineData("another-clinic-by-code")]
     public async Task IR5_pointing_at_an_existing_clinic_is_refused_and_changes_nothing(string existing)
     {
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
@@ -276,11 +277,13 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
             case "same-code-without-data":
                 Assert.Equal(0, (await RunAsync(db, "", "--create-tenant", a.Tenant.Code, "架空の同じコード")).Exit);
                 break;
+            case "another-clinic-by-code":
+                // 別の使用中の医療機関 C（データがある）が、取り込み先で同じコードを使っている
+                await ExecAsync(db, "UPDATE tenancy.tenant SET code = @code WHERE id = @t", ("code", a.Tenant.Code), ("t", c.Tenant.Id));
+                break;
             case "another-clinic-by-id":
-                // 目録の医療機関IDを、使用中の医療機関 C に書き換えた細工（監査の行が指す医療機関もそろえ、検証を通して P1 まで進ませる）
+                // 目録の医療機関IDだけを、使用中の医療機関 C に書き換えた細工
                 folder = Clone(folder);
-                Rewrite(folder, "audit/audit_entry.ndjson", rows =>
-                    [.. rows.Select(r => JsonNode.Parse(r.ToJsonString(LineOptions).Replace(a.Tenant.Id.ToString(), c.Tenant.Id.ToString(), StringComparison.Ordinal))!.AsObject())]);
                 RewriteManifest(folder, m => m["tenant"]!["id"] = c.Tenant.Id.ToString());
                 break;
         }
@@ -291,11 +294,11 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
         var (exit, output) = await ImportAsync(target, folder);
 
         Assert.Equal(1, exit);
-        Assert.Contains(AlreadyExists, output, StringComparison.Ordinal);
+        if (existing != "another-clinic-by-id") Assert.Contains(AlreadyExists, output, StringComparison.Ordinal); // この細工だけは、監査の連鎖のハッシュ値が合わず、検証（P1 より前）で拒まれる
         AssertNothingChanged(before, await WholeDatabaseAsync(db), existing);
         Assert.Equal(events, (await EventsAsync(db)).Count); // 始まりの記録も書かない（P1 の4）
         Assert.Equal(existing is "in-use" or "inactive-with-data", output.Contains(AlreadyImported, StringComparison.Ordinal));
-        Assert.Equal(existing is "another-clinic-by-id", output.Contains(AnotherExportIsIn, StringComparison.Ordinal)); // C には C の書き出しが入っている
+        Assert.DoesNotContain(AnotherExportIsIn, output, StringComparison.Ordinal); // 同じ医療機関IDの成功の記録があるときだけの文（4節の P1 の4）
     }
 
     [Fact]
