@@ -57,6 +57,17 @@ internal static class DatabasePrivilegeRules
             ["access.auth_setting_change"] = ["finalized", "retention"],
             ["access.security_review"] = ["finalized", "retention"],
 
+            // 環境の記録（戻した環境かどうか）・医療機関を作った場所・職員を入れる門を開けた記録・見直し役・患者番号を確かめた記録
+            // （#1643、docs/specs/db-backup-restore.md 5.2・5.3・6.2・6.3、ADR-0072）。どれも追記だけで、確定版・保存期間あり（書き換えや削除ができると、閉じている門が開く・
+            // だれが何を確かめて開けたかが消える）。書くのは所有者の接続の運用者のコマンドと移行だけで、移行 20270102100730_EnvironmentEvents・20270102100734_TenantOrigins・
+            // 20270102100740_RecoveryDoor・20270102100746_PatientNumberRecovery が zero_app に SELECT だけを与える。所有者の書き換え・削除・TRUNCATE もトリガーが拒む。
+            // 起動時の確かめの一覧 PlatformModule・TenancyModule・AccessModule・PatientsModule の AppendOnlyTables にも載っている。
+            ["platform.environment_event"] = ["finalized", "retention"],
+            ["tenancy.tenant_origin"] = ["finalized", "retention"],
+            ["access.recovery_opening"] = ["finalized", "retention"],
+            ["access.recovery_reviewer"] = ["finalized", "retention"],
+            ["patients.patient_number_recovery"] = ["finalized", "retention"],
+
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
             ["patients.demographics_version"] = ["finalized", "retention"],
