@@ -99,6 +99,7 @@
         <p>次の採取の記録を取消にします。元に戻せません。記録は「取消」の印と理由を付けて残ります。この検体は「未採取」に戻ります。</p>
         <p><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン<br>採取 <span class="mono">2026/12/12 10:42</span> 架空 看子　指示の番号 <span class="mono">K0000059</span></p>
         <fieldset class="sc-choices sc-plain"><legend>区分</legend><label><input type="radio" name="c" checked>別の患者の検体だった</label><label><input type="radio" name="c">記録の誤り（採っていない、検体の種類を間違えた）</label><label><input type="radio" name="c">検体が使えない（量が足りない、溶血など）</label></fieldset>
+        <p class="sc-switch"><span>別の患者のものだったのが、<b>記録を忘れた別の検体</b>なら</span><button class="quiet">記録していない検体の方を記録する</button></p>
         <div class="notice caution"><b>注意</b><div class="li-body"><span><b>もう一方の患者の検体も確かめてください。</b>入れ替わっているなら、その患者の画面でも取り違えを記録します。</span><span><b>この患者さんの検査は、まだ済んでいません。</b>今日のうちに採り直さないときは、指示した医師に伝えてください。</span><span>この指示に届く結果は、採り直した分も「照合できなかった結果」に入ります。検査に出していたら、検査会社に連絡してください。</span></div></div>
       </div>
       <div><label for="v">取消の理由（500文字まで）</label><span class="sub">　相手の患者の氏名・患者IDは書かないでください。</span><textarea id="v" rows="1"></textarea></div><p class="cannot">理由を入れると［採取を取消にする］を押せます。</p>

@@ -25,7 +25,13 @@
 .sc-spec > :last-child { justify-self: end; }
 .sc-todo { display: inline-block; border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-weight: var(--zero-font-weight-bold); font-size: var(--zero-font-size-sub); white-space: nowrap; }
 
+/* 取消した採取・取り違えの記録の行：1件ずつ。右の端にその採取だけのボタン */
+.sc-trace { display: flex; gap: var(--zero-space-2); align-items: center; padding-left: var(--zero-space-4); }
+.sc-trace > :first-child { flex: 1; min-width: 0; }
+.sc-trace > button { flex: none; }
+
 /* ---------- 窓 ---------- */
+.sc-switch { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
 .dialog-body { display: grid; gap: var(--zero-space-2); align-content: start; }
 .sc-number { display: flex; gap: var(--zero-space-2); align-items: center; }
 .sc-number input { width: 11em; font-family: var(--zero-font-mono); }
@@ -37,7 +43,8 @@
 
 /* ---------- 見本の台紙（状態を並べるためだけ） ---------- */
 .sc-board { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-.sc-board > section { display: grid; gap: var(--zero-space-2); min-width: 0; }
+.sc-board > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--zero-space-2); min-width: 0; }
+.sc-board .dialog { width: auto; max-height: none; }
 .sc-board > section > h2 { margin: 0; font-size: var(--zero-font-size-heading-3); }
 .sc-board .sc-stage { margin: 0; }
 
