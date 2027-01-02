@@ -61,17 +61,23 @@ public sealed class TestDatabase : IAsyncDisposable
 
     private readonly string _databaseName = $"zero_test_{Guid.NewGuid():N}";
     private readonly bool _fromMigratedTemplate;
+    private readonly bool _asInitialEnvironment;
 
     /// <summary>空のDBを作る。</summary>
     public TestDatabase()
-        : this(fromMigratedTemplate: false)
+        : this(fromMigratedTemplate: false, asInitialEnvironment: false)
     {
     }
 
-    private TestDatabase(bool fromMigratedTemplate) => _fromMigratedTemplate = fromMigratedTemplate;
+    private TestDatabase(bool fromMigratedTemplate, bool asInitialEnvironment) =>
+        (_fromMigratedTemplate, _asInitialEnvironment) = (fromMigratedTemplate, asInitialEnvironment);
 
     /// <summary>移行を当て終えたひな形の複製を作る（#357）。移行は当て済みなので、起動時に当て直さなくてよい。</summary>
-    public static TestDatabase FromMigratedTemplate() => new(fromMigratedTemplate: true);
+    /// <param name="asInitialEnvironment">
+    /// 複製を「何もないところから作った環境」として扱う（既定）。複製すると DB の番号（<c>database_oid</c>）が変わり、そのままでは戻した環境と
+    /// 同じく門が閉じるので、環境の記録を1行足す（docs/specs/db-backup-restore.md 5.2、#1643）。false なら足さない（写しのまま）。
+    /// </param>
+    public static TestDatabase FromMigratedTemplate(bool asInitialEnvironment = true) => new(fromMigratedTemplate: true, asInitialEnvironment);
 
     /// <summary>管理用（DBの所有者。スーパーユーザー）の接続文字列。</summary>
     public string AdminConnectionString { get; private set; } = string.Empty;
@@ -101,6 +107,33 @@ public sealed class TestDatabase : IAsyncDisposable
 
         await DatabaseBootstrapper.EnsureDatabaseOwnerIsNotManagedAsync(AdminConnectionString, CancellationToken.None);
         await DatabaseBootstrapper.ConfigureDatabaseAsync(AdminConnectionString, CancellationToken.None);
+        if (_fromMigratedTemplate && _asInitialEnvironment)
+        {
+            await RecordInitialEnvironmentAsync(AdminConnectionString);
+        }
+    }
+
+    /// <summary>
+    /// 今の環境の組（クラスタの識別子と DB の番号）で、環境の記録 <c>initial</c> を1行足す。表がまだなければ何もしない（#1643 の実装の前）。
+    /// 列の形は docs/specs/db-backup-restore.md 5.2。<c>written_xid</c> は行の <c>xmin</c> と同じでなければならないので、例外の受け止め（セーブポイント）を使わない。
+    /// </summary>
+    private static async Task RecordInitialEnvironmentAsync(string adminConnectionString)
+    {
+        await using var connection = new NpgsqlConnection(adminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            DO $$
+            BEGIN
+              IF to_regclass('platform.environment_event') IS NOT NULL THEN
+                INSERT INTO platform.environment_event (id, seq, system_identifier, database_oid, written_xid, kind, recorded_at)
+                SELECT gen_random_uuid(), 1, c.system_identifier, d.oid, pg_current_xact_id()::xid, 'initial', now()
+                FROM pg_control_system() c, pg_database d WHERE d.datname = current_database();
+              END IF;
+            END
+            $$
+            """, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>
