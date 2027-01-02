@@ -44,7 +44,7 @@
 | [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案（決定3の不変条件の範囲は ADR-0041 で狭めた） | #421（設計メモ `docs/specs/prescriptions.md`） |
 | [0037](0037-record-voiding-discard-and-encounter-after-voiding.md) | 記録の取消・下書きの破棄を追記だけの表に持ち、記録がすべて取消された受付は状態を変えずに印を出し、取り消せるようにする | 提案 | #422（設計メモ `docs/specs/record-corrections.md`） |
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
-| [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案（決定3の読み込みのトランザクションは ADR-0069 で改める） | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
+| [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案（決定2の目録を外から足す口は ADR-0071 で、決定3の読み込みのトランザクションは ADR-0069 で改める） | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
 | [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
 | [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案（決定3の判定は ADR-0048 で病名の側に広げた） | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
 | [0042](0042-lab-orders-nutrition-requests-placement.md) | 検査の指示と栄養指導の依頼を Orders に種類ごとの表で置き、「次回の受診時」は前回の受診日で読むときに結び付け、管理栄養士の一覧は Orders が読み、検査のセットは符号で持つ | 提案 | #532・#537（設計メモ `docs/specs/lab-orders-and-nutrition-requests.md`） |
@@ -76,6 +76,7 @@
 | [0068](0068-lab-order-number-and-specimen-collection.md) | 検査の指示に短い依頼番号（検査用の数字つき）を付けて結果の照合のキーにし、採取は検体の種類ごとの追記だけの行で持つ。取り違えは採取とは別の行に持ち、その記録がある指示には自動で結び付けない。提出の記録と、採取をきっかけにした会計への送信は後に回す | 提案 | #1629（設計メモ `docs/specs/specimen-collection.md`。ADR-0045 の決定4の照合に番号の読み方と条件を足す） |
 | [0069](0069-import-in-one-transaction-with-role-switch.md) | 医療機関の取り込みの書き込みを1つのトランザクションにし（失敗しても何も残さず、消す口を作らない）、所有者の接続の中でデータを書く間だけ実行用の役割に切り替える | 提案 | #1634（設計メモ `docs/specs/tenant-import-retry.md`。ADR-0028 の決定7と ADR-0039 の決定3を改め、ADR-0013 の初期化に所属を1つ足す） |
 | [0070](0070-orca-adapter-in-process-and-verify-before-send.md) | ORCA の部品は同じプロセスの中に置き（出す時点の条件を決める）、来院と中途データを送る前に毎回、相手の患者と照らす。取り消す操作は照らさない。患者番号は相手が返した番号を持つ。読みも書きも、相手の医療機関を確かめてから行い、警告と応答のない送信を照会だけで受理にしない | 提案 | #1636（設計メモ `docs/specs/orca-adapter.md`。ADR-0023・0038 が残した時期に答える） |
+| [0071](0071-external-order-masters-by-operator-folder.md) | 外のマスタは運用者のコマンドでファイルから読み込み、取り込みのときは運用者が渡すフォルダを目録に足す。要約値を書き出しと照らし、埋め込みの出典は名乗らせず、一度受け付けた原本は後の版でも取り込めるように、検証を「形」と「中身」に分ける | 提案 | #1668（設計メモ `docs/specs/order-master-loading.md`。ADR-0039 の決定2を改める） |
 | [0072](0072-restored-environment-gates.md) | 戻した環境を DB 自身に見分けさせ、確かめが済むまで門を閉じる | 採用 | #1643（設計メモ `docs/specs/db-backup-restore.md` 5・6節） |
 
 ## 書き方
