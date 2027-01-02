@@ -1,10 +1,11 @@
 // 会計連携の設定の、診療科・医師の対応づけ（#1641。画面の設計はチケットのコメント。形は診療科の設定と同じ）。患者の情報は読まない・出さない。
 // 守ること：送るコードは画面で見ていた今のコードと一緒に送る（別の管理者の変更を黙って上書きしない）／結果が分からない・先に変えられたときは、
 // 読み直した今の対応だけで伝える／読み直せないときは、前に読んだコードを今のコードとして出さず、保存を止める。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { staffName } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import shared from '../records/measurementItems.module.css'
+import { usePressGuard } from '../records/pressGuard'
 import { usageText } from '../staff/text'
 import { Button, formatDateTime, formatTime, Notice, Panel, StateLabel, TextField, type NoticeKind } from '../ui'
 import styles from './BillingMappings.module.css'
@@ -58,8 +59,20 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
   const alive = useRef(false)
   const inFlight = useRef(false)
   const readNumber = useRef(0)
-  /** 読み直しもできなかった保存。［もう一度読み込む］で読めたら、今の対応と照らす。 */
-  const pending = useRef<LinkRequest | null>(null)
+  /** 読み直しもできなかった保存（type は断りの種類。結果が分からないときは ''）。［もう一度読み込む］で読めたら、今の対応と照らす。 */
+  const pending = useRef<{ sent: LinkRequest; type: string } | null>(null)
+  /** 応答の後に見る、今の入力。 */
+  const typed = useRef(edit)
+  useLayoutEffect(() => {
+    typed.current = edit
+  })
+  /** 送ったときにフォーカスがあった所。待つ間に職員がほかへ移っていたら、フォーカスを奪わない。 */
+  const pressed = useRef<Element | null>(null)
+  /** 応答を読ませる前に届いた2回目の押しを受けない（読んでいない別の管理者の変更を上書きしない）。 */
+  const guard = usePressGuard()
+  /** ［もう一度読み込む］で読めた回数。ボタンが消えてフォーカスがどこにもなければ、欄か見出しへ移す。 */
+  const [reloaded, setReloaded] = useState(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
   const codeRef = useRef<HTMLInputElement>(null)
   const reasonRef = useRef<HTMLInputElement>(null)
@@ -96,12 +109,16 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     })()
   }, [load])
 
-  // 知らせは面が送られていても見える所まで送り、フォーカスがどこにもなければ（押したボタンが消えた・押せなくなった）知らせへ移す。
+  // 知らせは面が送られていても見える所まで送る。フォーカスがどこにもないか、送ったときの欄に残っていれば、知らせへ移す（続けての Enter で送らない）。
   useEffect(() => {
     if (message === null) return
     reveal(messageRef.current)
-    if (focusLost()) messageRef.current?.focus()
+    if (focusLost() || document.activeElement === pressed.current) messageRef.current?.focus()
+    pressed.current = null
   }, [message])
+  useEffect(() => {
+    if (reloaded > 0 && focusLost()) (codeRef.current ?? headingRef.current)?.focus()
+  }, [reloaded])
   useEffect(() => {
     if (returnTo === null) return
     if (focusLost()) openButtons.current.get(returnTo)?.focus()
@@ -129,9 +146,12 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     const code = found.link?.code ?? null
     setEdit((e) => (e === null ? e : { ...e, link: found.link }))
     if (type === '') {
-      if (code !== sent.code) return say('warning', '保存できたかどうか確かめられませんでした。', currentText(code))
+      // 今の欄の入力が送った後に直されていたら、閉じずに残す
+      const input = typed.current
+      const untouched = input !== null && input.code.trim() === sent.code && (sent.reason === null || input.reason.trim() === sent.reason)
+      if (code !== sent.code || !untouched) return say('warning', '保存できたかどうか確かめられませんでした。', currentText(code))
       setEdit(null)
-      return say('done', '保存できたかどうか確かめられませんでした。', `${currentText(code)}入力した内容になっています。`)
+      return say('done', '保存できたかどうか確かめられませんでした。', `「${found.name}」の${currentText(code)}入力した内容になっています。`)
     }
     if (type.endsWith('-link-changed')) return say('error', 'ほかの変更が先に保存されています。保存していません。', currentText(code))
     if (type.endsWith('-code-in-use')) {
@@ -153,7 +173,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     const now = await load()
     if (!alive.current) return
     if (now !== null) return settle(sent, now, type)
-    pending.current = sent
+    pending.current = { sent, type }
     setMessage({
       kind: 'warning',
       on: sent.kind,
@@ -165,6 +185,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     if (inFlight.current) return
     inFlight.current = true
     pending.current = null
+    pressed.current = document.activeElement
     setMessage(null)
     setSending(true)
     const r = await saveLink(sent)
@@ -187,6 +208,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     } else await check(sent, r.type)
     if (!alive.current) return
     inFlight.current = false
+    if (r.kind !== 'ok') guard.arm()
     setSending(false)
   }
 
@@ -194,12 +216,21 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
     if (inFlight.current) return
     const now = await load()
     if (!alive.current || now === null) return
-    const sent = pending.current
+    const held = pending.current
     pending.current = null
-    if (sent !== null) return settle(sent, now, '')
+    setReloaded((n) => n + 1)
+    if (held !== null) {
+      guard.arm()
+      return settle(held.sent, now, held.type)
+    }
     // 直している欄があれば、今の対応に替える
     setEdit((e) => (e === null ? e : { ...e, link: targetsOf(now).find((t) => t.kind === e.kind && t.id === e.id)?.link ?? null }))
     setMessage(null)
+  }
+
+  /** ［保存する］の押しを受けてよいか。clicks は click の detail。 */
+  const guardPress = (e: MouseEvent) => {
+    if (!guard.takes(e.detail)) e.preventDefault()
   }
 
   if (data === null) {
@@ -288,6 +319,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
             codeRef={codeRef}
             reasonRef={reasonRef}
             onChange={setEdit}
+            onSavePress={guardPress}
             onSubmit={(request) => void run(request, edit.name)}
             onCancel={cancel}
             onReload={() => void reload()}
@@ -346,7 +378,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
       ) : (
         missing.length > 0 && <Notice kind="warning">{`対応のない${missing.join('、')}あります。対応づけるまで、その受付は会計連携で送れません。`}</Notice>
       )}
-      <Panel title="診療科の対応" variant="card" actions={<span className={shared.sub}>受付の診療科を、レセコンのどの診療科コードで送るか</span>}>
+      <Panel title="診療科の対応" headingRef={headingRef} variant="card" actions={<span className={shared.sub}>受付の診療科を、レセコンのどの診療科コードで送るか</span>}>
         <div className={shared.gap}>
           {edit?.kind !== 'department' && notice('department')}
           {table(
@@ -392,7 +424,7 @@ export function BillingMappings({ onDirtyChange }: { onDirtyChange: (dirty: bool
 }
 
 /** 行の下に開く欄。保存すると何が起きるかを、欄の下に出す。 */
-function EditForm({ edit, stale, sending, loading, notice, codeRef, reasonRef, onChange, onSubmit, onCancel, onReload }: {
+function EditForm({ edit, stale, sending, loading, notice, codeRef, reasonRef, onChange, onSavePress, onSubmit, onCancel, onReload }: {
   edit: Edit
   /** 今の対応を読み直せていない。前に読んだコードを今のコードとして出さず、保存を止める（UI-6-11）。 */
   stale: boolean
@@ -402,6 +434,7 @@ function EditForm({ edit, stale, sending, loading, notice, codeRef, reasonRef, o
   codeRef: React.RefObject<HTMLInputElement | null>
   reasonRef: React.RefObject<HTMLInputElement | null>
   onChange: (edit: Edit) => void
+  onSavePress: (e: MouseEvent) => void
   onSubmit: (request: LinkRequest) => void
   onCancel: () => void
   onReload: () => void
@@ -463,7 +496,7 @@ function EditForm({ edit, stale, sending, loading, notice, codeRef, reasonRef, o
         )}
         {notice}
         <div ref={actionsRef} className={shared.line}>
-          <Button type="submit" variant="primary" disabled={cannot !== null || sending || loading} busy={sending} busyText="保存しています…">
+          <Button type="submit" variant="primary" disabled={cannot !== null || sending || loading} busy={sending} busyText="保存しています…" onClick={onSavePress}>
             保存する
           </Button>
           <Button disabled={sending} onClick={onCancel}>

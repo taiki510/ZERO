@@ -168,7 +168,7 @@ describe('#1641 会計連携の診療科・医師の対応づけ', () => {
     type(await open('内科', '対応づける'), 'レセコンの診療科コード', '01')
     save()
     await screen.findByText('保存できたかどうか確かめられませんでした。')
-    expect(screen.getByText('今のコードは「01」です。入力した内容になっています。')).toBeTruthy()
+    expect(screen.getByText('「内科」の今のコードは「01」です。入力した内容になっています。')).toBeTruthy()
     expect(screen.queryByRole('group', { name: '「内科」の対応' })).toBeNull()
   })
 
@@ -215,6 +215,119 @@ describe('#1641 会計連携の診療科・医師の対応づけ', () => {
     server.readFails = false
     fireEvent.click(screen.getByRole('button', { name: 'もう一度読み込む' }))
     await screen.findByRole('button', { name: '「内科」を変える' })
+  })
+
+  it('409 の後の2回目の Enter・押しは送らない（知らせが出たままもう一度 409 になる場面も）', async () => {
+    let n = 0
+    const server = serve({ departments: [dep('d-1', '内科', '01')] }, () => {
+      n += 1
+      if (n > 2) return undefined
+      server.departments = [dep('d-1', '内科', `0${n + 6}`)]
+      return problem(409, 'department-link-changed')
+    })
+    let clock = 10_000
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    show()
+    const edit = await open('内科', '変える')
+    type(edit, 'レセコンの診療科コード', '05')
+    type(edit, '変える理由', '架空の理由')
+    const reason = within(edit).getByRole('textbox', { name: /^変える理由/ })
+    for (const [round, code] of ['07', '08'].entries()) {
+      clock += 5_000
+      // Enter で送る：欄にフォーカスがある
+      reason.focus()
+      fireEvent.submit(edit.querySelector('form')!)
+      await screen.findByText(`今のコードは「${code}」です。`)
+      await waitFor(() => expect(saveButton().disabled).toBe(false))
+      // 2回目の Enter が欄に届かないよう、知らせへ移っている
+      expect(document.activeElement?.textContent).toContain('ほかの変更が先に保存されています')
+      clock += 300
+      fireEvent.click(saveButton(), { detail: 2 })
+      clock += 600
+      fireEvent.click(saveButton(), { detail: 1 })
+      expect(server.sent).toHaveLength(round + 1)
+    }
+    clock += 5_000
+    fireEvent.click(saveButton(), { detail: 1 })
+    await screen.findByText(/に対応づけました。/)
+    expect(server.sent.map((s) => s.body.expectedReceiptCode)).toEqual(['01', '07', '08'])
+    now.mockRestore()
+  })
+
+  it('応答がなく読み直しもできない間に入力を直したら、読めても欄と入力を残し、今のコードだけを言う', async () => {
+    const server = serve({ departments: [dep('d-1', '内科', '01')] }, (sent) => {
+      server.departments = [dep('d-1', '内科', String(sent.body.receiptDepartmentCode))]
+      server.readFails = true
+      return 'lost'
+    })
+    show()
+    const edit = await open('内科', '変える')
+    type(edit, 'レセコンの診療科コード', '05')
+    type(edit, '変える理由', '架空の理由')
+    save()
+    await screen.findByText('今のコード：読み込めていません')
+    type(edit, 'レセコンの診療科コード', '06')
+    server.readFails = false
+    const button = within(edit).getByRole('button', { name: 'もう一度読み込む' })
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByText('今のコードは「05」です。')
+    expect(screen.queryByText(/入力した内容になっています/)).toBeNull()
+    expect(screen.getByDisplayValue('06')).toBeTruthy()
+    // 押したボタンは消えるので、知らせへ移る
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('今のコードは「05」です。'))
+  })
+
+  it('409 の後に読み直せず、［もう一度読み込む］で読めても、保存していない理由を言う', async () => {
+    const server = serve({ departments: [dep('d-1', '内科', '01'), dep('d-2', '糖尿病内科')] }, () => {
+      server.readFails = true
+      return problem(409, 'receipt-department-code-in-use')
+    })
+    show()
+    const edit = await open('糖尿病内科', '対応づける')
+    type(edit, 'レセコンの診療科コード', '01')
+    save()
+    await screen.findByText('今のコード：読み込めていません')
+    server.readFails = false
+    fireEvent.click(within(edit).getByRole('button', { name: 'もう一度読み込む' }))
+    await screen.findByText(/コード「01」は「内科」に対応づいているので、保存していません。/)
+  })
+
+  it('開いたときに読めず、［もう一度読み込む］で読めたら、フォーカスは見出しへ移る', async () => {
+    const server = serve({ departments: [dep('d-1', '内科', '01')] })
+    server.readFails = true
+    show()
+    await screen.findByText(/読み込めませんでした/)
+    server.readFails = false
+    const button = screen.getByRole('button', { name: 'もう一度読み込む' })
+    button.focus()
+    fireEvent.click(button)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '診療科の対応' })))
+  })
+
+  it('保存の後の読み直しに失敗し、上の［もう一度読み込む］で読めたら、フォーカスは見出しへ移る', async () => {
+    const server = serve({ departments: [dep('d-1', '内科')] }, () => {
+      server.readFails = true
+      return reply({}, 201)
+    })
+    show()
+    type(await open('内科', '対応づける'), 'レセコンの診療科コード', '01')
+    save()
+    await screen.findByText(/下は、古い表示です/)
+    server.readFails = false
+    const button = screen.getByRole('button', { name: 'もう一度読み込む' })
+    button.focus()
+    fireEvent.click(button)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '診療科の対応' })))
+  })
+
+  it('一覧の読みが 403 ならセッションを問い直す', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      String(input) === '/api/billing/mappings' ? problem(403, 'forbidden') : reply({ receiptVisitOwner: 'zero', receiptVisitOwnerRevision: 1 }),
+    )
+    show()
+    await screen.findByText('この画面を使う権限がありません。必要なら管理者に頼んでください。')
+    expect(env.onForbidden).toHaveBeenCalled()
   })
 
   it('画面が消えた後に届いた応答では、読み直さない', async () => {
