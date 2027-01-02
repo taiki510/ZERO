@@ -449,7 +449,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 { "patientNumber": "12344", "nameKanaPrefix": "カクウ", "birthDate": "1980-04-01", "phone": "00000000000" }
 ```
 
-- `patientNumber`：数字だけ（全角は半角に、空白・ハイフンは除く。先頭の 0 は無視）。Damm の検査に通らなければ 400（`errors.patientNumber`）。通れば完全一致。
+- `patientNumber`：数字だけ（全角は半角に、空白・ハイフンは除く。先頭の 0 は無視）。半角に直せない文字（U+FFFE、対になっていないサロゲート）を含むものは、直す前に番号の誤りとして 400（#1629）。Damm の検査に通らなければ 400（`errors.patientNumber`）。通れば完全一致。
 - `nameKanaPrefix`：4.3節の手順で読みの鍵にしてから前方一致。1文字以上。カタカナ以外は 400。
 - `nameKanaExact`：4.3節の手順で読みの鍵にしてから完全一致（登録の重複の候補と同じ比べ方。3.3節の早めの知らせに使う）。`nameKanaPrefix` と同時に送ると 400。
 - カナの欄は、サーバーではひらがなをカタカナに直さない（登録のカナの規則、REQ-201 の3 と同じ規則にそろえる）。ひらがなで入れられるようにするなら、画面が送る前にカタカナに直し、直した値を欄に見せる（画面設計 #214 の整合確認1。12節で画面設計担当が書く）。
@@ -685,7 +685,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 
 ### 7.1 Patients が公開するもの
 
-- `readonly record struct PatientNumber`：`long` を持ち、構築子と `TryParse(string?, out PatientNumber)` で Damm の検査を通らない値・0以下を拒む。`ToString()` は先頭の 0 のない数字。JSON は文字列で読み書きする（`"12340"`）。数としての大小や足し算を見せない。
+- `readonly record struct PatientNumber`：`long` を持ち、構築子と `TryParse(string?, out PatientNumber)` で Damm の検査を通らない値・0以下を拒む。Damm の計算と、打った文字をそろえる部品は `Zero.Kernel.Identifiers`（`Damm`・`TypedNumberText`）にあり、検査の依頼番号と共有する（#1629）。`ToString()` は先頭の 0 のない数字。JSON は文字列で読み書きする（`"12340"`）。数としての大小や足し算を見せない。
 - `IPatientDirectory`（読み取りだけ。行単位のセキュリティにより別の医療機関の患者は「いない」）：
   - `Task<bool> ExistsAsync(PatientId id, CancellationToken ct)`（NFR-014 の1）
   - `Task<PatientBanner?> GetBannerAsync(PatientId id, CancellationToken ct)`：患者番号、氏名、カナ、生年月日、年齢、性別、同じ読みの印、有効な同一人物の疑いの印の相手（`PatientId` と患者番号）。#88 が表示に使い、#89 が相手のアレルギーの印を足す。

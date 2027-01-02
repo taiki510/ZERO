@@ -255,6 +255,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4）。検査は下の3行 |
 | `orders.lab_test` | 書き出さない（`notExported` の `order_masters`） | 検査マスタの行（#532）。版の参照だけを `orders.master_reference`（`kind = 'lab'`）に書く（ADR-0039。15.4 のマスタの行と同じ） |
 | `orders.lab_set`、`orders.lab_set_item`、`orders.lab_order`、`orders.lab_order_content`、`orders.lab_order_item`、`orders.lab_order_draft`、`orders.lab_order_version`、`orders.lab_order_cancellation` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 検査のセットと検査の指示（#532、`lab-orders-and-nutrition-requests.md` 5.3・5.4）。#532 の実装では範囲の外に置き、#733 で範囲に入れた。表ごとの割り当てと項目の種類は 20.4 |
+| `orders.lab_order_number`、`orders.lab_order_number_counter` | 書き出す（`orders/<表の名前>.ndjson`。#1629、形の版40） | 検査の依頼番号と、医療機関ごとの連番（`specimen-collection.md` 3.1・8節）。項目の種類と取り込みの確かめは 36節 |
 | `orders.lab_result_source`、`orders.lab_result_import`、`orders.lab_report`、`orders.lab_result`、`orders.lab_result_link`、`orders.lab_result_unlink`、`orders.lab_result_import_rejection` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 検査会社・検査結果の取り込みと照合（#533、`lab-results-import.md` 5節）。#533 の実装では検査の指示と同じく範囲の外に置き、#733 で範囲に入れた。表ごとの割り当てと項目の種類は 20.4 |
 | `orders.lab_followup_kind`、`orders.lab_followup`、`orders.lab_followup_action`、`orders.lab_followup_withdrawal`、`orders.lab_followup_correction_ack`、`orders.lab_followup_unlink_ack`、`orders.lab_followup_blocked_ack` | 書き出す（`orders/<表の名前>.ndjson`。#949、形の版26） | 検査結果への対応の種類・指示・記録・取り下げ・3つの確かめ（#536、`lab-result-followups.md` 5節・12節）。全部の列を書き出す。#536 の実装では目録の試験の「まだ範囲に入れていない表」に置き、#949 で範囲に入れた。項目の種類と取り込みの確かめは 26節 |
 | `orders.nutrition_request`、`orders.nutrition_request_draft`、`orders.nutrition_request_version`、`orders.nutrition_request_cancellation`、`orders.nutrition_request_acceptance` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 栄養指導の依頼と受け付け（#537、`lab-orders-and-nutrition-requests.md` 5.5）。#537 の実装が範囲の外（`orders_lab`）のまま #733 より先に入ったので、#733 で検査と同じ版で範囲に入れた（20.2 の A に伴う決まり）。項目の種類と取り込みの確かめは 20.11 |
@@ -431,6 +432,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版37（#550 の D。はじめ版36で作ったが、#84 が版36を先に使ったので、その次。`documents.md` 7.4.4）：記録の版の印刷の2つの項目の種類（`records/record_version_print.ndjson`・`record_version_print_lab_link.ndjson`）を足した。読める版は `[1, …, 37]`。版36以下の書き出しでは0件として読む（印刷の操作はこの版と同時に作ったので、知らせは出さない）。版36以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 33節。
 - 版38（#84 の実装B。`staff-administration.md` 14節）：権限の変更の申請と決定の2つの項目の種類（`access/staff_change_request.ndjson`・`staff_change_decision.ndjson`）と、職員の `rolesRevision`、職種の変更の履歴の `changeRequestId`・`approvedBy`・`approvalKind` を足した。読める版は `[1, …, 38]`。版37以下の書き出しは、職種の変更をすべて「申請と承認の仕組みより前」（`before_approval`）、`rolesRevision` を履歴の行数、申請と決定を0件として読む（その版には申請がなかったので、知らせは出さない）。版37以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 34節。
 - 版39（#84 の実装C。`staff-administration.md` 14節）：職員の `registeredBy`（API で登録した管理者）を足した。読める版は `[1, …, 39]`。版38以下の書き出しは、だれが登録したか分からないもの（null）として読む。版38以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 35節。
+- 版40（#1629 の1つ目。`specimen-collection.md` 8節）：検査の依頼番号と連番の2つの項目の種類（`orders/lab_order_number.ndjson`・`lab_order_number_counter.ndjson`）を足した。読める版は `[1, …, 40]`。版39以下の書き出しには番号がないので、取り込みで、移行と同じ決まり（最初の確定の順）で確定した指示に付ける（番号はまだどの紙にも出ていないので、知らせは出さない）。版39以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 36節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1900,6 +1902,7 @@ A に伴う決まり：
 
 1. セット → セットの項目。
 2. 指示ごとに、指示 → 中身 → 行 → 版 → 下書き（行は中身を下書き・版が指す前に入れる。指された中身に行を足すとトリガー `lab_order_content_sealed` が `ZR003` で拒む。下書きの UPDATE は使わず、最後の状態の行をそのまま INSERT する。15.2 の処方と同じ）。
+   版を全部入れた後に、依頼番号（小さい順）→ 連番（#1629。36節）。
 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに番号の順で「結び付け n → その取消 → 結び付け n+1」（`lab_result_link_guard` は n-1 の取消がなければ n を拒み、`lab_result_unlink_guard` は後の番号のある結び付けの取消を拒む）→ 拒んだ取り込み。
 4. 最後に指示の取消。結び付けは、取消のない・確定した版のある指示にだけ作れ（`lab_result_link_guard`）、取消は生きている結び付けがあると拒まれる（`lab_order_cancellation_no_live_results`）。元の DB でこの順に起きているので、取消を最後に入れれば正しい書き出しはいつも通る。
 
@@ -2028,7 +2031,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 結び付けの番号は報告ごとに1から欠けずに続き、番号の最も大きいもの以外の結び付けには、すべて取消がある（DB のトリガーでも止まる） | `orders.lab_result_link_sequence_broken` |
 | 取消の `reportId`・`patientId` が、指す結び付けの報告・患者と同じ（DB の複合の外部キーでも止まる） | `reference.patient_mismatch`（`patientId`）、`orders.lab_result_link_sequence_broken`（`reportId`） |
 | 報告の `initialOutcome = 'linked'` なら、番号1の結び付けが `method = 'auto'` で、`linkedBy` が取り込みの `importedBy`、`linkedAt` が `importedAt` と同じ。`unmatched` なら、番号1の結び付けがあっても `manual` | `orders.lab_result_initial_outcome_mismatch` |
-| 自動の結び付けは、報告の照合の材料と、`lab-results-import.md` 6.2 の識別の照らし（`LabResultMatching` の、状態を見ない部分。20.3）で合う。比べるのは次の4つだけ：報告の `orderRefText` が空でなく `LabOrderId` の書式で、結び付けの `labOrderId` と同じ（6.2 の1・2・5）。`patientNumberText` が空でなく患者番号の書式・検査用の数字に通り、結び付けの患者の患者番号と同じ（3・4・6・7）。報告の生年月日・性別が、結び付けの `demographicsVersion` の版（今の版ではない）の生年月日と同じで、性別が 6.2 の性別の対応で同じ（10）。報告の `collectedOn` が、結び付けの指示の `serviceDate` 以後（11）。**カナは比べない**（6.2 は表記の揺れのため自動の照合にカナを使わず、自動の結び付けの「違いなし」はカナを比べた結果ではない）。6.2 の8・9（指示が確定していない・取り消された）は使わない（指示の状態で決まり、結び付けの後に変わる。下の「確かめないもの」の1つ目）。比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者番号は書き換えない、基本情報は版の番号で指す） | `orders.lab_result_auto_link_mismatch` |
+| 自動の結び付けは、報告の照合の材料と、`lab-results-import.md` 6.2 の識別の照らし（`LabResultMatching` の、状態を見ない部分。20.3）で合う。比べるのは次の4つだけ：報告の `orderRefText` が空でなく `LabOrderId` の書式で、結び付けの `labOrderId` と同じ（6.2 の1・2・5）。`patientNumberText` が空でなく患者番号の書式・検査用の数字に通り、結び付けの患者の患者番号と同じ（3・4・6・7）。報告の生年月日・性別が、結び付けの `demographicsVersion` の版（今の版ではない）の生年月日と同じで、性別が 6.2 の性別の対応で同じ（10）。報告の `collectedOn` が、結び付けの指示の `serviceDate` 以後（11）。指示の識別子は、指示の ID のほかに依頼番号でも届き、同じ部品（`LabFileOrderRef.Read`）で指示に直す（#1629。36節）。**カナは、依頼番号で返った報告だけ比べる**（`specimen-collection.md` 4.4.2）。指示の ID で返った報告では比べない（6.2 は表記の揺れのため自動の照合にカナを使わず、自動の結び付けの「違いなし」はカナを比べた結果ではない）。6.2 の8・9（指示が確定していない・取り消された）は使わない（指示の状態で決まり、結び付けの後に変わる。下の「確かめないもの」の1つ目）。比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者番号は書き換えない、基本情報は版の番号で指す） | `orders.lab_result_auto_link_mismatch` |
 | 手の結び付けで、`lab-results-import.md` 6.3 の6 の違いの判定（`LabResultMatching.Differences`。患者番号・指示の識別子・生年月日・性別・カナ・採取日の6つの欄）を、結び付けの `demographicsVersion` の版と、結び付けの指示（あれば。その ID と `serviceDate`。なければ採取日は比べない）に対して計算し直すと違いがあるのに `identityDiffer = false` の行はない。**採取日（`collectedOn`）も含める**：6.3 の6 で採取日が指示の診療日より前なら違いに数え、理由がなければ 400 `link-reason-required` で止める規則で（画面の印だけではない）、外すと、指示より前に採った検体を理由なしで指示に結び付けた細工（HZ-525 の「本日の検査あり」が消える形）を通す。比べる値はどれも後から変わらない（上の行と同じ）。違いを隠して理由なしで別人・別の指示に結び付けた細工を止める。逆向き（違いがないのに `true`）は、理由が残るので拒まない（規則の細部を変えたときに正しい行を拒まないため） | `orders.lab_result_identity_differ_mismatch` |
 | 指示のある結び付けの `reviewerStaffId` は、指示の作成者（`author`） | `orders.lab_result_reviewer_mismatch` |
 | 指示のない結び付けの `reviewerStaffId` は、`linkedAt` の時点で `order.confirm`（医師）を持つ。手の結び付け・取消の職員は、その時点で `lab_result.import` を持つ | `role.not_held_at_time` |
@@ -2038,7 +2041,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 - 自動の照合の状態の照らし（6.2 の8・9。指示が確定していない・取り消された）：結び付けた時点の指示の状態で決まり、後から変わる。自動で結び付いた報告を手で取り消し（6.4）、その後に指示を取り消すのは正しい操作の順で、取り込み先の今の状態で計算し直すと規則9 `order-cancelled` に当たり、正しい書き出しを拒む。結び付けた時点で指示が確定していて取り消されていなかったことは、入れる順（指示の取消を最後に入れる。20.2）と DB のトリガー（取消した・確定していない指示に結び付けない）で守る。6.2 の10・11 は後から変わらない値どうしの比べなので、上の (L) で照らす。
 - 自動の照合の「前に結び付けを取り消した検体の送り直し」（6.2 の12、`lab-results-import.md` 6.2.1。#1133）：取り消しは後から増える。送り直しの報告が先に自動で結び付き、その後に前の報告の結び付けを取り消すのは正しい操作の順で、取り込みで照らすと正しい書き出しを拒む。12を足す前に自動で結び付いた報告も同じ。`unmatchedReason` の許す値に `previously-unlinked` を足しただけで、形の版は上げていない（17.11 と同じ扱い）。
-- 自動の結び付けのカナ：6.2 の自動の照合はカナを使わない。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
+- 指示の ID で返った報告の、自動の結び付けのカナ：6.2 の自動の照合は、ID で返った報告にはカナを使わない（依頼番号で返った報告では使い、取り込みでも照らす。36節）。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
 - 結び付け・その取消と、指示の確定・取消の時刻の前後：どれも別のトランザクションの開始の時刻（DB の `now()`）どうしで、正しく並んだ操作でも前後が逆に記録されうる（3.3節の (B)、16.5 の受付の状態の行と同じ理由）。順序は、番号の続き方（上の表）と DB のトリガー（取消した・確定していない指示に結び付けない、結果の付いた指示を取り消さない）で守る。
 - 結び付けの基本情報の版の `recordedAt` と `linkedAt` の前後（(A) の結び付けの行）：同じく別のトランザクションの時刻どうしで、正しい操作でも逆に記録されうる。取り込み（6.1）は取り込みの勧告ロックを取った後に、患者の行をロックせずに今の版を読む（`LabResultsEndpoints.cs` の `LockImportsAsync` の後の `FindByNumbersAsync`）ので、取り込みが始まった後（ロックを待つ間など）に基本情報の直しがコミットされると、取り込みは新しい版を読み、`linkedAt`（取り込みのトランザクションの開始の時刻）が版の `recordedAt` より前になる。手の結び付けも同じ形。この前後を確かめると正しい書き出しを拒むので確かめず、版の実在と患者の一致（別の患者の版を指さない。HZ-308）だけを確かめる。比べた版の中身は上の (L) の照らし直しで確かめる。検査の指示の版の `orders.demographics_after_finalized`（(A) の2行目）は、処方・病名・記録の版と同じ符号・同じ規則のままにする（同じ形の時刻の比べが処方・病名・記録の版にもあり、扱いを1つに決めるのは別の変更。20.10 の4）。
 - セットの項目の符号が、取り込み先の今の版にあること（13節。読むときの `availability` の印）。
@@ -2788,3 +2791,31 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **書き出さないもの**：`register_request_id`（取り込んだ先では、前の送り直しは新しい登録として扱われ、利用者IDの重なりで断られる）、`access.second_factor_change`（2つ目の要素の登録・再登録・解除の記録。鍵は持たない。追記だけで残す記録なので、`auth_event` と同じく範囲の外（目録の `scope.excluded` の `auth_history`）とし、移った先で欠けることが目録で分かるようにする。範囲に足すかは M4 で決める。12節の1）、資格情報の状態（`not_issued` の人も、取り込むと `awaiting_reissue` になる）。
 
 **試験**：受入 `Issue84RegistrationExportTests`（登録と承認の間に別の操作を挟んだ往復13とおり、どの状態の人も残る往復、指す人のいない細工、足す前の版、登録の口なら断る氏名・利用者IDの往復）、実装 `Issue84RegistrationImportRulesTests`（職員の行を1つ抜いた書き出し）。
+
+## 36. 検査の依頼番号と連番を範囲に足す（#1629 の1つ目）
+
+`specimen-collection.md` 8節のうち、番号の分。版40。採取・無効・取り違えの3つの表は、#1629 の2つ目の実装が足す。
+
+| スキーマ.表 | 項目の種類 | 項目 | 並べ方 |
+| --- | --- | --- | --- |
+| `orders.lab_order_number` | `orders/lab_order_number.ndjson` | `labOrderId`、`number`（検査用の数字を含む数。`K` は付けない）、`issuedAt` | `number` |
+| `orders.lab_order_number_counter` | `orders/lab_order_number_counter.ndjson` | `lastBody`（連番の最後の本体。医療機関に0行か1行） | |
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 指示が書き出しの中にある | `reference.missing` |
+| 指示に確定した版がある（下書きだけの指示に番号はない） | `orders.lab_order_number_not_finalized` |
+| 1つの指示に番号は1つ。同じ番号が2つない。連番の行は1つまで（どれも、行をまとめる前に見る） | `value.duplicate` |
+| 番号が範囲の中で、検査用の数字が合う | `value.invalid` |
+| 確定した版のある指示に、必ず番号がある（取消した指示を含む） | `orders.lab_order_number_missing` |
+| 番号の本体が、1から欠けずに続く | `orders.lab_order_number_sequence_broken` |
+| 連番が、番号の本体の最大（＝番号の行の数）と同じ。番号が1つもなければ、連番の行もない | `orders.lab_order_number_counter_mismatch` |
+| 自動の結び付けが、依頼番号で返った報告では、指す指示・患者番号・生年月日・性別・カナ・採取日のすべてで合う（20.5 の (L)。カナの分を足した） | `orders.lab_result_auto_link_mismatch` |
+
+連番に上限を置く形は採らない。上限ちょうどを受けた後の確定が、次の取り込みで拒まれるため（#394・#1257 と同じ形）。欠けないことを求めれば、行の数より大きい連番は入らず、上限に届かない。
+
+**確かめないもの**：番号を付けた時刻（`issuedAt`）と、番号の順・確定の時刻の前後。番号の順は連番の行のロックを取れた順で、時刻はトランザクションの開始なので、同時の確定では正しい書き出しでも逆になる。
+
+**残る危険**：欠けないことの照らしは、復元や破棄で番号が欠けたときに、正しい書き出しを拒む。欠けを作る操作は今はない。作るときに緩め方を決める（`specimen-collection.md` 12節の7のセキュリティ R8。本番前）。
+
+**試験**：受入 `Issue1629OrderNumberExportTests`（往復、版39、細工18種）、版の鎖 `Issue345FormatVersionTests.MakeVersion39`。

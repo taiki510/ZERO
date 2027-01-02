@@ -154,6 +154,8 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 | `orders.lab_set`・`orders.lab_set_item` | その他（設定） | SELECT、INSERT、UPDATE、DELETE |
 | `orders.lab_order`・`lab_order_content`・`lab_order_item`・`lab_order_version`・`lab_order_cancellation` | 確定版・保存期間あり | SELECT、INSERT |
 | `orders.lab_order_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE |
+| `orders.lab_order_number`（依頼番号。#1629、`specimen-collection.md` 3.1） | 確定版・保存期間あり | SELECT、INSERT |
+| `orders.lab_order_number_counter`（依頼番号の連番） | その他（状態） | SELECT、INSERT、UPDATE |
 | `orders.nutrition_request`・`nutrition_request_version`・`nutrition_request_cancellation`・`nutrition_request_acceptance` | 確定版・保存期間あり | SELECT、INSERT |
 | `orders.nutrition_request_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE |
 
@@ -267,7 +269,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 ### 6.3 保存と確定
 
 - 保存 `PUT /api/lab-orders/{labOrderId}/draft`：処方メモ 6.7 と同じ（照合、下書きの `FOR UPDATE`、作成者、破棄・確定済み、`revision`）。行の検査は本文の符号と、画面が検索した版（`testReleaseId`）で受け、版が今の版でなければ 409 `master-release-changed`。同じ検査の二度入れは 400 `duplicate-lab-test`。`scheduled_on` が指示の診療日以前なら 400 `scheduled-on-not-after-order-date`。`complete` は「行が1つ以上、`timing`・`destination` がある」でアプリが決める。
-- 確定 `POST /api/lab-orders/{labOrderId}/finalize`：処方メモ 6.3 の手順1〜5・7〜9 と同じ（`order.confirm`、医師だけ）。揃っていなければ 400 `lab-order-incomplete`。行の検査が今の版にない・使えなければ 409 `master-entry-unavailable`。受付の状態は変えない。監査 `lab_order.finalized`。
+- 確定 `POST /api/lab-orders/{labOrderId}/finalize`：処方メモ 6.3 の手順1〜5・7〜9 と同じ（`order.confirm`、医師だけ）。揃っていなければ 400 `lab-order-incomplete`。行の検査が今の版にない・使えなければ 409 `master-entry-unavailable`。受付の状態は変えない。**同じトランザクションで依頼番号を1つ付ける**（#1629。`specimen-collection.md` 3.1。取消しても番号は消さず、使い回さない）。監査 `lab_order.finalized`。
 - 破棄 `POST /api/lab-orders/{labOrderId}/discard`：処方メモ 6.6 と同じ。監査 `lab_order.draft_discarded`。
 
 ### 6.4 取消
