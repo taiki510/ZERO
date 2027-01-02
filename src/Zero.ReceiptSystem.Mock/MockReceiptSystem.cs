@@ -312,6 +312,11 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         private readonly Dictionary<DateOnly, UnknownCause> _listFailures = [];
         private readonly HashSet<DateOnly> _placed = [];
         private readonly Dictionary<string, ReceiptPatientIdentity> _patients = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 患者の照会に答える番号（患者の登録の手段で置いた患者だけ。orca-adapter.md 4.5）。受付を置いたときに覚えた識別情報は、会計の照会には使うが、患者の照会には答えない。
+        /// </summary>
+        private readonly HashSet<string> _inquirable = new(StringComparer.Ordinal);
         private bool _unknownPatientsNotFound;
         private readonly List<MockInvoice> _invoices = [];
         private KnownCodes? _known;
@@ -608,12 +613,13 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             {
                 foreach (var patient in patients)
                 {
-                    _patients.TryAdd(patient.Patient.Value ?? throw new InvalidOperationException("患者番号が検証を経ていません。"), patient.Identity);
+                    var number = patient.Patient.Value ?? throw new InvalidOperationException("患者番号が検証を経ていません。");
+                    _patients.TryAdd(number, patient.Identity);
+                    _inquirable.Add(number);
                 }
             }
         }
 
-        /// <summary>患者の台帳に識別情報を置く（同じ患者番号があれば置き換える。レセコンの患者登録を模す）。</summary>
         /// <summary>台帳にない番号の照会に「いない」と答えるか（既定は「答えない」）。</summary>
         public void AnswerNotFoundForUnknownPatients()
         {
@@ -628,9 +634,9 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         {
             lock (_gate)
             {
-                var number = _patients.ContainsKey(asked.Value)
+                var number = _inquirable.Contains(asked.Value)
                     ? asked.Value
-                    : _patients.Keys.Order(StringComparer.Ordinal).FirstOrDefault(k => ExternalPatientNumber.TryParse(k, out var known) && known.IsSameNumberAs(asked));
+                    : _inquirable.Order(StringComparer.Ordinal).FirstOrDefault(k => ExternalPatientNumber.TryParse(k, out var known) && known.IsSameNumberAs(asked));
                 if (number is null)
                 {
                     return _unknownPatientsNotFound ? new ReceiptPatientOutcome.NotFound() : new ReceiptPatientOutcome.NotSupported();
@@ -641,11 +647,13 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
 
+        /// <summary>患者の台帳に識別情報を置く（同じ患者番号があれば置き換える。レセコンの患者登録を模す）。</summary>
         public void RegisterPatient(string number, ReceiptPatientIdentity identity)
         {
             lock (_gate)
             {
                 _patients[number] = identity;
+                _inquirable.Add(number);
             }
         }
 
@@ -745,6 +753,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                 _factsMissing.Clear();
                 _listFailures.Clear();
                 _patients.Clear();
+                _inquirable.Clear();
                 _invoices.Clear();
             }
         }

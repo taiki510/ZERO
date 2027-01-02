@@ -193,6 +193,7 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
     /// <summary>
     /// レセコンの患者の台帳に、患者番号の識別情報（氏名カナ・生年月日）を置く（レセコンでの患者登録を模す）。会計の結果の照会は、この識別情報を返す。
     /// レセコンの側の受付・置いた受付の識別情報は、作ったときに台帳に入る（最初の値）。ZERO から送った受付は識別情報を持たないので、この手段で置く。
+    /// 患者の照会（対応づけ・送る前の照らし。#1636）に答えるのは、この手段で置いた患者だけ。受付から入った識別情報には「照会に答えない」のまま。
     /// </summary>
     public void RegisterPatient(TenantId tenant, ExternalPatientNumber patient, ReceiptPatientIdentity identity)
     {

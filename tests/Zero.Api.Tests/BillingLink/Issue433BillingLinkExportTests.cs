@@ -245,7 +245,7 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
     {
         var root = new ZeroApiFactory();
         await root.InitializeAsync();
-        var target = new TargetSite(root, Clock);
+        var target = new TargetSite(root, Clock, new Dictionary<string, string?> { ["BillingLink:InquiryHold"] = InquiryHold }); // 照会の待ちも元と同じにする（#1636）
         _targets.Add(target);
         Assert.Equal(0, (await TenantExportTestBase.RunAsync(root.Database, "", "--migrate")).Exit);
         return target;
