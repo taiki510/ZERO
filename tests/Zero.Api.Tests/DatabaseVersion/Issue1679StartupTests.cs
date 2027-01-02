@@ -213,15 +213,16 @@ public sealed class Issue1679StartupTests
         var random = new Random(1679);
         var plan = new List<Mismatch>(); // 同じ食い違いの1回目は崩す、2回目は直す
         var open = new List<Mismatch>();
-        while (plan.Count < 16 || open.Count > 0)
+        var clean = 0; // 食い違いがなくなった回数
+        while (plan.Count < 16 || open.Count > 0 || clean < 2 || all.Any(m => !plan.Contains(m))) // どの食い違いも1回は試し、途中でも1回は全部直る
         {
             var next = open.Count > 0 && random.Next(2) == 0 ? open[random.Next(open.Count)] : all[random.Next(all.Length)];
             plan.Add(next);
             if (!open.Remove(next)) open.Add(next);
-            Assert.True(plan.Count < 100, "種 1679 の列が終わらない");
+            if (open.Count == 0) clean++;
+            Assert.True(plan.Count < 40, "種 1679 の列が長すぎる");
         }
 
-        Assert.All(all, m => Assert.Contains(m, plan)); // どの食い違いも1回は試す
         open.Clear();
         var done = new List<string>();
         foreach (var step in plan)

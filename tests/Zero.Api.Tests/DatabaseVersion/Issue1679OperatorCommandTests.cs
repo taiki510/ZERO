@@ -211,8 +211,10 @@ public sealed class Issue1679CoverageTests
     [Fact]
     public void UP04_every_operator_command_in_the_source_is_either_tried_or_one_of_the_three_exempt()
     {
-        // コマンドを足したら、照らしを通すのを既定とする（3.3）。ソースの "--名前" だけの文字列を拾う
-        var found = Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src", "Zero.Api"), "*.cs")
+        // コマンドを足したら、照らしを通すのを既定とする（3.3）。製品のソースの全部から、"--名前" だけの文字列を拾う（名前をモジュールの側に置くコマンドもある）
+        var source = Path.Combine(RepositoryRoot(), "src");
+        var found = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !Path.GetRelativePath(source, file).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
             .SelectMany(file => Regex.Matches(File.ReadAllText(file), "\"(--[a-z][a-z-]*)\"").Select(m => m.Groups[1].Value))
             .ToHashSet(StringComparer.Ordinal);
 
