@@ -253,11 +253,9 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
 
         // 時点の職種の細工のため、管理栄養士が職種を持たなかった間を変更の履歴に作る（NX3。変更は管理者二）
         Clock.Advance(TimeSpan.FromMinutes(1));
-        var gapStart = Clock.GetUtcNow();
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を外す）", Role.Clerk);
-        Clock.Advance(TimeSpan.FromMinutes(1));
+        var roleGapAt = await PassRoleGapAsync((s.Admin2, s.AdminStaff2));
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を戻す）", Role.Dietitian);
-        var roleGapAt = gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture);
 
         return new NgScenario(s, dietitian, eA, eB, q1, q2, q3, q4, g1, g1v1, g1v2, g2, g2v1, g3, g3v1, g4, g4v1, g5, g6, p1Version, roleGapAt);
     }
@@ -490,7 +488,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
     {
         foreach (var table in Tables.Append("patients.patient").Append("orders.nutrition_request"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>拒んだときの出力に、氏名・記録と依頼の文字・場面の ID・細工で書き換えた値を出さない（20.8）。</summary>

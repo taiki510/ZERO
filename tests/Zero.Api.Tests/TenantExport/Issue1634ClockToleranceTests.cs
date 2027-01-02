@@ -89,7 +89,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     // ======================= IR-7：実際にずれた時計 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData(5)]
     [InlineData(-5)]
@@ -159,7 +158,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData(true)]  // 行の後に職種を得た（アプリの時計が進んでいた）
     [InlineData(false)] // 行の前に職種を失った（アプリの時計が遅れていた）
@@ -189,7 +187,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     public async Task IR8_someone_who_never_held_the_role_is_refused_at_any_tolerance_without_the_guidance()
@@ -213,7 +210,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData("9")]
     [InlineData("1441")]
@@ -241,7 +237,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR8_the_day_an_insurance_was_checked_may_be_the_next_day_only_within_the_tolerance_of_midnight()
     {
@@ -270,7 +265,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR8_the_version_of_the_clinic_profile_uses_the_same_tolerance()
     {
@@ -341,7 +335,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     // 記録した職種と、1分だけずれて見える別の職種。職種を1つに合わせて優先の高い方に寄せる作りだと、後ろの2つの組（医師・事務が記録した行）を必ず拒む
     [InlineData(Kind.Preinterview, "nurse", "physician")]
@@ -378,7 +371,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     [InlineData(Kind.Preinterview, "nurse", "physician", "dietitian")]
@@ -404,7 +396,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData(Kind.Preinterview, "nurse", "physician")]
     [InlineData(Kind.Questionnaire, "nurse", "clerk")]
@@ -430,7 +421,6 @@ public sealed partial class Issue1634ClockToleranceTests : Issue1634ImportRetryT
 public sealed class Issue1634FollowUpClockToleranceTests : Issue949FollowUpExportTestBase
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR13_a_lab_followup_handled_just_before_the_recorded_role_change_is_imported_and_one_beyond_the_tolerance_is_refused()
     {

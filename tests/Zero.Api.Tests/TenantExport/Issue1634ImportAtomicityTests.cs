@@ -19,7 +19,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= IR-1：段ごとの失敗 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     public async Task IR1_a_failure_at_any_stage_leaves_every_table_as_before_and_the_same_export_is_imported_into_the_same_database_afterwards()
@@ -80,7 +79,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR1_an_export_refused_before_the_import_starts_writes_nothing_not_even_the_import_record()
     {
@@ -101,7 +99,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= IR-2：途中で接続が切れる =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR2_a_connection_killed_in_the_middle_of_the_data_leaves_nothing_and_the_import_can_be_run_again()
     {
@@ -133,7 +130,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR2_an_import_whose_end_was_never_recorded_is_reported_and_does_not_block_the_next_import()
     {
@@ -156,7 +152,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= IR-3：コミットの結果が分からない =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData(true)]
     [InlineData(false)]
@@ -210,7 +205,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= IR-4：拒まれた書き出しの後に、正しい書き出し =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR4_after_a_refused_export_a_correct_export_with_other_master_versions_is_imported_without_leftover_masters()
     {
@@ -244,7 +238,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= IR-5：既にある医療機関を指したら、何も変えない =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     [InlineData("in-use")]
@@ -302,7 +295,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR5_the_refusal_tells_the_export_already_in_from_another_export_and_from_altered_files()
     {
@@ -400,7 +392,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     public async Task IR6_while_an_import_runs_it_is_invisible_others_can_write_and_a_second_import_of_it_is_refused()
@@ -448,7 +439,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR6_two_simultaneous_imports_of_the_same_export_end_with_one_import_and_the_later_one_learns_it_is_in()
     {
@@ -483,7 +473,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     private static partial Regex OwnConnectionOrCommit();
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public void IR9_no_import_part_of_any_module_opens_a_connection_or_commits()
     {
@@ -501,7 +490,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [InlineData("commit")]
     [InlineData("new-transaction")]
@@ -552,7 +540,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR11_the_import_record_is_append_only_even_for_the_owner_and_closed_to_the_application()
     {
@@ -579,7 +566,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     public async Task IR11_the_import_record_accepts_only_the_documented_values_and_one_end_per_import()
     {
@@ -637,7 +623,6 @@ public sealed partial class Issue1634ImportAtomicityTests : Issue1634ImportRetry
     // ======================= 操作の順番を入れ替えても成り立つ（design-and-verification.md 3.5） =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-043")]
     [Trait("Req", "NFR-015")]
     [InlineData(16341)]

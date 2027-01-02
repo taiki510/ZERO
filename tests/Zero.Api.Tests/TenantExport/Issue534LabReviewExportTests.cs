@@ -221,12 +221,12 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         DateTime.ParseExact((string)timestamp!, Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).Add(by)
             .ToString(Ts, CultureInfo.InvariantCulture);
 
-    /// <summary>何も書かれていない（医療機関を作った後の手順5で拒んだので、医療機関の行は無効のまま残る）。</summary>
+    /// <summary>何も書かれていない（医療機関の行もない。取り込みは1つのトランザクションなので、拒めば全部が取り消される。#1634）。</summary>
     private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in ReviewTables.Append("orders.lab_report").Append("patients.patient"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     // ======================= 往復 =======================

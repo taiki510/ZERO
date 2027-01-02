@@ -429,13 +429,11 @@ public abstract class Issue949FollowUpExportTestBase : TenantExportTestBase
         await ImportReportAsync(g, "E-5", p2, g.OrderB, "6.30", otherKana: true);
         await OkJsonAsync(await BlockedAckRawAsync(g.Reviewer, h1, p1, re));
 
-        var gapStart = Clock.GetUtcNow();
         await PutRolesAsync(g.S.Admin2, g.InstructorStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);
-        Clock.Advance(TimeSpan.FromMinutes(1));
+        var roleGapAt = await PassRoleGapAsync((g.S.Admin2, g.S.AdminStaff2), (g.S.Admin1, g.S.AdminStaff1));
         await PutRolesAsync(g.S.Admin2, g.InstructorStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
 
-        var x = new Fx(g, ra, re, f1, f2, f3, f4, f5, f6, g1, g2, g3, h1, a1, a2, x1, c1, x2, c2, await CompletionOfAsync(f2), x6, gc1, gx1, ga2,
-            gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture));
+        var x = new Fx(g, ra, re, f1, f2, f3, f4, f5, f6, g1, g2, g3, h1, a1, a2, x1, c1, x2, c2, await CompletionOfAsync(f2), x6, gc1, gx1, ga2, roleGapAt);
 
         // 場面がそろったこと（6.1 の状態。7表の行の数は使う試験が見る）
         foreach (var (followUp, state) in new[]
@@ -519,7 +517,7 @@ public abstract class Issue949FollowUpExportTestBase : TenantExportTestBase
             if (output.Contains("PostgresException", StringComparison.Ordinal)) Fail("アプリの確かめより先に DB の例外で止まった");
             foreach (var table in FollowUpTables.Append("orders.lab_result_link").Append("orders.lab_result_review").Append("patients.patient"))
                 if (await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", x.G.Tenant)) != 0) Fail($"{table} に行が入った");
-            if (await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", x.G.Tenant)) != 0) Fail("医療機関が使える状態になった");
+            if (await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", x.G.Tenant)) != 0) Fail("医療機関の行が残った");
             foreach (var value in x.Ids.Concat(foreignIds ?? []).Concat(ChangedValues(folder, tampered)).Distinct())
                 if (output.Contains(value, StringComparison.OrdinalIgnoreCase)) Fail($"出力に値が出た：{value}");
         }

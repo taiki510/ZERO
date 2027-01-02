@@ -152,7 +152,7 @@ public sealed class Issue556LegacyOtherWithoutNoteTests : TenantExportTestBase
             Assert.True(!output.Contains(fragment, StringComparison.Ordinal), $"出力に DB の例外が出た：{fragment}");
         foreach (var table in Tables)
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table.Table} WHERE tenant_id = @t", ("t", s.Tenant.Id)));
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", s.Tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", s.Tenant.Id)));
     }
 
     private async Task<(Scenario S, LegacyRows Rows)> SeedLegacyAsync()

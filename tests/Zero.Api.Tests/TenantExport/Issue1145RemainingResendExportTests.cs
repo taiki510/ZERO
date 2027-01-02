@@ -138,7 +138,7 @@ public sealed class Issue1145RemainingResendExportTests : Issue949FollowUpExport
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
         foreach (var table in Tables.Append("patients.patient"))
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", g.Tenant)));
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", g.Tenant)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", g.Tenant)));
         foreach (var value in new[] { staff.StaffId.ToString(), g.InstructorStaff.StaffId.ToString(), s.A, s.X, g.P1, g.P2, "SPC-", "架空 医師三", "カクウ" })
             Assert.DoesNotContain(value, output, StringComparison.OrdinalIgnoreCase);
     }

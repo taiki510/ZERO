@@ -272,7 +272,7 @@ public sealed class Issue434ExportTests : Issue434Base, IAsyncLifetime
 
             Assert.True(exit != 0, $"{name}：拒まれなかった");
             Assert.True(output.Contains(rule, StringComparison.Ordinal), $"{name}：規則 {rule} で拒まれなかった（出力：{output}）");
-            Assert.True((await TextsOnAsync(target.Database, "SELECT id::text FROM tenancy.tenant WHERE status = 'active'")).Count == 0, $"{name}：医療機関が有効になった");
+            Assert.True((await TextsOnAsync(target.Database, "SELECT id::text FROM tenancy.tenant")).Count == 0, $"{name}：医療機関の行が残った");
             Assert.True((await TextsOnAsync(target.Database, "SELECT id::text FROM billing_link.submission UNION ALL SELECT id::text FROM billing_link.auto_send_request")).Count == 0,
                 $"{name}：会計連携の行が残った");
         }

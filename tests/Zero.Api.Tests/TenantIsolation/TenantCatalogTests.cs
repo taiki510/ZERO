@@ -15,6 +15,8 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     {
         ["platform.instance"] = "システム全体で1行（docs/specs/m2-modules.md 5節）",
         ["tenancy.tenant"] = "医療機関の台帳そのもの（設計メモ 4.1節）",
+        // #1634。所有者の接続の運用者の手順だけが読み書きし、zero_app には何の権限も与えない。失敗した取り込みの医療機関は台帳にない。医療機関のデータは入らない（ID と規則の符号だけ）。
+        ["tenancy.import_event"] = "医療機関の取り込みの記録（docs/specs/tenant-import-retry.md 6.1節）",
         // 監査の「医療機関に結びつかない事象」の表は、#86 で名前を決めてここに足す（m2-modules.md 6節）。
     };
 

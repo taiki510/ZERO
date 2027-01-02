@@ -266,7 +266,7 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
         Assert.True(output.Contains($"規則 {rule} ", StringComparison.Ordinal), $"{tamper}：規則 {rule} で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：ファイルと行の番号が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
-        Assert.Equal(0, await CountOnAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", a.S.Tenant.Id));
+        Assert.Equal(0, await CountOnAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", a.S.Tenant.Id));
         foreach (var table in new[] { "billing_link.submission", "billing_link.submission_lab_item", "billing_link.submission_nutrition_item", "billing_link.manual_resolution", "patients.patient" })
             Assert.True(await CountOnAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", a.S.Tenant.Id) == 0, $"{tamper}：{table} に行が入った");
         Assert.DoesNotContain(a.X.PatientId, output, StringComparison.Ordinal);

@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.TenantExport;
 public sealed class Issue1634ImportRoleTests : Issue1634ImportRetryTestBase
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR10_clinic_rows_are_written_as_the_application_role_and_only_the_register_masters_and_import_record_as_the_owner()
     {
@@ -54,7 +53,6 @@ public sealed class Issue1634ImportRoleTests : Issue1634ImportRetryTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR10_while_rows_are_imported_other_clinics_cannot_be_read_or_written_and_append_only_rows_cannot_be_changed()
     {
@@ -113,7 +111,6 @@ public sealed class Issue1634ImportRoleTests : Issue1634ImportRetryTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     [InlineData("RESET ROLE")]
     [InlineData("SET LOCAL ROLE NONE")]
@@ -159,7 +156,6 @@ public sealed class Issue1634ImportRoleTests : Issue1634ImportRetryTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR10_an_import_configured_with_a_login_other_than_the_owner_is_stopped_before_anything_is_written()
     {
@@ -208,7 +204,6 @@ public sealed class Issue1634ImportRoleServerWideTests : Issue1634ImportRetryTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR10_an_import_without_the_role_membership_is_stopped_before_anything_is_written_and_told_to_run_the_bootstrap_again()
     {
@@ -236,7 +231,6 @@ public sealed class Issue1634ImportRoleServerWideTests : Issue1634ImportRetryTes
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     [InlineData("SUPERUSER")]
     [InlineData("BYPASSRLS")]
@@ -268,7 +262,6 @@ public sealed class Issue1634ImportRoleServerWideTests : Issue1634ImportRetryTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015")]
     public async Task IR10_running_the_bootstrap_twice_leaves_one_membership_that_neither_inherits_nor_can_be_handed_on()
     {

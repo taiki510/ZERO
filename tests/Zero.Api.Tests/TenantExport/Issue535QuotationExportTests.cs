@@ -88,7 +88,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
         foreach (var secret in secrets) Assert.DoesNotContain(secret, IdentifierNoise.StripTimingFractions(output), StringComparison.OrdinalIgnoreCase);
         foreach (var table in new[] { DraftTable, VersionTable, "records.record_draft", "records.clinical_record", "patients.patient" })
             Assert.True((await TextsAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", q.Tenant))).Single() == "0", $"{table} に行が入った");
-        Assert.Equal("0", (await TextsAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", q.Tenant))).Single());
+        Assert.Equal("0", (await TextsAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", q.Tenant))).Single());
     }
 
     // ---------- 場面 ----------

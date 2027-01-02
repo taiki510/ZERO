@@ -453,6 +453,22 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     // ---- 架空の場面（7.3節。通常の API で作る） ----
 
     /// <summary>場面の中の ID（細工の試験と、使う形での確かめが読む）。</summary>
+    /// <summary>職種を外して戻すまでの間（アプリの時計）。時計のずれの幅（前後10分。#1634、tenant-import-retry.md 7.2節）の外にも、職種を持たない時点ができる長さにする。</summary>
+    private static readonly TimeSpan RoleGap = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// 職種を外した後に時計を進め、職種を持たない間の真ん中の時刻（前後の変更のどちらからも15分）を返す。無操作の失効（既定10分）より長く進めるので、
+    /// 後で使う職員はここでログインし直す。
+    /// </summary>
+    protected async Task<string> PassRoleGapAsync(params (Browser Browser, TestStaff Staff)[] stayLoggedIn)
+    {
+        var middle = Clock.GetUtcNow() + (RoleGap / 2);
+        Clock.Advance(RoleGap);
+        foreach (var (browser, staff) in stayLoggedIn)
+            Assert.Equal(HttpStatusCode.OK, (await browser.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
+        return middle.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+    }
+
     protected sealed record Scenario(
         Setup Setup, TestTenant Tenant, string Marker, int Slot,
         Browser Admin1, Browser Admin2, TestStaff AdminStaff1, TestStaff AdminStaff2,
