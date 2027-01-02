@@ -75,6 +75,7 @@
 | [0067](0067-screen-user-match-on-every-authenticated-request.md) | 画面が表示している利用者を、認証の要る全部の要求（読みを含む）でヘッダーに申告させ、セッションの利用者（医療機関を含む）と違えば共通の入口で断る。1回のページの読み込みは1人の利用者にだけ結び付ける | 採用 | #1287（設計メモ `docs/specs/session-user-match.md`） |
 | [0068](0068-lab-order-number-and-specimen-collection.md) | 検査の指示に短い依頼番号（検査用の数字つき）を付けて結果の照合のキーにし、採取は検体の種類ごとの追記だけの行で持つ。取り違えは採取とは別の行に持ち、その記録がある指示には自動で結び付けない。提出の記録と、採取をきっかけにした会計への送信は後に回す | 提案 | #1629（設計メモ `docs/specs/specimen-collection.md`。ADR-0045 の決定4の照合に番号の読み方と条件を足す） |
 | [0069](0069-import-in-one-transaction-with-role-switch.md) | 医療機関の取り込みの書き込みを1つのトランザクションにし（失敗しても何も残さず、消す口を作らない）、所有者の接続の中でデータを書く間だけ実行用の役割に切り替える | 提案 | #1634（設計メモ `docs/specs/tenant-import-retry.md`。ADR-0028 の決定7と ADR-0039 の決定3を改め、ADR-0013 の初期化に所属を1つ足す） |
+| [0071](0071-restored-environment-gates.md) | 戻した環境を DB 自身に見分けさせ、確かめが済むまで門を閉じる | 採用 | #1643（設計メモ `docs/specs/db-backup-restore.md` 5・6節） |
 
 ## 書き方
 

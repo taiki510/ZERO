@@ -43,7 +43,7 @@
 2. ロールを作るか、`ALTER ROLE` で属性を直す。同じサーバーで初期化が同時に走ると `CREATE ROLE` が重複の誤り（SQLSTATE 42710）に、`ALTER ROLE`・`GRANT` が「tuple concurrently updated」（XX000）になりうる。42710 は「既にある」として続ける。同時実行そのものは 6.1 の仕組みで避ける。
 3. 所属をそろえ、余分な所属を取り除く。
 4. DB単位の権限と `public` スキーマの権限をそろえる。
-5. パスワード：環境変数 `ZERO_DB_OWNER_PASSWORD`・`ZERO_DB_APP_PASSWORD`（または `_FILE` の付いた名前で指すファイル）があるときだけ設定し、LOGIN にする。起動引数では受け取らない（プロセスの一覧に出るため。`docs/process/lessons.md`）。平文がサーバーの記録に残らないよう、SCRAM-SHA-256 の検証子を .NET の標準機能（PBKDF2・HMAC）で作って `PASSWORD 'SCRAM-SHA-256$…'` で送る。作れないことが分かったら、パスワードの設定はこの手順から外し、運用の手順書に回す（その場合もアプリはパスワードを記録に出さない）。
+5. パスワード：環境変数 `ZERO_DB_OWNER_PASSWORD`・`ZERO_DB_APP_PASSWORD`（または `_FILE` の付いた名前で指すファイル）があるときだけ設定し、LOGIN にする。バックアップを取る役割 `zero_backup` は `ZERO_DB_BACKUP_PASSWORD`（#1643。属性と所属は ADR-0013 の役割の表、使い方は `db-backup-restore.md` 3.2）。起動引数では受け取らない（プロセスの一覧に出るため。`docs/process/lessons.md`）。平文がサーバーの記録に残らないよう、SCRAM-SHA-256 の検証子を .NET の標準機能（PBKDF2・HMAC）で作って `PASSWORD 'SCRAM-SHA-256$…'` で送る。作れないことが分かったら、パスワードの設定はこの手順から外し、運用の手順書に回す（その場合もアプリはパスワードを記録に出さない）。
 6. 実行した内容をロールの名前だけで記録に出す（パスワードは出さない）。
 
 DBそのものの作成は初期化に含めない（環境ごとに作り方が違うため。テストは `TestDatabase` が作る）。拡張機能（`CREATE EXTENSION`）が要るようになったら、管理用の権限が要るので初期化に足す。
