@@ -190,9 +190,18 @@ public sealed class PatientsDatabaseTests(ZeroApiFactory factory) : IClassFixtur
         }
 
         // 連番の表は患者の情報でなく、医療機関ごとの1行（患者を指す列を持たない）なので除く。
-        Assert.Contains("patients.patient_number_counter", tables);
-        var unreachable = tables.Where(t => t != "patients.patient_number_counter" && t != "patients.patient" && !Reaches(t, [])).ToList();
-        Assert.Equal(16, tables.Count); // #87 の7表と、#89 の5表（patient-background.md 4節）と、#90 の4表（insurance.md 4節）
+        // 患者番号を確かめた記録（#1643、db-backup-restore.md 6.3）も、医療機関と回ごとの1行で、患者を指す列を持たない。
+        string[] withoutPatient = ["patients.patient_number_counter", "patients.patient_number_recovery"];
+        Assert.Superset(withoutPatient.ToHashSet(), tables.ToHashSet());
+        // 除いてよい理由（患者を指す列がない）が、列を足した後も成り立つこと。
+        await using (var command = new NpgsqlCommand("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'patients' AND 'patients.' || table_name = ANY (@tables) AND column_name LIKE '%patient%'", admin))
+        {
+            command.Parameters.AddWithValue("tables", withoutPatient);
+            Assert.Equal(0L, await command.ExecuteScalarAsync(Ct));
+        }
+
+        var unreachable = tables.Where(t => !withoutPatient.Contains(t) && t != "patients.patient" && !Reaches(t, [])).ToList();
+        Assert.Equal(17, tables.Count); // #87 の7表と、#89 の5表（patient-background.md 4節）と、#90 の4表（insurance.md 4節）と、#1643 の1表
         Assert.Empty(unreachable);
 
         bool Reaches(string table, HashSet<string> seen) =>

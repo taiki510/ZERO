@@ -69,7 +69,7 @@ public sealed class Issue1643BackupRoleTests : RecoveryTestBase
             // 権限：どの表・列・順序にも書けず、どのスキーマにも作れない
             Assert.Equal(DBNull.Value, await IsolationDb.ScalarAsync(backup,
                 $"SELECT string_agg(c.oid::regclass::text, ', ') {OurTables} AND c.relkind IN ('r', 'p') AND (has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER, REFERENCES') OR has_any_column_privilege(c.oid, 'INSERT, UPDATE, REFERENCES'))"));
-            Assert.Equal(DBNull.Value, await IsolationDb.ScalarAsync(backup, $"SELECT string_agg(c.oid::regclass::text, ', ') {OurTables} AND c.relkind = 'S' AND has_sequence_privilege(c.oid, 'USAGE, UPDATE')"));
+            Assert.Equal(DBNull.Value, await IsolationDb.ScalarAsync(backup, $"SELECT string_agg(c.oid::regclass::text, ', ') {OurTables} AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'USAGE, UPDATE') ELSE false END")); // CASE：AND だけだと、順序でないものにも評価されて 42809 になる
             Assert.Equal(DBNull.Value, await IsolationDb.ScalarAsync(backup, "SELECT string_agg(nspname, ', ') FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' AND has_schema_privilege(oid, 'CREATE')"));
             Assert.Equal(DBNull.Value, await IsolationDb.ScalarAsync(backup,
                 "SELECT string_agg(p.oid::regprocedure::text, ', ') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prosecdef AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' AND has_function_privilege(p.oid, 'EXECUTE')"));

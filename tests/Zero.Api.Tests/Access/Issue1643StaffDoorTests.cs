@@ -401,6 +401,7 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
         await site.ForceAsync(
             """
             CREATE FUNCTION audit.zz_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit is broken for the test'; END $$;
+            REVOKE ALL ON FUNCTION audit.zz_test_refuse() FROM PUBLIC; -- 残すと、起動時の確かめ（DatabaseRoleGuard）がアプリを止める
             CREATE TRIGGER zz_test_refuse BEFORE INSERT ON audit.audit_entry FOR EACH ROW EXECUTE FUNCTION audit.zz_test_refuse();
             """);
         var before = await site.SnapshotAsync(clinic.Tenant);

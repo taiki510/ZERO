@@ -220,13 +220,15 @@ describe('#1643 E-5・E-6 見直し中の管理者の画面（画面の設計 4�
   ])('%s：「職員の管理」から始まり、左の列は決めた4つだけで、使えない口を読みに行かない', async (_, roles, restoredTo) => {
     const server = await start(reviewing(restoredTo, roles), {
       'GET /api/patients/registration-status': notOpen, 'POST /api/patients/search': notOpen,
-      'GET /api/auth/notices/count': () => json({ count: 0 }),
-      'GET /api/admin/staff-changes': () => json({ items: [] }),
+      // 応答の形は UserNotices.cs・StaffChanges.cs の本物と同じ（staff-administration.md 6.2・6.5）
+      'GET /api/auth/notices/count': () => json({ unacknowledged: 0, pendingApprovals: 2 }),
+      'GET /api/admin/staff-changes': () => json({ changes: [], selfApproval: false }),
     }, notOpen)
 
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('職員の管理'))
-    const items = within(await nav()).getAllByRole('button').map((b) => squash(b.textContent).replace(/[（(]?\d+件[）)]?$/, ''))
-    expect(items).toEqual(['職員の管理', '申請', '管理者権限の一覧', '安全設定の確かめ'])
+    // 「申請」には承認待ちの件数が付く（staff-administration.md 20.2。0件でも、読めないときも文が付くので、読めた数で照らす）
+    const column = await nav()
+    await waitFor(() => expect(within(column).getAllByRole('button').map((b) => squash(b.textContent))).toEqual(['職員の管理', '申請（承認待ち2件）', '管理者権限の一覧', '安全設定の確かめ']))
     fireEvent.keyDown(document.body, { key: 'F2' }) // 患者を探す操作は効かない
     await settle()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('職員の管理')

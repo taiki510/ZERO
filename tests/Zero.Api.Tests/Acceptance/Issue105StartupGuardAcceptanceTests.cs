@@ -43,7 +43,9 @@ public sealed class Issue105StartupGuardAcceptanceTests : IAsyncLifetime
         }
         finally
         {
-            await fixture.AsAdminAsync("ALTER SCHEMA platform OWNER TO zero_owner; ALTER TABLE platform.instance OWNER TO zero_owner");
+            // スキーマの所有者を zero_app にすると、zero_app への USAGE の付与は所有者の権限にまとめられ、所有者を戻したときに消える。
+            // 起動時の確かめは platform の表（環境の記録。#1643）も見るので、移行が与えた USAGE まで元に戻す。
+            await fixture.AsAdminAsync("ALTER SCHEMA platform OWNER TO zero_owner; ALTER TABLE platform.instance OWNER TO zero_owner; GRANT USAGE ON SCHEMA platform TO zero_app");
         }
         Assert.Null(fixture.StartAsApp()); // 戻せば起動できる
     }

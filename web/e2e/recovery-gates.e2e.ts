@@ -187,6 +187,9 @@ test('#1643 E-7：開いた時点の知らせと、全部の欄を埋めた 409 
   await submit.click()
   await expectStopped('409 の後 ')
   await submit.click()
+  // 候補の画面が出た直後1秒の押しは受けない（#820 の画面の設計6節）ので、読む間を置いてから押す（patients.e2e.ts と同じ）。
+  await expect(button(page, '別人として登録する')).toBeVisible()
+  await page.waitForTimeout(1200)
   await button(page, '別人として登録する').click()
   await expectStopped('候補を見た後の 409 の後 ')
 })

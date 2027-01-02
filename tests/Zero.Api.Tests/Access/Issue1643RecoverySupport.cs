@@ -323,6 +323,7 @@ internal sealed class RecoverySite : IAsyncDisposable
             builder.UseSetting("ConnectionStrings:ZeroMigration", site.Database.OwnerConnectionString);
             builder.UseSetting("Database:MigrateOnStartup", "false");
             builder.UseSetting("Zero:LoginSourceCleanup:Enabled", "false");
+            builder.UseSetting("Zero:LoginProtection:PerLoginIdPermitLimit", "1000"); // 続けての失敗を門まで届かせる（利用者IDごとの回数の制限の 429 は LoginEntranceProtectionTests）
             builder.UseSetting("BillingLink:Automation:Enabled", "false");
             builder.UseSetting("BillingLink:Adapter", "mock");
             builder.ConfigureServices(services =>
