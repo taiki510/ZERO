@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Authorization;
 using Zero.Api.Tests.TenantIsolation;
 using Zero.Modules.Access;
 using N = Zero.Api.Tests.Orders.Issue1629OrderNumbers;
@@ -236,7 +237,7 @@ public sealed class Issue1629FindAndPrintAcceptanceTests : Issue1629SpecimenTest
     // ======================= SC-13：権限・未認証・開く理由 =======================
 
     /// <summary>5つの口。どれも正しい中身で、医師・看護師が並びの順に送れば通る（認可が抜ければ、書き込みまで進む）。</summary>
-    private static async Task<(string Name, string Path, JsonObject Body)[]> CallsAsync(ScCtx x)
+    private async Task<(string Name, string Path, JsonObject Body)[]> CallsAsync(ScCtx x)
     {
         var (o, collection) = (await OrderAsync(x, x.P1, x.E1), "");
         collection = await CollectOneAsync(x.Nurse, o);

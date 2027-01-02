@@ -141,12 +141,12 @@ public sealed class Issue1629SpecimenExportTests : TenantExportTestBase
     public async Task SC14_collections_voids_and_mixups_in_every_order_of_recording_survive_export_import_and_export()
     {
         var x = await SceneAsync();
-        var before = await SnapshotAsync(Root.Database, x.Tenant);
+        var before = await SpecimenRowsAsync(Root.Database, x.Tenant);
         // 場面に、設計メモが挙げた形が1件ずつある（前提）
         Assert.Equal((13, 6, 7), (before.Count(r => r.StartsWith(Tables[0] + " ", StringComparison.Ordinal)), before.Count(r => r.StartsWith(Tables[1] + " ", StringComparison.Ordinal)), before.Count(r => r.StartsWith(Tables[2] + " ", StringComparison.Ordinal))));
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal([13, 6, 7], Files.Select(f => RowsOf(folder, f).Count));
-        Assert.Equal(before, await SnapshotAsync(target.Database, x.Tenant));
+        Assert.Equal(before, await SpecimenRowsAsync(target.Database, x.Tenant));
 
         var (doctor, _) = await ReissueAndLoginAsync(target, x.S.Tenant, x.S.AdminStaff1.User.UserId, x.S.AdminStaff1.User.DisplayName);
         var second = await ExportOkAsync(x.S.Tenant, target.Database);
@@ -293,7 +293,7 @@ public sealed class Issue1629SpecimenExportTests : TenantExportTestBase
     private async Task<string> ReportIdAsync(Guid tenant, string accession) =>
         (await TextsAsync(Root.Database, "SELECT id::text FROM orders.lab_report WHERE tenant_id = @t AND accession_no = @a", ("t", tenant), ("a", accession))).Single();
 
-    private static async Task<List<string>> SnapshotAsync(TestDatabase db, Guid tenantId)
+    private static async Task<List<string>> SpecimenRowsAsync(TestDatabase db, Guid tenantId)
     {
         var rows = new List<string>();
         foreach (var table in Tables)
