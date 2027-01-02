@@ -130,7 +130,7 @@ exec docker compose -p "$project" --env-file "$dir/$name.env" -f deploy/compose.
 
 ```sh
 ZERO_PROJECT=zero-new
-ZERO_IMAGE=zero:<コミットの先頭12桁>
+ZERO_IMAGE=zero-release:<リリースの名前>
 ZERO_PORT=8081
 ZERO_ADMIN_PASSWORD=<openssl rand -hex 24 の出力>
 ZERO_OWNER_PASSWORD=<別の値>
@@ -162,29 +162,41 @@ docker inspect --format '{{.Image}}' <上で出たコンテナの名前>
 
 ### 3.2 先のイメージを作る
 
-使うコミットは、main にあり、CI がすべて通ったものにする。
+使うコミットは、main にあり、CI がすべて通ったものにする。作り方の正本は `release.md` 1節。
 
 ```sh
 git fetch origin
 git checkout <コミット>
-git status --porcelain
-git rev-parse HEAD
-docker build -f deploy/Dockerfile --label org.opencontainers.image.revision=<コミットの40桁> -t zero:<コミットの先頭12桁> .
-docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' zero:<コミットの先頭12桁>
+scripts/release.sh build <リリースの名前> --since <前のリリースの名前か none>
+scripts/release.sh check <リリースの名前>
 ```
 
-- `git status --porcelain` は何も出ないこと。出たら、コミットにない変更がイメージに混ざる。
-- 最後の行の `sha256:…` とコミットを、引っ越しの記録に書く。段10で、動いているものと照らす。
+できた `~/zero-releases/<リリースの名前>/` を先のサーバーに置き、次を打つ。元のサーバーも同じリリースから動いているなら、そのフォルダを写せばよい（作り直さない。OS の部品の版が変わりうる）。
+
+```sh
+cd ~/zero-releases/<リリースの名前>
+sha256sum --check --strict SHA256SUMS
+docker load -i image.tar
+docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' zero-release:<リリースの名前>
+jq -r '.commit, .imageId' release.json
+jq -c '.tenantExport.writes, .database.migrations' data-formats.json
+cd -
+```
+
+- `sha256sum` は、すべて `OK` と出ること。
+- `docker image inspect` の `sha256:…` とコミットを、引っ越しの記録に書く。段10で、動いているものと照らす。コミットが `release.json` と同じであること。
+- 作業コピーも、同じコミットにしておく（構成ファイルとマスタの一覧を、ここから読む）。
 
 ## 4. 先の環境を作る
 
 ```sh
 docker volume ls --filter name=<先のプロジェクト名>
+docker ps -a --filter name=<先のプロジェクト名>
 ~/zero-move/z new config --quiet
 ~/zero-move/z new run --rm app-migrate
 ```
 
-1. 1行目で、見出しのほかに何も出ないこと。出たら、前に作った DB が残っている。別のプロジェクト名にする。
+1. 1・2行目で、見出しのほかに何も出ないこと。出たら、前に作った DB が残っている。別のプロジェクト名にする。
 2. 最後に「移行しました。」と出ること。DB の利用者と表ができた。
 
 **アプリはまだ起動しない。** 医療機関も作らない（取り込みが作る。`--create-tenant` で作ると、取り込みが拒まれる）。
@@ -297,7 +309,9 @@ docker volume ls --filter name=<予行のプロジェクト名>
 docker ps -a --filter name=<予行のプロジェクト名>
 ```
 
-`--profile app` を付ける（付けないと、初期化と移行のコンテナが残る）。最後の2行で、見出しのほかに何も出ないこと。**`check-export` を残すと、9節の書き出しが「空でないフォルダ」として断られる。**拒まれてやり直すときも、ここから始める（今の取り込みは、途中で失敗すると無効の医療機関が残り、同じ DB ではやり直せない。#1634 の後は、同じ DB でやり直せる）。
+`--profile app` を付ける（付けないと、初期化と移行のコンテナが残る）。最後の2行で、見出しのほかに何も出ないこと。**`check-export` を残すと、9節の書き出しが「空でないフォルダ」として断られる。**
+
+拒まれてやり直すときも、ここから始める（今の取り込みは、途中で失敗すると無効の医療機関が残り、同じ DB ではやり直せない。#1634 の後は、同じ DB でやり直せる）。
 
 ## 7. 元を止めて無効にし、書き出す
 
