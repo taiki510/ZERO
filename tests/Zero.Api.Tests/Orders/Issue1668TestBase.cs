@@ -191,10 +191,15 @@ public abstract class Issue1668TestBase : Issue532LabTestBase
     {
         await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
-#pragma warning disable CA2100 // この試験の中で組み立てた文だけ
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>断られるはずの文を流し、DB が返した SQLSTATE を返す。</summary>
+    private protected static async Task<string> RefusedSqlStateAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        return (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct))).SqlState;
     }
 
     // ---- 診療の場面（見本のマスタで） ----

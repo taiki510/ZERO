@@ -294,11 +294,8 @@ public sealed class Issue1668MasterLoadTests : Issue1668TestBase
                     await set.ExecuteNonQueryAsync(Ct);
                 }
 
-#pragma warning disable CA2100 // 表の名前は上の一覧だけ
-                await using var command = new NpgsqlCommand(statement, owner, tx);
-#pragma warning restore CA2100
-                var error = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct));
-                Assert.True(error.SqlState == OrdersModule.MasterImmutableSqlState, $"{statement}：{error.SqlState}");
+                var state = await RefusedSqlStateAsync(owner, tx, statement);
+                Assert.True(state == OrdersModule.MasterImmutableSqlState, $"{statement}：{state}");
             }
         }
 
@@ -394,11 +391,8 @@ public sealed class Issue1668MasterLoadTests : Issue1668TestBase
                  })
         {
             await using var tx = await app.BeginTransactionAsync(Ct);
-#pragma warning disable CA2100 // 上の一覧の文だけ
-            await using var command = new NpgsqlCommand($"SET LOCAL ROLE zero_app; {statement}", app, tx);
-#pragma warning restore CA2100
-            var error = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct));
-            Assert.True(error.SqlState == PostgresErrorCodes.InsufficientPrivilege, $"{statement}：{error.SqlState}");
+            var state = await RefusedSqlStateAsync(app, tx, $"SET LOCAL ROLE zero_app; {statement}");
+            Assert.True(state == PostgresErrorCodes.InsufficientPrivilege, $"{statement}：{state}");
         }
 
         await AssertUnchangedSinceAsync(before, "アプリの接続");
