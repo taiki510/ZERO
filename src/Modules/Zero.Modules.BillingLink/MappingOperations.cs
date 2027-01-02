@@ -32,6 +32,44 @@ internal sealed class MappingOperations(
 
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が対応表の操作を呼びました。");
 
+    // ---- 対応づけの画面の一覧 ----
+
+    /// <summary>
+    /// 管理者の対応づけの画面（#1641）の一覧。対応のない診療科・医師も返す。診療科は使わないものも含み（表示の順）、医師は医師の職種を持つ職員の全部
+    /// （利用停止・無効も含む。対応づけが通すのと同じ範囲）と、対応があるが職種を外れた職員。権限は対応づけと同じ <c>billing.mapping.manage</c>。
+    /// </summary>
+    public async Task<IResult> ListMappingsAsync(CancellationToken ct)
+    {
+        var departmentLinks = (await ledger.ListDepartmentLinksAsync(ct)).ToDictionary(r => r.Key);
+        var physicianLinks = (await ledger.ListPhysicianLinksAsync(ct)).ToDictionary(r => r.Key);
+        var allDepartments = await departments.ListAsync(ct);
+        var physicians = await staff.ListPhysicianRoleStaffAsync([.. physicianLinks.Keys.Select(StaffId.From)], ct);
+        var names = await staff.GetDisplayNamesAsync([.. departmentLinks.Values.Concat(physicianLinks.Values).Select(r => r.LinkedBy)], ct);
+        await unitOfWork.RollbackAsync(ct);
+
+        object? Link(CurrentMapping? row, Func<CurrentMapping, object> project) => row is null ? null : project(row);
+        object By(CurrentMapping row) => new { staffId = row.LinkedBy.Value, displayName = names.TryGetValue(row.LinkedBy, out var name) ? name : null };
+        return Results.Ok(new
+        {
+            departments = allDepartments.Select(d => new
+            {
+                departmentId = d.DepartmentId.Value,
+                name = d.Name,
+                active = d.Active,
+                link = Link(departmentLinks.GetValueOrDefault(d.DepartmentId.Value), r => new { receiptDepartmentCode = r.ReceiptCode, linkedAt = r.LinkedAt, linkedBy = By(r) }),
+            }).ToList(),
+            physicians = physicians.Select(p => new
+            {
+                staffId = p.StaffId.Value,
+                displayName = p.DisplayName,
+                userId = p.UserId,
+                usageStatus = p.UsageStatus,
+                isPhysician = p.IsPhysician,
+                link = Link(physicianLinks.GetValueOrDefault(p.StaffId.Value), r => new { receiptPhysicianCode = r.ReceiptCode, linkedAt = r.LinkedAt, linkedBy = By(r) }),
+            }).ToList(),
+        });
+    }
+
     // ---- 医師 ----
 
     public async Task<IResult> ListPhysiciansAsync(CancellationToken ct)
@@ -47,7 +85,7 @@ internal sealed class MappingOperations(
 
     private async Task<IResult> LinkPhysicianCoreAsync(JsonElement body, bool retried, CancellationToken ct)
     {
-        var input = RequestBody.Read(body, "staffId", "receiptPhysicianCode", "reason");
+        var input = RequestBody.Read(body, "staffId", "receiptPhysicianCode", "reason", "expectedReceiptCode");
         StaffId? target = StaffId.TryParse(input.String("staffId", "職員の指定が正しくありません"), out var parsed) ? parsed : null;
         if (target is null)
         {
@@ -60,6 +98,7 @@ internal sealed class MappingOperations(
         }
 
         var reasonText = input.String("reason", "理由は文字で入れてください");
+        var expected = input.String("expectedReceiptCode", "今の医師コードの指定が正しくありません");
         if (input.ErrorResult() is { } invalid)
         {
             return await RollbackAsync(invalid, ct);
@@ -75,6 +114,13 @@ internal sealed class MappingOperations(
         }
 
         var current = await ledger.FindPhysicianLinkAsync(target.Value, forUpdate: true, ct);
+        // 呼ぶ側が見ていた今のコード（対応なしは null。省いても null）と違えば、別の人が先に変えているので上書きしない（#1641、UI-6-7）。
+        // 理由の確かめより前に置く：対応なしと見て理由を送らなかった人にも「先に変えられた」と答える。
+        if (!string.Equals(current?.ReceiptCode, expected, StringComparison.Ordinal))
+        {
+            return await RollbackAsync(Problem("physician-link-changed", "この医師の対応は、ほかの変更が先に保存されています。読み直してください"), ct);
+        }
+
         var reason = current is null ? null : NormalizeReason(reasonText, input.Errors);
         if (input.ErrorResult() is { } noReason)
         {
@@ -143,7 +189,7 @@ internal sealed class MappingOperations(
 
     private async Task<IResult> LinkDepartmentCoreAsync(JsonElement body, bool retried, CancellationToken ct)
     {
-        var input = RequestBody.Read(body, "departmentId", "receiptDepartmentCode", "reason");
+        var input = RequestBody.Read(body, "departmentId", "receiptDepartmentCode", "reason", "expectedReceiptCode");
         DepartmentId? target = DepartmentId.TryParse(input.String("departmentId", "診療科の指定が正しくありません"), out var parsed) ? parsed : null;
         if (target is null)
         {
@@ -156,6 +202,7 @@ internal sealed class MappingOperations(
         }
 
         var reasonText = input.String("reason", "理由は文字で入れてください");
+        var expected = input.String("expectedReceiptCode", "今の診療科コードの指定が正しくありません");
         if (input.ErrorResult() is { } invalid)
         {
             return await RollbackAsync(invalid, ct);
@@ -171,6 +218,11 @@ internal sealed class MappingOperations(
         }
 
         var current = await ledger.FindDepartmentLinkAsync(target.Value, forUpdate: true, ct);
+        if (!string.Equals(current?.ReceiptCode, expected, StringComparison.Ordinal))
+        {
+            return await RollbackAsync(Problem("department-link-changed", "この診療科の対応は、ほかの変更が先に保存されています。読み直してください"), ct);
+        }
+
         var reason = current is null ? null : NormalizeReason(reasonText, input.Errors);
         if (input.ErrorResult() is { } noReason)
         {

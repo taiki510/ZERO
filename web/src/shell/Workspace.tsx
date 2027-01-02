@@ -387,6 +387,8 @@ const PERM = {
   /** 会計連携の設定の画面（#429 の受入条件1）。読むのは管理者、変えるのは settings.update。 */
   settingsRead: 'settings.read',
   settingsUpdate: 'settings.update',
+  /** 会計連携の診療科・医師の対応づけ（#1641）。 */
+  billingMappingManage: 'billing.mapping.manage',
   /** 継続管理（画面K1・K2。care-followup.md 12.3）。開くと抽出を動かすので care.extraction.run も要る（どちらも同じ職種）。 */
   careRead: 'care.task.read',
   careExtract: 'care.extraction.run',
@@ -3201,7 +3203,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'billingSettings' && (can(PERM.settingsRead) ? <BillingSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setSettingFormDirty} /> : denied)}
+            {view === 'billingSettings' && (can(PERM.settingsRead) ? <BillingSettingsScreen canUpdate={can(PERM.settingsUpdate)} canMap={can(PERM.billingMappingManage)} onDirtyChange={setSettingFormDirty} /> : denied)}
             {view === 'statusLabelSettings' && (can(PERM.settingsRead) ? <StatusLabelSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setSettingFormDirty} /> : denied)}
             {view === 'facilityProfile' && (can(PERM.settingsRead) ? <FacilityProfileScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setSettingFormDirty} /> : denied)}
             {view === 'careSettings' && (can(PERM.settingsRead) ? <CareSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}

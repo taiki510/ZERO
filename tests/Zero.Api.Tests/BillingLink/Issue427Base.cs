@@ -38,11 +38,24 @@ public abstract class Issue427Base : BillingLinkTestBase
     protected async Task<(Browser Browser, TestStaff Staff)> AdminAsync(Setup s) =>
         await LoginStaffAsync(s.Tenant, "test-user-21", "架空 管理者", Role.Admin);
 
-    protected static Task<HttpResponseMessage> PostPhysicianLinkAsync(Browser browser, Guid staffId, string? code, string? reason = null) =>
-        browser.PostAsync(PhysicianLinks, new JsonObject { ["staffId"] = staffId.ToString(), ["receiptPhysicianCode"] = code, ["reason"] = reason });
+    // expectedReceiptCode（#1641）は、画面と同じく「送る直前の今のコード」を入れる。古い値を送る場面は Issue1641MappingTests が確かめる。
+    protected async Task<HttpResponseMessage> PostPhysicianLinkAsync(Browser browser, Guid staffId, string? code, string? reason = null) =>
+        await browser.PostAsync(PhysicianLinks, new JsonObject
+        {
+            ["staffId"] = staffId.ToString(),
+            ["receiptPhysicianCode"] = code,
+            ["reason"] = reason,
+            ["expectedReceiptCode"] = await AdminValueAsync<string?>("SELECT receipt_physician_code FROM billing_link.physician_link_current WHERE staff_id = @k", ("k", staffId)),
+        });
 
-    protected static Task<HttpResponseMessage> PostDepartmentLinkAsync(Browser browser, Guid departmentId, string? code, string? reason = null) =>
-        browser.PostAsync(DepartmentLinks, new JsonObject { ["departmentId"] = departmentId.ToString(), ["receiptDepartmentCode"] = code, ["reason"] = reason });
+    protected async Task<HttpResponseMessage> PostDepartmentLinkAsync(Browser browser, Guid departmentId, string? code, string? reason = null) =>
+        await browser.PostAsync(DepartmentLinks, new JsonObject
+        {
+            ["departmentId"] = departmentId.ToString(),
+            ["receiptDepartmentCode"] = code,
+            ["reason"] = reason,
+            ["expectedReceiptCode"] = await AdminValueAsync<string?>("SELECT receipt_department_code FROM billing_link.department_link_current WHERE department_id = @k", ("k", departmentId)),
+        });
 
     protected static async Task AssertLinkedAsync(HttpResponseMessage response)
     {
@@ -50,14 +63,14 @@ public abstract class Issue427Base : BillingLinkTestBase
         Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Created, $"対応づけが {(int)response.StatusCode}: {text}");
     }
 
-    protected static async Task LinkPhysicianOkAsync(Browser admin, Guid staffId, string code = DoctorCode1, string? reason = null) =>
+    protected async Task LinkPhysicianOkAsync(Browser admin, Guid staffId, string code = DoctorCode1, string? reason = null) =>
         await AssertLinkedAsync(await PostPhysicianLinkAsync(admin, staffId, code, reason));
 
-    protected static async Task LinkDepartmentOkAsync(Browser admin, Guid departmentId, string code, string? reason = null) =>
+    protected async Task LinkDepartmentOkAsync(Browser admin, Guid departmentId, string code, string? reason = null) =>
         await AssertLinkedAsync(await PostDepartmentLinkAsync(admin, departmentId, code, reason));
 
     /// <summary>担当医と、内科（01）・糖尿病内科（07）の対応を全部つける。</summary>
-    protected static async Task LinkAllAsync(Setup s, Browser admin, string doctorCode = DoctorCode1)
+    protected async Task LinkAllAsync(Setup s, Browser admin, string doctorCode = DoctorCode1)
     {
         await LinkPhysicianOkAsync(admin, s.PhysicianStaff.StaffId, doctorCode);
         await LinkDepartmentOkAsync(admin, s.Internal, InternalReceiptCode);
