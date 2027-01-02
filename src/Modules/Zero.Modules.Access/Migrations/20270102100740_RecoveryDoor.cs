@@ -38,17 +38,16 @@ namespace Zero.Modules.Access.Migrations
                     staff_informed boolean NOT NULL,
                     opened_by text NOT NULL,
                     opened_at timestamptz NOT NULL DEFAULT now(),
-                    CONSTRAINT pk_recovery_opening PRIMARY KEY (environment_event_id, tenant_id),
+                    CONSTRAINT pk_recovery_opening PRIMARY KEY (tenant_id, environment_event_id),
                     CONSTRAINT ck_recovery_opening_answers CHECK (original_stopped AND staff_reviewed AND staff_informed),
                     CONSTRAINT ck_recovery_opening_opened_by CHECK (btrim(opened_by) <> '' AND char_length(opened_by) <= 100)
                 );
-                CREATE INDEX ix_recovery_opening_tenant_id ON access.recovery_opening (tenant_id);
                 CREATE TABLE access.recovery_reviewer (
                     environment_event_id uuid NOT NULL,
                     tenant_id uuid NOT NULL,
                     user_id uuid NOT NULL,
                     recorded_at timestamptz NOT NULL DEFAULT now(),
-                    CONSTRAINT pk_recovery_reviewer PRIMARY KEY (environment_event_id, tenant_id, user_id),
+                    CONSTRAINT pk_recovery_reviewer PRIMARY KEY (tenant_id, environment_event_id, user_id),
                     CONSTRAINT fk_recovery_reviewer_user_account FOREIGN KEY (tenant_id, user_id) REFERENCES access.user_account (tenant_id, id) ON DELETE RESTRICT
                 );
                 CREATE INDEX ix_recovery_reviewer_tenant_id_user_id ON access.recovery_reviewer (tenant_id, user_id);

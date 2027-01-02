@@ -26,7 +26,7 @@ namespace Zero.Modules.Patients.Migrations
                     new_body bigint NOT NULL,
                     confirmed_by text NOT NULL,
                     confirmed_at timestamptz NOT NULL DEFAULT now(),
-                    CONSTRAINT pk_patient_number_recovery PRIMARY KEY (environment_event_id, tenant_id),
+                    CONSTRAINT pk_patient_number_recovery PRIMARY KEY (tenant_id, environment_event_id),
                     CONSTRAINT ck_patient_number_recovery_bodies CHECK (
                         previous_body >= 0
                         AND new_body > previous_body
@@ -35,7 +35,6 @@ namespace Zero.Modules.Patients.Migrations
                         AND (previous_environment_body IS NULL OR new_body > previous_environment_body)),
                     CONSTRAINT ck_patient_number_recovery_confirmed_by CHECK (btrim(confirmed_by) <> '' AND char_length(confirmed_by) <= 100)
                 );
-                CREATE INDEX ix_patient_number_recovery_tenant_id ON patients.patient_number_recovery (tenant_id);
                 """);
             migrationBuilder.Sql(
                 """
