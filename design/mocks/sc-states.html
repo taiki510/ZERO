@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：採取の窓と段の状態ごとの表示（#1629）</title>
+<link rel="stylesheet" href="sc.css">
+</head>
+<body>
+<!--
+  docs/specs/specimen-collection.md 10節の見本。状態ごとの表示を並べた台紙（画面の器ではない）。
+  値・氏名・番号はすべて架空。外部から何も読み込まない。
+-->
+<div class="sc-board"><section><h2>（1）打ち間違い（400 lab-order-number-invalid）</h2><div class="dialog" role="dialog" aria-modal="true" aria-label="採取を記録する">
+      <h2>採取を記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div><label>ラベルの指示の番号</label><div class="sc-number"><input class="is-error " value="K0000095" aria-label="ラベルの指示の番号"><button>指示を確かめる</button><span class="field-hint">Kと数字7桁（Kから入れます）</span></div><p class="field-msg-error">番号に打ち間違いがあります。ラベルを見て、Kから入れ直してください。</p></div>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>採取を記録する</button></div>
+    </div></section><section><h2>（2）別の患者のラベル（409 lab-order-number-other-patient）</h2><div class="dialog" role="dialog" aria-modal="true" aria-label="採取を記録する">
+      <h2>採取を記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div class="notice error" role="alert"><b>エラー</b><div class="li-body"><span><b>この番号は、架空 春子さんの指示ではありません。</b>別の患者のラベルです。採取は記録していません。</span><span>管に貼ったラベルの氏名・生年月日を、患者さん本人に確かめてください。誰の検体か確かめられるまで、検査に出さないでください。</span></div></div><div><label>ラベルの指示の番号</label><div class="sc-number"><input class="" value="K0000068" aria-label="ラベルの指示の番号"><button>指示を確かめる</button><span class="field-hint">Kと数字7桁（Kから入れます）</span></div></div>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>採取を記録する</button></div>
+    </div></section><section><h2>（3）「本日の検査」にない指示の番号（前の受付の指示など）</h2><div class="dialog" role="dialog" aria-modal="true" aria-label="採取を記録する">
+      <h2>採取を記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div><label>ラベルの指示の番号</label><div class="sc-number"><input value="K0000021" readonly aria-label="ラベルの指示の番号"><button>番号を入れ直す</button></div></div><div class="notice caution"><b>注意</b><span>「本日の検査」に出ていない指示です。指示の日と検査を確かめ、分からなければ指示した医師に聞いてください。</span></div><p>この患者の指示です：指示の日 2026/11/06（金）　架空 一郎 医師　次回の受診時　外注　指示済み</p><fieldset class="sc-choices"><legend>採った検体を選ぶ</legend><label><input type="checkbox"><span><b>血液</b>：HbA1c</span></label></fieldset><p class="cannot">採った検体を選ぶと［採取を記録する］を押せます。</p>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>採取を記録する</button></div>
+    </div></section><section><h2>（4）先に別の職員が記録していた（409 specimen-already-collected）</h2><div class="dialog" role="dialog" aria-modal="true" aria-label="採取を記録する">
+      <h2>採取を記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div class="notice caution" role="alert"><b>注意</b><span><b>血液は、架空 護が 10:41 に採取を記録しています。</b>今の操作では、尿も含めて何も記録していません。採った検体を選び直してください。</span></div><div><label>ラベルの指示の番号</label><div class="sc-number"><input value="K0000059" readonly aria-label="ラベルの指示の番号"><button>番号を入れ直す</button></div></div><p>この患者の指示です：指示の日 本日（2026/12/12）　架空 一郎 医師　当日　外注　指示済み</p><fieldset class="sc-choices"><legend>採った検体を選ぶ</legend><div class="sc-done"><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン　<span class="state">採取済み</span> 10:41 架空 護</div><label><input type="checkbox"><span><b>尿</b>：尿一般、尿中アルブミン</span></label></fieldset><p class="cannot">採った検体を選ぶと［採取を記録する］を押せます。</p>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>採取を記録する</button></div>
+    </div></section><section><h2>（5）記録できたか分からない</h2><div class="dialog" role="dialog" aria-modal="true" aria-label="採取を記録する">
+      <h2>採取を記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+      <div><label>ラベルの指示の番号</label><div class="sc-number"><input value="K0000059" readonly aria-label="ラベルの指示の番号"><button class="is-disabled" disabled>番号を入れ直す</button></div></div><p>この患者の指示です：指示の日 本日（2026/12/12）　架空 一郎 医師　当日　外注　指示済み</p><p>記録する採取：<b>血液</b>（尿は記録しません）</p><div class="notice error" role="alert"><b>エラー</b><span>採取を記録できたか確かめられませんでした。もう一度［採取を記録する］を押してください。同じ操作として送るので、二重には記録されません。</span></div>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">採取を記録する</button></div>
+    </div></section><section><h2>（6）段：取り違えで取消した後（未採取に戻る。取消の跡を残す）</h2><section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
+   <div class="sc-order"><div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　外注　指示済み</span><button>検査の紙を印刷する</button></div>
+   <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto"><span><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール</span><span class="sc-todo">未採取</span></div>
+   <p class="sub" style="padding-left:var(--zero-space-4)"><span class="state voided">取消した採取</span> 血液 10:42 架空 看子（取消：架空 看子 10:55　区分：別の患者の検体だった　理由：隣の席の患者の管に貼っていた）</p></div></section></section><section><h2>（7）医師の検査の面（L1）の確定した指示と、過去の記録の検査の指示の行</h2><div class="sc-order"><div class="sc-line"><span class="state confirmed">確定</span><span class="sc-grow">当日　外注　検体採取済み　指示の番号 <span class="mono">K0000059</span></span><button class="heavy">取消にする</button></div>
+   <p><b>血液</b>：HbA1c、空腹時血糖　<span class="state">採取済み</span> 2026/12/12 10:42 架空 看子</p><p><b>尿</b>：尿一般　<span class="state">採取済み</span> 2026/12/12 10:50 架空 看子</p></div>
+   <p class="sub">過去の記録では、採取済みの行の右の端に［採取を取消にする］を置く（前の日の受付のものは、予診の画面を開けないため）。</p></section><section><h2>（8）結果を手で結び付ける：取り違えで取消した採取がある指示を選んだ</h2><div class="li-card"><h2>検査の指示を選ぶ</h2><span class="sub">ファイルの指示の番号：<span class="mono">K0000059</span></span>
+   <div class="li-orders"><label class="li-order li-chosen"><input type="radio" checked><span class="li-what"><b>2026/12/12 の指示</b>（架空 一郎）<span class="mono">K0000059</span><span>HbA1c、空腹時血糖</span><span class="mark">ファイルの指示の番号と同じ</span><span class="mark caution">検体の取り違えの取消あり</span></span></label></div>
+   <div class="notice caution"><b>注意</b><div class="li-body"><span><b>この指示では、別の患者の検体を採取したとして、採取の記録が取り消されています。</b></span><span>血液（2026/12/12 10:42 に採取を記録）：架空 看子が 2026/12/12 10:55 に取り消しました。</span><span>届いた結果が取り違えた検体のものか、採り直した検体のものかは、番号では分かりません。分からないときは、結び付けずに検査会社に問い合わせてください。</span></div></div>
+   <div class="li-f"><label>結び付ける理由（必須。500字まで）</label><textarea rows="1"></textarea></div><p class="cannot">検体の取り違えの取消がある指示なので、理由を入れてください。</p></div></section></div>
+</body>
+</html>

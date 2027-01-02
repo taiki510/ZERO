@@ -1,0 +1,65 @@
+/*
+ * 検体の採取と検査の紙（#1629、docs/specs/specimen-collection.md 10節）の見本で足す見た目。
+ * 画面の値は visual/tokens.css の変数から読む（pi.css → qs.css → li.css → lab.css → visual/components.css）。
+ * 紙（A4）の値は画面の決まりの外なので、ここで --sc- の名前を1か所で決めて読む。
+ * 外部から何も読み込まない。クラスの名前は sc- で始める。
+ */
+@import url("pi.css");
+
+:root {
+  --sc-w: 210mm; --sc-h: 297mm; --sc-pad: 10mm;
+  --sc-label-w: 62mm; --sc-label-h: 48mm; --sc-label-pad: 2mm;
+  --sc-line: 0.2mm; --sc-line-strong: 0.4mm;
+  --sc-font: 10pt; --sc-font-sub: 8pt; --sc-font-long: 6pt; --sc-font-name: 11pt; --sc-font-number: 14pt; --sc-font-title: 15pt;
+}
+
+/* ---------- 段L5「本日の検査」（予診の画面の上の段） ---------- */
+.sc-stage { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); background: var(--zero-color-surface); padding: var(--zero-space-2) var(--zero-space-3); margin: var(--zero-panel-gap) var(--zero-space-4) 0; display: grid; gap: var(--zero-space-1); }
+.sc-head { display: flex; gap: var(--zero-space-3); align-items: center; }
+.sc-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--zero-font-size-heading-3); }
+.sc-order { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); display: grid; gap: var(--zero-space-half); }
+.sc-order > .sc-line { display: flex; gap: var(--zero-space-2); align-items: center; }
+.sc-order > .sc-line > .sc-grow { flex: 1; min-width: 0; }
+/* 検体の行：検体と検査／状態／右の端に取消 */
+.sc-spec { display: grid; grid-template-columns: minmax(0, 1fr) 21em 11em; gap: var(--zero-space-2); align-items: center; padding-left: var(--zero-space-4); }
+.sc-spec > :last-child { justify-self: end; }
+.sc-todo { display: inline-block; border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-weight: var(--zero-font-weight-bold); font-size: var(--zero-font-size-sub); white-space: nowrap; }
+
+/* ---------- 窓 ---------- */
+.dialog-body { display: grid; gap: var(--zero-space-2); align-content: start; }
+.sc-number { display: flex; gap: var(--zero-space-2); align-items: center; }
+.sc-number input { width: 11em; font-family: var(--zero-font-mono); }
+.sc-choices { border: 0; margin: 0; padding: 0; display: grid; gap: var(--zero-space-1); }
+.sc-choices legend { font-weight: var(--zero-font-weight-bold); padding: 0; margin-bottom: var(--zero-space-1); }
+.sc-choices label { font-weight: var(--zero-font-weight-regular); display: flex; gap: var(--zero-space-2); align-items: baseline; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); }
+.sc-choices .sc-done { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); background: var(--zero-color-surface-muted); }
+.sc-plain label { border: 0; padding: 0; }
+
+/* ---------- 見本の台紙（状態を並べるためだけ） ---------- */
+.sc-board { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.sc-board > section { display: grid; gap: var(--zero-space-2); min-width: 0; }
+.sc-board > section > h2 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.sc-board .sc-stage { margin: 0; }
+
+/* ---------- 紙（A4 縦）：上が依頼書、下がラベル（切り取る） ---------- */
+.sc-papers { display: flex; gap: var(--zero-space-5); flex-wrap: wrap; padding: var(--zero-space-4); align-items: flex-start; }
+.sc-papers figure { margin: 0; display: grid; gap: var(--zero-space-2); }
+.sc-paper { width: var(--sc-w); height: var(--sc-h); padding: var(--sc-pad); background: var(--zero-color-surface); color: var(--zero-color-text); border: var(--sc-line) solid var(--zero-color-border-strong); display: flex; flex-direction: column; font-size: var(--sc-font); line-height: 1.4; overflow: hidden; }
+.sc-paper p, .sc-paper h1, .sc-paper h2 { margin: 0; }
+.sc-paper h1 { font-size: var(--sc-font-title); }
+.sc-paper .sc-ptop { display: flex; justify-content: space-between; align-items: baseline; border-bottom: var(--sc-line-strong) solid var(--zero-color-text); padding-bottom: 1mm; }
+.sc-paper .sc-req { flex: 1 1 auto; min-height: 0; }
+.sc-paper table { border-collapse: collapse; width: 100%; margin-top: 3mm; }
+.sc-paper th, .sc-paper td { border: var(--sc-line) solid var(--zero-color-text); padding: 1mm 2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.sc-paper .sc-many td { font-size: var(--sc-font-sub); }
+.sc-paper th { width: 28mm; white-space: nowrap; }
+.sc-paper .sc-big { font-size: var(--sc-font-number); font-weight: var(--zero-font-weight-bold); }
+.sc-paper .sc-cut { flex: none; border-top: var(--sc-line) dashed var(--zero-color-text); padding: 1mm 0; font-size: var(--sc-font-sub); }
+.sc-labels { flex: none; display: grid; grid-template-columns: repeat(3, var(--sc-label-w)); grid-auto-rows: var(--sc-label-h); }
+.sc-label { border: var(--sc-line) dashed var(--zero-color-text); padding: var(--sc-label-pad); line-height: 1.25; overflow: hidden; display: flex; flex-direction: column; gap: 0.5mm; }
+.sc-label .sc-ltop { display: flex; justify-content: space-between; align-items: center; }
+.sc-label .sc-kind { border: var(--sc-line-strong) solid var(--zero-color-text); padding: 0 1.5mm; font-weight: var(--zero-font-weight-bold); font-size: var(--sc-font-name); }
+.sc-label .sc-lname { font-size: var(--sc-font-name); font-weight: var(--zero-font-weight-bold); overflow-wrap: anywhere; }
+.sc-label .sc-lkana { font-size: var(--sc-font-sub); overflow-wrap: anywhere; }
+.sc-label .sc-long { font-size: var(--sc-font-long); }
+.sc-label .sc-lrows { font-size: 9pt; }
