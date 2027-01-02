@@ -43,7 +43,7 @@ const CLOSED_ON_SEND = [
 ]
 
 type Environment = { phase: 'reviewing' | 'open'; restoredTo: string | null } | null
-const problemBody = (type: string, more: object = {}) => ({ contentType: 'application/problem+json', body: JSON.stringify({ type: `urn:zero:${type}`, title: '架空の答え', ...more }) })
+const problemBody = (type: string, more: object = {}) => ({ contentType: 'application/problem+json', body: JSON.stringify({ type: `urn:zero:problem:${type}`, title: '架空の答え', ...more }) })
 
 /** セッションの応答（問い合わせとログイン）の environment だけを差し替える。ほかは本物のサーバーの答え。 */
 async function pretend(page: Page, environment: Environment): Promise<void> {
