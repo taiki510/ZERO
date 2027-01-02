@@ -3,21 +3,23 @@
 // 器（#820 の画面の設計7節）：見出しの行と下の帯は動かさず、表の区画だけを送る。G は選んだ行の帯から開く。
 // H は1組に患者が2人いて「選んだ患者」が決まらないので、帯を置かず、行の患者IDのボタンで開く。
 // 一覧から直接「確かめた」にする操作・統合の操作は置かない。
+// H の2つ目のタブ「レセコンの患者番号の重なり」（billing-link-m3-ui.md 15.5。#1636）も、2人を並べて見比べる同じ仕事なのでここに置く。
 import { useEffect, useRef, useState } from 'react'
-import { fetchActiveLinks, fetchReviews, fieldLabels, staffName, type IdentityRow, type LinkListItem, type ReviewItem } from './api'
+import { useHasPermission } from '../auth/permissions'
+import { fetchActiveLinks, fetchNumberOverlaps, fetchReviews, fieldLabels, ForbiddenError, staffName, type IdentityRow, type LinkListItem, type NumberOverlaps, type PersonRow, type ReviewItem } from './api'
 import { formatBirth, formatDateTime, formatPatientNumber, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
-import { Button, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column } from '../ui'
+import { Button, Notice, PatientNumber, StateLabel, Table, Tabs, ZeroLook, type Column } from '../ui'
 import { BandIdentity, BandNotChosen } from './BandIdentity'
 import frame from './PatientFrame.module.css'
 import styles from './ListScreens.module.css'
 import { fieldLabel } from './insurance/text'
 
-type Open = (row: IdentityRow) => void
+type Open = (row: PersonRow) => void
 
-function OpenNumber({ row, onOpen }: { row: IdentityRow; onOpen: Open }) {
+function OpenNumber({ row, onOpen, label }: { row: PersonRow; onOpen: Open; label?: string | undefined }) {
   return (
-    <Button variant="quiet" aria-label={`開く：${identityText(row)}`} onClick={() => onOpen(row)}>
+    <Button variant="quiet" aria-label={label ?? `開く：${identityText(row)}`} onClick={() => onOpen(row)}>
       {formatPatientNumber(row.patientNumber)}
     </Button>
   )
@@ -164,12 +166,12 @@ export function ReviewsScreen({ onOpen }: { onOpen: (row: IdentityRow, item: Rev
   )
 }
 
-function PersonCells({ row, onOpen }: { row: IdentityRow | undefined; onOpen: Open }) {
+function PersonCells({ row, onOpen, label }: { row: PersonRow | undefined; onOpen: Open; label?: string }) {
   if (row === undefined) return <td colSpan={5}>（表示できない患者）</td>
   return (
     <>
       <td>
-        <OpenNumber row={row} onOpen={onOpen} />
+        <OpenNumber row={row} onOpen={onOpen} label={label} />
       </td>
       <td>{row.name}</td>
       <td>{row.nameKana}</td>
@@ -179,7 +181,95 @@ function PersonCells({ row, onOpen }: { row: IdentityRow | undefined; onOpen: Op
   )
 }
 
+/** 重なりの一覧を読む。画面H を開いたときと［読み直す］のときだけ（読むたびに監査が1件残る）。離れた後・ロックの後に届いた応答は捨てる（UI-6-12）。 */
+function useNumberOverlaps(enabled: boolean): { state: Load<NumberOverlaps>; reload: () => void } {
+  const [state, setState] = useState<Load<NumberOverlaps>>({ kind: 'loading' })
+  const [round, setRound] = useState(0)
+  const failure = useFailureText()
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    const unreadable = '重なりの一覧を読み込めませんでした。［読み直す］を押してください。'
+    fetchNumberOverlaps()
+      .then((r) => {
+        if (live) setState(r.ok ? { kind: 'done', value: r.value, at: new Date() } : { kind: 'failed', message: unreadable })
+      })
+      .catch((e: unknown) => {
+        if (!live) return
+        // 403・401 ではセッションを問い直す（UI-6-6）。出ていた患者の行は、どの失敗でも消す
+        const text = failure(e, '重なりの一覧を読み込めませんでした')
+        setState({ kind: 'failed', message: e instanceof ForbiddenError ? text : unreadable })
+      })
+    return () => {
+      live = false
+    }
+  }, [enabled, round, failure])
+  const reload = () => {
+    if (state.kind === 'loading') return
+    setState({ kind: 'loading' })
+    setRound((n) => n + 1)
+  }
+  return { state, reload }
+}
+
+/** タブの名前に添える件数（組の数。患者の数でない）。 */
+function overlapCount(state: Load<NumberOverlaps>): string {
+  if (state.kind === 'loading') return ''
+  if (state.kind === 'failed') return '（件数を読み込めません）'
+  return state.value.truncated ? `（${state.value.groupCount}組以上）` : `（${state.value.groupCount}組）`
+}
+
+function NumberOverlapPanel({ state, onReload, onOpen }: { state: Load<NumberOverlaps>; onReload: () => void; onOpen: Open }) {
+  return (
+    <div className={styles.overlap}>
+      <div className={styles.overlapHead}>
+        {state.kind === 'done' && state.value.groupCount > 0 && (
+          <p>
+            1組の患者は、レセコンの同じ患者番号に対応づけられています（先頭の 0 や、大文字・小文字だけが違う番号を含む）。どちらかの番号が誤っているか、同じ人を二重に登録しています。レセコンの画面で確かめて、管理者に知らせてください。付け替えは今の版ではできません。
+          </p>
+        )}
+        {state.kind === 'loading' && <p role="status">重なりの一覧を読み込んでいます…</p>}
+        {state.kind === 'done' && state.value.groupCount === 0 && <p role="status">レセコンの患者番号が重なっている患者はいません。</p>}
+        {/* 読んでいる間も、押したボタンにフォーカスを残す（UI-7-6） */}
+        <Button aria-disabled={state.kind === 'loading' || undefined} onClick={onReload}>
+          読み直す
+        </Button>
+      </div>
+      {state.kind === 'failed' && <Notice kind="error">{state.message}</Notice>}
+      {state.kind === 'done' && state.value.truncated && <Notice kind="warning">重なりが多いため、はじめの100組だけを出しています。ほかにもあります。</Notice>}
+      {state.kind === 'done' && state.value.groupCount > 0 && (
+        <table className={styles.pairs}>
+          <caption className="visually-hidden">レセコンの同じ患者番号に対応づけられている患者の組。1組の患者を上下に並べています。患者IDを押すと、その患者を開きます</caption>
+          <thead>
+            <tr>
+              <th scope="col">患者ID</th>
+              <th scope="col">氏名</th>
+              <th scope="col">カナ</th>
+              <th scope="col">生年月日（年齢）</th>
+              <th scope="col">性別</th>
+            </tr>
+          </thead>
+          {state.value.groups.map((g) => (
+            <tbody key={g.key}>
+              {g.people.map((p) => (
+                <tr key={p.patientId}>
+                  <PersonCells row={p} onOpen={onOpen} label={`開く：${p.name} 患者ID ${formatPatientNumber(p.patientNumber)}`} />
+                </tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      )}
+    </div>
+  )
+}
+
 export function LinksScreen({ onOpen }: { onOpen: Open }) {
+  // 会計連携を見られる職員だけに、2つ目のタブを出す（許可の判断はサーバー。持たない職員にはタブの列ごと出さない）
+  const canOverlaps = useHasPermission('billing.operate.view')
+  const overlaps = useNumberOverlaps(canOverlaps)
+  const [tab, setTab] = useState<'links' | 'overlaps'>('links')
+  const onLinks = !canOverlaps || tab === 'links'
   const [offset, setOffsetValue] = useState(0)
   const [state, setState] = useState<Load<{ items: LinkListItem[]; total: number }>>({ kind: 'loading' })
   const failure = useFailureText()
@@ -205,7 +295,56 @@ export function LinksScreen({ onOpen }: { onOpen: Open }) {
       live = false
     }
   }, [offset, failure])
-  const paged = state.kind === 'done' && state.value.total > 0 && (offset > 0 || offset + 100 < state.value.total)
+  const paged = onLinks && state.kind === 'done' && state.value.total > 0 && (offset > 0 || offset + 100 < state.value.total)
+  const linksPanel = (
+    <>
+      {state.kind === 'loading' && (
+        <p role="status" className={frame.message}>
+          読み込んでいます…
+        </p>
+      )}
+      {state.kind === 'failed' && (
+        <div className={frame.padded}>
+          <Notice kind="error">{state.message}</Notice>
+        </div>
+      )}
+      {state.kind === 'done' && state.value.total === 0 && (
+        <p role="status" className={frame.message}>
+          同一人物の疑いの印が付いた患者はいません。
+        </p>
+      )}
+      {state.kind === 'done' && state.value.total > 0 && (
+        <table className={styles.pairs}>
+          <caption className="visually-hidden">同一人物の疑いの組。1組の2人を上下に並べています。患者IDを押すと、その患者を開きます</caption>
+          <thead>
+            <tr>
+              <th scope="col">患者ID</th>
+              <th scope="col">氏名</th>
+              <th scope="col">カナ</th>
+              <th scope="col">生年月日（年齢）</th>
+              <th scope="col">性別</th>
+              <th scope="col">付けた日時</th>
+              <th scope="col">付けた職員</th>
+            </tr>
+          </thead>
+          {state.value.items.map((i) => (
+            <tbody key={i.linkId}>
+              <tr>
+                <PersonCells row={i.patients[0]} onOpen={onOpen} />
+                <td rowSpan={2} className={styles.nowrap}>
+                  {formatDateTime(i.createdAt)}
+                </td>
+                <td rowSpan={2}>{staffName(i.createdBy)}</td>
+              </tr>
+              <tr>
+                <PersonCells row={i.patients[1]} onOpen={onOpen} />
+              </tr>
+            </tbody>
+          ))}
+        </table>
+      )}
+    </>
+  )
   return (
     <section aria-labelledby="links-list-title" className={frame.screen}>
       <ZeroLook>
@@ -213,60 +352,31 @@ export function LinksScreen({ onOpen }: { onOpen: Open }) {
           <h1 id="links-list-title" ref={headingRef} tabIndex={-1} className={frame.title}>
             同一人物の疑いの一覧
           </h1>
-          {state.kind === 'done' && state.value.total > 0 && (
+          {onLinks && state.kind === 'done' && state.value.total > 0 && (
             <span>
               全 {state.value.total} 組のうち {offset + 1}〜{offset + state.value.items.length} 組目
             </span>
           )}
-          <span className={frame.muted}>印を付けた理由は、患者を開くと見られます。</span>
+          {onLinks && <span className={frame.muted}>印を付けた理由は、患者を開くと見られます。</span>}
         </div>
-        <div className={frame.area} ref={areaRef}>
-          {state.kind === 'loading' && (
-            <p role="status" className={frame.message}>
-              読み込んでいます…
-            </p>
-          )}
-          {state.kind === 'failed' && (
-            <div className={frame.padded}>
-              <Notice kind="error">{state.message}</Notice>
-            </div>
-          )}
-          {state.kind === 'done' && state.value.total === 0 && (
-            <p role="status" className={frame.message}>
-              同一人物の疑いの印が付いた患者はいません。
-            </p>
-          )}
-          {state.kind === 'done' && state.value.total > 0 && (
-            <table className={styles.pairs}>
-              <caption className="visually-hidden">同一人物の疑いの組。1組の2人を上下に並べています。患者IDを押すと、その患者を開きます</caption>
-              <thead>
-                <tr>
-                  <th scope="col">患者ID</th>
-                  <th scope="col">氏名</th>
-                  <th scope="col">カナ</th>
-                  <th scope="col">生年月日（年齢）</th>
-                  <th scope="col">性別</th>
-                  <th scope="col">付けた日時</th>
-                  <th scope="col">付けた職員</th>
-                </tr>
-              </thead>
-              {state.value.items.map((i) => (
-                <tbody key={i.linkId}>
-                  <tr>
-                    <PersonCells row={i.patients[0]} onOpen={onOpen} />
-                    <td rowSpan={2} className={styles.nowrap}>
-                      {formatDateTime(i.createdAt)}
-                    </td>
-                    <td rowSpan={2}>{staffName(i.createdBy)}</td>
-                  </tr>
-                  <tr>
-                    <PersonCells row={i.patients[1]} onOpen={onOpen} />
-                  </tr>
-                </tbody>
-              ))}
-            </table>
-          )}
-        </div>
+        {canOverlaps ? (
+          <div className={styles.tabs}>
+            <Tabs
+              label="一覧の種類"
+              fill
+              selectedId={tab}
+              onSelect={(id) => setTab(id === 'overlaps' ? 'overlaps' : 'links')}
+              tabs={[
+                { id: 'links', label: '同一人物の疑いの印', panel: linksPanel },
+                { id: 'overlaps', label: `レセコンの患者番号の重なり${overlapCount(overlaps.state)}`, panel: <NumberOverlapPanel state={overlaps.state} onReload={overlaps.reload} onOpen={onOpen} /> },
+              ]}
+            />
+          </div>
+        ) : (
+          <div className={frame.area} ref={areaRef}>
+            {linksPanel}
+          </div>
+        )}
         {paged && (
           <div className={frame.band}>
             <div className={frame.bandActions}>

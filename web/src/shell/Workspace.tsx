@@ -15,7 +15,7 @@ import { flushSync } from 'react-dom'
 import { PermissionProvider } from '../auth/Can'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
-import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered, type ReviewItem } from '../patients/api'
+import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type PersonRow, type Registered, type ReviewItem } from '../patients/api'
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
 import { PatientScreen, type ReloadPatient } from '../patients/PatientScreen'
@@ -1753,7 +1753,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     [guard, openPatient],
   )
 
-  const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row), row.name)
+  const openRow = (row: PersonRow) => openFromList(row.patientId, identityText(row), row.name)
 
   /**
    * 画面G（訂正の確かめ待ち）の行から開く。保険の行なら、開いた後に節Iの、行の versionId の「レセコンとの確かめ待ち」の行にフォーカスを移す
