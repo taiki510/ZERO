@@ -23,7 +23,7 @@
 | 管理者でない職員を誤って無効にし、画面の申請を承認できる人がいない | `--reactivate-user` |
 | 管理者が2人だけで、停止した管理者の無効化を承認できる人がいない | `--disable-user` |
 | 管理者が本当に1人だけになり、自分の申請を自分で承認する必要がある | `--allow-self-approval` |
-| 書き出したデータを取り込んだ後の、最初の管理者 | `--reissue-imported-admin`（`docs/specs/tenant-export.md` 6.3節） |
+| 書き出したデータを取り込んだ後の、最初の管理者 | `--reissue-imported-admin`（手順は `moving.md` 11節。決まりは `docs/specs/tenant-export.md` 6.3節） |
 
 使ってはならない場面：
 
