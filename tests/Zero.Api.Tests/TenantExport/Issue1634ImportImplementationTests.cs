@@ -37,7 +37,7 @@ public sealed class Issue1634ImportImplementationTests : Issue1634ImportRetryTes
     /// <summary>DB 以外の例外で止まっても、何も残らず、例外の本文（値を含みうる）が出力にも取り込みの記録にも出ない（8節）。</summary>
     [Fact]
     [Trait("Req", "NFR-043")]
-    [Trait("Hazard", "HZ-301")]
+    [Trait("Hazard", "HZ-317")]
     public async Task AFailureThatIsNotFromTheDatabase_LeavesNothingAndItsTextIsShownNowhere()
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);

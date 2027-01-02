@@ -213,7 +213,7 @@ CHECK で、`initial` は T と世代を持たないこと、`recovery` は動�
 | **医療機関ごとに、作った回を残す（採用）** | 流し込んだ医療機関には、今の回を指す行がない。上の3つの場合も閉じる |
 
 - 列は、`environment_event_id`（回）、`tenant_id`、`origin`（`created` か `imported`）。主キーは回と医療機関の組。追記だけで、`zero_app` は読むだけ。
-- 書くのは、医療機関を作る2つの口（`CreateTenantAsync`・`CreateImportedTenantAsync`）。医療機関の行と同じトランザクションで、今の回が `initial` のときだけ書く。ほかの道で作った医療機関は、行がないので閉じる。
+- 書くのは、医療機関を作る2つの口（`CreateTenantAsync`・取り込みの `TenantImports.CreateInactiveTenantAsync`）。医療機関の行と同じトランザクションで、今の回が `initial` のときだけ書く。ほかの道で作った医療機関は、行がないので閉じる。
 - `--create-tenant` は医療機関の ID を毎回新しく振るので、先に同じコードで作ってあっても、写しの医療機関とは別のものになる。
 - `imported` は、職員と送信の門を開ける。取り込んだ職員は再発行するまで入れず、自動の送信も止めてある（`tenant-export.md` 6.3・`billing-automation.md` 15.3）ので、今の扱いを変えない。患者番号だけは確かめを求める（6.3）。
 

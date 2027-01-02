@@ -284,6 +284,9 @@ internal static class TenantPortabilityCommands
     /// <summary>取り込みの記録の rule に入れられる形（import_event の制約と同じ）。合わない符号は、値を含みうるので書かない。</summary>
     private static readonly Regex RuleFormat = new(@"^[a-z0-9_]+(\.[a-z0-9_]+)*\z", RegexOptions.CultureInvariant);
 
+    /// <summary>取り込みの記録に書く符号。表の制約（形と200文字）に合わない符号は、代わりの符号にする（書けずに失敗の記録が抜けないように）。</summary>
+    private static string RecordableRule(string rule) => rule.Length <= 200 && RuleFormat.IsMatch(rule) ? rule : "import.refused";
+
     private static readonly TimeZoneInfo Japan = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
     /// <summary>T2 で、別の取り込みが同じ医療機関を作っている途中で、待ちの上限を超えた。</summary>
@@ -349,7 +352,7 @@ internal static class TenantPortabilityCommands
             case PortableImportException refused:
                 await output.WriteLineAsync($"{refused.Message}。{TryAgain}");
                 await WriteWidenGuidanceAsync(tolerance, refused, output);
-                return RuleFormat.IsMatch(refused.Rule) ? refused.Rule : "import.refused";
+                return RecordableRule(refused.Rule);
 
             case ImportInProgressException:
                 const string InProgress = "tenant.import_in_progress";
@@ -384,7 +387,7 @@ internal static class TenantPortabilityCommands
         // 値を含みうる本文（MessageText・Detail）は出さない。制約と表の名前だけ。
         var rule = "db." + database.SqlState.ToLowerInvariant();
         await output.WriteLineAsync($"取り込みを拒みました：DB の制約に反しました（規則 {rule}、表 {database.SchemaName}.{database.TableName}、制約 {database.ConstraintName}）。{TryAgain}");
-        return RuleFormat.IsMatch(rule) ? rule : "import.refused";
+        return RecordableRule(rule);
     }
 
     private static PostgresException? FindPostgresException(Exception? exception)

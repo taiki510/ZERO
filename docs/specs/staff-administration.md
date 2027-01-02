@@ -262,7 +262,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 - 申請の種類・対象・求めた値が履歴と同じことは、DB では縛らず、適用の関数を1つにして守り、試験で確かめる（SA-11）。
 - `changed_by` は**申請者**、`approved_by` は承認者、`changed_at` は適用した時刻とする。今の履歴の `changedBy` の意味（変えようと決めた人）が変わらない。
 - 移行で今ある行を `before_approval` にした後、既定値を外す。追記だけを守るトリガーを止めて直す場合は、移行の前の版に行を入れて当てる試験と、移行の後もトリガーで拒まれる試験を置く。
-- `before_approval` の新しい行は、表の所有者以外からの INSERT をトリガーで拒む。ただし、まだ有効にしていない医療機関（`tenancy.tenant.status = 'inactive'`）には入れられる：取り込みは所有者でなく実行用の利用者で書くため（21.2）。
+- `before_approval` の新しい行は、表の所有者以外からの INSERT をトリガーで拒む。ただし、まだ有効にしていない医療機関（`tenancy.tenant.status = 'inactive'`）には入れられる：取り込みは所有者でなく実行用の役割 `zero_app` で書くため（21.2）。
 - `(tenant_id, change_request_id)` を部分の一意の索引にする（1つの申請で1回だけ適用する）。
 
 ### 5.5 `user_usage_change`（利用状態の履歴。追記だけ）
@@ -1464,7 +1464,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 
 | 決めたこと | 試験 |
 | --- | --- |
-| **`before_approval` の行は、有効にする前の医療機関にだけ、実行用の利用者からも入れられる。** 5.4 は「取り込みは所有者」と書いていたが、実際の取り込みは実行用の利用者で、1つのトランザクションで書く（`tenant-export.md` 6.2節の5）。医療機関の状態は `zero_app` に SELECT しかなく、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、使われている医療機関にこの行は足せない。有効にしていない医療機関には、だれもログインできない | `Issue84ApprovalDecidedInImplementationTests.A_row_older_than_approvals_…`、`Issue84ApprovalDatabaseTests.SA11_the_application_cannot_write_…` |
+| **`before_approval` の行は、有効にする前の医療機関にだけ、実行用の利用者からも入れられる。** 5.4 は「取り込みは所有者」と書いていたが、実際の取り込みは実行用の役割 `zero_app` で、1つのトランザクションで書く（`tenant-export.md` 6.2節の5。#1634 からは、所有者の接続の中で `zero_app` に切り替えて書き、医療機関の作成と有効化も同じトランザクションに入れる）。医療機関の状態は `zero_app` に SELECT しかなく、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、使われている医療機関にこの行は足せない。有効にしていない医療機関には、だれもログインできない | `Issue84ApprovalDecidedInImplementationTests.A_row_older_than_approvals_…`、`Issue84ApprovalDatabaseTests.SA11_the_application_cannot_write_…` |
 | 送り直しの「同じ中身」は、対象・求める値・版番号だけで比べ、理由は比べない。202 の応答に、先に記録した理由が入るので、違えば画面で分かる | `Issue84ApprovalRequestTests.SA19_sending_the_same_change_twice_…` |
 | `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`。`not_supported`・`not-supported` は、権限の設定を適用できるようにした実装Fで外した |
 | 申請の一覧は新しい順で、上限を置かない（1つの医療機関の職員の数は限られ、承認待ちは対象ごとに1つ）。知らない状態の絞り込みと、形の違う申請の ID は 400 | `….An_unknown_status_or_a_broken_request_id_is_400` |
