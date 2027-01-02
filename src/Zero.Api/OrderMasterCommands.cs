@@ -116,7 +116,7 @@ internal static class OrderMasterCommands
     /// </summary>
     private static async Task<OrderMasterFile?> ReadFileAsync(string path, TextWriter output, CancellationToken ct)
     {
-        await WriteAsync(output, [$"ファイル：{Path.GetFileName(path)}"]);
+        await WriteAsync(output, [$"読んだファイル「{Path.GetFileName(path)}」"]);
         var (bytes, refused) = await ReadBytesAsync(path, ct);
         if (bytes is null)
         {
