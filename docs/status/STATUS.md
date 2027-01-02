@@ -19,9 +19,9 @@ M4 の残り（可搬性・復旧・標準連携。ROADMAP の「順序」）。
 
 - #1629（段3・H5/H6。A）検査の一往復：設計メモ（PR #1639。ADR-0068）は取り込んだ。次は実装前の受入テスト（`qa`。番号 → 採取と紙の順。12節の分け方）。
 - #1634（段3・H9。A）取り込みのやり直し：developer が実装中（#1650 の afd3c23ce の上。PR は CA2100 の抑制で `gate-change-approved` が要る）。
-- #1635（段3）診療科の口：PR #1655。developer が終わりの検査中。CI が通ったら code-reviewer・qa（動作確認）・ux-designer（画面）を同じ周に起こす（3枠）。
+- #1635（段3）診療科の口：PR #1655 は CI のバックエンドが落ちている（developer に知らせた。終わっても落ちていれば直しの担当）。CI が通ったら code-reviewer・qa（動作確認）・ux-designer（画面）を同じ周に起こす（3枠）。
 - #1633（段3・H9）引っ越しの手順書：PR #1654 はコードが要修正（必須2件）。devops が直し中。次はコードの再確認。取り込むときに PR の PM コメント（範囲外の4点）を振り分け、#490 を閉じるか確かめる。
-- #1643（段3・H9。A）復元の分1a：受入テストは PR #1656。security-reviewer が実装前の確かめ中。「足りる」なら、その先端の上に developer（opus・high）。関門の `DatabasePrivilegeRules.cs` の追記は devops を同じ PR に入れ、`hazards.md` の HZ-106 の行は analyst が合わせる。次は #1644（分1b）、#1632（分2）。
+- #1643（段3・H9。A）復元の分1a：受入テストは PR #1656。実装前の確かめは「足りない」1件で、qa が直し中。直ったら security-reviewer が差分だけ確かめ、その先端の上に developer（opus・high）。関門の `DatabasePrivilegeRules.cs` の追記は devops を同じ PR に入れ、`hazards.md` の HZ-106 の行は analyst が合わせる。次は #1644（分1b）、#1632（分2）。
 
 ## 次にやること
 
