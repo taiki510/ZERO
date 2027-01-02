@@ -59,7 +59,7 @@ for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }])
     const { page, close, visit, save } = await openWithLongDraft(browser, size)
     const text = /この下書きは、別の画面であなたが\d\d:\d\dに保存しています。この画面の入力は、まだ保存されていません。/ // 部品は空白を除いて比べる
     const A = 'A（評価）'
-    const most = 3 // この画面の文は13行：660 の高さでは1回で終わりまで見えず、2回の押しで終わりまで送られ、3回目で選べる
+    const most = 4 // この画面の文は13行で、660 の高さの面に一度に入るのは5行：開いた時点で1行も見えていない2回目は、3回の押しで終わりまで送られ、4回目で選べる
     const seen = async (which: string) => {
       await expect(resumeOf(page)).toBeVisible({ timeout: 15_000 })
       await layoutSettled(page)
