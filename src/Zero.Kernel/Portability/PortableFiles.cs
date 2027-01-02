@@ -355,11 +355,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// changeRequestId・approvedBy・approvalKind を足した（#84 の実装B、staff-administration.md 14節、tenant-export.md 34節）。
     /// 39：職員を登録した人（access/staff.ndjson の registeredBy）を足した（#84 の実装C、staff-administration.md 14節、tenant-export.md 35節）。
     /// 40：診療科の版番号（reception/department.ndjson の revision）と、診療科の変更の記録（reception/department_change.ndjson）を足した（#1635）。
+    /// 41：検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した（#1629、specimen-collection.md 8節、tenant-export.md 37節）。
     /// </summary>
-    public const int CurrentVersion = 40;
+    public const int CurrentVersion = 41;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -368,15 +369,22 @@ public sealed class PortableFolderReader : IPortableReader
     private readonly JsonObject _manifest;
     private readonly string _folder;
 
-    private PortableFolderReader(string folder, JsonObject manifest, Dictionary<string, IReadOnlyList<PortableRow>> rows, Dictionary<string, IReadOnlyList<PortableBlob>> blobs)
+    private PortableFolderReader(string folder, JsonObject manifest, string manifestSha256, Dictionary<string, IReadOnlyList<PortableRow>> rows, Dictionary<string, IReadOnlyList<PortableBlob>> blobs)
     {
         _folder = folder;
         _manifest = manifest;
+        ManifestSha256 = manifestSha256;
         _rows = rows;
         _blobs = blobs;
     }
 
     public JsonObject Manifest => _manifest;
+
+    /// <summary>
+    /// 目録のファイルの SHA-256（小文字の16進64桁）。目録はほかの全部のファイルのハッシュ値を持つので、どれか1つでも違えば変わる
+    /// （取り込みの記録 tenancy.import_event。docs/specs/tenant-import-retry.md 6.1節）。
+    /// </summary>
+    public string ManifestSha256 { get; }
 
     public IReadOnlyList<PortableRow> Rows(PortableItemType itemType)
     {
@@ -398,9 +406,10 @@ public sealed class PortableFolderReader : IPortableReader
         }
 
         JsonObject manifest;
+        var manifestBytes = await File.ReadAllBytesAsync(manifestFile, cancellationToken);
         try
         {
-            manifest = JsonNode.Parse(StrictUtf8.GetString(await File.ReadAllBytesAsync(manifestFile, cancellationToken)))?.AsObject()
+            manifest = JsonNode.Parse(StrictUtf8.GetString(manifestBytes))?.AsObject()
                        ?? throw new PortableImportException(ManifestPath, null, null, "manifest.not_object");
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or DecoderFallbackException)
@@ -515,7 +524,7 @@ public sealed class PortableFolderReader : IPortableReader
             rows[type.Name] = ParseLines(type, bytes, count, formatVersion);
         }
 
-        return new PortableFolderReader(folder, manifest, rows, blobs.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PortableBlob>)kv.Value, StringComparer.Ordinal));
+        return new PortableFolderReader(folder, manifest, Convert.ToHexStringLower(SHA256.HashData(manifestBytes)), rows, blobs.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PortableBlob>)kv.Value, StringComparer.Ordinal));
     }
 
     public IReadOnlyList<PortableBlob> Blobs(PortableItemType itemType)

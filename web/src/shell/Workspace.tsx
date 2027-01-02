@@ -111,6 +111,7 @@ import { QuestionnaireItemsScreen } from '../questionnaires/QuestionnaireItemsSc
 import { MeasurementItemsScreen } from '../records/MeasurementItemsScreen'
 import { DocumentSettingsScreen } from '../documents/DocumentSettingsScreen'
 import { DepartmentSettingsScreen } from '../reception/DepartmentSettingsScreen'
+import { FollowUpKindSettingsScreen } from '../labFollowUps/FollowUpKindSettingsScreen'
 import { QuestionnaireScreen } from '../questionnaires/QuestionnaireScreen'
 import { lostOnLockText } from '../questionnaires/text'
 import { AccountDialog } from '../staff/AccountDialog'
@@ -218,6 +219,7 @@ type View =
   | 'measurementItems'
   | 'documentSettings'
   | 'departmentSettings'
+  | 'followUpKindSettings'
   | 'staffList'
   | 'staffDetail'
   | 'staffRegister'
@@ -227,7 +229,7 @@ type View =
 
 /** 今出ている画面をもう一度選んでも、開き直さずにそのままにする画面（入力を持つもの）。過去の記録・新しい患者の登録などは開き直すので、入れない（確かめてから捨てる）。 */
 const staysWhenPressedAgain: readonly View[] = [
-  'patient', 'exam', 'preinterview', 'questionnaire', 'recordTemplates', 'facilityTemplates', 'questionnaireItems', 'measurementItems', 'documentSettings', 'departmentSettings', 'staffRegister', 'billingSettings', 'statusLabelSettings', 'facilityProfile',
+  'patient', 'exam', 'preinterview', 'questionnaire', 'recordTemplates', 'facilityTemplates', 'questionnaireItems', 'measurementItems', 'documentSettings', 'departmentSettings', 'followUpKindSettings', 'staffRegister', 'billingSettings', 'statusLabelSettings', 'facilityProfile',
 ]
 
 /** 開いている患者がいないと出せない画面（「開いている患者」の組）。 */
@@ -657,6 +659,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 測定の項目の設定（画面MS）の、保存していない入力の文（書きかけの項目の名前を含む）。なければ null。 */
   const [measurementItemsDirty, setMeasurementItemsDirty] = useState<string | null>(null)
   const [departmentSettingsDirty, setDepartmentSettingsDirty] = useState<string | null>(null)
+  const [followUpKindDirty, setFollowUpKindDirty] = useState<string | null>(null)
   const [documentSettingsDirty, setDocumentSettingsDirty] = useState(false)
   /** 職員の管理（20.2）：一覧の絞り込みと選んだ人（職員を開いて戻っても同じ行）、開いている職員、［申請を見る］で選ぶ申請、窓・欄の入力の印。 */
   const [staffFilter, setStaffFilter] = useState<StaffFilter>('usable')
@@ -1372,6 +1375,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         questionnaireItems: questionnaireItemsDirty,
         measurementItems: measurementItemsDirty !== null,
         departmentSettings: departmentSettingsDirty !== null,
+        followUpKindSettings: followUpKindDirty !== null,
         documentSettings: documentSettingsDirty,
         staff: staffHolds.size > 0,
         settingForm: settingFormDirty,
@@ -1381,7 +1385,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         background: allergyInput !== 'none' || medicalInput !== 'none',
         insurance: insuranceDirty,
       }),
-    [view, hasPatient, examDirty, documentDirty, nutritionDirty, register, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, departmentSettingsDirty, documentSettingsDirty, staffHolds, settingFormDirty, careContact, preinterviewDirty, patientDirty, allergyInput, medicalInput, insuranceDirty],
+    [view, hasPatient, examDirty, documentDirty, nutritionDirty, register, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, measurementItemsDirty, departmentSettingsDirty, followUpKindDirty, documentSettingsDirty, staffHolds, settingFormDirty, careContact, preinterviewDirty, patientDirty, allergyInput, medicalInput, insuranceDirty],
   )
   /** 離れる前の保存・先の確かめの後にも、今の印で決める（待つ間に書いた入力を落とさない）。 */
   const unsavedNow = useRef(unsaved)
@@ -1654,6 +1658,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         askFirst({ action, message: `${departmentSettingsDirty}入力を捨てて${action === 'logout' ? 'ログアウトしますか' : `${target ?? '別の画面'}を開きますか`}。`, proceed: onward })
         return
       }
+      // 検査結果への対応の設定の書きかけ（診療科の設定と同じ）。
+      if (unsaved.has('followUpKindSettings')) {
+        askFirst({ action, message: `${followUpKindDirty}入力を捨てて${action === 'logout' ? 'ログアウトしますか' : `${target ?? '別の画面'}を開きますか`}。`, proceed: onward })
+        return
+      }
       // 予診の書きかけ（予診は自動では保存しない。#993）。残りの入力（基本情報・保険）の確かめは、この後に続ける。
       if (unsaved.has('preinterview') && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
@@ -1668,7 +1677,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest(askFirst)
     },
-    [unsaved, reg, comparing, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, careContact, measurementItemsDirty, departmentSettingsDirty, preinterviewUnclear, leaving, closePatient, setView, cancelOpening, dropRegistration],
+    [unsaved, reg, comparing, insuranceDialogDirty, discardInsuranceInput, opened, view, followUpDirty, careContact, measurementItemsDirty, departmentSettingsDirty, followUpKindDirty, preinterviewUnclear, leaving, closePatient, setView, cancelOpening, dropRegistration],
   )
 
   /**
@@ -2790,6 +2799,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('measurementItems', '測定の項目の設定', PERM.settingsRead)}
                 {navItem('documentSettings', '文書の設定', PERM.settingsRead)}
                 {navItem('departmentSettings', '診療科の設定', PERM.settingsRead)}
+                {navItem('followUpKindSettings', '検査結果への対応の設定', PERM.settingsRead)}
                 {/* 職員の管理（SM1）と、その下に字下げした申請（件数つき。0件でも出す）・管理者権限の一覧（staff-administration.md 20.2）：設定の画面の後ろ */}
                 {canSeeStaff && (
                   <li>
@@ -2914,7 +2924,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）、会計連携（受付ごと・レセコンの受付・設定。#822）、検査結果・結果への対応・過去の記録（#1415）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labResults' || view === 'labFollowUps' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'recordDrafts' || view === 'allRecordDrafts' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'history' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || view === 'departmentSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || view === 'statusLabelSettings' || view === 'careSettings' || view === 'facilityProfile' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'preinterview' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labResults' || view === 'labFollowUps' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'recordDrafts' || view === 'allRecordDrafts' || view === 'nutritionReading' || view === 'documentWrite' || view === 'documents' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'history' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'documentSettings' || view === 'departmentSettings' || view === 'followUpKindSettings' || staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview' || view === 'care' || view === 'careTask' || view === 'careMetrics' || view === 'careMetricList' || view === 'billing' || view === 'receiptVisits' || view === 'receiptMatch' || view === 'billingSettings' || view === 'statusLabelSettings' || view === 'careSettings' || view === 'facilityProfile' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -3634,6 +3644,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'questionnaireItems' && (can(PERM.settingsRead) ? <QuestionnaireItemsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setQuestionnaireItemsDirty} /> : denied)}
             {view === 'measurementItems' && (can(PERM.settingsRead) ? <MeasurementItemsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setMeasurementItemsDirty} /> : denied)}
             {view === 'documentSettings' && (can(PERM.settingsRead) ? <DocumentSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setDocumentSettingsDirty} /> : denied)}
+            {view === 'followUpKindSettings' && (can(PERM.settingsRead) ? <FollowUpKindSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setFollowUpKindDirty} /> : denied)}
             {view === 'departmentSettings' && (can(PERM.settingsRead) ? <DepartmentSettingsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setDepartmentSettingsDirty} /> : denied)}
             {(staffListViews.includes(view) || view === 'staffChanges' || view === 'privileges' || view === 'securityReview') &&
               (canSeeStaff && (view !== 'securityReview' || can(PERM.settingsRead)) ? (

@@ -210,6 +210,10 @@ public sealed class PortableRow
     /// <summary>この行の、この項目の規則の違反。</summary>
     public PortableImportException Violation(string field, string rule) => new(Path, Line, field, rule);
 
+    /// <summary>時計のずれの幅を使う確かめ（<see cref="ImportClockTolerance"/>）に渡す、この行の出どころ。ID は、読める UUID のときだけ入れる（知らせにほかの文字を出さない）。</summary>
+    public PortableRowSource Source(string field, string rule) =>
+        new(Path, Line, field, rule, _values["id"] is JsonValue v && v.TryGetValue<string>(out var s) && System.Guid.TryParseExact(s, "D", out var id) ? id : null);
+
     public bool IsNull(string field) => _values[field] is null;
 
     public string Text(string field) => NullableText(field) ?? throw Violation(field, "value.required");

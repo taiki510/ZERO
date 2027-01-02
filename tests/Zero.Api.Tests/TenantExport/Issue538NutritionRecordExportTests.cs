@@ -253,11 +253,9 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
 
         // 時点の職種の細工のため、管理栄養士が職種を持たなかった間を変更の履歴に作る（NX3。変更は管理者二）
         Clock.Advance(TimeSpan.FromMinutes(1));
-        var gapStart = Clock.GetUtcNow();
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を外す）", Role.Clerk);
-        Clock.Advance(TimeSpan.FromMinutes(1));
+        var roleGapAt = await PassRoleGapAsync(s.Everyone);
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を戻す）", Role.Dietitian);
-        var roleGapAt = gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture);
 
         return new NgScenario(s, dietitian, eA, eB, q1, q2, q3, q4, g1, g1v1, g1v2, g2, g2v1, g3, g3v1, g4, g4v1, g5, g6, p1Version, roleGapAt);
     }
@@ -307,7 +305,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）の後、#911（処方の行の投与総量）が版23に、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行）が版27に、#547（記録のひな形）が版28に上げた（#911・#546・#543・#949・#547 の PR で合わせた）。
         // 新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
         var manifest = ManifestOf(folder);
-        Assert.Equal(40, (int?)manifest["formatVersion"]); // #1635（診療科の版番号と変更の記録）で版40、#84 の実装C（職員を登録した人）で版39、#84 の実装B（申請と決定、承認）で版38、#550 の D（記録の版の印刷）で版37、#84（利用状態と変更の履歴）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#547 で版28（記録のひな形）、#535 で版29（O欄への引用）
+        Assert.Equal(41, (int?)manifest["formatVersion"]); // #1629（検査の依頼番号）で版41、#1635（診療科の版番号と変更の記録）で版40、#84 の実装C（職員を登録した人）で版39、#84 の実装B（申請と決定、承認）で版38、#550 の D（記録の版の印刷）で版37、#84（利用状態と変更の履歴）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#547 で版28（記録のひな形）、#535 で版29（O欄への引用）
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var (file, itemType) in NewFiles)
         {
@@ -490,7 +488,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
     {
         foreach (var table in Tables.Append("patients.patient").Append("orders.nutrition_request"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>拒んだときの出力に、氏名・記録と依頼の文字・場面の ID・細工で書き換えた値を出さない（20.8）。</summary>

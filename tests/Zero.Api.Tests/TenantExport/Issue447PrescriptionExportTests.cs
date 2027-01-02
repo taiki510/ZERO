@@ -430,7 +430,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         Assert.Contains(MasterReferenceFile, output, StringComparison.Ordinal);
         Assert.DoesNotContain(Missing, output, StringComparison.Ordinal); // 種類・出典・版の文字は出さない（15.5 の (M)）
         Assert.DoesNotContain(CatalogSource, output, StringComparison.Ordinal);
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 
     [Theory]
@@ -460,7 +460,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         Assert.Contains("規則 orders.master_content_mismatch ", output, StringComparison.Ordinal);
         Assert.Contains($"{MasterReferenceFile} の {line} 行目", output, StringComparison.Ordinal);
         Assert.DoesNotContain(CatalogDrugVersion2, output, StringComparison.Ordinal);
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 
     [Fact]
@@ -563,7 +563,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         Assert.Contains($"規則 {rule} ", output, StringComparison.Ordinal);
         Assert.Contains($"{PrescriptionFile} の {line} 行目", output, StringComparison.Ordinal);
         Assert.Contains("項目 copiedFromVersionId ", output, StringComparison.Ordinal);
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: null);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 
     // ======================= 4. 細工した書き出しを拒む（8節の5に足す） =======================
@@ -571,7 +571,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
     /// <summary>
     /// 15.5 の (M)(A)(H)(B) の規則ごとに、それで拒まれる細工を1つ以上置き、規則の符号（とファイル・行の番号）まで照らす（15.9 の4）。
     /// 細工は、目当ての規則のほかに当たらない形にする（作成者・確定者を変える細工は、その処方の全部の書き手の列をそろえて変える、など）。
-    /// 件数とハッシュ値は書き直して目録の確かめを通す。どれも、何も書かずに拒み、医療機関は無効のまま。(p1)(p2) は C の入った取り込み先で、C の行が変わらないことも見る。
+    /// 件数とハッシュ値は書き直して目録の確かめを通す。どれも拒み、医療機関の行もマスタの版も残らない（#1634）。(p1)(p2) は C の入った取り込み先で、C の行が変わらないことも見る。
     /// (o11)(p3) は会計連携の台帳が要るので Issue447BillingLinkPrescriptionExportTests に置いた。(o18) の公開日と (M) の要約値は上の試験。
     /// </summary>
     [Theory]
@@ -629,13 +629,10 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         Assert.True(files.Any(f => output.Contains(f, StringComparison.Ordinal)), $"{tamper}：拒んだファイルが {string.Join("・", files)} でない（出力：{output}）");
         if (line is { } l) Assert.True(output.Contains($"{files[0]} の {l} 行目", StringComparison.Ordinal), $"{tamper}：行の番号 {l} が出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
-        var beforeWriting = tamper.StartsWith("o18", StringComparison.Ordinal); // (M) は何かを書く前（ValidateAsync）。ほかは手順4b でマスタを読み込んだ後の手順5（15.7）
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: beforeWriting ? false : null);
-        if (!beforeWriting)
-        {
-            // 4b の後の失敗は、マスタの版の行が残ることを出す（15.7 の「失敗の文言」）。患者のデータは0行
-            Assert.True(output.Contains("読み込んだマスタの版は、無効の医療機関に残ります", StringComparison.Ordinal), $"{tamper}：4b の後の失敗の文言がない（出力：{output}）");
-        }
+        var beforeWriting = tamper.StartsWith("o18", StringComparison.Ordinal); // (M) は何かを書く前（ValidateAsync）。ほかは、医療機関とマスタを書いた後に拒んで、全部を取り消す（#1634）
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
+        var nothingLeft = beforeWriting ? "何も書いていません" : "取り消しました。取り込みの記録のほかは何も残っていません";
+        Assert.True(output.Contains(nothingLeft, StringComparison.Ordinal), $"{tamper}：「{nothingLeft}」の文言がない（出力：{output}）");
 
         AssertNoValues(output, x);
         if (c is not null)
@@ -875,17 +872,13 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
 
     private static string Format(DateTime value) => value.ToString(Timestamp, CultureInfo.InvariantCulture);
 
-    /// <summary>取り込み先に、その医療機関の処方・患者の行がなく、医療機関は有効でない（作られていないか、無効のまま）。tenantCreated が false なら、医療機関の行もない。</summary>
-    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool? tenantCreated)
+    /// <summary>取り込み先に、その医療機関の処方・患者の行も、医療機関の行も、マスタの版の行もない（#1634）。</summary>
+    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in OrdersTables.Append("patients.patient").Append("records.clinical_record"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
-        if (tenantCreated == false)
-        {
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM orders.master_release WHERE tenant_id = @t", ("t", tenant.Id)));
-        }
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM orders.master_release WHERE tenant_id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>出力に値（患者の ID・氏名、薬・用法の名前、出典の文字）が出ない（15.5 の (M) の最後、8節）。</summary>
@@ -1033,7 +1026,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, old);
 
         Assert.True(exit != 0, output);
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 
     // ======================= 6. 分離（8節の1〜4に足す） =======================

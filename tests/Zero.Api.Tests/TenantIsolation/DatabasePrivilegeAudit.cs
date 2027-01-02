@@ -77,6 +77,14 @@ internal static class DatabasePrivilegeAudit
             if ((bool)r[0]! || !(bool)r[1]! || (bool)r[2]!) v.Add($"zero_app → zero_app_login の所属の選択肢が ADMIN {r[0]}・INHERIT {r[1]}・SET {r[2]}（期待は false・true・false）");
         }
 
+        // 所有者は、取り込みがデータを入れる間だけ zero_app に切り替える（#1634、ADR-0069）。受け継がず（INHERIT FALSE）、切り替えるだけ。ほかの所属は持たない。
+        var owners = await RowsAsync(c, """
+            SELECT g.rolname, a.admin_option, a.inherit_option, a.set_option FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid
+            WHERE a.member = 'zero_owner'::regrole ORDER BY 1
+            """);
+        var ownerMembership = string.Join("・", owners.Select(r => $"{r[0]}（ADMIN {r[1]}・INHERIT {r[2]}・SET {r[3]}）"));
+        if (ownerMembership != "zero_app（ADMIN False・INHERIT False・SET True）") v.Add($"role zero_owner：所属が {{{ownerMembership}}}（期待は zero_app だけで、ADMIN false・INHERIT false・SET true）");
+
         foreach (var owner in await StringsAsync(c, """
                      SELECT r.rolname FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba
                      WHERE d.datname = current_database()

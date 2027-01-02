@@ -86,6 +86,24 @@ public static class OrdersPortability
     /// </summary>
     public const int PrescriptionSlipSinceFormatVersion = 27;
 
+    /// <summary>
+    /// 検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した形の版（specimen-collection.md 8節、tenant-export.md 37節。#1629）。
+    /// 古い版には番号がないので、取り込みで、移行と同じ決まり（最初の確定の順）で確定した指示に付ける。
+    /// </summary>
+    public const int LabOrderNumberSinceFormatVersion = 41;
+
+    /// <summary>確定した版のない指示（下書きだけ）に依頼番号がある、の規則の符号（specimen-collection.md 8節）。</summary>
+    public const string LabOrderNumberNotFinalizedRule = "orders.lab_order_number_not_finalized";
+
+    /// <summary>確定した版のある指示に依頼番号がない、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberMissingRule = "orders.lab_order_number_missing";
+
+    /// <summary>依頼番号の本体が、医療機関の中で1から欠けずに続いていない、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberSequenceBrokenRule = "orders.lab_order_number_sequence_broken";
+
+    /// <summary>依頼番号の連番が、番号の本体の最大（番号の行の数）と違う、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberCounterMismatchRule = "orders.lab_order_number_counter_mismatch";
+
     /// <summary>発行・交付・始末の患者か、発行の版・医師が、処方の版と違う、の規則の符号（prescription-slips.md 13節）。</summary>
     public const string SlipMismatchRule = "orders.slip_mismatch";
 
@@ -139,12 +157,13 @@ public static class OrdersPortability
     }
 
     /// <summary>
-    /// 取り込みの手順4b（tenant-export.md 15.7）：作ったばかりの医療機関へ、書き出しが参照するマスタの版を、マスタの目録（<see cref="OrderMasterCatalog"/>）から
-    /// 所有者の接続で読み込み、書き出しで今の版だった版を種類ごとの今の版にする。版ごとに別のトランザクションで読み込む（途中で失敗すると、それまでの版は残る）。
+    /// 取り込みのマスタの読み込み（tenant-export.md 15.7、tenant-import-retry.md 4節の T3）：作ったばかりの医療機関へ、書き出しが参照するマスタの版を、マスタの目録（<see cref="OrderMasterCatalog"/>）から
+    /// 読み込み、書き出しで今の版だった版を種類ごとの今の版にする。取り込み全体の1つのトランザクションの中で、実行用の役割に切り替える前（所有者の役割の間）に呼ぶ
+    /// （マスタの表に、実行用の役割は書けない。db-roles.md 6.1節）。自分では確定しないので、後で取り込みが失敗すればマスタも残らない。
     /// 参照は手順1〜3（<see cref="ITenantPortableSection.ValidateAsync"/>）で確かめたもの。要約値は読み込む直前にもう一度確かめる。
     /// 読み込んだ版の参照の数を返す（古い版の書き出しは 0）。失敗は <see cref="InvalidOperationException"/> か DB の例外（呼ぶ側が値を出さずに止める）。
     /// </summary>
-    public static async Task<int> LoadImportedMastersAsync(string ownerConnectionString, TenantId tenant, IPortableReader reader, CancellationToken cancellationToken)
+    public static async Task<int> LoadImportedMastersAsync(IUnitOfWork unitOfWork, TenantId tenant, IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
         var references = OrdersPortableSection.ReadReferences(reader);
@@ -160,11 +179,11 @@ public static class OrdersPortability
                 throw new InvalidOperationException("マスタの目録のファイルの中身が、書き出しの要約値と違います。");
             }
 
-            await OrdersModule.LoadMasterAsync(ownerConnectionString, tenant, json, reference.Kind, makeCurrent: false, cancellationToken);
+            await OrdersModule.LoadReleasesAsync(unitOfWork, tenant, json, reference.Kind, makeCurrent: false, cancellationToken);
         }
 
         // 今の版は、全部を読み込んだ後に書き出しのとおりにする（読み込んだ順や、目録の新しい版で決めない。15.4 の master_current）。
-        await OrdersModule.SetCurrentReleasesAsync(ownerConnectionString, tenant,
+        await OrdersModule.SetCurrentReleasesAsync(unitOfWork, tenant,
             references.Where(r => r.Current).Select(r => (r.Kind, r.Source, r.Version)).ToList(), cancellationToken);
         return references.Count;
     }
@@ -301,7 +320,7 @@ internal sealed partial class OrdersPortableSection(
     [
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         DiseaseCancellationItem,
-        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
+        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabNumber, LabNumberCounter, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
         NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck,
         FollowUpKind, FollowUp, FollowUpAction, FollowUpWithdrawal, FollowUpCorrectionAck, FollowUpUnlinkAck, FollowUpBlockedAck,

@@ -1,3 +1,5 @@
+using System.Globalization;
+using Zero.Kernel.Portability;
 using Zero.Modules.Access;
 using Zero.Modules.Tenancy;
 
@@ -12,8 +14,8 @@ namespace Zero.Api;
 /// <item><c>--deactivate-tenant &lt;医療機関コード&gt;</c>：医療機関を無効にする（削除はしない）</item>
 /// <item><c>--create-initial-admin &lt;医療機関コード&gt; &lt;利用者ID&gt; &lt;氏名&gt;</c>：医療機関の最初の管理者を作る（NFR-060 の1。
 /// パスワードは標準入力から1行で読む。起動の引数・環境変数では受け取らない。docs/specs/authentication.md 7.6節）</item>
-/// <item><c>--export-tenant &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>・<c>--import-tenant &lt;書き出したフォルダ&gt;</c>・
-/// <c>--activate-tenant &lt;医療機関コード&gt;</c>：医療機関単位の書き出しと、空のDBへの取り込み（docs/specs/tenant-export.md 3.1節、<see cref="TenantPortabilityCommands"/>）</item>
+/// <item><c>--export-tenant &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>・<c>--import-tenant &lt;書き出したフォルダ&gt;
+/// [--clock-tolerance-minutes &lt;10〜1440&gt;]</c>・<c>--activate-tenant &lt;医療機関コード&gt;</c>：医療機関単位の書き出しと、空のDBへの取り込み（docs/specs/tenant-export.md 3.1節、<see cref="TenantPortabilityCommands"/>）</item>
 /// <item><c>--export-fhir &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>：医療機関の全患者を、患者ごとの FHIR / JP Core の Bundle に書き出す
 /// （docs/specs/fhir-interchange.md 6節、<see cref="Zero.Modules.FhirApi.Interchange.FhirExport"/>。HTTP の口からは起動しない。ADR-0033・ADR-0040）</item>
 /// <item><c>--reissue-imported-admin &lt;医療機関コード&gt; &lt;利用者ID&gt;</c>：取り込んだ管理者を1人ずつ、本人と一緒に戻す（同 6.3.2節。
@@ -103,7 +105,7 @@ internal static class OperatorCommands
 
             if (ValuesAfter(args, "--import-tenant", 1) is { } import)
             {
-                return await TenantPortabilityCommands.ImportAsync(configuration, import[0], output, cancellationToken);
+                return await TenantPortabilityCommands.ImportAsync(configuration, import[0], ClockToleranceMinutes(args), output, cancellationToken);
             }
 
             if (ValuesAfter(args, "--activate-tenant", 1) is { } activate)
@@ -200,6 +202,21 @@ internal static class OperatorCommands
     private static bool IsOperatorCommand(string[] args) =>
         StaffAccountCommands.Matches(args) || args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
             or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or SelfApprovalCommand.Name or DevelopmentSeed.GenerateCommand);
+
+    /// <summary>取り込みの時計のずれの幅（分。docs/specs/tenant-import-retry.md 7.3節）。指定がなければ既定。数でない・範囲の外は、何も書かずに断る。</summary>
+    private static int ClockToleranceMinutes(string[] args)
+    {
+        const string Name = "--clock-tolerance-minutes";
+        if (!args.Contains(Name, StringComparer.Ordinal))
+        {
+            return ImportClockTolerance.DefaultMinutes;
+        }
+
+        return ValuesAfter(args, Name, 1) is [var text]
+               && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && ImportClockTolerance.IsAllowed(minutes)
+            ? minutes
+            : throw new ArgumentException($"{Name} は {ImportClockTolerance.DefaultMinutes}〜{ImportClockTolerance.MaximumMinutes} の整数（分）で指定してください（何も書いていません）。");
+    }
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

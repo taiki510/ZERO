@@ -36,25 +36,19 @@ public readonly record struct PatientNumber
 
     /// <summary>
     /// 入力を読む。全角の数字は半角に、空白とハイフンは除き、先頭の 0 は無視する（Damm は先頭の 0 で検査用の数字が変わらない）。
-    /// 数字以外、空、桁あふれ、0、検査用の数字の誤りは false。
+    /// 数字以外、空、桁あふれ、0、検査用の数字の誤りは false。正規化できない文字（U+FFFE、対でないサロゲート）も例外にせず false（<see cref="TypedNumberText"/>）。
     /// </summary>
     public static bool TryParse(string? text, out PatientNumber result)
     {
         result = default;
-        if (text is null)
+        if (!TypedNumberText.TryNormalize(text, out var normalized))
         {
             return false;
         }
 
-        var normalized = text.Normalize(System.Text.NormalizationForm.FormKC);
         var digits = new System.Text.StringBuilder();
         foreach (var c in normalized)
         {
-            if (c is ' ' or '-' or '　')
-            {
-                continue;
-            }
-
             if (c is < '0' or > '9')
             {
                 return false;
@@ -97,41 +91,6 @@ internal sealed class PatientNumberJsonConverter : JsonConverter<PatientNumber>
         ArgumentNullException.ThrowIfNull(writer);
         writer.WriteStringValue(value.ToString());
     }
-}
-
-/// <summary>Damm 方式の検査用の数字（docs/specs/patients.md 3.1節）。1桁の誤りと隣り合う2桁の入れ替えをすべて見つける。</summary>
-internal static class Damm
-{
-    // Damm の原典の、位数10の全反対称な準群の表（H. M. Damm, 2004）。
-    private static readonly byte[,] Table =
-    {
-        { 0, 3, 1, 7, 5, 9, 8, 6, 4, 2 },
-        { 7, 0, 9, 2, 1, 5, 4, 8, 6, 3 },
-        { 4, 2, 0, 6, 8, 7, 1, 3, 5, 9 },
-        { 1, 7, 5, 0, 9, 8, 3, 4, 2, 6 },
-        { 6, 1, 2, 3, 0, 4, 5, 9, 7, 8 },
-        { 3, 6, 7, 4, 2, 0, 9, 5, 8, 1 },
-        { 5, 8, 6, 9, 7, 2, 0, 1, 3, 4 },
-        { 8, 9, 4, 5, 3, 6, 2, 0, 1, 7 },
-        { 9, 4, 3, 8, 6, 1, 7, 2, 0, 5 },
-        { 2, 5, 8, 1, 4, 3, 6, 7, 9, 0 },
-    };
-
-    private static int Interim(long value)
-    {
-        var text = value.ToString(CultureInfo.InvariantCulture);
-        var interim = 0;
-        foreach (var c in text)
-        {
-            interim = Table[interim, c - '0'];
-        }
-
-        return interim;
-    }
-
-    public static int CheckDigit(long body) => Interim(body);
-
-    public static bool IsValid(long number) => number >= 0 && Interim(number) == 0;
 }
 
 /// <summary>性別（FHIR の AdministrativeGender と同じ符号。docs/specs/patients.md 4.3節）。<see cref="Unknown"/> は職員が明示して選ぶ値。</summary>

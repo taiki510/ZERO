@@ -41,6 +41,12 @@ internal sealed partial class OrdersPortableSection
         "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
     ], SinceFormatVersion: LabSince);
 
+    internal static readonly PortableItemType LabNumber = new("orders.lab_order_number", "orders/lab_order_number.ndjson",
+        ["labOrderId", "number", "issuedAt"], SinceFormatVersion: OrdersPortability.LabOrderNumberSinceFormatVersion);
+
+    internal static readonly PortableItemType LabNumberCounter = new("orders.lab_order_number_counter", "orders/lab_order_number_counter.ndjson",
+        ["lastBody"], SinceFormatVersion: OrdersPortability.LabOrderNumberSinceFormatVersion);
+
     internal static readonly PortableItemType LabCancellation = new("orders.lab_order_cancellation", "orders/lab_order_cancellation.ndjson",
     [
         "labOrderId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
@@ -174,6 +180,13 @@ internal sealed partial class OrdersPortableSection
                    finalized_from_revision, finalize_request_id, patient_demographics_version
             FROM orders.lab_order_version WHERE tenant_id = @tenant ORDER BY lab_order_id, version_number
             """, cancellationToken);
+        // 依頼番号と連番（形の版41。specimen-collection.md 8節）。番号は検査用の数字を含む値のまま書く。
+        await Write(writer, LabNumber, """
+            SELECT lab_order_id, number, issued_at FROM orders.lab_order_number WHERE tenant_id = @tenant ORDER BY number
+            """, cancellationToken);
+        await Write(writer, LabNumberCounter, """
+            SELECT last_body FROM orders.lab_order_number_counter WHERE tenant_id = @tenant
+            """, cancellationToken);
         await Write(writer, LabCancellation, """
             SELECT lab_order_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id
             FROM orders.lab_order_cancellation WHERE tenant_id = @tenant ORDER BY lab_order_id
@@ -266,6 +279,9 @@ internal sealed partial class OrdersPortableSection
 
     private sealed record LbVersionIn(PortableRow Row, LabOrderVersionId Id, LabOrderId Order, int Number, Guid Content, StaffId Author, StaffId FinalizedBy,
         DateTime FinalizedAt, int FromRevision, Guid RequestId, int Demographics);
+
+    /// <summary>依頼番号。IssuedAt が null のものは、古い版の書き出しに今付けた番号。</summary>
+    private sealed record LbNumberIn(LabOrderId Order, LabOrderNumber Number, DateTime? IssuedAt);
 
     private sealed record LbCancellationIn(PortableRow Row, LabOrderId Order, StaffId Author, LabOrderVersionId Version, int VersionNumber, string Cause, string Reason,
         StaffId CancelledBy, DateTime CancelledAt, Guid RequestId);
@@ -501,6 +517,14 @@ internal sealed partial class OrdersPortableSection
 
             versionList.Add(version);
         }
+
+        // 依頼番号（specimen-collection.md 8節）。報告と結び付けより先に読む（番号で返った報告の照らしに使う）。
+        var numbers = FormatVersionOf(reader) >= OrdersPortability.LabOrderNumberSinceFormatVersion
+            ? ReadOrderNumbers(reader, orders, versionList)
+            : AssignOrderNumbers(versionList);
+        var orderByNumber = numbers.ToDictionary(n => n.Number, n => n.Order);
+        LabFileOrderRef FileOrderOf(LbReportIn report) =>
+            LabFileOrderRef.Read(report.OrderRefText, n => orderByNumber.TryGetValue(n, out var found) ? found : null);
 
         var drafts = new List<LbDraftIn>();
         foreach (var row in reader.Rows(LabDraft))
@@ -1155,7 +1179,7 @@ internal sealed partial class OrdersPortableSection
         // 記録の版を刷ったときに生きていた結び付けも数える（documents.md 7.4.4、#550 の D）。見つからない結び付けは、後の CheckRecordPrintsAsync が拒む。
         var printedLinks = (await recordPrints.GetLinksAsync(cancellationToken)).Where(p => links.ContainsKey(p.Link.Value)).ToLookup(p => p.PrintedBy, p => links[p.Link.Value]);
         LabResultMatching.LinkFacts FactsOf(LbLinkIn link) =>
-            new(link.Id, link.Report, link.LinkNo, link.Patient.Value, link.Order?.Value, reports[link.Report].CollectedOn, reports[link.Report].OrderRefText);
+            new(link.Id, link.Report, link.LinkNo, link.Patient.Value, link.Order?.Value, reports[link.Report].CollectedOn, FileOrderOf(reports[link.Report]).Order);
         bool ConcernsUnlink(LbUnlinkAckIn ack) =>
             LabResultMatching.ConcernsUnlink(FactsOf(links[ack.Link]), reviews.Values.Where(r => r.ReviewedBy == ack.Staff).Select(r => links[r.Link])
                 .Concat(followUps.FollowUps.Where(f => f.InstructedBy == ack.Staff).Select(f => f.Link)).Concat(printedLinks[ack.Staff]).Select(FactsOf));
@@ -1170,7 +1194,7 @@ internal sealed partial class OrdersPortableSection
             Staff(ack.Row, "staffId", ack.Staff, ack.AckedAt, null);
         }
 
-        var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
+        var staffResults = await staffCheck.CheckRowsAsync(staffUses, PortableStaffChecks.RoleNotHeld, cancellationToken);
         var staffOf = new Dictionary<(PortableRow Row, string Field), PortableStaffCheckResult>();
         for (var i = 0; i < staffUses.Count; i++)
         {
@@ -1579,16 +1603,18 @@ internal sealed partial class OrdersPortableSection
 
         // 5. 自動の結び付けは、報告の照合の材料と、識別の照らし（番号の照らし・本人と検体の照らし。状態の照らしは使わない）で合う。比べる患者は結び付けの版（20.5 の (L)）。
         //    前に取り消した検体の送り直し（6.2 の12）は照らさない：先に両方が自動で結び付き、後から片方を取り消した正しい書き出しを拒むため（20.5 の「確かめないもの」）。
+        //    依頼番号で返った報告では、カナも照らす（specimen-collection.md 4.4.2。報告のカナも、結び付けの版のカナも、後から変わらない）。
         foreach (var link in linkList.Where(l => l.Method == "auto"))
         {
             var report = reports[link.Report];
             var order = orders[link.Order!.Value];
             var identity = identities[(link.Patient, link.Demographics)];
             var facts = new LabOrderMatchFacts(order.Id.Value, order.Patient.Value, order.Encounter.Value, order.ServiceDate, order.Author.Value, Cancelled: false);
-            var reason = LabResultMatching.NumberReason(report.OrderRefText ?? string.Empty, report.PatientNumberText ?? string.Empty,
+            var fileOrder = FileOrderOf(report);
+            var reason = LabResultMatching.NumberReason(fileOrder, report.PatientNumberText ?? string.Empty,
                     new Dictionary<Guid, LabOrderMatchFacts> { [facts.Id] = facts }, new Dictionary<PatientNumber, PatientMatchIdentity> { [identity.PatientNumber] = identity },
                     out var matchedOrder, out var matchedPatient)
-                ?? LabResultMatching.IdentityReason(report.BirthDate, report.Sex, report.CollectedOn, matchedOrder!, matchedPatient!);
+                ?? LabResultMatching.IdentityReason(fileOrder, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn, matchedOrder!, matchedPatient!);
             if (reason is not null)
             {
                 throw link.Row.Violation("reportId", "orders.lab_result_auto_link_mismatch");
@@ -1601,7 +1627,7 @@ internal sealed partial class OrdersPortableSection
             var report = reports[link.Report];
             var identity = identities[(link.Patient, link.Demographics)];
             LabResultMatching.ChosenOrder? chosen = link.Order is { } o ? new LabResultMatching.ChosenOrder(o, orders[o].ServiceDate) : null;
-            var differences = LabResultMatching.Differences(report.OrderRefText, report.PatientNumberText, report.SubjectNameKana, report.BirthDate, report.Sex,
+            var differences = LabResultMatching.Differences(FileOrderOf(report), report.PatientNumberText, report.SubjectNameKana, report.BirthDate, report.Sex,
                 report.CollectedOn, identity, chosen);
             if (differences.Any)
             {
@@ -1741,6 +1767,19 @@ internal sealed partial class OrdersPortableSection
                     ("content", draft.Content), ("revision", draft.Revision), ("drafted", draft.LastDraftedAt), ("finalized", draft.Finalized?.Value),
                     ("discardedAt", draft.DiscardedAt), ("discardedBy", draft.DiscardedBy?.Value));
             }
+        }
+
+        // 2の2. 依頼番号（小さい順）→ 連番（specimen-collection.md 8節。指示の取消より前）。古い版の書き出しで今付けた番号の日時は、取り込みの時刻（移行と同じ）。
+        foreach (var number in numbers)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_order_number (tenant_id, lab_order_id, number, issued_at) VALUES (@tenant, @order, @number, coalesce(@at::timestamptz, now()))
+                """, cancellationToken, ("order", number.Order.Value), ("number", number.Number.Value), ("at", number.IssuedAt));
+        }
+
+        if (numbers.Count > 0)
+        {
+            await Exec("INSERT INTO orders.lab_order_number_counter (tenant_id, last_body) VALUES (@tenant, @last)", cancellationToken, ("last", (long)numbers.Count));
         }
 
         // 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに拒んだ取り込みと拒んだ訂正の報告 → 「結び付け n → 確認 → 対応 → 取消 → 結び付け n+1」。
@@ -1889,6 +1928,89 @@ internal sealed partial class OrdersPortableSection
                 ("by", cancellation.CancelledBy.Value), ("at", cancellation.CancelledAt), ("request", cancellation.RequestId));
         }
     }
+
+    /// <summary>
+    /// 依頼番号と連番の行を読み、8節の規則を確かめる：検査用の数字と範囲、医療機関の中で重ならない、指示があり確定した版がある、確定した指示に必ず番号がある、
+    /// 本体が1から欠けずに続き、連番がその最大（行の数）と同じ。連番に上限を置く形は採らない（上限ちょうどを受けた後の確定が、次の取り込みで拒まれるため）。
+    /// 番号の小さい順に返す。
+    /// </summary>
+    private static List<LbNumberIn> ReadOrderNumbers(IPortableReader reader, Dictionary<LabOrderId, LbOrderIn> orders, List<LbVersionIn> versions)
+    {
+        var finalized = versions.Select(v => v.Order).ToHashSet();
+        var numbered = new HashSet<LabOrderId>();
+        var seen = new HashSet<LabOrderNumber>();
+        var rows = new List<(PortableRow Row, LbNumberIn Number)>();
+        foreach (var row in reader.Rows(LabNumber))
+        {
+            var order = row.Id<LabOrderId>("labOrderId");
+            if (!orders.ContainsKey(order))
+            {
+                throw row.Violation("labOrderId", "reference.missing");
+            }
+
+            if (!finalized.Contains(order))
+            {
+                throw row.Violation("labOrderId", OrdersPortability.LabOrderNumberNotFinalizedRule);
+            }
+
+            if (!numbered.Add(order))
+            {
+                throw row.Violation("labOrderId", "value.duplicate");
+            }
+
+            if (!LabOrderNumber.TryFromValue(row.Number("number"), out var number))
+            {
+                throw row.Violation("number", "value.invalid");
+            }
+
+            if (!seen.Add(number))
+            {
+                throw row.Violation("number", "value.duplicate");
+            }
+
+            rows.Add((row, new LbNumberIn(order, number, row.Timestamp("issuedAt"))));
+        }
+
+        if (versions.FirstOrDefault(v => !numbered.Contains(v.Order)) is { } missing)
+        {
+            throw missing.Row.Violation("labOrderId", OrdersPortability.LabOrderNumberMissingRule);
+        }
+
+        // 本体はどれも1以上で重ならないので、行の数を超えるものがなければ 1..n が欠けずにそろっている。
+        foreach (var (row, number) in rows)
+        {
+            if (number.Number.Body > rows.Count)
+            {
+                throw row.Violation("number", OrdersPortability.LabOrderNumberSequenceBrokenRule);
+            }
+        }
+
+        var counters = reader.Rows(LabNumberCounter).ToList();
+        if (counters.Count > 1)
+        {
+            throw counters[1].Violation("lastBody", "value.duplicate");
+        }
+
+        if (counters.Count == 1 && (rows.Count == 0 || counters[0].Number("lastBody") != rows.Count))
+        {
+            throw counters[0].Violation("lastBody", OrdersPortability.LabOrderNumberCounterMismatchRule);
+        }
+
+        if (counters.Count == 0 && rows.Count > 0)
+        {
+            throw rows[^1].Row.Violation("number", OrdersPortability.LabOrderNumberCounterMismatchRule);
+        }
+
+        return rows.Select(r => r.Number).OrderBy(n => n.Number.Value).ToList();
+    }
+
+    /// <summary>
+    /// 番号のない古い版（版40以下）の書き出しに、移行（20270102100000_LabOrderNumbers）と同じ決まりで番号を付ける：確定した版のある指示（取消したものを含む）に、
+    /// 最初の確定の順、同じ時刻なら指示の ID の順（DB の uuid の順と同じ、16進の文字の順）。版は指示ごとに1つなので、その確定の時刻を使う。
+    /// </summary>
+    private static List<LbNumberIn> AssignOrderNumbers(List<LbVersionIn> versions) =>
+        versions.OrderBy(v => v.FinalizedAt).ThenBy(v => v.Order.Value.ToString("D"), StringComparer.Ordinal)
+            .Select((v, i) => new LbNumberIn(v.Order, LabOrderNumber.FromBody(i + 1), null)).ToList();
 
     /// <summary>報告の行を型に読み、(V) の値の形（結果のファイルの欄の決まりと同じ関数。「取り込む日以前」は当てない）と、ファイルの中の参照を確かめる。</summary>
     private static LbReportIn ReadReport(PortableRow row, Dictionary<Guid, LbSourceIn> sources, Dictionary<Guid, LbImportIn> imports)

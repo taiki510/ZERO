@@ -286,6 +286,22 @@ internal sealed class LabOrderStore(PrescriptionStore db)
             """, ct, ("id", row.Id), ("t", TenantId), ("o", row.LabOrderId), ("p", row.PatientId), ("n", row.VersionNumber), ("c", row.ContentId),
             ("a", row.Author), ("by", row.FinalizedBy), ("r", row.FinalizedFromRevision), ("q", row.FinalizeRequestId), ("dv", demographicsVersion));
 
+    /// <summary>
+    /// 確定した指示に依頼番号を付ける（docs/specs/specimen-collection.md 3.1）。確定と同じトランザクションで、連番を1つ進めて番号の行を足す。
+    /// 連番の行のロックで同時の確定は1件ずつになり、取り消したトランザクションは連番も戻るので、本体は1から欠けずに続く。
+    /// 下書きには付けない。指示1件に1つなので、最初の版（版1）の確定でだけ呼ぶ。
+    /// </summary>
+    public async Task IssueNumberAsync(Guid order, CancellationToken ct)
+    {
+        var body = (await db.QueryAsync("""
+            INSERT INTO orders.lab_order_number_counter AS c (tenant_id, last_body) VALUES (@t, 1)
+            ON CONFLICT (tenant_id) DO UPDATE SET last_body = c.last_body + 1
+            RETURNING c.last_body
+            """, r => r.GetInt64(0), ct, ("t", TenantId))).Single();
+        await db.ExecAsync("INSERT INTO orders.lab_order_number (tenant_id, lab_order_id, number, issued_at) VALUES (@t, @o, @n, now())", ct,
+            ("t", TenantId), ("o", order), ("n", LabOrderNumber.FromBody(body).Value));
+    }
+
     public Task InsertCancellationAsync(LabOrderRow order, LabVersionRow version, string cause, string reason, Guid requestId, CancellationToken ct) =>
         db.ExecAsync("""
             INSERT INTO orders.lab_order_cancellation (tenant_id, lab_order_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason,

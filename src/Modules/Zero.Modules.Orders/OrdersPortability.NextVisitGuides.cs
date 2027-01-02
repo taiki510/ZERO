@@ -180,7 +180,7 @@ internal sealed partial class OrdersPortableSection
             Staff(version.Row, "recordedBy", version.RecordedBy, version.RecordedAt);
         }
 
-        var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
+        var staffResults = await staffCheck.CheckRowsAsync(staffUses, PortableStaffChecks.RoleNotHeld, cancellationToken);
 
         // ---- 受付の実在と、目安の患者・診療日が受付と同じこと（5.3 の1。ファイルの行の順に） ----
         foreach (var guide in guideList)

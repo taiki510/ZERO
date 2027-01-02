@@ -177,13 +177,11 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
 
         // 時点の職種の細工のため、医師と管理栄養士が職種を持たなかった間を変更の履歴に作る（NQ3。変更は管理者二。管理者二は履歴がなく、どの時点でも管理者）
         Clock.Advance(TimeSpan.FromMinutes(1));
-        var gapStart = Clock.GetUtcNow();
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);   // order.nutrition_request.confirm を持たない
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を外す）", Role.Clerk);          // record.nutrition.write を持たない
-        Clock.Advance(TimeSpan.FromMinutes(1));
+        var roleGapAt = await PassRoleGapAsync([.. s.Everyone, (dietitianBrowser, dietitian)]);
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
         await PutRolesAsync(s.Admin2, dietitian.StaffId, "試験のため（管理栄養士の職種を戻す）", Role.Dietitian);
-        var roleGapAt = gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture);
 
         return new NrScenario(s, dietitian, dietitianBrowser, eA, eB, eC, n1, v1, n2, v2, n3, v3, n4, v4, n5, n6, later, roleGapAt);
     }
@@ -220,14 +218,12 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
     private static string Shift(JsonNode? timestamp, long ticks) =>
         DateTime.ParseExact((string)timestamp!, Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).AddTicks(ticks).ToString(Ts, CultureInfo.InvariantCulture);
 
-    /// <summary>その医療機関の依頼の行・患者の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行もない。</summary>
-    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool tenantCreated)
+    /// <summary>その医療機関の依頼の行・患者の行も、医療機関の行もない（#1634）。</summary>
+    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in NutritionTables.Append("patients.patient").Append("orders.prescription").Append("orders.lab_order"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
-        if (!tenantCreated)
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>場面の中の ID（出力に出してはならない値。20.8）。</summary>
@@ -484,7 +480,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
             Assert.True(files.Any(file => output.Contains($"{file} の ", StringComparison.Ordinal)), $"{tamper}：ファイル {string.Join("・", files)} のどれも出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キー・CHECK より先に、アプリの確かめが止める（20.8）
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoValues(output, x, cx, values);
         if (cx is not null)
             AssertNrSnapshotsEqual(cBefore!, await NrSnapshotAsync(target.Database, cx.S.Tenant.Id), "拒んだ取り込みの後の C");
@@ -806,7 +802,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
         var refused = await NewTargetAsync();
         var (refusedExit, refusedOutput) = await ImportAsync(refused, lying);
         Assert.True(refusedExit != 0, "古い版を名乗って依頼のファイルを持つ書き出しが取り込まれた");
-        await AssertNothingWrittenAsync(refused, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(refused, x.S.Tenant);
         AssertNoValues(refusedOutput, x, null, []);
     }
 

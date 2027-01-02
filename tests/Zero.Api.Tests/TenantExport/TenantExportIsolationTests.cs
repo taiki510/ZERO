@@ -118,7 +118,7 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     [InlineData("l_finalizer_not_in_the_export")]
     [InlineData("m_finalizer_is_a_staff_of_a_tenant_already_in_the_target")]
     [InlineData("n_draft_author_without_a_record_writing_role_at_that_time")]
-    public async Task Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive(string tamper)
+    public async Task Import_RejectsATamperedExportWritesNothingAndLeavesNoTenant(string tamper)
     {
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(a.Tenant);
@@ -255,8 +255,8 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
         foreach (var (table, _, _, _) in InScope)
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)));
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t", ("t", tenant.Id)));
-        // 無効のまま（または作られない）。(f) では試験が同じコードの別の医療機関を取り込み先に作るので、コードではなく取り込む医療機関の ID で確かめる
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
+        // 医療機関の行もない（#1634）。(f) では試験が同じコードの別の医療機関を取り込み先に作るので、コードではなく取り込む医療機関の ID で確かめる
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
         Assert.NotEqual(tenant.Id, (await TenancyModule.FindActiveTenantAsync(target.Database.OwnerConnectionString, TenantCode.Parse(tenant.Code), Ct))?.Value);
         foreach (var fragment in new[] { "太郎", "太朗", "カクウ", "架空県", "000-0000-", "咳が続く", "夜に悪化" })
             Assert.DoesNotContain(fragment, output, StringComparison.Ordinal); // 失敗の理由に値を出さない（3.1節）

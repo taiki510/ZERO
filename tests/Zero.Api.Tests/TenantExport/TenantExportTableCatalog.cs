@@ -48,6 +48,7 @@ internal static class TenantExportTableCatalog
         ["platform.instance"] = NotTenantData("システム全体の情報で、医療機関のデータではない（4.2節）"),
         ["tenancy.__ef_migrations_history"] = NotTenantData(Migrations),
         ["tenancy.tenant"] = new(Kind.Manifest, "tenant"),
+        ["tenancy.import_event"] = NotTenantData("取り込み先の DB での取り込みの記録で、医療機関の記録ではない（tenant-import-retry.md 6.1節）"),
 
         ["access.__ef_migrations_history"] = NotTenantData(Migrations),
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
@@ -171,6 +172,8 @@ internal static class TenantExportTableCatalog
         ["orders.lab_order_item"] = Same("orders.lab_order_item"),
         ["orders.lab_order_draft"] = Same("orders.lab_order_draft"),
         ["orders.lab_order_version"] = Same("orders.lab_order_version"),
+        ["orders.lab_order_number"] = Same("orders.lab_order_number"), // 検査の依頼番号と連番（#1629、specimen-collection.md 8節。形の版41から）
+        ["orders.lab_order_number_counter"] = Same("orders.lab_order_number_counter"),
         ["orders.lab_order_cancellation"] = Same("orders.lab_order_cancellation"),
         ["orders.lab_result_source"] = Same("orders.lab_result_source"),
         ["orders.lab_result_import"] = Same("orders.lab_result_import"),

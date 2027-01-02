@@ -89,7 +89,7 @@ M2.5 で作った患者・受付・記録のデータを、欠けなく持ち出
 | 部品 | 受け持つこと |
 | --- | --- |
 | `Zero.Kernel` | 書き出し・取り込みの口の型（`ITenantPortableSection` など。表を持たない）、NDJSON の読み書きの共通部品（3.2節の決まり）、読み取りだけの一貫した時点で読む作業の単位（6.1節） |
-| `Zero.Modules.Tenancy` | 目録の医療機関の情報。取り込み先での医療機関の作成と有効化（運用者の操作。`docs/specs/m2-modules.md` 4節の例外の1つ目「医療機関の作成」の中に入る）。今の `CreateTenantAsync`（IDを `TenantId.New()` で振り、有効で作る）と `--create-tenant` は流用しない（流用するとIDが変わり、2.2節の約束が崩れる）。新しく2つの運用者の口を足す：「IDと作った日時を指定して、無効の状態で作る」（例：`TenancyModule.CreateImportedTenantAsync(owner, TenantId, TenantCode, displayName, createdAt)`）と「有効にする」（例：`TenancyModule.ActivateTenantAsync(owner, TenantCode)` と `--activate-tenant <医療機関コード>`。今は `--deactivate-tenant` だけで、有効に戻す手順がない） |
+| `Zero.Modules.Tenancy` | 目録の医療機関の情報。取り込み先での医療機関の作成と有効化（運用者の操作。`docs/specs/m2-modules.md` 4節の例外の1つ目「医療機関の作成」の中に入る）。今の `CreateTenantAsync`（IDを `TenantId.New()` で振り、有効で作る）と `--create-tenant` は流用しない（流用するとIDが変わり、2.2節の約束が崩れる）。新しく2つの運用者の口を足す：「IDと作った日時を指定して、無効の状態で作る」（`TenantImports.CreateInactiveTenantAsync`。取り込みの作業の単位の中で書く。#1634）と「有効にする」（`TenancyModule.ActivateTenantAsync(owner, TenantCode)` と `--activate-tenant <医療機関コード>`。無効にした医療機関を戻す口。取り込みは自分のトランザクションの最後に有効にするので使わない。#1634） |
 | `Zero.Modules.Access` | 項目の種類 `access.*`（利用者の識別、職員、職種の変更の履歴）。認証の情報の作り直し（再発行を待つ状態で作る。6.3節）と、取り込んだ管理者を戻す運用者の口（6.3節） |
 | `Zero.Modules.Patients` | `patients.*` |
 | `Zero.Modules.Reception` | `reception.*`。受付のいまの状態と、同じ患者・同じ日のロックの行を作り直す |
@@ -122,7 +122,7 @@ public interface ITenantPortableSection
 
 ```
 Zero.Api --export-tenant <医療機関コード> <書き出し先のフォルダ>
-Zero.Api --import-tenant <書き出したフォルダ>
+Zero.Api --import-tenant <書き出したフォルダ> [--clock-tolerance-minutes <10〜1440>]
 Zero.Api --activate-tenant <医療機関コード>                     （有効にし直す。10節）
 Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取り込んだ管理者を1人ずつ戻す。6.3節）
 ```
@@ -196,7 +196,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Records | 取消した元の記録には生きている追記がない | 確かめる（`records.voided_original_has_live_addendum`） |
 | Records | 確定できる受付の状態（取消でない）、4欄がすべて空でない | 状態は上の「取り消した受付」で、4欄は DB の CHECK で守る |
 
-職種の変更の日時はアプリの時計（`TimeProvider`）、受付・記録の日時は DB の時計（`now()`）で書かれる。2つの時計のずれより短い間に職種の変更と行の作成が起きると、時点の判断を誤りうる（試験は、アプリの時計を固定した過去の日時にしているので、職種の変更はいつも記録より前になる）。職員の作成の日時より前の行（作られる前の職員が書いた行）は確かめない。同じ理由で、作成の日時（アプリの時計）と行の日時（DB の時計）を比べると、正しい行を拒みうるため。
+職種の変更の日時はアプリの時計（`TimeProvider`）、受付・記録の日時は DB の時計（`now()`）で書かれる。2つの時計がずれていると、職種の変更の前後に書いた正しい行を拒みうるので、時点の職種は**行の日時の前後10分の間のどこかで**要る操作を持っていればよいとする（#1634。運用者は `--clock-tolerance-minutes` で1440分まで広げられる。`tenant-import-retry.md` 7節）。前後の職種は合わせて1つの組にせず、その間に持っていた職種の組を1つずつ照らす。職員の作成の日時より前の行（作られる前の職員が書いた行）は確かめない。同じ理由で、作成の日時（アプリの時計）と行の日時（DB の時計）を比べると、正しい行を拒みうるため。
 
 (B) は、(A) ほど直接の取り違えにはならないが、実装者が個々に判断すると抜けが出やすいので、ここで一覧にする。時点の判断を履歴から決める規則は、7.1節の (1) の比較では見つからない（元の DB に食い違いがないため）ので、8節の5の細工した書き出しで確かめる。
 
@@ -255,6 +255,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4）。検査は下の3行 |
 | `orders.lab_test` | 書き出さない（`notExported` の `order_masters`） | 検査マスタの行（#532）。版の参照だけを `orders.master_reference`（`kind = 'lab'`）に書く（ADR-0039。15.4 のマスタの行と同じ） |
 | `orders.lab_set`、`orders.lab_set_item`、`orders.lab_order`、`orders.lab_order_content`、`orders.lab_order_item`、`orders.lab_order_draft`、`orders.lab_order_version`、`orders.lab_order_cancellation` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 検査のセットと検査の指示（#532、`lab-orders-and-nutrition-requests.md` 5.3・5.4）。#532 の実装では範囲の外に置き、#733 で範囲に入れた。表ごとの割り当てと項目の種類は 20.4 |
+| `orders.lab_order_number`、`orders.lab_order_number_counter` | 書き出す（`orders/<表の名前>.ndjson`。#1629、形の版41） | 検査の依頼番号と、医療機関ごとの連番（`specimen-collection.md` 3.1・8節）。項目の種類と取り込みの確かめは 37節 |
 | `orders.lab_result_source`、`orders.lab_result_import`、`orders.lab_report`、`orders.lab_result`、`orders.lab_result_link`、`orders.lab_result_unlink`、`orders.lab_result_import_rejection` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 検査会社・検査結果の取り込みと照合（#533、`lab-results-import.md` 5節）。#533 の実装では検査の指示と同じく範囲の外に置き、#733 で範囲に入れた。表ごとの割り当てと項目の種類は 20.4 |
 | `orders.lab_followup_kind`、`orders.lab_followup`、`orders.lab_followup_action`、`orders.lab_followup_withdrawal`、`orders.lab_followup_correction_ack`、`orders.lab_followup_unlink_ack`、`orders.lab_followup_blocked_ack` | 書き出す（`orders/<表の名前>.ndjson`。#949、形の版26） | 検査結果への対応の種類・指示・記録・取り下げ・3つの確かめ（#536、`lab-result-followups.md` 5節・12節）。全部の列を書き出す。#536 の実装では目録の試験の「まだ範囲に入れていない表」に置き、#949 で範囲に入れた。項目の種類と取り込みの確かめは 26節 |
 | `orders.nutrition_request`、`orders.nutrition_request_draft`、`orders.nutrition_request_version`、`orders.nutrition_request_cancellation`、`orders.nutrition_request_acceptance` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 栄養指導の依頼と受け付け（#537、`lab-orders-and-nutrition-requests.md` 5.5）。#537 の実装が範囲の外（`orders_lab`）のまま #733 より先に入ったので、#733 で検査と同じ版で範囲に入れた（20.2 の A に伴う決まり）。項目の種類と取り込みの確かめは 20.11 |
@@ -433,6 +434,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版38（#84 の実装B。`staff-administration.md` 14節）：権限の変更の申請と決定の2つの項目の種類（`access/staff_change_request.ndjson`・`staff_change_decision.ndjson`）と、職員の `rolesRevision`、職種の変更の履歴の `changeRequestId`・`approvedBy`・`approvalKind` を足した。読める版は `[1, …, 38]`。版37以下の書き出しは、職種の変更をすべて「申請と承認の仕組みより前」（`before_approval`）、`rolesRevision` を履歴の行数、申請と決定を0件として読む（その版には申請がなかったので、知らせは出さない）。版37以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 34節。
 - 版39（#84 の実装C。`staff-administration.md` 14節）：職員の `registeredBy`（API で登録した管理者）を足した。読める版は `[1, …, 39]`。版38以下の書き出しは、だれが登録したか分からないもの（null）として読む。版38以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 35節。
 - 版40（#1635）：診療科の `revision` と、`reception/department_change.ndjson` を足した。読める版は `[1, …, 40]`。版39以下の書き出しは、版の番号を1、変更の記録はないものとして読む。版39以下を名乗りながらこれらを持つ書き出しは、知らない項目・知らないファイルとして拒む。取り込みの確かめは 36節。
+- 版41（#1629 の1つ目。`specimen-collection.md` 8節）：検査の依頼番号と連番の2つの項目の種類（`orders/lab_order_number.ndjson`・`lab_order_number_counter.ndjson`）を足した。読める版は `[1, …, 41]`。版40以下の書き出しには番号がないので、取り込みで、移行と同じ決まり（最初の確定の順）で確定した指示に付ける（番号はまだどの紙にも出ていないので、知らせは出さない）。版40以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 37節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -449,20 +451,20 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 
 ### 6.2 取り込み
 
-> #1634 で、4〜7 と 15.7 の 4b を1つのトランザクションにまとめ、失敗しても同じ DB でやり直せる形に変える（`tenant-import-retry.md` 4節、ADR-0069）。実装が入るまでは、下のとおり。実装の PR でこの節・10節・15.7・15.8 を直す。
+> #1634 で、4〜7 を1つのトランザクションにした（`tenant-import-retry.md` 4節、ADR-0069）。どこで失敗しても、取り込みの記録（`tenancy.import_event`）のほかは何も残らず、同じ DB でもう一度取り込める。細かい順番（始める前の確かめ、役割の切り替え、遅らせた制約の照らし）はその設計メモにある。
 
 1. 目録を読み、`format` と `formatVersion` を確かめる。全ファイルの件数とハッシュ値を確かめる。どれかが合わなければ何も書かずに拒む。
 2. 記録庫（`audit.*`）を、連鎖の共通部品の検証で確かめる（番号の連続、前のハッシュ値、各記録のハッシュ値、要約値、目録の `auditArchive` の末尾と一致すること）。異常があれば拒む。記録庫を取り込み先の表には入れない。
-3. 取り込み先に、目録の医療機関IDと医療機関コードのどちらかが既にあれば拒む（同じ書き出しを二重に取り込んだときも、ここで拒む）。いま管理者の職種を持つ職員が書き出しに1人もいなければ拒む（6.3.3）。
-4. 移行用の利用者で、医療機関を無効の状態で作る（ID・コード・作った日時は目録のまま。3節の Tenancy の新しい口）。形の版7からは、続けて移行用の利用者で、書き出しが参照するマスタの版を取り込み先のマスタの目録から読み込む（15.7 の 4b）。
-5. `ITenantContext` に目録の医療機関を設定し、作業の単位のトランザクション（READ COMMITTED）を1つ始め、Tenancy の後の順（Access → Patients → Reception → Records）に取り込みの口を呼ぶ。各モジュールは：
+3. いま管理者の職種を持つ職員が書き出しに1人もいなければ拒む（6.3.3）。DB の役割が取り込める形になっていること（所有者の接続で、`zero_app` に切り替えられ、`zero_app` に分離を抜けうる属性がない）を確かめる。取り込み先に、目録の医療機関IDと医療機関コードのどちらかが既にあれば拒む（同じ書き出しを二重に取り込んだときも、ここで拒む。入っているのがこの書き出しか、別の書き出しかを分けて出す）。通ったら、取り込みを始めたことを別のトランザクションで残す。
+4. 移行用の利用者（所有者 `zero_owner`）の接続で作業の単位のトランザクション（READ COMMITTED）を1つ始め、医療機関を無効の状態で作る（ID・コード・作った日時は目録のまま。3節の Tenancy の新しい口）。形の版7からは、続けて所有者のまま、書き出しが参照するマスタの版を取り込み先のマスタの目録から読み込む（15.7 の 4b）。
+5. 同じトランザクションの中で実行用の役割 `zero_app` に切り替え（`SET LOCAL ROLE`。行単位のセキュリティと追記だけの権限が効く）、`ITenantContext` に設定した目録の医療機関について、Tenancy の後の順（Access → Patients → Reception → Records）に取り込みの口を呼ぶ。各モジュールは：
    - 各行を、通常の書き込みと同じ専用の型（`PatientId`、`StaffId`、`PatientNumber`（検査用の数字を確かめる）、状態の符号の列挙など）に読んでから入れる。素の文字列のまま DB に渡さない。
    - 書き出した日時・作成者・要求ID を、そのまま入れる（DB の既定値 `now()` に任せない）。
    - モジュールをまたぐ参照の実在と組み合わせ、通常の書き込みでアプリが確かめている判断を、3.3節の表のとおり確かめる。同じモジュールの中の参照は DB の複合の外部キーが確かめる。
    - 作り直す行（4.2節）を作る。
 6. 同じトランザクションの最後に、監査に「取り込んだ」（行為 `tenant_import`、行為者の種類 `system`、対象は書き出しID）を書く。取り込み先のこの医療機関の連鎖は、この記録が番号1になる。
-7. コミットする。コミットできたら、移行用の利用者で医療機関を有効にする（3節の Tenancy の「有効にする」口）。
-8. 標準出力に、項目の種類ごとの件数と、取り込んだ利用者は再発行を待つ状態であること（6.3節の手順で再発行する）を出す。拒まずに入れた食い違いがあれば、その予約のIDと規則の符号も出す（3.1節）。
+7. 遅らせた制約を `zero_app` のまま照らしてから所有者に戻り、医療機関を有効にして「成功した」を残し、コミットする。全部が入って使える状態になるか、何も入らないかのどちらかになる。
+8. 標準出力に、項目の種類ごとの件数と、取り込んだ利用者は再発行を待つ状態であること（6.3節の手順で再発行する）を出す。拒まずに入れた食い違いがあれば、その予約のIDと規則の符号も出す（3.1節）。時計のずれの幅で通した行も知らせる（`tenant-import-retry.md` 7.3節）。
 
 ### 6.3 取り込んだ利用者の認証の作り直しと、取り込んだ管理者を戻す手順
 
@@ -591,7 +593,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 | 2. 書き出しの中の参照が閉じている | A の書き出しのすべての参照が、A の書き出しの中の行を指すこと（範囲外の参照を除く） |
 | 3. 取り込み先に他の医療機関が出ない | 空の DB に A を取り込んだ後、医療機関は A の1つだけで、v1 の範囲の各表の行数が元の A の行数と同じこと。B の UUID がどの表にもないこと（所有者の接続で、医療機関を B に設定して0行、A に設定して A の行数） |
 | 4. 既にある医療機関に漏れない・混ざらない | 医療機関 C のデータが入った DB に A を取り込み、C の全行が取り込みの前後で変わらないこと（7.1節の (1) と同じ比較）。C の職員で A の患者IDを API で開くと、存在しないIDと同じ応答（ADR-0015）。A の職員で C の患者を検索して0件 |
-| 5. 細工した書き出しを拒む | 次の書き出しは、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関は無効のまま（または作られない）こと：(a) 受付の `patientId` を C の患者の UUID に書き換えた（参照の実在を、行単位のセキュリティの内側の公開メソッドで確かめるので見つからない）、(b) 行に `tenantId` の項目を足した（知らない項目）、(c) 目録に2つ目の医療機関を足した、(d) ファイルのハッシュ値が合わない、(e) `formatVersion` が 2、(f) 目録の医療機関IDかコードが取り込み先に既にある（同じ書き出しの二重の取り込みを含む）、(g) 記録（`records/clinical_record.ndjson`）の `patientId` を、同じ医療機関の別の患者 Y に書き換えた（それに合わせて `record_version`・`record_draft` の `patientId` も Y にした。受付は患者 X のまま。どの参照も実在するので、組み合わせを確かめないと通る。3.3節の (A)）、(h) 記録の版の `patientDemographicsVersion` を、別の患者にだけある版の番号にした（その患者の版の数より大きい番号）、(i) 受付の `attendingPhysician` を、受付の時点で医師の職種を持たない職員にした（3.3節の (B)）、(j) いま管理者の職種を持つ職員が1人もいない（6.3.3）、(k) 記録の確定した版の `finalizedBy` を、`finalizedAt` の時点で記録を書ける職種を持たない職員（受付の職種だけの職員）にした（3.3節の (B)）、(l) 記録の確定した版の `finalizedBy` を、書き出しのどの職員でもない UUID にした（3.3節の (A)）、(m) 記録の確定した版の `finalizedBy` を、取り込み先に既にある医療機関 C の職員（医師の職種を持つ）の UUID にした（3.3節の (A)。職員の実在を行単位のセキュリティの内側で確かめないと、C の医師として通る）、(n) 確定前の下書きの `author` を、受付の職種だけの職員にした（3.3節の (B)）。(o) 職種の変更の履歴（`access/staff_role_change.ndjson`）の `id` を、範囲（1〜2^53−1。3.1節）の外の値（2^63−1、2^62、上限＋1、0 など）にした。拒んだ後も、DB 全体で共有する職種の変更の連番（`last_value`・`is_called`）は取り込みの前と同じで、取り込み先にいる医療機関 C で職種を変えられること（#384）。(p) 職種の変更の行の `staffId` を書き出しにない職員にした（範囲の中の `id` で）。この場合も連番は動かない（#384）。(q) 職種の変更の2つの行の `id` を同じ値にした（`value.duplicate`。番号は並びの順を決めるのに使うため）。あわせて、範囲の上限ちょうどの `id` は受け付け、取り込み先で振り直されて連番が入れた行の数だけ進むこと、その後に取り込み先の医療機関 C で職種を変え、C を書き出して空の DB に取り込めることを確かめる（#394 のレビュー）。(k)〜(n) は、元の DB にこの食い違いがないので往復の比較では見つからず、細工した書き出しでだけ確かめられる。(a)(b)(c)(g)(h)(i)(j)(k)(l)(m)(n)(o)(p)(q) は件数とハッシュ値を書き直して、目録の確かめを通した上で試す |
+| 5. 細工した書き出しを拒む | 次の書き出しは、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関の行も作られない（#1634）こと：(a) 受付の `patientId` を C の患者の UUID に書き換えた（参照の実在を、行単位のセキュリティの内側の公開メソッドで確かめるので見つからない）、(b) 行に `tenantId` の項目を足した（知らない項目）、(c) 目録に2つ目の医療機関を足した、(d) ファイルのハッシュ値が合わない、(e) `formatVersion` が 2、(f) 目録の医療機関IDかコードが取り込み先に既にある（同じ書き出しの二重の取り込みを含む）、(g) 記録（`records/clinical_record.ndjson`）の `patientId` を、同じ医療機関の別の患者 Y に書き換えた（それに合わせて `record_version`・`record_draft` の `patientId` も Y にした。受付は患者 X のまま。どの参照も実在するので、組み合わせを確かめないと通る。3.3節の (A)）、(h) 記録の版の `patientDemographicsVersion` を、別の患者にだけある版の番号にした（その患者の版の数より大きい番号）、(i) 受付の `attendingPhysician` を、受付の時点で医師の職種を持たない職員にした（3.3節の (B)）、(j) いま管理者の職種を持つ職員が1人もいない（6.3.3）、(k) 記録の確定した版の `finalizedBy` を、`finalizedAt` の時点で記録を書ける職種を持たない職員（受付の職種だけの職員）にした（3.3節の (B)）、(l) 記録の確定した版の `finalizedBy` を、書き出しのどの職員でもない UUID にした（3.3節の (A)）、(m) 記録の確定した版の `finalizedBy` を、取り込み先に既にある医療機関 C の職員（医師の職種を持つ）の UUID にした（3.3節の (A)。職員の実在を行単位のセキュリティの内側で確かめないと、C の医師として通る）、(n) 確定前の下書きの `author` を、受付の職種だけの職員にした（3.3節の (B)）。(o) 職種の変更の履歴（`access/staff_role_change.ndjson`）の `id` を、範囲（1〜2^53−1。3.1節）の外の値（2^63−1、2^62、上限＋1、0 など）にした。拒んだ後も、DB 全体で共有する職種の変更の連番（`last_value`・`is_called`）は取り込みの前と同じで、取り込み先にいる医療機関 C で職種を変えられること（#384）。(p) 職種の変更の行の `staffId` を書き出しにない職員にした（範囲の中の `id` で）。この場合も連番は動かない（#384）。(q) 職種の変更の2つの行の `id` を同じ値にした（`value.duplicate`。番号は並びの順を決めるのに使うため）。あわせて、範囲の上限ちょうどの `id` は受け付け、取り込み先で振り直されて連番が入れた行の数だけ進むこと、その後に取り込み先の医療機関 C で職種を変え、C を書き出して空の DB に取り込めることを確かめる（#394 のレビュー）。(k)〜(n) は、元の DB にこの食い違いがないので往復の比較では見つからず、細工した書き出しでだけ確かめられる。(a)(b)(c)(g)(h)(i)(j)(k)(l)(m)(n)(o)(p)(q) は件数とハッシュ値を書き直して、目録の確かめを通した上で試す |
 | 6. 書き出しが他の医療機関を指定できない | 書き出し・取り込みの口は医療機関を引数に取らず、`ITenantContext` からだけ決まる。`ITenantPortableSection` の実装のメソッドの引数に `TenantId` がないことを、モジュールの構造の試験（`tests/Zero.Api.Tests/ModuleStructureTests.cs`）に足して確かめる（今は、医療機関IDを引数に取る公開メソッドを見つける検査はない）。A の職員の権限・セッションでは呼べない（HTTP の口がない） |
 
 3.5節の乱数の列の試験は、1〜3 を操作の列の後で確かめる。
@@ -608,7 +610,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 
 ## 10. 失敗したときの扱い
 
-> 取り込みの行は、#1634 の実装で `tenant-import-retry.md` 8節の表に置き換わる。
+> 取り込みの行は要点だけ。場面ごとの文・終了コード・残る記録は `tenant-import-retry.md` 8節（#1634）。
 
 | 場面 | 扱い |
 | --- | --- |
@@ -616,9 +618,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 | 書き出しの途中で止まった | 一時フォルダが残るだけで、書き出し先の名前にはならない（6.1節の5）。一時フォルダは次の書き出しの前に消す。監査には残らない（書き出しは終わっていない） |
 | 書き出しの監査の記録に失敗 | 一時フォルダを消して失敗（6.1節の4） |
 | 取り込みの検証（6.2節の1〜3）で失敗 | 何も書かずに失敗（職種の変更の連番も動かさない。3.1節） |
-| 取り込みのトランザクションの中で失敗（型の検証、参照の実在、DB の制約） | トランザクションを取り消す。医療機関の行は無効のまま残る（データは0行）。職種の変更の連番は、取り込みの中で引いた番号（入れようとした行の数まで）が飛ぶだけ（3.1節）。v1 では、運用者は取り込み先の DB を作り直してやり直す。同じ DB でやり直せるようにするかは M4（12節の2） |
-| コミットの結果が分からない（接続が切れた） | 失敗と扱わず「結果が分からない」と出す。運用者は取り込み先の医療機関の件数を確かめる。医療機関は無効のまま残るので、確かめるまで職員は使えない |
-| 取り込みの後、有効にする処理に失敗 | データは入り、医療機関は無効のまま。運用者が `--activate-tenant` で有効にし直す（3節の Tenancy の新しい口） |
+| 取り込みのトランザクションの中で失敗（型の検証、参照の実在、DB の制約、マスタの読み込み、有効化） | トランザクションを取り消し、終了コード1。医療機関の行もマスタの版も残らない。残るのは取り込みの記録（始めた・失敗した理由の規則の符号）だけ。職種の変更の連番は、取り込みの中で引いた番号（入れようとした行の数まで）が飛ぶだけ（3.1節）。原因を直せば、同じ DB でもう一度取り込める |
+| コミットの結果が分からない（接続が切れた） | 失敗と扱わず「結果が分からない」と出し、終了コード2。全部入ったか、何も入っていないかのどちらか。同じコマンドをもう一度流すと、入っていれば「取り込み済み」と出て何も変わらず、入っていなければ取り込む |
 | 取り込んだ管理者を戻す口（6.3.2）の条件に反した | 何も変えずに失敗。失敗の文に患者の情報・ほかの利用者の利用者IDを出さない |
 | 同じ書き出しを二重に取り込んだ | 6.2節の3 で何も書かずに拒む（医療機関ID・コードが既にある） |
 | 書き出しと取り込みで ZERO の版が違い、DB の形が違う | 判断は `formatVersion` だけで行う。取り込みは今の DB の形に入れる（取り込み先は先に `--migrate` を済ませる）。v1 では同じ版どうしだけを試す |
@@ -635,7 +636,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 ## 12. 未決事項
 
 1. **取り込み先での過去の監査ログの扱い**（M4）：記録庫を、取り込み先の別の表に読み取りだけで入れて検索できるようにするか。入れるなら、稼働中の連鎖とは別の表にし、計算済みのハッシュ値を持つ行を書くのは取り込みの手順だけにする（2.3節）。`access.auth_event`・`access.authorization_denial`・`access.second_factor_change`・`access.operator_account_action`・`access.user_notice_ack` も同じときに決める。T-25 で記録の版のハッシュ値の連鎖（ADR-0024）ができたら、その連鎖も同じ問いを持つ（取り込み先で連鎖を続けるか、記録庫にするか）ので、T-25 の設計で決める。監査ログの保存期間の要求（NFR-017・NFR-029・NFR-040）と合わせる。
-2. **同じ DB での取り込みのやり直し**：決めた（#1634。`tenant-import-retry.md`、ADR-0069）。取り込み全体を1つのトランザクションにして何も残さず、消す口は作らない。時計のずれ（#337）の扱いも同じ設計メモの7節。
+2. **同じ DB での取り込みのやり直し**：決めて、実装した（#1634。`tenant-import-retry.md`、ADR-0069）。取り込み全体を1つのトランザクションにして何も残さず、消す口は作らない。時計のずれ（#337）の扱いも同じ設計メモの7節。
 3. **認証の再発行の手順**：6.3節で決めた（code レビューの必須2を受けて、未決から外した）。手順書は `docs/operations/moving.md`（#1633）。
 4. **書き出したファイルの守り**（M4・本番前に必ず決める）：暗号化、署名（改ざんの検出）、置き場所と消し方。v1 はフォルダの権限だけで、ハッシュ値は運ぶ途中の壊れを見つけるだけ。書き出しのフォルダに書ける者は、目録の件数とハッシュ値を書き直せば、型として正しい値（たとえば取り込んだ職員の職種に管理者を足す）を拒まれずに入れられる。8節の5 の細工の試験は参照の細工を拒むが、正規の値の範囲の書き換えは試験では防げないので、署名で扱う（セキュリティのレビューの推奨2・3）。実際の受け渡しの方法と置き場所が決まる M4 で、本番前の受入条件にする。
 5. **全患者の書き出しを職員の操作にするか**（M4 の画面）：権限の一覧（REQ-701）に足すか、運用者の手順のままにするか。
@@ -882,7 +883,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 3. M2.5 の形の行（受入条件3）：
    - `BillingLink_Export_RefusesATenantWithALegacySubmissionAndWritesNothing`：管理用の接続で CHECK を外して行を M2.5 の形に書き換え、`NOT VALID` で付け直した医療機関（`Issue427LinkApiTests.MakeSubmissionsLegacyShapedAsync` と同じ作り方。`record_change_count` が NULL の中途データの行の医療機関も）を書き出すと、何も書き出さずに失敗し、出力が規則の符号と件数だけ。
    - `BillingLink_Import_RejectsALegacySubmissionRowAndImportsNothing`：書き出しのファイルの来院の送信の行の `physicianLinkId` を null にした（件数とハッシュ値を書き直した）ものを、何も書かずに拒む。
-4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）：(r) 送信の `patientId` を、同じ医療機関の別の患者にした（受付の患者と違う。患者の対応・結び付けもそろえて書き換えて、DB の外部キーを通す）、(s) `zero` の結び付けの `sourceAttemptId` を、別の受付の送信の試行にした、(s2) 結び付け（`zero`・`receipt_system` の両方）の `serviceDate`（と `externalVisitRef`）を、同じ患者の別の日のレセコンの受付に書き換えた（受付の診療日と違う。一意の索引も外部キーも通る形）、(s3) 結び付けの `receiptDepartmentCode` を、受付の診療科と違う診療科の対応の符号にした、(t) 受理の結果があるのに結び付けの行を消した、(u) 医師の対応の `replacesLinkId` を別の職員の対応の行にした（DB の外部キーで止まる）、(v) 医師の対応の鎖の根を同じ職員に2つ作った、(w) 遷移 `billing_submitted` の `sourceId` を、書き出しにない UUID・別の受付の送信にした、(x) 設定の変更に知らないキーの行を足した・値を読めない文字列にした、(y) 「直した」の記録の `seq` を範囲の外の値にした（連番が動かないこと。#384 と同じ）、(z) 送信の `requestedBy` を、その時点で `billing.operate` を持たない職員にした。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関は無効のまま（または作られない）。
+4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）：(r) 送信の `patientId` を、同じ医療機関の別の患者にした（受付の患者と違う。患者の対応・結び付けもそろえて書き換えて、DB の外部キーを通す）、(s) `zero` の結び付けの `sourceAttemptId` を、別の受付の送信の試行にした、(s2) 結び付け（`zero`・`receipt_system` の両方）の `serviceDate`（と `externalVisitRef`）を、同じ患者の別の日のレセコンの受付に書き換えた（受付の診療日と違う。一意の索引も外部キーも通る形）、(s3) 結び付けの `receiptDepartmentCode` を、受付の診療科と違う診療科の対応の符号にした、(t) 受理の結果があるのに結び付けの行を消した、(u) 医師の対応の `replacesLinkId` を別の職員の対応の行にした（DB の外部キーで止まる）、(v) 医師の対応の鎖の根を同じ職員に2つ作った、(w) 遷移 `billing_submitted` の `sourceId` を、書き出しにない UUID・別の受付の送信にした、(x) 設定の変更に知らないキーの行を足した・値を読めない文字列にした、(y) 「直した」の記録の `seq` を範囲の外の値にした（連番が動かないこと。#384 と同じ）、(z) 送信の `requestedBy` を、その時点で `billing.operate` を持たない職員にした。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関の行も作られない（#1634）。
 5. 古い版（受入条件の補い）：`BillingLink_Import_OldFormatWithBillingSubmittedReportsTheEncounters`：会計連携の前の版の書き出し（`billing_submitted` の遷移を含む）を取り込むと成功し、出力に受付のIDと `billing_link.submitted_without_ledger` だけが出る。
 6. 分離（8節の1〜4 に足す）：医療機関 B の会計連携の行（患者番号・レセコンの受付の識別子は A と同じ値にする）が A の書き出しに1つも出ないこと、C の入った DB に A を取り込んでも C の台帳が変わらず、C の同じ患者番号・同じレセコンの受付の識別子と衝突しないこと（一意の索引は医療機関ごと）。
 
@@ -943,7 +944,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 
 | 部品 | 受け持つこと |
 | --- | --- |
-| `Zero.Modules.Orders` | 項目の種類 `orders.*`（15.4）の書き出しと取り込み（`ITenantPortableSection` の実装。`OrdersPortability` など）。マスタの目録（`OrderMasterCatalog`。取り込み先の ZERO が持つマスタのファイルの一覧で、今はアセンブリに埋め込んだ `Masters/*.json`。(種類, 出典, 版) と要約値を返し、要約値は `LoadMasterAsync` と同じ正規化で計算する）。所有者の接続で、書き出しが参照する版を目録から読み込み、今の版を書き出しのとおりに設定する運用者の口（例：`OrdersModule.LoadImportedMastersAsync(owner, TenantId, references)`。今の `LoadMasterAsync` の、今の版を読み込んだファイルに切り替える動きは使わない）。15.5 の確かめ。BillingLink の取り込みが使う、処方の版の事実をまとめて返す公開の口（例：`IPortablePrescriptionCheck`。版ごとに処方・患者・受付と、行の番号ごとの薬のコード） |
+| `Zero.Modules.Orders` | 項目の種類 `orders.*`（15.4）の書き出しと取り込み（`ITenantPortableSection` の実装。`OrdersPortability` など）。マスタの目録（`OrderMasterCatalog`。取り込み先の ZERO が持つマスタのファイルの一覧で、今はアセンブリに埋め込んだ `Masters/*.json`。(種類, 出典, 版) と要約値を返し、要約値は `LoadMasterAsync` と同じ正規化で計算する）。所有者の接続で、書き出しが参照する版を目録から読み込み、今の版を書き出しのとおりに設定する運用者の口（`OrdersPortability.LoadImportedMastersAsync`。取り込みの作業の単位の中で書く。#1634。今の `LoadMasterAsync` の、今の版を読み込んだファイルに切り替える動きは使わない）。15.5 の確かめ。BillingLink の取り込みが使う、処方の版の事実をまとめて返す公開の口（例：`IPortablePrescriptionCheck`。版ごとに処方・患者・受付と、行の番号ごとの薬のコード） |
 | `Zero.Modules.Reception` | `PortableEncounterFacts` に受付のいまの状態（`Status`）を足す（15.5 の「診察終了の受付に開いた下書き」の確かめ。取消かどうかは今の `Cancelled`） |
 | `Zero.Modules.Patients` | 今の `IPortablePatientCheck`（患者の実在、患者と基本情報の版の組と時点）をそのまま使う |
 | `Zero.Modules.Access` | 今の `IPortableStaffCheck`（職員の実在、時点の職種）をそのまま使う |
@@ -1079,23 +1080,22 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 
 ### 15.7 取り込みの流れ（6.2節に足す）
 
-> 4b は、#1634 の実装で、データと同じ1つのトランザクションの中に入る（`tenant-import-retry.md` 4節）。失敗してもマスタの版は残らなくなる。
 
 - 手順1〜3（何も書かない検証）の中で、Orders の `ValidateAsync` が 15.5 の (M) を確かめる。マスタの目録にない版・要約値の違う版があれば、医療機関を作る前に止まる（取り込み先に何も残らない）。
-- 手順4の後に **4b** を足す：移行用の利用者（所有者）の接続で、`orders.master_reference` の全部の版をマスタの目録から作った医療機関へ読み込み（要約値をもう一度確かめる）、`current = true` の版を種類ごとの今の版にする。マスタの表はアプリの接続では書けない（`zero_app` は SELECT だけ。`prescriptions.md` 5.1）ので、5 のトランザクションには入れられない。
-  - これは ADR-0028 の決定7（「取り込みは実行用の DB 利用者で、1つのトランザクションで行う」）の例外で、手順4の医療機関を作る操作と同じ扱いにする（所有者の接続で、作ったばかりの医療機関にだけ書き、失敗しても残る）。患者のデータは今までどおり5の1つのトランザクションで入れる。ADR-0039 にも書く。
-  - 4b は、ファイルごとに別のトランザクションで読み込む（今の `LoadMasterAsync` の形）。途中のファイルで失敗すると、それまでに読み込んだ版は残る。どちらにしても医療機関は無効のまま残り、データは入らない（下の失敗の扱い）。
+- 手順4の後に **4b** を足す：移行用の利用者（所有者）の接続で、`orders.master_reference` の全部の版をマスタの目録から作った医療機関へ読み込み（要約値をもう一度確かめる）、`current = true` の版を種類ごとの今の版にする。マスタの表はアプリの役割では書けない（`zero_app` は SELECT だけ。`prescriptions.md` 5.1）ので、5 で `zero_app` に切り替える前に、所有者のまま書く。トランザクションは 5 と同じ1つ（#1634）。
+  - 所有者の役割で書くのは、医療機関の行・マスタの版・取り込みの記録だけ（ADR-0069）。患者のデータは 5 で `zero_app` として書く。
+  - 読み込みの途中で失敗すると、取り込み全体が取り消され、それまでに読み込んだ版も残らない（下の失敗の扱い）。
   - 今の `LoadMasterAsync` の、今の版を読み込んだファイルに切り替える動きは使わない（読み込む順で今の版が決まってしまう）。今の版は、全部を読み込んだ後に `current = true` の版に合わせる。
 - 手順5の Orders の取り込みは、(種類, 出典, 版) から取り込み先の版の ID を引き、15.2 の入れる順で入れ、15.5 の (A)(H)(B) を確かめる。
-- 5 のトランザクションが失敗したときは、10節のとおり医療機関は無効のまま残り、4b で読み込んだマスタの版も残る（版の行は所有者にも消せない。`ZR002`）。v1 のやり直しは、10節のとおり取り込み先の DB を作り直す（12節の2）。
-- 失敗の文言：今の取り込みは、失敗の出力に「データは0行です」と出す（`TenantPortabilityCommands`）。4b の後の失敗では、マスタの版の行が残るので事実と合わない。4b の後の失敗は「処方などのデータは0行です（読み込んだマスタの版は、無効の医療機関に残ります）」と出す。DB を作り直す案内は変えない。
+- 5 で失敗したときも、4b で読み込んだマスタの版は残らない（1つのトランザクション。#1634 より前は残り、版の行は所有者にも消せない（`ZR002`）ので、DB を作り直すしかなかった）。
+- 失敗の文言：「取り消しました。取り込みの記録のほかは何も残っていません。原因を直せば、同じ DB でもう一度取り込めます。」（`tenant-import-retry.md` 8節）。
 
 ### 15.8 失敗したときの扱い（10節に足す）
 
 | 場面 | 扱い |
 | --- | --- |
 | マスタの目録に、書き出しが参照する版がない・中身の要約値が違う | 何も書かずに失敗（医療機関も作らない）。出力はファイル・行の番号・項目・規則の符号（種類・出典・版の文字は出さない。15.5 の (M)）。運用者は、取り込み先の ZERO を元と同じマスタを持つ版にするか、M4 のマスタの読み込みの口で足してからやり直す（15.10 の3） |
-| 4b のマスタの読み込みに失敗 | 医療機関は無効のまま残り、データは入らない（10節の「トランザクションの中で失敗」と同じ扱い）。今の `LoadMasterAsync` は `InvalidOperationException`（`master-version-content-changed` など）を投げるが、`ImportAsync` が捕まえるのは `PortableImportException` と `PostgresException` だけなので、4b の失敗は 4b の中で捕まえ、値を含まない文言（規則の符号 `orders.master_load_failed`）と「医療機関は無効のまま」を出して止める。途中まで読み込んだ版は残る（15.7） |
+| 4b のマスタの読み込みに失敗 | 取り込み全体を取り消し、何も残らない（10節の「トランザクションの中で失敗」と同じ扱い）。読み込みの例外（`master-version-content-changed` など）は、値を含まない文言（規則の符号 `orders.master_load_failed`）に置き換えて出す |
 | 15.5 の (A)(H)(B)(C) に反した | トランザクションを取り消して失敗。どのファイルの何行目の、どの項目が、どの規則に反したかまでを出し、値を出さない |
 | 古い版（版6以下）の書き出し | 拒まずに入れ、`orders.not_in_export` の知らせをいつも出す。会計連携の明細が処方を指せば、`billing_link.prescription_not_in_export` と件数も出す（15.5 の最後） |
 
@@ -1139,7 +1139,7 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
    - `Orders_Import_StopsBeforeWritingWhenTheMasterContentHashDiffers`：`contentSha256` を書き換えた書き出しを同じく拒む（`orders.master_content_mismatch`）。
    - `Orders_Import_KeepsTheCurrentMasterReleaseOfTheSource`：2つの場合を確かめる。(i) 1 の元（`2026.12.2`・`2026.12.3` を読み込み、今の版は `2026.12.3`）を取り込むと、今の版は `2026.12.3` で、写した行の印（`release-outdated`）と確定の 409 `master-entry-unavailable` が元と同じ。(ii) 同じ元で今の版を `2026.12.2` に戻してから書き出すと、取り込み先の今の版は `2026.12.2`（目録に新しい `2026.12.3` があっても、読み込んだ順でも切り替わらない）。
 3. 写した元（受入条件3）：`Orders_Import_RejectsAPrescriptionCopiedFromAnotherPatientsVersion`：写した処方の `copiedFromVersionId` を、同じ医療機関の別の患者の確定した版にした書き出しを、何も書かずに拒み、規則の符号が `orders.copy_source_patient_mismatch`。あわせて、書き出しにない版を指す（`reference.missing`）、輪にした（`orders.copy_cycle`）書き出しも拒む。
-4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）。**決まり**：15.5 の (M)(A)(H)(B)(C) の規則の符号のそれぞれに、それで拒まれる細工を1つ以上置き、拒んだ理由の規則の符号（とファイル・行の番号）まで照らす。拒まれたことだけを見ると、DB の外部キーや別の規則が先に止めても通ってしまい、目当ての規則の確かめが抜けても気づかない（`docs/process/lessons.md` の「試験」。#274 の `Import_RejectsEachTamperForTheIntendedRule` と同じ形）。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関は無効のまま（または作られない）。少なくとも次を置く（括弧は目当ての規則の符号）。
+4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）。**決まり**：15.5 の (M)(A)(H)(B)(C) の規則の符号のそれぞれに、それで拒まれる細工を1つ以上置き、拒んだ理由の規則の符号（とファイル・行の番号）まで照らす。拒まれたことだけを見ると、DB の外部キーや別の規則が先に止めても通ってしまい、目当ての規則の確かめが抜けても気づかない（`docs/process/lessons.md` の「試験」。#274 の `Import_RejectsEachTamperForTheIntendedRule` と同じ形）。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関の行も作られない（#1634）。少なくとも次を置く（括弧は目当ての規則の符号）。
    - (o1) 処方と子の行の `patientId` をそろえて別の患者にした（受付の患者と違う。DB の外部キーは通る形。`reference.patient_mismatch`）
    - (o2) 版の `patientDemographicsVersion` を、その患者の版がない番号にした（記録の版と同じ (A) の基本情報の版の符号。`reference.missing`）
    - (o3) 行の `drugName` を書き換えた（`orders.drug_name_mismatch`）
@@ -1789,7 +1789,7 @@ Records の部分（`records`）に6つの項目の種類を足した。項目�
 | 測定の項目の名前が、項目と同じ `revision` の変更の履歴の行の**すべて**と同じ（項目の名前だけを書き換えると、過去の予診の名前がすべて変わる。#1244、`preinterview.md` 17.6） | `records.measurement_item_name_mismatch` |
 | 変更の履歴が1行でもある測定の項目には、項目と同じ `revision` の履歴の行がある（履歴が1行もない項目は拒まない。同） | `records.measurement_item_without_current_change` |
 | 作成者・書き手・取消した職員・項目の変更者が書き出しの職員として実在し、時点の職種で操作できた（作成は `preinterview.record.height_weight`、版と取消は版の中身に要る操作、項目の変更は `settings.update`） | `reference.missing`、`role.not_held_at_time` |
-| 版の `recordedProfession` が、時点の職種から決まる値（看護師 → 医師 → 管理栄養士の順。5.3） | `records.preinterview_profession_mismatch` |
+| 版の `recordedProfession` が、時点の職種から決まる値（看護師 → 医師 → 管理栄養士の順。5.3。時計の幅の間に持っていた、要る操作を許す組のどれかから決まればよい。3.3節の後の段落） | `records.preinterview_profession_mismatch` |
 | 遷移 `preinterview_recorded` の `sourceId` が同じ受付の予診の版1で、`changedBy` がその版の書き手（Reception の口 `IPortableEncounterCheck.GetPreinterviewRecordedTransitionsAsync` で読む） | `records.status_source_mismatch`、`records.status_changed_by_mismatch` |
 
 試験は `tests/Zero.Api.Tests/TenantExport/Issue531PreinterviewExportTests.cs`（測定の項目の名前の2行は `Issue1244MeasurementItemNameExportTests.cs`・`Issue1244CurrentChangeExportTests.cs`）。予診の表は、古い版の試験が使う共通の場面（`TenantExportTestBase.SeedScenarioAsync`）には入れない（予診の遷移が残った古い版の書き出しは、出どころの版がないので拒まれるため。`Issue345FormatVersionTests.MakeVersion9`）。そのため、表の全部の列が書き出しにあることも、この試験の中で確かめる。
@@ -1829,7 +1829,7 @@ Records の部分（`records`）に6つの項目の種類を足した。項目�
 | 版は件ごとに1から欠けずに続き、前の版の番号・状態が1つ前の版と同じ | `patients.insurance_version_sequence_broken` |
 | 移り方は「作る（版1）→ 直す → 取り消す」だけで、取り消した件の後に版がない | `patients.insurance_version_transition_invalid` |
 | 確かめ終わりは、直した・取り消した版にだけあり、変更の種類が版と同じ | `patients.insurance_acknowledgement_kind_mismatch` |
-| 確かめた日が、記録した日時の日付（Asia/Tokyo）以前 | `patients.insurance_verified_on_after_recorded` |
+| 確かめた日が、記録した日時に時計の幅（10分。3.3節の後の段落）を足した時刻の日付（Asia/Tokyo）以前 | `patients.insurance_verified_on_after_recorded` |
 | 値の形（種類、保険者番号・公費負担者番号・受給者番号・枝番の桁、記号・番号の保存の形、本人・家族、種類に合わない項目がない、有効期間の開始 ≦ 終了、理由、確かめの方法） | `value.invalid` |
 | 件の作成者、版・確かめの記録者、確かめ終わりの職員が書き出しの職員として実在し、その時点で `insurance.record` を持つ | `reference.missing`、`role.not_held_at_time` |
 | 組合せ番号の対応の患者番号の対応が、書き出しの中の同じ患者の対応（DB の複合の外部キーでも止まる） | `reference.missing`、`reference.patient_mismatch` |
@@ -1902,6 +1902,7 @@ A に伴う決まり：
 
 1. セット → セットの項目。
 2. 指示ごとに、指示 → 中身 → 行 → 版 → 下書き（行は中身を下書き・版が指す前に入れる。指された中身に行を足すとトリガー `lab_order_content_sealed` が `ZR003` で拒む。下書きの UPDATE は使わず、最後の状態の行をそのまま INSERT する。15.2 の処方と同じ）。
+   版を全部入れた後に、依頼番号（小さい順）→ 連番（#1629。37節）。
 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに番号の順で「結び付け n → その取消 → 結び付け n+1」（`lab_result_link_guard` は n-1 の取消がなければ n を拒み、`lab_result_unlink_guard` は後の番号のある結び付けの取消を拒む）→ 拒んだ取り込み。
 4. 最後に指示の取消。結び付けは、取消のない・確定した版のある指示にだけ作れ（`lab_result_link_guard`）、取消は生きている結び付けがあると拒まれる（`lab_order_cancellation_no_live_results`）。元の DB でこの順に起きているので、取消を最後に入れれば正しい書き出しはいつも通る。
 
@@ -2030,7 +2031,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 結び付けの番号は報告ごとに1から欠けずに続き、番号の最も大きいもの以外の結び付けには、すべて取消がある（DB のトリガーでも止まる） | `orders.lab_result_link_sequence_broken` |
 | 取消の `reportId`・`patientId` が、指す結び付けの報告・患者と同じ（DB の複合の外部キーでも止まる） | `reference.patient_mismatch`（`patientId`）、`orders.lab_result_link_sequence_broken`（`reportId`） |
 | 報告の `initialOutcome = 'linked'` なら、番号1の結び付けが `method = 'auto'` で、`linkedBy` が取り込みの `importedBy`、`linkedAt` が `importedAt` と同じ。`unmatched` なら、番号1の結び付けがあっても `manual` | `orders.lab_result_initial_outcome_mismatch` |
-| 自動の結び付けは、報告の照合の材料と、`lab-results-import.md` 6.2 の識別の照らし（`LabResultMatching` の、状態を見ない部分。20.3）で合う。比べるのは次の4つだけ：報告の `orderRefText` が空でなく `LabOrderId` の書式で、結び付けの `labOrderId` と同じ（6.2 の1・2・5）。`patientNumberText` が空でなく患者番号の書式・検査用の数字に通り、結び付けの患者の患者番号と同じ（3・4・6・7）。報告の生年月日・性別が、結び付けの `demographicsVersion` の版（今の版ではない）の生年月日と同じで、性別が 6.2 の性別の対応で同じ（10）。報告の `collectedOn` が、結び付けの指示の `serviceDate` 以後（11）。**カナは比べない**（6.2 は表記の揺れのため自動の照合にカナを使わず、自動の結び付けの「違いなし」はカナを比べた結果ではない）。6.2 の8・9（指示が確定していない・取り消された）は使わない（指示の状態で決まり、結び付けの後に変わる。下の「確かめないもの」の1つ目）。比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者番号は書き換えない、基本情報は版の番号で指す） | `orders.lab_result_auto_link_mismatch` |
+| 自動の結び付けは、報告の照合の材料と、`lab-results-import.md` 6.2 の識別の照らし（`LabResultMatching` の、状態を見ない部分。20.3）で合う。比べるのは次の4つだけ：報告の `orderRefText` が空でなく `LabOrderId` の書式で、結び付けの `labOrderId` と同じ（6.2 の1・2・5）。`patientNumberText` が空でなく患者番号の書式・検査用の数字に通り、結び付けの患者の患者番号と同じ（3・4・6・7）。報告の生年月日・性別が、結び付けの `demographicsVersion` の版（今の版ではない）の生年月日と同じで、性別が 6.2 の性別の対応で同じ（10）。報告の `collectedOn` が、結び付けの指示の `serviceDate` 以後（11）。指示の識別子は、指示の ID のほかに依頼番号でも届き、同じ部品（`LabFileOrderRef.Read`）で指示に直す（#1629。37節）。**カナは、依頼番号で返った報告だけ比べる**（`specimen-collection.md` 4.4.2）。指示の ID で返った報告では比べない（6.2 は表記の揺れのため自動の照合にカナを使わず、自動の結び付けの「違いなし」はカナを比べた結果ではない）。6.2 の8・9（指示が確定していない・取り消された）は使わない（指示の状態で決まり、結び付けの後に変わる。下の「確かめないもの」の1つ目）。比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者番号は書き換えない、基本情報は版の番号で指す） | `orders.lab_result_auto_link_mismatch` |
 | 手の結び付けで、`lab-results-import.md` 6.3 の6 の違いの判定（`LabResultMatching.Differences`。患者番号・指示の識別子・生年月日・性別・カナ・採取日の6つの欄）を、結び付けの `demographicsVersion` の版と、結び付けの指示（あれば。その ID と `serviceDate`。なければ採取日は比べない）に対して計算し直すと違いがあるのに `identityDiffer = false` の行はない。**採取日（`collectedOn`）も含める**：6.3 の6 で採取日が指示の診療日より前なら違いに数え、理由がなければ 400 `link-reason-required` で止める規則で（画面の印だけではない）、外すと、指示より前に採った検体を理由なしで指示に結び付けた細工（HZ-525 の「本日の検査あり」が消える形）を通す。比べる値はどれも後から変わらない（上の行と同じ）。違いを隠して理由なしで別人・別の指示に結び付けた細工を止める。逆向き（違いがないのに `true`）は、理由が残るので拒まない（規則の細部を変えたときに正しい行を拒まないため） | `orders.lab_result_identity_differ_mismatch` |
 | 指示のある結び付けの `reviewerStaffId` は、指示の作成者（`author`） | `orders.lab_result_reviewer_mismatch` |
 | 指示のない結び付けの `reviewerStaffId` は、`linkedAt` の時点で `order.confirm`（医師）を持つ。手の結び付け・取消の職員は、その時点で `lab_result.import` を持つ | `role.not_held_at_time` |
@@ -2040,7 +2041,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 - 自動の照合の状態の照らし（6.2 の8・9。指示が確定していない・取り消された）：結び付けた時点の指示の状態で決まり、後から変わる。自動で結び付いた報告を手で取り消し（6.4）、その後に指示を取り消すのは正しい操作の順で、取り込み先の今の状態で計算し直すと規則9 `order-cancelled` に当たり、正しい書き出しを拒む。結び付けた時点で指示が確定していて取り消されていなかったことは、入れる順（指示の取消を最後に入れる。20.2）と DB のトリガー（取消した・確定していない指示に結び付けない）で守る。6.2 の10・11 は後から変わらない値どうしの比べなので、上の (L) で照らす。
 - 自動の照合の「前に結び付けを取り消した検体の送り直し」（6.2 の12、`lab-results-import.md` 6.2.1。#1133）：取り消しは後から増える。送り直しの報告が先に自動で結び付き、その後に前の報告の結び付けを取り消すのは正しい操作の順で、取り込みで照らすと正しい書き出しを拒む。12を足す前に自動で結び付いた報告も同じ。`unmatchedReason` の許す値に `previously-unlinked` を足しただけで、形の版は上げていない（17.11 と同じ扱い）。
-- 自動の結び付けのカナ：6.2 の自動の照合はカナを使わない。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
+- 指示の ID で返った報告の、自動の結び付けのカナ：6.2 の自動の照合は、ID で返った報告にはカナを使わない（依頼番号で返った報告では使い、取り込みでも照らす。37節）。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
 - 結び付け・その取消と、指示の確定・取消の時刻の前後：どれも別のトランザクションの開始の時刻（DB の `now()`）どうしで、正しく並んだ操作でも前後が逆に記録されうる（3.3節の (B)、16.5 の受付の状態の行と同じ理由）。順序は、番号の続き方（上の表）と DB のトリガー（取消した・確定していない指示に結び付けない、結果の付いた指示を取り消さない）で守る。
 - 結び付けの基本情報の版の `recordedAt` と `linkedAt` の前後（(A) の結び付けの行）：同じく別のトランザクションの時刻どうしで、正しい操作でも逆に記録されうる。取り込み（6.1）は取り込みの勧告ロックを取った後に、患者の行をロックせずに今の版を読む（`LabResultsEndpoints.cs` の `LockImportsAsync` の後の `FindByNumbersAsync`）ので、取り込みが始まった後（ロックを待つ間など）に基本情報の直しがコミットされると、取り込みは新しい版を読み、`linkedAt`（取り込みのトランザクションの開始の時刻）が版の `recordedAt` より前になる。手の結び付けも同じ形。この前後を確かめると正しい書き出しを拒むので確かめず、版の実在と患者の一致（別の患者の版を指さない。HZ-308）だけを確かめる。比べた版の中身は上の (L) の照らし直しで確かめる。検査の指示の版の `orders.demographics_after_finalized`（(A) の2行目）は、処方・病名・記録の版と同じ符号・同じ規則のままにする（同じ形の時刻の比べが処方・病名・記録の版にもあり、扱いを1つに決めるのは別の変更。20.10 の4）。
 - セットの項目の符号が、取り込み先の今の版にあること（13節。読むときの `availability` の印）。
@@ -2300,7 +2301,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | ファイルに `Zero.ImageFiles` を当てて拒否にならず、出力が入力と同じで、形式・幅・高さ・向きが行と同じ | `reception.questionnaire_image_not_sanitized` |
 | 移した画像が `wrong_patient` で取り除いた画像を指し、ハッシュ値・形式・画素・向き・バイト列が元と同じ | `reception.questionnaire_image_transfer_invalid` |
 | 書いた職員が書き出しの中にいて、その時点で `questionnaire.import` を持つ（項目の変更は `settings.update`） | `reference.missing`・`role.not_held_at_time` |
-| `confirmedProfession` が確かめた時点の職種から決まる値（看護師 → 医事職員 → 医師の順） | `reception.questionnaire_profession_mismatch` |
+| `confirmedProfession` が確かめた時点の職種から決まる値（看護師 → 医事職員 → 医師の順。時計の幅の間に持っていた、要る操作を許す組のどれかから決まればよい。3.3節の後の段落） | `reception.questionnaire_profession_mismatch` |
 | 入れた後、1つの受付に生きている問診が2つない。取り消した受付に生きている問診がない | `reception.questionnaire_duplicate_live`・`reception.questionnaire_on_cancelled_encounter` |
 
 入れる順：項目 → 項目の変更 → 問診 → 変更の番号 → 作り直す今の番号 → 問診ごとに変更の番号の順で中身の行（移した画像は元の画像の取り除きの後、確かめはその結び付けの取消の前）。DB のトリガー（結び付けの番号の続き方・取消の順・確かめの範囲）・外部キー・一意も取り込みで働く。
@@ -2372,7 +2373,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **#1199 で広げた決まり**：さらに、取り消した結び付けと**同じ報告の、同じ患者への、番号が小さい結び付け**で確認したか、対応の指示を出した職員も通す（`lab-results-import.md` 6.4.1）。別の患者への結び付けと、番号が大きい結び付けだけに関わった職員は、今までどおり拒む。既読の口と同じ関数で決めること、形の版を上げないこと、広げる前の ZERO が拒むことは、#1145 と同じ。版25以下の扱いも変えない。
 
-担当の職種の照らしのために、Access の公開の口 `IPortableStaffCheck` に、時点の職種の名前を返す `RolesAtAsync` を足した（いまの医療機関の職員だけを、行単位のセキュリティの内側で引く）。
+担当の職種の照らしのために、Access の公開の口 `IPortableStaffCheck` に、時点の職種の組を照らす口を足した（いまの医療機関の職員だけを、行単位のセキュリティの内側で引く。#1634 で、時計の幅の間に持っていた組を1つずつ照らす `AnyRoleSetAsync` に置き換えた。`tenant-import-retry.md` 7.2節）。
 
 **古い版**：版25以下の書き出しは7つを0件として読む。版16〜25では知らせ `orders.lab_followup_not_in_export`（項目の種類 `orders.lab_followup`。件数なし）をいつも出す（20.11 の栄養指導の依頼と同じ形。HZ-574）。版15以下は検査がない知らせ `orders.lab_not_in_export` が出るので重ねない。版25以下を名乗りながら対応のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
@@ -2800,3 +2801,31 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 変更の記録の診療科と、変えた人が、書き出しの中にいる | `reference.missing` |
 | 版の番号は1以上。記録がない診療科は版1。記録は版ごとに1つで、版は診療科の版以下。追加の記録は版1だけ。最後の記録は今の版で、名前・並び順・使う／使わないが今の値と同じ | `reception.department_history_mismatch` |
 | 変えた人は、変えた時点で設定を変える権限があった | 職員の権限の確かめ（3.3節の (B)） |
+
+## 37. 検査の依頼番号と連番を範囲に足す（#1629 の1つ目）
+
+`specimen-collection.md` 8節のうち、番号の分。版41。採取・無効・取り違えの3つの表は、#1629 の2つ目の実装が足す。
+
+| スキーマ.表 | 項目の種類 | 項目 | 並べ方 |
+| --- | --- | --- | --- |
+| `orders.lab_order_number` | `orders/lab_order_number.ndjson` | `labOrderId`、`number`（検査用の数字を含む数。`K` は付けない）、`issuedAt` | `number` |
+| `orders.lab_order_number_counter` | `orders/lab_order_number_counter.ndjson` | `lastBody`（連番の最後の本体。医療機関に0行か1行） | |
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 指示が書き出しの中にある | `reference.missing` |
+| 指示に確定した版がある（下書きだけの指示に番号はない） | `orders.lab_order_number_not_finalized` |
+| 1つの指示に番号は1つ。同じ番号が2つない。連番の行は1つまで（どれも、行をまとめる前に見る） | `value.duplicate` |
+| 番号が範囲の中で、検査用の数字が合う | `value.invalid` |
+| 確定した版のある指示に、必ず番号がある（取消した指示を含む） | `orders.lab_order_number_missing` |
+| 番号の本体が、1から欠けずに続く | `orders.lab_order_number_sequence_broken` |
+| 連番が、番号の本体の最大（＝番号の行の数）と同じ。番号が1つもなければ、連番の行もない | `orders.lab_order_number_counter_mismatch` |
+| 自動の結び付けが、依頼番号で返った報告では、指す指示・患者番号・生年月日・性別・カナ・採取日のすべてで合う（20.5 の (L)。カナの分を足した） | `orders.lab_result_auto_link_mismatch` |
+
+連番に上限を置く形は採らない。上限ちょうどを受けた後の確定が、次の取り込みで拒まれるため（#394・#1257 と同じ形）。欠けないことを求めれば、行の数より大きい連番は入らず、上限に届かない。
+
+**確かめないもの**：番号を付けた時刻（`issuedAt`）と、番号の順・確定の時刻の前後。番号の順は連番の行のロックを取れた順で、時刻はトランザクションの開始なので、同時の確定では正しい書き出しでも逆になる。
+
+**残る危険**：欠けないことの照らしは、復元や破棄で番号が欠けたときに、正しい書き出しを拒む。欠けを作る操作は今はない。作るときに緩め方を決める（`specimen-collection.md` 12節の7のセキュリティ R8。本番前）。
+
+**試験**：受入 `Issue1629OrderNumberExportTests`（往復、版40、細工18種）、版の鎖 `Issue345FormatVersionTests.MakeVersion40`。

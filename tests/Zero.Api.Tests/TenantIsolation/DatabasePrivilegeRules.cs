@@ -173,6 +173,10 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_order_draft"] = ["retention"],
             ["orders.lab_order_version"] = ["finalized", "retention"],
             ["orders.lab_order_cancellation"] = ["finalized", "retention"],
+            // 検査の依頼番号（#1629、docs/specs/specimen-collection.md 3節、ADR-0068）。確定した指示1件に1行、追記だけ（取消しても消さず、使い回さない。
+            // 移行 20270102100000_LabOrderNumbers が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            // 起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。連番の表（lab_order_number_counter。UPDATE で進める）は「その他」なので載せない。
+            ["orders.lab_order_number"] = ["finalized", "retention"],
             // 検査結果（#533、docs/specs/lab-results-import.md 5節、ADR-0045）。取り込み・報告・値・結び付け・結び付けの取消・拒んだ取り込みは追記だけで、
             // 確定版・保存期間あり（移行 20261212010000_LabResults が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
             // 結び付けの付け替えは UPDATE ではなく、取消と新しい番号の結び付けの追記で表す（設計メモ 3.4 の A）。

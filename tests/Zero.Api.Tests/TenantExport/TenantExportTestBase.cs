@@ -452,11 +452,38 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
 
     // ---- 架空の場面（7.3節。通常の API で作る） ----
 
+    /// <summary>職種を外して戻すまでの間（アプリの時計）。時計のずれの幅（前後10分。#1634、tenant-import-retry.md 7.2節）の外にも、職種を持たない時点ができる長さにする。</summary>
+    private static readonly TimeSpan RoleGap = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// 職種を外した後に時計を進め、職種を持たない間の真ん中の時刻（前後の変更のどちらからも15分）を返す。無操作の失効（既定10分）より長く進めるので、
+    /// 後で使う職員はここでログインし直す。
+    /// </summary>
+    protected async Task<string> PassRoleGapAsync(params (Browser Browser, TestStaff Staff)[] stayLoggedIn)
+    {
+        var middle = Clock.GetUtcNow() + (RoleGap / 2);
+        Clock.Advance(RoleGap);
+        foreach (var (browser, staff) in stayLoggedIn)
+        {
+            await browser.VisitAsync(); // 前のセッションの利用者に結び付いた要求用トークンを、未ログインのものに替える
+            Assert.Equal(HttpStatusCode.OK, (await browser.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
+        }
+
+        return middle.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+    }
+
     /// <summary>場面の中の ID（細工の試験と、使う形での確かめが読む）。</summary>
     protected sealed record Scenario(
         Setup Setup, TestTenant Tenant, string Marker, int Slot,
         Browser Admin1, Browser Admin2, TestStaff AdminStaff1, TestStaff AdminStaff2,
-        string[] PatientIds, string[] EncounterIds, string[] RecordIds, string[]? AppointmentIds = null);
+        string[] PatientIds, string[] EncounterIds, string[] RecordIds, string[]? AppointmentIds = null)
+    {
+        /// <summary>事務（<c>Setup.Clerk</c>）の職員。時計を進めた後にログインし直すときに使う。</summary>
+        public TestStaff? ClerkStaff { get; init; }
+
+        /// <summary>場面の職員（管理者2人・事務・医師）のブラウザ。</summary>
+        public (Browser, TestStaff)[] Everyone => [(Admin2, AdminStaff2), (Admin1, AdminStaff1), (Setup.Clerk, ClerkStaff!), (Setup.Physician, Setup.PhysicianStaff)];
+    }
 
     /// <summary>
     /// 7.3節の場面：患者 4 人（連絡先の訂正・識別情報の訂正・訂正後の確かめ終わり・別人として登録（候補つき）・同一人物の疑いの印と外した記録・有効な印）、
@@ -586,7 +613,7 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         await Access.StaffUsage.SuspendOkAsync(Root, admin1, stopped.StaffId);
 
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
-            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);
+            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds) { ClerkStaff = clerkStaff };
     }
 
     private static async Task SeedRecordTemplatesAsync(Browser admin, Browser physician, string marker)

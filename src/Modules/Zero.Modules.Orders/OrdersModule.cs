@@ -104,6 +104,7 @@ public static class OrdersModule
         "orders.lab_followup_unlink_ack", "orders.lab_followup_blocked_ack", // 検査結果への対応（#536、lab-result-followups.md 5節）
         "orders.prescription_slip", "orders.prescription_slip_handover", "orders.prescription_slip_settlement",
         "orders.prescription_slip_waiver", // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 5.1）
+        "orders.lab_order_number", // 検査の依頼番号（#1629、specimen-collection.md 3.1）
         "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
 
@@ -275,9 +276,24 @@ public static class OrdersModule
         return added;
     }
 
-    /// <summary>マスタのファイル（JSON）を読み込む。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。読み込んだ版をその種類の今の版にする。</summary>
-    internal static Task<int> LoadMasterAsync(string ownerConnectionString, TenantId tenant, string json, CancellationToken cancellationToken) =>
-        LoadMasterAsync(ownerConnectionString, tenant, json, onlyKind: null, makeCurrent: true, cancellationToken);
+    /// <summary>
+    /// マスタのファイル（JSON）を、所有者の接続の自分のトランザクションで読み込む（開発の種まき）。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。
+    /// 読み込んだ版をその種類の今の版にする。
+    /// </summary>
+    internal static async Task<int> LoadMasterAsync(string ownerConnectionString, TenantId tenant, string json, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+
+        // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く。
+        await using var provider = OwnerServices(ownerConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var loaded = await LoadReleasesAsync(unitOfWork, tenant, json, onlyKind: null, makeCurrent: true, cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return loaded;
+    }
 
     /// <summary>
     /// マスタのファイルの中の版ごとの (種類, 出典, 版, 公開日, 要約値, 中身)。要約値は正規化した JSON の SHA-256（docs/specs/tenant-export.md 15.10 の4）。
@@ -313,22 +329,17 @@ public static class OrdersModule
     }
 
     /// <summary>
-    /// マスタのファイル（JSON）を読み込む。<paramref name="onlyKind"/> を渡すと、その種類の版だけを読み込む。<paramref name="makeCurrent"/> が false なら今の版を変えない
-    /// （取り込みの手順4b。今の版は全部を読み込んだ後に書き出しのとおりに合わせる。tenant-export.md 15.7）。
+    /// 渡された作業の単位の、開いているトランザクションの中で（コミットしない）、マスタのファイル（JSON）を読み込む。接続の役割は所有者であること。
+    /// <paramref name="onlyKind"/> を渡すと、その種類の版だけを読み込む。<paramref name="makeCurrent"/> が false なら今の版を変えない
+    /// （取り込み。今の版は全部を読み込んだ後に書き出しのとおりに合わせる。tenant-export.md 15.7、tenant-import-retry.md 4節の T3）。
     /// </summary>
-    internal static async Task<int> LoadMasterAsync(
-        string ownerConnectionString, TenantId tenant, string json, string? onlyKind, bool makeCurrent, CancellationToken cancellationToken)
+    internal static async Task<int> LoadReleasesAsync(
+        IUnitOfWork unitOfWork, TenantId tenant, string json, string? onlyKind, bool makeCurrent, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        ArgumentNullException.ThrowIfNull(unitOfWork);
         var releases = MasterReleasesOf(json);
         RequireTotalUnits(releases);
 
-        // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く。
-        await using var provider = OwnerServices(ownerConnectionString);
-        await using var scope = provider.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await unitOfWork.BeginAsync(cancellationToken);
         var connection = (NpgsqlConnection)unitOfWork.Connection;
         var tx = (NpgsqlTransaction)unitOfWork.Transaction;
         async Task<int> Exec(string sql, params (string Name, object? Value)[] parameters)
@@ -430,7 +441,6 @@ public static class OrdersModule
             }
         }
 
-        await unitOfWork.CommitAsync(cancellationToken);
         return loaded;
     }
 
@@ -478,18 +488,14 @@ public static class OrdersModule
     }
 
     /// <summary>
-    /// 種類ごとの今の版を、(種類, 出典, 版) で決めた版にする（所有者の接続。取り込みの手順4b の最後。tenant-export.md 15.7）。版はすでに読み込んであること。
+    /// 渡された作業の単位の、開いているトランザクションの中で（コミットしない）、種類ごとの今の版を、(種類, 出典, 版) で決めた版にする
+    /// （接続の役割は所有者。取り込みのマスタの読み込みの最後。tenant-export.md 15.7）。版はすでに読み込んであること。
     /// </summary>
     internal static async Task SetCurrentReleasesAsync(
-        string ownerConnectionString, TenantId tenant, IReadOnlyCollection<(string Kind, string Source, string Version)> currents, CancellationToken cancellationToken)
+        IUnitOfWork unitOfWork, TenantId tenant, IReadOnlyCollection<(string Kind, string Source, string Version)> currents, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(currents);
-        await using var provider = OwnerServices(ownerConnectionString);
-        await using var scope = provider.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await unitOfWork.BeginAsync(cancellationToken);
         foreach (var (kind, source, version) in currents)
         {
             await using var batch = PrescriptionStore.Batch((NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction, """
@@ -502,8 +508,6 @@ public static class OrdersModule
                 throw new InvalidOperationException("今の版にする版が読み込まれていません。");
             }
         }
-
-        await unitOfWork.CommitAsync(cancellationToken);
     }
 
     private static ServiceProvider OwnerServices(string ownerConnectionString)

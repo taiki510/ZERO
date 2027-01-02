@@ -33,7 +33,7 @@
 | [0025](0025-agents-out-of-pm-cycle.md) | 担当を、PMの周から切り離した別のプロセスで動かす | 採用（時間の上限・連続運転の待ち・止まりの通知は ADR-0030 で改めた） | オーナーの指示（2026-12-04） |
 | [0026](0026-verification-weight-by-promises.md) | 確かめの重さを、変更が作る・変える約束で決め、リスクAの実装前の確かめを2段に分けて試す | 採用（2段の確かめは #622 で標準にした。決定3の画面の部分は ADR-0047 で置き換えた） | オーナー判断（2026-12-03・12-04、#228。ADR-0019 の一部を変える） |
 | [0027](0027-care-support-layer-placement.md) | 診療支援層の置き場所と、本体の診療の情報を FHIR の口からだけ読む決まり | 提案 | #273（設計メモ `docs/specs/care-followup.md`） |
-| [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案（決定7の取り込みの流れは ADR-0069 で改める） | #274（設計メモ `docs/specs/tenant-export.md`） |
+| [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案（決定7の取り込みの流れは ADR-0069 で改めた） | #274（設計メモ `docs/specs/tenant-export.md`） |
 | [0029](0029-patient-name-parts.md) | 患者の氏名は1つの文字列を正本のまま残し、姓・名の分け目を任意で足して文字列と食い違えないよう DB で縛る | 提案 | #305（設計メモ `docs/specs/patient-name-parts.md`） |
 | [0030](0030-agent-supervision.md) | PMが動いている担当を監督する：任せ方、様子の見える化、見張りがPMを起こす、連絡と区切り、使用量の段階 | 採用 | オーナーの指示（2026-12-05、#311・#319・#320。ADR-0025 の一部を改める） |
 | [0031](0031-appointment-state-and-encounter-link.md) | 予約は Reception に置き、状態と中身を追記だけの出来事で持ち、受付の `appointment_id` と複合の外部キーで同じ患者を守る。「受診あり」の正本は取り消していない受付 | 提案 | #306（設計メモ `docs/specs/appointments.md`） |
@@ -44,7 +44,7 @@
 | [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案（決定3の不変条件の範囲は ADR-0041 で狭めた） | #421（設計メモ `docs/specs/prescriptions.md`） |
 | [0037](0037-record-voiding-discard-and-encounter-after-voiding.md) | 記録の取消・下書きの破棄を追記だけの表に持ち、記録がすべて取消された受付は状態を変えずに印を出し、取り消せるようにする | 提案 | #422（設計メモ `docs/specs/record-corrections.md`） |
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
-| [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案（決定2の目録を外から足す口は ADR-0071 で、決定3の読み込みのトランザクションは ADR-0069 で改める） | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
+| [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案（決定2の目録を外から足す口は ADR-0071 で改め、決定3の読み込みのトランザクションは ADR-0069 で改めた） | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
 | [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
 | [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案（決定3の判定は ADR-0048 で病名の側に広げた） | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
 | [0042](0042-lab-orders-nutrition-requests-placement.md) | 検査の指示と栄養指導の依頼を Orders に種類ごとの表で置き、「次回の受診時」は前回の受診日で読むときに結び付け、管理栄養士の一覧は Orders が読み、検査のセットは符号で持つ | 提案 | #532・#537（設計メモ `docs/specs/lab-orders-and-nutrition-requests.md`） |
@@ -74,7 +74,7 @@
 | [0066](0066-measurement-item-name-is-immutable.md) | 測定の項目の名前も、単位・桁と同じく、作った後に変えない。版に名前の写しは持たせず、API と DB のトリガーで断る | 提案 | #1244（設計メモ `docs/specs/preinterview.md` 17節。ADR-0043 の決定2に名前を足す） |
 | [0067](0067-screen-user-match-on-every-authenticated-request.md) | 画面が表示している利用者を、認証の要る全部の要求（読みを含む）でヘッダーに申告させ、セッションの利用者（医療機関を含む）と違えば共通の入口で断る。1回のページの読み込みは1人の利用者にだけ結び付ける | 採用 | #1287（設計メモ `docs/specs/session-user-match.md`） |
 | [0068](0068-lab-order-number-and-specimen-collection.md) | 検査の指示に短い依頼番号（検査用の数字つき）を付けて結果の照合のキーにし、採取は検体の種類ごとの追記だけの行で持つ。取り違えは採取とは別の行に持ち、その記録がある指示には自動で結び付けない。提出の記録と、採取をきっかけにした会計への送信は後に回す | 提案 | #1629（設計メモ `docs/specs/specimen-collection.md`。ADR-0045 の決定4の照合に番号の読み方と条件を足す） |
-| [0069](0069-import-in-one-transaction-with-role-switch.md) | 医療機関の取り込みの書き込みを1つのトランザクションにし（失敗しても何も残さず、消す口を作らない）、所有者の接続の中でデータを書く間だけ実行用の役割に切り替える | 提案 | #1634（設計メモ `docs/specs/tenant-import-retry.md`。ADR-0028 の決定7と ADR-0039 の決定3を改め、ADR-0013 の初期化に所属を1つ足す） |
+| [0069](0069-import-in-one-transaction-with-role-switch.md) | 医療機関の取り込みの書き込みを1つのトランザクションにし（失敗しても何も残さず、消す口を作らない）、所有者の接続の中でデータを書く間だけ実行用の役割に切り替える | 採用 | #1634（設計メモ `docs/specs/tenant-import-retry.md`。ADR-0028 の決定7と ADR-0039 の決定3を改め、ADR-0013 の初期化に所属を1つ足す） |
 | [0070](0070-orca-adapter-in-process-and-verify-before-send.md) | ORCA の部品は同じプロセスの中に置き（出す時点の条件を決める）、来院と中途データを送る前に毎回、相手の患者と照らす。取り消す操作は照らさない。患者番号は相手が返した番号を持つ。読みも書きも、相手の医療機関を確かめてから行い、警告と応答のない送信を照会だけで受理にしない | 提案 | #1636（設計メモ `docs/specs/orca-adapter.md`。ADR-0023・0038 が残した時期に答える） |
 | [0071](0071-external-order-masters-by-operator-folder.md) | 外のマスタは運用者のコマンドでファイルから読み込み、取り込みのときは運用者が渡すフォルダを目録に足す。要約値を書き出しと照らし、埋め込みの出典は名乗らせず、一度受け付けた原本は後の版でも取り込めるように、検証を「形」と「中身」に分ける | 提案 | #1668（設計メモ `docs/specs/order-master-loading.md`。ADR-0039 の決定2を改める） |
 

@@ -143,5 +143,5 @@ internal sealed class UpdateLabFollowUpKindCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PutAsJsonAsync($"/api/admin/lab-followup-kinds/{Guid.NewGuid()}", Body, ct);
 
-    private static object Body => new { requestId = Guid.NewGuid(), name = "架空の種類", active = true, displayOrder = 9 };
+    private static object Body => new { requestId = Guid.NewGuid(), name = "架空の種類", active = true, displayOrder = 9, expected = new { name = "架空の種類", active = true, displayOrder = 9 } };
 }

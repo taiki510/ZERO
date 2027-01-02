@@ -90,7 +90,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     /// O7（p3、eC）：確定。報告 R6 は採取日が診療日より前で照合できず、理由つきで手で結び付けた（identityDiffer = true。拒まないこと (iii)）。
     /// R3：照合できなかったまま（氏名に全角空白、カナに半角カナ）。R4：指示のない結び付け（p3、確認する医師つき）。拒んだ取り込み1件。
     /// 最後に p1 の連絡先を訂正する（結び付けの後に基本情報を直した患者。拒まないこと (v)。版 LaterDemographicsVersion）。
-    /// その後、医師・医事職員・管理者一の職種を外して戻す（アプリの時計で1分の間。<c>RoleGapAt</c> はその間の時刻。時点の職種の細工 r2〜r8・r10・r11 が使う）。
+    /// その後、医師・医事職員・管理者一の職種を外して戻す（アプリの時計で30分の間。<c>RoleGapAt</c> はその間の時刻。時点の職種の細工 r2〜r8・r10・r11 が使う）。
     /// </summary>
     private sealed record LbScenario(
         Scenario S, string Today, Guid SourceId, Guid OtherSourceId, string SetId, string LongSetId,
@@ -338,15 +338,13 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         // 職種の変更の日時はアプリの時計（固定した過去の日時）なので、場面の行（DB の時計）より前になり、場面の行の時点の職種はいまの職種のまま。
         // 変更は管理者二が行う（管理者二は履歴がなく、どの時点でも管理者）。外す前に時計を進め、アプリの時計で書いた場面の行が外した間に入らないようにする。
         Clock.Advance(TimeSpan.FromMinutes(1)); // ログインの無操作の失効（既定10分）より短く進める
-        var gapStart = Clock.GetUtcNow();
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);          // order.confirm を持たない
         await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を外す）", Role.Dietitian);            // lab_result.import を持たない
         await PutRolesApprovedAsync(s.Admin2, s.Admin1, s.AdminStaff1.StaffId, "試験のため（管理者の職種を外す）", Role.Physician); // 管理者を外すので、もう1人の管理者（本人）の承認が要る（#84）。         // settings.update を持たない
-        Clock.Advance(TimeSpan.FromMinutes(1));
+        var roleGapAt = await PassRoleGapAsync(s.Everyone);
         await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
         await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を戻す）", Role.Clerk);
         await PutRolesAsync(s.Admin2, s.AdminStaff1.StaffId, "試験のため（管理者の職種を戻す）", Role.Admin, Role.Physician);
-        var roleGapAt = gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture);
 
         return new LbScenario(s, today, sourceId, otherSourceId, setId, longSetId, eA, eB, eC, o1, v1, o2, v2, o3, v3, o4, o5, o6, v6, o7, v7, r1, r2, r3, r4, r5, r6, fileR1, later, roleGapAt);
     }
@@ -393,20 +391,14 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         DateTime.ParseExact((string)timestamp!, Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).AddTicks(ticks).ToString(Ts, CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// その医療機関の検査の行・患者の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行とマスタの版の行もない。
-    /// tenantCreated が true（医療機関を作った後の手順5で拒む）なら、手順4b で読み込んだマスタの版の行は無効の医療機関に残る（tenant-export.md 15.7 の
-    /// 「5 のトランザクションが失敗したときは…4b で読み込んだマスタの版も残る」。版の行は所有者にも消せない）ので、マスタの版は照らさない（Issue447 と同じ）。
+    /// その医療機関の検査の行・患者の行も、医療機関の行も、マスタの版の行もない（取り込みは1つのトランザクションなので、どこで拒んでも何も残らない。#1634）。
     /// </summary>
-    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool tenantCreated)
+    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in LabTables.Append("patients.patient").Append("orders.prescription"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
-        if (!tenantCreated)
-        {
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM orders.master_release WHERE tenant_id = @t", ("t", tenant.Id)));
-        }
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM orders.master_release WHERE tenant_id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>出力に値（患者・氏名・検査の値・ファイル名・受付番号・ID）を出さない（20.8）。</summary>
@@ -593,7 +585,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         // （#470・#534・#539・#910・#545・#538 の PR で合わせた）。#911（処方の行の投与総量）が版23に上げたので7つ先（#911 の PR で合わせた）、
         // #546（問診）が版24に上げたので8つ先（#546 の PR で合わせた）、#543（会計連携の検査・栄養指導の明細）が版25に上げたので9つ先（#543 の PR で合わせた）。
         // #562（検査漏れの抽出）が版30に上げたので14先（#562 の PR で合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 25, $"形の版が、検査の版 {PreviousFormatVersion + 1} の23先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴、#561 の次回の目安による抽出の列、#550 の文書と様式、#550 の C の印刷・交付・渡し方・設定、#84 の利用状態と変更の履歴、#550 の D の記録の版の印刷、#84 の実装Bの職種の変更の申請と承認、#84 の実装Cの職員を登録した人の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 26, $"形の版が、検査の版 {PreviousFormatVersion + 1} の25先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴、#561 の次回の目安による抽出の列、#550 の文書と様式、#550 の C の印刷・交付・渡し方・設定、#84 の利用状態と変更の履歴、#550 の D の記録の版の印刷、#84 の実装Bの職種の変更の申請と承認、#84 の実装Cの職員を登録した人、#1635 の診療科の変更の記録、#1629 の検査の依頼番号の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));
@@ -761,7 +753,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         Assert.True(output.Contains($"規則 {rule} ", StringComparison.Ordinal), $"{tamper}：規則 {rule} で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：{file} の {line} 行目が出ない（出力：{output}）");
         Assert.DoesNotContain("2099.01.1", output, StringComparison.Ordinal); // 出典・版の文字は出さない（20.8）
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false); // (M) は医療機関を作る前に止まる
+        await AssertNothingWrittenAsync(target, x.S.Tenant); // (M) は医療機関を作る前に止まる
         AssertNoIdsOrTamperedValues(output, x, null, TamperedValuesOf(original, folder));
     }
 
@@ -874,7 +866,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
             Assert.True(files.Any(file => output.Contains($"{file} の ", StringComparison.Ordinal)), $"{tamper}：ファイル {string.Join("・", files)} のどれも出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キー・トリガーより先に、アプリの確かめが止める（20.8）
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         // 出力に、場面のすべての ID と受付番号・別の医療機関の場面の ID・細工で書き換えた値と書き換えた行の ID を出さない（20.8）
         AssertNoIdsOrTamperedValues(output, x, cx, TamperedValuesOf(folder, tampered));
         if (cx is not null)
@@ -1174,7 +1166,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         // 知らない項目は、読み手（Kernel の PortableFolderReader）が規則 field.unknown で、項目の名前を出さずに拒む（ファイルから来た項目の名前は出さない。
         // tenant-export.md 20.4 の「知らない項目として拒む（5.4 の決まりのとおり）」、TenantExportRejectionReasonTests の "b"）
         Assert.True(output.Contains("規則 field.unknown ", StringComparison.Ordinal), $"知らない項目として拒まれなかった（出力：{output}）");
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoIdsOrTamperedValues(output, x, null, TamperedValuesOf(original, folder));
     }
 
@@ -1348,7 +1340,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var refused = await NewTargetAsync();
         var (refusedExit, refusedOutput) = await ImportAsync(refused, lying);
         Assert.True(refusedExit != 0, "古い版を名乗って検査のファイルを持つ書き出しが取り込まれた");
-        await AssertNothingWrittenAsync(refused, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(refused, x.S.Tenant);
         AssertNoIdsOrTamperedValues(refusedOutput, x, null, []);
     }
 
