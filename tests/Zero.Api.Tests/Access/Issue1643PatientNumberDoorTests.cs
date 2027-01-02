@@ -16,7 +16,7 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task BR11_numbers_given_after_T_are_never_given_to_another_patient_even_when_the_same_or_an_older_generation_is_restored_again()
     {
         var original = await InitialSiteAsync();
@@ -103,7 +103,7 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [InlineData("far-with-another-retype")]
     [InlineData("another-clinic-code")]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task BR11_an_answer_that_cannot_be_right_is_refused_and_neither_the_counter_nor_the_door_moves(string mistake)
     {
         var (site, clinic, clerk) = await OpenStaffOnlyAsync(patients: 2);
@@ -241,7 +241,7 @@ public sealed class Issue1643PatientNumberDoorTests : RecoveryTestBase
     [InlineData(1)]
     [InlineData(1643)]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task Whatever_the_order_of_registering_restoring_and_confirming_no_number_is_given_to_two_patients(int seed)
     {
         // 主な防御なので、操作の順番を乱数（種を固定）で入れ替える（design-and-verification.md 3.5）。

@@ -24,7 +24,7 @@ public sealed class Issue1643DoorStateTests : RecoveryTestBase
     [InlineData("origin-of-another-round", false, false)] // 前の回の tenant_origin だけ
     [InlineData("origin-of-another-clinic", false, false)] // 別の医療機関の tenant_origin だけ
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task BR24_each_row_of_the_state_table_without_recovery_opens_or_closes_the_two_doors(string state, bool staff, bool patients)
     {
         var site = await InitialSiteAsync();

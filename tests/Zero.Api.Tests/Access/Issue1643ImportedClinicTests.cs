@@ -11,7 +11,7 @@ public sealed class Issue1643ImportedClinicTests : TenantExportTestBase
 {
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task An_imported_clinic_lets_its_reissued_admin_in_as_before_but_registers_patients_only_after_the_number_is_confirmed()
     {
         var (tenant, admin, _, _, clerk) = await SeedLightAsync();

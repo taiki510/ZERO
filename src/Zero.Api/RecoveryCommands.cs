@@ -32,6 +32,13 @@ internal static class RecoveryCommands
     private const string None = "なし";
     private const string Yes = "はい";
     private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:sszzz";
+
+    /// <summary>
+    /// 「戻した時点」を、戻す作業をした時刻と読んで答えると、その間に失われた記録がそろっているように見える（HZ-321）。
+    /// 正しいかは機械で確かめられないので、T を尋ねる所では必ずこの説明を付ける。
+    /// </summary>
+    private const string WhatTimeIsIt = "この DB の中身が、いつまでのものか（写しを取り始めた時刻）です。戻す作業をした時刻ではありません。";
+
     private const string LockTimeoutSql = "SELECT set_config('lock_timeout', '60s', true)";
 
     private static readonly string[] Names = [Begin, Open, ConfirmNumber, VerifyChains];
@@ -66,7 +73,7 @@ internal static class RecoveryCommands
     private static async Task<int> BeginAsync(string owner, Dictionary<string, string> options, TextReader input, TextWriter output, CancellationToken cancellationToken)
     {
         var text = options.GetValueOrDefault("--recovered-to")
-                   ?? throw new ArgumentException($"戻した時点を {Begin} --recovered-to <2027-01-02T03:04:05+09:00 の形> で渡してください。分からないときは unknown と書きます（門は開けられません）。");
+                   ?? throw new ArgumentException($"戻した時点を {Begin} --recovered-to <2027-01-02T03:04:05+09:00 の形> で渡してください。{WhatTimeIsIt}分からないときは unknown と書きます（門は開けられません）。");
         var recoveredTo = text == Unknown ? (DateTimeOffset?)null : ParseTime(text);
         var by = RequireName(options);
         var backupId = options.GetValueOrDefault("--backup-id");
@@ -84,7 +91,7 @@ internal static class RecoveryCommands
                 database = reader.GetString(0);
                 if (recoveredTo is { } at && at.UtcDateTime > reader.GetFieldValue<DateTime>(1))
                 {
-                    throw new ArgumentException("戻した時点が、今より後になっています。何も変えていません。");
+                    throw new ArgumentException($"戻した時点が、今より後になっています。{WhatTimeIsIt}何も変えていません。");
                 }
             }
 
@@ -106,7 +113,8 @@ internal static class RecoveryCommands
             return await RefuseAsync(output, "入力が DB の名前と違います。何も変えていません。");
         }
 
-        await output.WriteLineAsync("戻した時点を、もう一度入力してください（--recovered-to に渡したのと同じ文字）：");
+        await output.WriteLineAsync($"戻した時点は、{WhatTimeIsIt}違っていたら、ここで止めてください。この時刻より後の記録が失われていることを、全職員の画面に出します。");
+        await output.WriteLineAsync("合っていれば、戻した時点をもう一度入力してください（--recovered-to に渡したのと同じ文字）：");
         if (!string.Equals(await ReadAnswerAsync(input, cancellationToken), text, StringComparison.Ordinal))
         {
             return await RefuseAsync(output, "入力が、戻した時点と違います。何も変えていません。");
@@ -158,6 +166,7 @@ internal static class RecoveryCommands
             }
         }
 
+        await output.WriteLineAsync($"戻した時点は、{WhatTimeIsIt}記録した時刻が違っていたら、ここで止めて {Begin} からやり直してください。");
         await output.WriteLineAsync("戻した時点を入力してください（2027-01-02T03:04:05+09:00 の形。職員に知らせた時刻です）：");
         if (!DateTimeOffset.TryParseExact(await ReadAnswerAsync(input, cancellationToken), TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var typed)
             || typed != confirmed.RecoveredTo)
@@ -179,7 +188,7 @@ internal static class RecoveryCommands
         await output.WriteLineAsync($"医療機関 {code.Value} の、これまでに渡した最も大きい患者番号を、3か所について答えてください。ないときは「{None}」と書きます。");
         await output.WriteLineAsync("レセコンの患者番号は使わないでください（ZERO とは別の番号です）。分からないときは、ここで止めて、門を閉じたままにしてください。");
         var answers = new PatientNumber?[3];
-        string[] questions = ["診察券（渡した控え）の、最も大きい患者番号：", "戻した時点の後に ZERO から刷った紙の、最も大きい患者番号：", "前に戻した環境の、最も大きい患者番号（初めて戻したなら「なし」）："];
+        string[] questions = ["診察券（渡した控え）の、最も大きい患者番号：", "戻した時点（写しを取り始めた時刻）の後に ZERO から刷った紙の、最も大きい患者番号：", "前に戻した環境の、最も大きい患者番号（初めて戻したなら「なし」）："];
         for (var i = 0; i < questions.Length; i++)
         {
             await output.WriteLineAsync(questions[i]);
@@ -258,7 +267,7 @@ internal static class RecoveryCommands
     private static DateTimeOffset ParseTime(string text) =>
         DateTimeOffset.TryParseExact(text, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
             ? at
-            : throw new ArgumentException("戻した時点を読めません。2027-01-02T03:04:05+09:00 の形（時差つき）か、unknown と書いてください。何も変えていません。");
+            : throw new ArgumentException($"戻した時点を読めません。2027-01-02T03:04:05+09:00 の形（時差つき）か、unknown と書いてください。{WhatTimeIsIt}何も変えていません。");
 
     private static string RequireName(Dictionary<string, string> options) =>
         options.GetValueOrDefault("--by") is { } name && !string.IsNullOrWhiteSpace(name) && name.Length <= 100 && !name.Any(char.IsControl)

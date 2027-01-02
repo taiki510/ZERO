@@ -21,15 +21,19 @@ const NOT_OPEN = [
 ]
 const OPEN_WINDOW = [
   `この ZERO は、${T_TEXT} の時点の内容に戻した環境です。`,
-  'この時刻より後に入れた内容は、戻したときに失われました。',
-  'この時刻より後に直した内容は、直す前に戻りました。',
+  'この時刻より後に入れた内容は、戻したときに失われました。記録、処方、アレルギー、検査結果、予約、患者の登録などです。見えるのは、その後に入れ直したものだけです。',
+  'この時刻より後に直した内容は、直す前に戻りました。取消した記録や処方、中止した薬、取り消した検査結果の結び付けが、有効なものとして見えることがあります。',
   'この時刻より後に渡した処方箋は、まだ刷っていないように見えます。',
   'この時刻より後の受診があった患者は、紙の控えも確かめてください。控えの場所は、管理者に尋ねてください。',
 ]
-const REVIEW_WINDOW = [
+/** 見直し中の窓の文の全体（出る順）。T が分からないときは、時刻の代わりの文と、止まりの文が加わる。 */
+const reviewWindow = (known: boolean) => [
   'いまは、職員と権限の見直しだけができます。患者の画面は開けません。ほかの職員はログインできません。',
-  '行った職員の変更は、元に戻っています。無効・利用停止、職種の変更、パスワードと認証アプリの鍵の再設定です。',
-  '直せない職種があるときは、その職員の利用を停止してください。1人でできます。',
+  known ? `戻した時点：${T_TEXT}` : '戻した時点：分かっていません',
+  known ? 'この時刻より後に' : '戻した時点より後に',
+  '行った職員の変更は、元に戻っています。無効・利用停止、職種の変更、パスワードと認証アプリの鍵の再設定です。後から登録した職員は、いなくなっています。画面では見分けられません。人事の記録などと照らして、［職員の管理］で直してください。',
+  '直せない職種があるときは、その職員の利用を停止してください。1人でできます。承認できる管理者がそろってから、職種を直して停止を解除します。管理者が1人だけのときは、運用者に伝えてください。運用者の操作で、1人でも直せるようになります。',
+  ...(known ? [] : ['この状態では、運用者も始める操作ができません。先に運用者に伝えてください。']),
   '済んだら、ZERO を動かしている運用者に伝えてください。運用者の操作で、全員がログインできるようになります。この画面も終わり、ログインし直します。',
 ]
 const CLOSED_ON_OPEN = [
@@ -57,6 +61,11 @@ async function pretend(page: Page, environment: Environment): Promise<void> {
 /** 文が全部、画面の中にあり、何にも覆われていない。 */
 async function expectWords(root: Locator, words: readonly string[]): Promise<void> {
   for (const text of words) expect.soft(await wordsSeen(root, text), text).toBe(true)
+}
+/** words が窓の文の全体か（段落と箇条書きをつなぐと words になる）を照らしてから、全部が見えるかを見る。文を足したのに、ここへ足し忘れると落ちる。 */
+async function expectWholeWindow(dialog: Locator, words: readonly string[]): Promise<void> {
+  expect((await dialog.locator('p, li').allTextContents()).join(''), '窓の文の全体').toBe(words.join(''))
+  await expectWords(dialog, words)
 }
 const badgeOf = (page: Page, name: string) => page.getByRole('banner').getByRole('button', { name, exact: true })
 
@@ -120,7 +129,7 @@ test('#1643 E-5：診察の記録を書きかけたまま、札をキーボー�
   await doctor.page.keyboard.press('Enter')
   const dialog = doctor.page.getByRole('dialog', { name: '戻した環境について' })
   await expect(dialog).toBeVisible()
-  await expectWords(dialog, OPEN_WINDOW)
+  await expectWholeWindow(dialog, OPEN_WINDOW)
   await expectSeen('E-5 ', [['［閉じる］', button(dialog, '閉じる')]])
   await button(dialog, '閉じる').press('Enter')
   await expect(dialog).toHaveCount(0)
@@ -129,10 +138,10 @@ test('#1643 E-5：診察の記録を書きかけたまま、札をキーボー�
   await doctor.close()
 })
 
-for (const [name, restoredTo, more] of [
-  ['T あり', RESTORED_TO, [`戻した時点：${T_TEXT}`]],
-  ['T 不明', null, ['戻した時点：分かっていません', 'この状態では、運用者も始める操作ができません。先に運用者に伝えてください。']],
-] as [string, string | null, string[]][]) {
+for (const [name, restoredTo] of [
+  ['T あり', RESTORED_TO],
+  ['T 不明', null],
+] as [string, string | null][]) {
   // 見直し役の権限に絞ったセッションは作れないので、ここで確かめるのは窓の大きさと始まる画面だけ（左の列と読む口は画面の試験）。
   test(`#1643 E-5・E-6（1人分）：見直し中（${name}）は「職員の管理」から始まり、札の窓の文の全体と［閉じる］が 1366×660 で見える`, async ({ browser }) => {
     const admin = await staffPage(browser, 'dev-admin')
@@ -146,7 +155,7 @@ for (const [name, restoredTo, more] of [
     await admin.page.keyboard.press('Enter')
     const dialog = admin.page.getByRole('dialog', { name: '使い始める前の確かめ' })
     await expect(dialog).toBeVisible()
-    await expectWords(dialog, [...REVIEW_WINDOW, ...more])
+    await expectWholeWindow(dialog, reviewWindow(restoredTo !== null))
     await expectSeen('E-5 ', [['［閉じる］', button(dialog, '閉じる')]])
     await button(dialog, '閉じる').press('Enter')
     await expect(badge).toBeFocused()

@@ -50,7 +50,7 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
 
     [Fact]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task BR17_a_generation_taken_before_the_gate_tables_existed_gets_no_initial_row_when_restored_by_hand_and_migrated_and_stays_closed()
     {
         // 門の表ができる前（このチケットの前の最後の移行）の形の DB を、移行を途中で止めて作る。
@@ -87,7 +87,7 @@ public sealed class Issue1643EnvironmentRecordTests : RecoveryTestBase
     [InlineData(Order.BeginRecoveryThenRestore)]
     [InlineData(Order.OpenedThenCleanAnother)]
     [Trait("Issue", "1643")]
-    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-319")]
     public async Task BR23_every_order_of_restoring_a_copy_leaves_the_staff_and_patient_number_doors_closed_until_the_recovery_is_done(Order order)
     {
         // 元の環境：T の時点で、患者が2人いて、医事職員のセッションが生きている。
