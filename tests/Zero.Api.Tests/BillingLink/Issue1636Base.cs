@@ -272,6 +272,14 @@ public abstract class Issue1636Base : Issue542Base
         AnswerPatient(number ?? r.R.Number, (string)body["nameKana"]!, BirthOf(person), sex);
     }
 
+    /// <summary>レセコンの受付を取り消せる受付（来院が受理され、中途データは送っておらず、記録は取り消してある）。</summary>
+    protected async Task<Ready431> CancellableAsync(Setup s, int person)
+    {
+        var r = await Ready431Async(setup: s, prescriptions: _ => [], person: person, withAppointment: true);
+        await VoidRecordAsync(r, r.RecordVersionId);
+        return r;
+    }
+
     protected static string KanaOf(int person) => (string)Distinct(person)["nameKana"]!;
 
     protected static DateOnly BirthOf(int person) =>

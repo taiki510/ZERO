@@ -455,14 +455,16 @@ public sealed class Issue1636PreSendTests : Issue1636Base
         var s = await SetUpReceptionAsync();
         var r = await Ready431Async(setup: s, person: One);
         var md = await SendMdIdAsync(r);
+        var c = await CancellableAsync(s, 2);
         var asked = CallsOf(FindPatient);
         AnswerPatient(r.R.Number, StrangerKana, StrangerBirth, "female");
 
         await AssertStatusAsync(await DeleteMdAsync(r, md), HttpStatusCode.OK);
         Assert.Equal("deleted", await DeletionStatusAsync(r));
-        await CancelReceiptVisitAsync(r);
-        Assert.False(await ReceiptVisitAliveAsync(r));
-        Assert.Equal("cancelled", (await LastAttemptAsync((await CancellationOfAsync(r.EncounterId))!)).Outcome);
+        AnswerPatient(c.R.Number, StrangerKana, StrangerBirth, "female");
+        await AssertStatusAsync(await CancelReceiptVisitAsync(c), HttpStatusCode.OK);
+        Assert.False(await ReceiptVisitAliveAsync(c));
+        Assert.Equal("cancelled", (await LastAttemptAsync((await CancellationOfAsync(c.EncounterId))!)).Outcome);
         Assert.Equal(asked, CallsOf(FindPatient));
         Assert.Empty(await MismatchAuditsAsync(s, r.PatientId));
     }

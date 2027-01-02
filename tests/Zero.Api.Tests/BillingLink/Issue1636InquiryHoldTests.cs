@@ -25,7 +25,7 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     /// <summary>送信（来院・中途データ・削除・取消）が相手で済んだうえで「不明」になった受付。</summary>
     private async Task<Lost> LostAsync(Setup s, string kind, string cause, int person = 1)
     {
-        var r = await Ready431Async(setup: s, person: person, link: kind != "visit");
+        var r = kind == "cancellation" ? await CancellableAsync(s, person) : await Ready431Async(setup: s, person: person, link: kind != "visit");
         void Lose(string method)
         {
             if (cause == "AdapterFault") Next(method, (_, _, _) => throw new InvalidOperationException("架空の部品の故障"));
@@ -47,7 +47,7 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
                 return new Lost(r, kind, (await DeletionOfAsync(md))!);
             case "cancellation":
                 Lose("CancelVisitAsync");
-                await CancelReceiptVisitAsync(r);
+                await AssertStatusAsync(await CancelReceiptVisitAsync(r), HttpStatusCode.OK);
                 return new Lost(r, kind, (await CancellationOfAsync(r.EncounterId))!);
             default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
         }
@@ -62,7 +62,7 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
             "visit" => body["state"],
             "md" => body["medicalData"],
             "deletion" => body["medicalDataDeletion"],
-            _ => body["visitCancellation"] ?? body["state"]?["visitCancellation"],
+            _ => body["visitCancellation"],
         } ?? throw new Xunit.Sdk.XunitException($"状態の応答に {lost.Kind} がない：{body.ToJsonString()}");
         Assert.NotNull(node["needsInquiry"]);
         return node;

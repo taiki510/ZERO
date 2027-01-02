@@ -14,6 +14,9 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
 {
     private const string ViewedAudit = "billing_link.patient_link_reviews_viewed";
 
+    /// <summary>1行の項目のすべて（番号・住所・電話番号はない）。</summary>
+    private static readonly string[] Fields = ["linkId", "patientId", "reason", "group", "patientNumber", "name", "nameKana", "birthDate", "age", "sex"];
+
     /// <summary>ほかに現れない10桁の番号（応答に番号が出ないことを、生の本文で照らせるように）。</summary>
     private static string Digits(int group) => $"7{group:D3}040417";
 
@@ -56,7 +59,7 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
         Assert.False((bool)body["truncated"]!);
         Assert.All(items, x => Assert.Equal("same-number", (string?)x!["reason"]));
         Assert.All(items, x => Assert.Equal(
-            new[] { "linkId", "patientId", "reason", "group", "patientNumber", "name", "nameKana", "birthDate", "age", "sex" }.Order(StringComparer.Ordinal),
+            Fields.Order(StringComparer.Ordinal),
             x!.AsObject().Select(kv => kv.Key).Order(StringComparer.Ordinal)));
         foreach (var (row, who, i) in new[] { (items[2]!, p[1], 2), (items[3]!, p[0], 1) })
         {
