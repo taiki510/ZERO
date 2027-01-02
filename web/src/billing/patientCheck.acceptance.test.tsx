@@ -33,6 +33,7 @@ type Wait = { inquirableAt: string | null; inquiryWaitSeconds: number | null }
 const noWait: Wait = { inquirableAt: null, inquiryWaitSeconds: null }
 const wait20: Wait = { inquirableAt, inquiryWaitSeconds: 20 }
 type Status = 'not_submitted' | 'accepted' | 'unknown' | 'rejected'
+type MdStatus = Status | 'accepted_with_warning' | 'partial'
 type Reply = Response | 'network' | Promise<Response>
 type Sent = { url: string; body: Record<string, unknown> }
 
@@ -43,8 +44,11 @@ type Server = {
   address: string | null
   visit: Status
   visitWait: Wait
-  md: Status
+  md: MdStatus
+  /** 最新の世代の中途データの送信の ID。削除の後に新しい世代が台帳に書かれると替わる。 */
+  mdId: string
   mdWait: Wait
+  /** 最新の世代の削除の状態。削除の後も、status は削除した世代の結果（受理など）のまま（BillingOperations.StateJson）。新しい世代ができると null。 */
   deletion: string | null
   deletionWait: Wait
   ledger: 'ok' | '500'
@@ -56,7 +60,7 @@ type Server = {
 }
 
 const attempt = (id: string, outcome: string) => ({ submissionId: id, attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T02:19:00Z', finishedAt: '2026-12-18T02:20:00Z', outcome, errorCode: outcome === 'rejected' ? '90' : null, unknownCause: outcome === 'unknown' ? 'timeout' : null })
-const stateOf = (id: string, status: Status, wait: Wait) => ({
+const stateOf = (id: string, status: MdStatus, wait: Wait) => ({
   status,
   previousAttemptNotDelivered: false,
   rejectionCategory: status === 'rejected' ? 'other_terminal_in_use' : null,
@@ -73,23 +77,23 @@ const stateOf = (id: string, status: Status, wait: Wait) => ({
 })
 const visitOf = (s: Server) => ({ ...stateOf('s-visit-1', s.visit, s.visitWait), mode: 'submission', linked: s.visit === 'accepted', externalVisitRef: s.visit === 'accepted' ? 'V-0001' : null })
 const mdOf = (s: Server) => ({
-  ...stateOf('s-md-1', s.md, s.mdWait),
+  ...stateOf(s.mdId, s.md, s.mdWait),
   externalVisitRef: null,
   differentItems: null,
-  warningCode: null,
-  partialRegistered: [],
+  warningCode: s.md === 'accepted_with_warning' ? 'K2' : null,
+  partialRegistered: s.md === 'partial' ? ['drugs'] : [],
   awaitingBillingMark: s.md === 'accepted' ? 'marked' : 'not_tried',
   deletion: s.deletion,
   automaticResend: null,
   automaticSend: null,
-  resendRequired: null,
+  resendRequired: s.deletion === 'deleted' ? true : null, // 削除が deleted のときだけ値がある
   cancelledDiseaseCount: 0,
 })
 const linkBody = (number: string, verification: string) => ({ externalPatientNumber: number, linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification })
 
 function serve(init: Partial<Server> = {}): Server {
   const s: Server = {
-    link: { number: '00123', verification: 'matched' }, sex: 'male', address: ADDRESS, visit: 'not_submitted', visitWait: noWait, md: 'not_submitted', mdWait: noWait,
+    link: { number: '00123', verification: 'matched' }, sex: 'male', address: ADDRESS, visit: 'not_submitted', visitWait: noWait, md: 'not_submitted', mdId: 's-md-1', mdWait: noWait,
     deletion: null, deletionWait: noWait, ledger: 'ok', blockers: [], replies: [], sent: [], reads: [], ...init,
   }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, request?: RequestInit) => {
@@ -129,7 +133,7 @@ function serve(init: Partial<Server> = {}): Server {
             correctionContentsVersion: 'ccv-1', state: visitOf(s), attempts: s.visit === 'not_submitted' ? [] : [visitOf(s).lastAttempt], mode: 'submission',
             visitLink: s.visit === 'accepted' ? { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff } : null,
             medicalData: mdOf(s),
-            medicalDataDeletion: s.deletion === null ? null : { submissionId: 's-del-1', targetSubmissionId: 's-md-1', status: s.deletion, needsInquiry: s.deletion === 'unknown', lastAttempt: null, ...s.deletionWait },
+            medicalDataDeletion: s.deletion === null ? null : { submissionId: 's-del-1', targetSubmissionId: s.mdId, status: s.deletion, needsInquiry: s.deletion === 'unknown', lastAttempt: null, ...s.deletionWait },
           })
         }
         if (path === `/api/encounters/${e}/medical-data-preview`)
@@ -302,7 +306,7 @@ describe('OA-V4：性別を比べられないとき（HZ-106）', () => {
     expect(s.sent[0].body).not.toHaveProperty('sexNotComparedConfirmed', true)
     expect(flat(d)).toContain('性別を比べられませんでした')
     expect(flat(d)).toContain('まだ対応づけていません。')
-    expect(flat(d)).toContain('レセコンの画面で123の患者の氏名（漢字）・住所・性別を見て、この患者（架空太郎1234）と同じ人であることを確かめました')
+    expect(flat(d)).toContain('レセコンの画面で123の患者の氏名（漢字）・住所・性別を見て、この患者（架空太郎0001234）と同じ人であることを確かめました')
     expect(flat(d)).toContain(`住所（ZERO）：${ADDRESS}`)
     expect(flat(d)).toContain('確かめの欄を入れると押せます。')
     expect((box as HTMLInputElement).checked).toBe(false)
@@ -557,10 +561,16 @@ describe('OA-V9：覚えた理由を捨てる時（HZ-106・HZ-107）', () => {
     await has(l.section, '違う項目：生年月日', DO_NOT_ENTER)
     await hasNot(l.section, op === 'send' ? '来院を送っていません' : '1つも送っていません')
     if (op === 'send') await has(2, '前に送ろうとしたとき、レセコンの患者番号 00123 の患者が、この患者と合いませんでした（違う項目：生年月日）。')
-    await press(l.retry)
-    if (op === 'send') s.visit = 'accepted'
-    else s.md = 'accepted'
-    await inDialog(l.retry)
+    if (op === 'send') {
+      await press(l.retry)
+      s.visit = 'accepted'
+      await inDialog(l.retry)
+    } else {
+      // 中途データの［送られたか確かめる］は、窓を開かずにその場で同じ送信を送る（14.5）
+      s.md = 'accepted'
+      await press(l.retry)
+    }
+    await waitFor(() => expect(s.sent).toHaveLength(4))
     await dialogClosed()
     await waitFor(async () => expect(flat(await section(l.section))).not.toContain('違う項目：生年月日'))
     await hasNot(l.section, DO_NOT_ENTER)
@@ -610,6 +620,181 @@ describe('OA-V9：覚えた理由を捨てる時（HZ-106・HZ-107）', () => {
       expect(page()).not.toContain('違う項目：')
       expect(page()).not.toContain(DO_NOT_ENTER)
     }
+  })
+})
+
+// 削除の後の［新しい内容で送り直す］（新しい世代）。台帳は、新しい世代が書かれるまで、削除した前の世代の「受理」などのまま。
+// それを「その後の送信が届いた」と読むと、覚えた理由と「レセコンにも入れないで」が、止まった直後に消える（PR #1690 のコード M1・臨床安全 S1）。
+describe('OA-V8・V9・V10：削除の後の新しい世代が止まったとき（HZ-106・HZ-107・HZ-168・HZ-171）', () => {
+  const OPEN_NEW = '新しい内容で送り直す'
+  const AFTER_ACCEPTED = '中途データが受理された後に'
+  const UNTIL_KNOWN = '結果が分かるまで、下の表の内容を、レセコンに手で入れないでください（二重になります）。'
+  type Stop = { name: string; reply: () => Response; reason: string; hold: boolean }
+  const stops: Stop[] = [
+    { name: '合わない', reply: mismatch(['birthDate']), reason: '違う項目：生年月日', hold: true },
+    { name: '比べられない', reply: mismatch([], ['nameKana']), reason: '比べられない項目：氏名カナ', hold: true },
+    { name: '見つからない', reply: notFound, reason: '患者番号 00123 の患者が見つか', hold: true },
+    { name: '番号の形が違う', reply: notCanonical, reason: 'レセコンの形と違う形で対応づけられてい', hold: false },
+  ]
+  const deleted = { visit: 'accepted', md: 'accepted', deletion: 'deleted' } as const
+  const sendNew = async () => {
+    await press(OPEN_NEW)
+    await inDialog(OPEN_NEW)
+  }
+  const reread = async () => {
+    await press('状態を読み直す')
+    await settle()
+  }
+  /** 新しい世代が台帳に書かれた（最新の世代が替わり、削除の状態は空に戻る）。 */
+  const written = (s: Server, status: MdStatus) => Object.assign(s, { md: status, mdId: 's-md-2', deletion: null })
+  /** 止まったと分かっている間：理由と、手で入れてよいか。 */
+  const stopped = async ({ reason, hold }: Stop) => {
+    await has(3, '1つも送っていません', reason, ...(hold ? [DO_NOT_ENTER, LABS_HOLD] : ['管理者に知らせてください。', ENTER_ALL]))
+    await hasNot(3, AFTER_ACCEPTED, ...(hold ? [ENTER_ALL, LABS_ENTER] : [DO_NOT_ENTER]))
+  }
+  /** 送った結果が分からない間：理由は残り、送っていないと言い切らず、手で入れさせない。 */
+  const unsure = async ({ reason, hold }: Stop) => {
+    await has(3, reason, hold ? DO_NOT_ENTER : UNTIL_KNOWN, LABS_HOLD)
+    await hasNot(3, '1つも送っていません', ENTER_ALL, LABS_ENTER)
+  }
+  const gone = async ({ reason }: Stop) => {
+    await waitFor(async () => expect(flat(await section(3))).not.toContain(reason.replace(/\s+/g, '')))
+    await hasNot(3, DO_NOT_ENTER, UNTIL_KNOWN, ENTER_ALL, '1つも送っていません')
+  }
+
+  const before = [['受理', 'accepted'], ['警告つき受理', 'accepted_with_warning'], ['一部だけ登録', 'partial']] as const
+  it.each(stops.flatMap((x) => before.map(([word, md]) => [x.name, word, md, x] as const)))('OA-V8・V16_新しい世代が「%s」で止まる（削除した世代は「%s」）：理由と、手で入れてよいかの文が出て、読み直しても残る。送る操作は押せて窓が開く', async (_name, _word, md, x) => {
+    const s = serve({ ...deleted, md, replies: [x.reply] })
+    await open()
+    await sendNew()
+    await dialogClosed()
+    await stopped(x)
+    await focusIn('1つも送っていません')
+    await reread()
+    await stopped(x)
+    expect(page()).not.toContain(STRANGER)
+    expect(s.sent).toHaveLength(1)
+    expect(s.sent[0].url).toBe(labels.md.path)
+    expect(s.sent[0].body).toMatchObject({ patientId: 'p-1', replacesSubmissionId: 's-md-1' })
+    await press(OPEN_NEW) // 直した後に送れる
+    if (x.hold) expect(flat(await screen.findByRole('dialog'))).toContain(LABS_HOLD)
+    else await screen.findByRole('dialog')
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it.each(stops.map((x) => [x.name, x] as const))('OA-V9_新しい世代が「%s」→ 開いて［やめる］→ 503 → 応答なし → 読み直しても前の世代のまま：理由が残る。新しい世代が届いていたと台帳で分かれば消える', async (_name, x) => {
+    const s = serve({ ...deleted, replies: [x.reply, unavailable, () => 'network'] })
+    await open()
+    await sendNew()
+    await stopped(x)
+    await press(OPEN_NEW)
+    await inDialog('やめる')
+    await dialogClosed()
+    await stopped(x)
+    await sendNew()
+    await has(3, 'レセコンで患者を確かめられなかったため')
+    await stopped(x)
+    await sendNew()
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: labels.md.retry })).toBeTruthy())
+    await inDialog('やめる')
+    await dialogClosed()
+    await unsure(x)
+    await reread()
+    await unsure(x)
+    written(s, 'accepted')
+    await reread()
+    await gone(x)
+    expect(s.sent).toHaveLength(3)
+  })
+
+  it.each(stops.map((x) => [x.name, x] as const))('OA-V9_新しい世代が「%s」→ 直して送り、受理された：理由と「レセコンにも入れないで」が消える', async (_name, x) => {
+    const s: Server = serve({ ...deleted, replies: [x.reply, () => json(mdOf(written(s, 'accepted')))] })
+    await open()
+    await sendNew()
+    await stopped(x)
+    await sendNew()
+    await dialogClosed()
+    await gone(x)
+    expect(s.sent[1].body).toMatchObject({ replacesSubmissionId: 's-md-1' })
+    expect(s.sent[1].body.idempotencyKey).not.toBe(s.sent[0].body.idempotencyKey)
+  })
+
+  const ledgers = [['前の世代のまま', null], ['新しい世代が受理', 'accepted'], ['新しい世代が不明', 'unknown']] as const
+  it.each(stops.filter((x) => x.hold).flatMap((x) => ledgers.map(([word, md]) => [x.name, word, md, x] as const)))('OA-V10・V16_新しい世代の応答がなく、確かめ直しが「%s」で、台帳が「%s」：理由と「レセコンにも入れないで」が残る', async (_name, _word, md, x) => {
+    const s = serve({ ...deleted, replies: [() => 'network', x.reply] })
+    await open()
+    await sendNew()
+    const retry = await within(await screen.findByRole('dialog')).findByRole('button', { name: labels.md.retry })
+    if (md !== null) written(s, md)
+    fireEvent.click(retry)
+    await dialogClosed()
+    await has(3, x.reason, DO_NOT_ENTER, LABS_HOLD)
+    await reread()
+    await has(3, x.reason, DO_NOT_ENTER, LABS_HOLD)
+    await hasNot(3, ENTER_ALL, LABS_ENTER)
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1]).toEqual(s.sent[0]) // 同じ鍵・同じ本文
+  })
+
+  it.each([['受理', 'accepted', ENTER_ALL], ['不明', 'unknown', ENTER_ALL]] as const)('OA-V10_新しい世代の応答がなく、確かめ直しが「番号の形が違う」で、台帳が新しい世代の「%s」：手で入れさせない', async (_word, md, never) => {
+    const s = serve({ ...deleted, replies: [() => 'network', notCanonical] })
+    await open()
+    await sendNew()
+    const retry = await within(await screen.findByRole('dialog')).findByRole('button', { name: labels.md.retry })
+    written(s, md)
+    fireEvent.click(retry)
+    await dialogClosed()
+    await has(3, '二重になります')
+    await hasNot(3, never, '1つも送っていません')
+  })
+
+  it.each(stops.map((x) => [x.name, x] as const))('OA-V9・V10_新しい世代の確かめ直しが「%s」→ もう一度送って応答なし：台帳が前の世代のままなら理由が残り、新しい世代の受理で消える', async (_name, x) => {
+    const s = serve({ ...deleted, replies: [() => 'network', x.reply, () => 'network'] })
+    await open()
+    await sendNew()
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: labels.md.retry }))
+    await dialogClosed()
+    await has(3, x.reason)
+    await sendNew()
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: labels.md.retry })).toBeTruthy())
+    await inDialog('やめる')
+    await dialogClosed()
+    await unsure(x)
+    await reread()
+    await unsure(x)
+    written(s, 'accepted')
+    await reread()
+    await gone(x)
+  })
+
+  it.each(stops.filter((x) => x.hold).map((x) => [x.name, x] as const))('OA-V8_新しい世代が「%s」で止まり、台帳を読み直せない：「レセコンにも入れないで」が残り、読み直せて前の世代のままでも理由が残る', async (_name, x) => {
+    const s = serve({ ...deleted, replies: [x.reply] })
+    await open()
+    await press(OPEN_NEW)
+    await screen.findByRole('dialog')
+    s.ledger = '500'
+    await inDialog(OPEN_NEW)
+    await dialogClosed()
+    await has(3, DO_NOT_ENTER)
+    await hasNot(3, ENTER_ALL, LABS_ENTER)
+    s.ledger = 'ok'
+    await reread()
+    await stopped(x)
+  })
+
+  it.each(stops.map((x) => [x.name, x] as const))('OA-V8_拒否の後に内容が変わって作る新しい世代が「%s」で止まる：理由と、手で入れてよいかの文が出て、読み直しても残る', async (_name, x) => {
+    const s = serve({ visit: 'accepted', md: 'rejected', replies: [() => problem(409, 'source-changed-since-submission'), x.reply] })
+    await open()
+    for (const n of [1, 2]) {
+      await press('中途データを確かめて送り直す')
+      await inDialog('中途データを送り直す')
+      await dialogClosed()
+      await waitFor(() => expect(s.sent).toHaveLength(n))
+    }
+    expect(s.sent[1].body).toMatchObject({ replacesSubmissionId: 's-md-1' })
+    await stopped(x)
+    await reread()
+    await stopped(x)
   })
 })
 

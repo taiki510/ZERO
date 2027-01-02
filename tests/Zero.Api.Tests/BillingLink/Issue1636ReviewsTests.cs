@@ -20,6 +20,17 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     /// <summary>ほかに現れない10桁の番号（応答に番号が出ないことを、生の本文で照らせるように）。</summary>
     private static string Digits(int group) => $"7{group:D3}040417";
 
+    /// <summary>
+    /// 応答の生の本文で照らすためのカナ（姓・名）。JSON は全角の空白を <c>\u3000</c> と書くので、空白を含むままの照らしは、値が漏れていても当たらない。
+    /// 姓（シケン）はどの患者も同じで、患者を見分けるのは名。
+    /// </summary>
+    private static (string Family, string Given) KanaParts(Zero1636 p)
+    {
+        var parts = p.Kana.Split('　');
+        Assert.Equal(2, parts.Length);
+        return (parts[0], parts[1]);
+    }
+
     private static async Task<(JsonNode Body, string Raw)> ReadAsync(Browser browser)
     {
         var response = await browser.GetAsync(LinkReviews);
@@ -67,8 +78,8 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
             Assert.Equal(AgeOn(who.Birth, ServerClockTokyoToday()), (int)row["age"]!);
         }
 
-        Assert.Contains(p[1].Kana, raw, StringComparison.Ordinal); // 生の本文の文字が逃がし書きでない（下の「出ない」が空振りでない）
-        foreach (var word in new[] { digits, "QXMARK17", "qxmark17", "架空県", "000-0000-", "1000001", foreign.Kana, foreign.Id })
+        foreach (var part in new[] { KanaParts(p[1]).Family, KanaParts(p[1]).Given }) Assert.Contains(part, raw, StringComparison.Ordinal); // 生の本文のカナが逃がし書きでない（下の「出ない」が空振りでない）
+        foreach (var word in new[] { digits, "QXMARK17", "qxmark17", "架空県", "000-0000-", "1000001", KanaParts(foreign).Given, foreign.Id })
             Assert.DoesNotContain(word, raw, StringComparison.Ordinal);
         Assert.Equal(0, AllCalls); // 相手に照会しない
     }
@@ -118,7 +129,7 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
             var response = await s.Clerk.GetAsync(LinkReviews);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             var raw = await response.Content.ReadAsStringAsync(Ct);
-            foreach (var word in new[] { p.Kana, q.Kana, p.Id, q.Id, "試験" }) Assert.DoesNotContain(word, raw, StringComparison.Ordinal);
+            foreach (var word in new[] { KanaParts(p).Family, KanaParts(p).Given, KanaParts(q).Given, p.Id, q.Id, "試験" }) Assert.DoesNotContain(word, raw, StringComparison.Ordinal);
         }
 
         Assert.Equal(2L, await AuditCountAsync(s.Tenant, ViewedAudit));
@@ -169,7 +180,13 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
         Assert.Equal(allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(allowed ? denials : denials + 1, await DenialsAsync(s.Tenant));
         Assert.Equal(allowed ? 1L : 0L, await AuditCountAsync(s.Tenant, ViewedAudit));
-        if (!allowed) Assert.DoesNotContain(p.Kana, await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        var raw = await response.Content.ReadAsStringAsync(Ct);
+        foreach (var part in new[] { KanaParts(p).Family, KanaParts(p).Given, KanaParts(q).Given })
+        {
+            if (allowed) Assert.Contains(part, raw, StringComparison.Ordinal); // 同じ照らしが、読めるときは当たる（「出ない」が空振りでない）
+            else Assert.DoesNotContain(part, raw, StringComparison.Ordinal);
+        }
+
         Assert.Equal(HttpStatusCode.Unauthorized, (await NewBrowser().GetAsync(LinkReviews)).StatusCode);
     }
 }

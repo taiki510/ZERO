@@ -143,6 +143,7 @@ public sealed class Issue1636PreSendTests : Issue1636Base
         await AssertGoesThroughAsync(await PrepareAsync(op, s), sex: null);
 
         // ZERO の性別を「その他」に直した患者も同じ（相手は男）
+        PatientInquiry = null; // 2つ目の医療機関の準備（対応づけ）に、1つ目の番号の患者で答えない
         var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var p = await PrepareAsync(op, b);
         var opened = await OpenAsync(b.Clerk, p.R.PatientId);
