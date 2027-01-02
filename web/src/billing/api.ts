@@ -6,7 +6,7 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
 import { parsePreview, type MedicalDataPreview } from './medicalData'
-import { parseBillingView, parseChangedAfterSubmission, parseMedicalDataView, type BillingView, type ChangedAfterSubmission, type MedicalDataView } from '../reception/api'
+import { parseBillingView, parseChangedAfterSubmission, parseInquiryWait, parseMedicalDataView, type BillingView, type ChangedAfterSubmission, type InquiryWait, type MedicalDataView } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -107,7 +107,7 @@ export type Ledger = {
   /** 中途データの送信の状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。古い応答では null。 */
   readonly medicalData?: MedicalDataView | null
   /** 中途データの削除の送信（最大の世代の分。billing-link-m3.md 14節の10）。削除の照会・送り直しに使う。なければ null。 */
-  readonly medicalDataDeletion?: { readonly submissionId: string } | null
+  readonly medicalDataDeletion?: { readonly submissionId: string; readonly inquiryWait: InquiryWait | null } | null
   /**
    * ［レセコンで直した］の前に職員が見た内容の印（billing-link-m3.md 12.5。#1327）。記録の本文にそのまま入れる。中身を読まず、画面・ログに出さない。
    * 送信がない・読めないときは null（押せない形にする）。state の中には入らない（操作の応答で state だけを差し替えても、印は表より新しくならない）。
@@ -115,9 +115,10 @@ export type Ledger = {
   readonly correctionContentsVersion: string | null
 }
 
-function deletionOf(value: unknown): { submissionId: string } | null {
+function deletionOf(value: unknown): { submissionId: string; inquiryWait: InquiryWait | null } | null {
   if (value === null || value === undefined) return null
-  return { submissionId: str(rec(value).submissionId, '削除の送信の識別子') }
+  const r = rec(value)
+  return { submissionId: str(r.submissionId, '削除の送信の識別子'), inquiryWait: parseInquiryWait(r) }
 }
 
 const seenVersionOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
@@ -135,12 +136,13 @@ function visitLink(value: unknown): VisitLink | null {
   }
 }
 
-/** レセコンの患者番号の対応（visit-flow.md 7.3節。M2.5 は常に not_verified）。 */
+/** レセコンの患者番号の対応（visit-flow.md 7.3節、orca-adapter.md 4.6）。 */
 export type PatientLink = {
   readonly externalPatientNumber: string
   readonly linkedAt: string
   readonly linkedBy: StaffRef
-  readonly verified: boolean
+  /** 対応づけたときに、レセコンの患者と照らして合ったか（matched）、照らし終えていないか（not_verified）。 */
+  readonly verification: 'matched' | 'not_verified'
 }
 
 function patientLink(value: unknown): PatientLink | null {
@@ -151,8 +153,8 @@ function patientLink(value: unknown): PatientLink | null {
     externalPatientNumber: str(r.externalPatientNumber, 'レセコンの患者番号'),
     linkedAt: str(r.linkedAt, '対応づけた日時'),
     linkedBy: { staffId: str(by.staffId, '職員ID'), displayName: typeof by.displayName === 'string' ? by.displayName : null },
-    // 「確かめた」と読めるのは verified のときだけ。ほかの値は未確認として出す（取り違えの見逃しを防ぐ側に倒す）。
-    verified: r.verification === 'verified',
+    // 「確かめた」と読めるのは matched のときだけ。ほかの値は未確認として出す（取り違えの見逃しを防ぐ側に倒す）。
+    verification: r.verification === 'matched' ? 'matched' : 'not_verified',
   }
 }
 
@@ -180,9 +182,13 @@ export function fetchLink(patientId: PatientId): Promise<ApiResult<PatientLink |
   return call('GET', `/api/patients/${encodeURIComponent(patientId)}/receipt-system-link`, patientLink)
 }
 
-/** 対応づける。confirmedPatientNumber は、確かめの画面に出した ZERO の患者番号（帯2と同じ値。7.3節）。 */
-export function linkPatient(patientId: PatientId, externalPatientNumber: string, confirmedPatientNumber: string): Promise<ApiResult<PatientLink | null>> {
-  return call('POST', `/api/patients/${encodeURIComponent(patientId)}/receipt-system-link`, patientLink, { externalPatientNumber, confirmedPatientNumber })
+/**
+ * 対応づける。confirmedPatientNumber は、確かめの画面に出した ZERO の患者番号（帯2と同じ値。7.3節）。
+ * sexNotComparedConfirmed は、サーバーが「性別を比べられない」と答えた後に、職員が確かめの欄を入れたときだけ付ける（orca-adapter.md 4.3）。
+ */
+export function linkPatient(patientId: PatientId, externalPatientNumber: string, confirmedPatientNumber: string, sexNotComparedConfirmed: boolean): Promise<ApiResult<PatientLink | null>> {
+  const body = { externalPatientNumber, confirmedPatientNumber }
+  return call('POST', `/api/patients/${encodeURIComponent(patientId)}/receipt-system-link`, patientLink, sexNotComparedConfirmed ? { ...body, sexNotComparedConfirmed: true } : body)
 }
 
 export function submit(encounterId: string, patientId: PatientId, idempotencyKey: string): Promise<ApiResult<BillingState>> {

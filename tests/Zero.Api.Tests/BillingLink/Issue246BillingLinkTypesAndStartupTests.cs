@@ -166,9 +166,9 @@ public sealed class Issue246BillingLinkDependencyTests
          "Zero.Modules.Orders"]; // Orders は #430（BL-4）の確定した処方の公開の読み（billing-medical-data.md 4.5。ModuleStructureTests の一覧と同じ）
 
     private static readonly string[] AllowedOfMock = ["Zero.Kernel", "Zero.Modules.BillingLink"];
-    // ListVisitsAsync は #428（billing-link-m3.md 5節）。中途データの4つの口は #430（billing-medical-data.md 5節）。
+    // ListVisitsAsync は #428（billing-link-m3.md 5節）。中途データの4つの口は #430（billing-medical-data.md 5節）。FindPatientAsync・DescribeTraits は #1636（orca-adapter.md 4.1・4.5）。
     private static readonly string[] AdapterMethods =
-        ["CancelVisitAsync", "DeleteMedicalDataAsync", "FindMedicalDataAsync", "FindSettlementsAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", "SubmitMedicalDataAsync", "SubmitVisitAsync"];
+        ["CancelVisitAsync", "DeleteMedicalDataAsync", "DescribeTraits", "FindMedicalDataAsync", "FindPatientAsync", "FindSettlementsAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", "SubmitMedicalDataAsync", "SubmitVisitAsync"];
 
     private static IEnumerable<string> ReferencesOf(string assemblyName) =>
         Assembly.Load(assemblyName).GetReferencedAssemblies().Select(r => r.Name!).Where(n => n.StartsWith("Zero.", StringComparison.Ordinal));

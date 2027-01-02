@@ -10,7 +10,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type ApiResult, type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import { clinicToday } from '../patients/insurance/text'
-import { receiptVisitStop, type EncounterDetail, type MedicalDataView } from '../reception/api'
+import { parseInquiryWait, receiptVisitStop, type EncounterDetail, type MedicalDataView } from '../reception/api'
 import { changedText, medicalDataText } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
@@ -35,6 +35,9 @@ import { fetchMedicalDataPreview, inquireMedicalData, resendSameMedicalData, sub
 import { LabsNotSent, MedicalDataTable, RequestsNotice, type LabEntry } from './MedicalDataContents'
 import { MedicalDataCorrection, type CorrectionUnsure } from './MedicalDataCorrection'
 import { mayFocus } from './focus'
+import { InquiryWaitNote, StopBody, ZeroAddress } from './PatientCheck'
+import { arrivedAfter, isHold, medicalHeldText, medicalRecheckReason, patientStopOf, type PatientStop } from './patientCheck'
+import { useInquiryWait } from './useInquiryWait'
 import {
   heldCaution,
   mayBeAccepted,
@@ -72,6 +75,10 @@ type Props = {
   unread: boolean
   /** 来院の側に、今する操作（送信・照会・送り直し）がある。あれば、こちらの操作を主の形（塗り）にしない（主な操作は画面に1つ）。 */
   visitActionable: boolean
+  /** 来院の側に、患者の照らしで止まった知らせ（「レセコンにも入れないで」）が残っている。送らない検査も入れさせない（15.3。HZ-106）。 */
+  visitHold: boolean
+  /** 来院が、番号の形が違って ZERO から送れない（2 の知らせ）。待っても中途データを送れるようにならない（15.3。HZ-168・HZ-171）。 */
+  visitByHand: boolean
   /** 画面B が台帳を読むたびに増える。増えたら下見も読み直す（台帳と一緒に読む。14.2）。 */
   reloadToken: number
   /** 画面B が、来院の側に置き場がなくてフォーカスを見出しに置いたときに増える（14.11。この節の主な操作か、止まる理由の知らせに置く）。 */
@@ -226,13 +233,14 @@ function conflictMessage(op: SendOp, type: string): Message {
  * 結果が分からない送信を確かめ直して、断られたときの文（14.5）。最初の送信は届いたかもしれないので、「1つも送っていません」「送っていません」と書かない
  * （信じてレセコンに手で入れると二重になる。HZ-107）。届いたかは、読み直した台帳の状態が答える。
  */
-function recheckMessage(status: number, type: string): Message {
+function recheckMessage(status: number, type: string, patient: PatientStop | null = null): Message {
   const unreadTail =
     `中途データの状態も読み直せなかったため、最初の送信がレセコンに届いたかは、まだ分かりません。${notEnterText}`
   const tail = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、下の表の内容を、レセコンに手で入れないでください（二重になります）。'
   const reason = (): string => {
     if (status === 403) return 'この操作の権限がないため、送られたかどうかを確かめられませんでした。必要なら管理者に頼んでください。'
     if (status !== 409) return '送られたかどうかを確かめられませんでした。'
+    if (patient !== null) return medicalRecheckReason(patient)
     if (stopCodes.has(type)) return '送れない理由ができたため、もう一度は送りませんでした。'
     switch (type) {
       case 'contents-changed':
@@ -283,7 +291,7 @@ function stateOf(md: MedicalDataView | null, visitStop: ReturnType<typeof receip
 }
 
 export function MedicalDataSection(props: Props) {
-  const { encounterId, patient, encounter, ledger, accessReason, canOperate, busy, unread, visitActionable, reloadToken, focusToken, onUnauthorized, onForbidden, onReload, onFilled } = props
+  const { encounterId, patient, encounter, ledger, accessReason, canOperate, busy, unread, visitActionable, visitHold, visitByHand, reloadToken, focusToken, onUnauthorized, onForbidden, onReload, onFilled } = props
   const md = ledger.medicalData ?? null
   const cancelled = encounter.status === 'cancelled'
   const settled = encounter.status === 'settled'
@@ -307,6 +315,8 @@ export function MedicalDataSection(props: Props) {
   const [linkChanged, setLinkChanged] = useState(false)
   /** 最後に読めた下見で、待つ理由と手で入れるしかない理由が重なっていたか（linkChanged と同じ扱い。#1330 の申し送り。HZ-168）。 */
   const [waiting, setWaiting] = useState(false)
+  /** 送信が、患者の照らしで止まった理由（15.3）。窓を開く・やめる・読み直す・503 では消さない。画面を離れると消える。 */
+  const [patientStop, setPatientStop] = useState<PatientStop | null>(null)
   // 台帳を読めたら、受け付けられた・断られた送信の結果は台帳の状態が答える。次に読めないときの注意は台帳の状態から出す（heldCaution。HZ-107）
   const [seenToken, setSeenToken] = useState(reloadToken)
   if (seenToken !== reloadToken) {
@@ -314,6 +324,7 @@ export function MedicalDataSection(props: Props) {
     if (message !== null) setMessage(afterLedgerRead(message, md))
     if (linkChanged && md !== null && sendTurnOf(md) === null) setLinkChanged(false)
     if (waiting && md !== null && sendTurnOf(md) === null) setWaiting(false)
+    if (patientStop !== null && md !== null && arrivedAfter(patientStop, md.status)) setPatientStop(null)
   }
   // 台帳を読み直せなくなったら、まだ送っていない窓は捨てる（注意の手前に重い操作を残さない。隠すだけだと、読み直せたときに古い内容の窓がまた開く。14.5）。
   // 送っている間の窓は残す。結果が分からない送信は、鍵を残して窓だけ閉じる（節の確かめ直しにする。読み直せても、窓を自分から開き直さない。UI-5-11）
@@ -356,11 +367,13 @@ export function MedicalDataSection(props: Props) {
   /** 最後に読めた台帳・下見から決めた注意（台帳を読み直せない間だけ出す。#1326・#1330）。取消の受付では、読めている間も2つの知らせを出していない。 */
   const caution = heldCaution(md, { visitStop: cancelled ? null : visitStop, linkChanged: linkChanged && !cancelled, waiting: waiting && !cancelled })
   /** 台帳を読み直せない間に残すものがある（なければ、画面B の読み込みの失敗だけにする）。送っている間は、答えが届くまで窓を残す。 */
-  const holding = sendUnsure || win?.phase === 'sending' || correctionUnsure !== null || caution !== null
+  const patientHold = isHold(patientStop)
+  const holding = sendUnsure || win?.phase === 'sending' || correctionUnsure !== null || caution !== null || patientHold
   // 同じ注意を持つ知らせが必ず出ているときだけ重ねない（［レセコンで直した］の知らせには「手で直さない」注意がないので、直しの知らせがあるだけでは省かない）。
   // 取り消す受付・別の患者の会計に入るおそれは害が違うので、断られた知らせ（サーバーの答えのほうが新しい）があるときだけ省く
   const sameCautionShown = caution?.about === 'deletion' ? deletionPending : message?.refused === true || (caution?.about === 'send' && sendUnsure)
-  const showCaution = unread && caution !== null && !sameCautionShown
+  // 照らしで止まった知らせは「確かめが済むまで」で終わる。「読み直して確かめるまで」の注意を並べると、読み直せたら入れてよいと読める（15.3。HZ-106）
+  const showCaution = unread && caution !== null && !sameCautionShown && !(patientHold && (caution.about === 'send' || caution.about === 'wait'))
 
   const onCorrectionUnsure = useCallback((next: CorrectionUnsure) => {
     setCorrectionUnsure(next)
@@ -469,6 +482,9 @@ export function MedicalDataSection(props: Props) {
     if (next.kind === 'ok') {
       setLinkChanged(!visitMissing(next.preview) && next.preview.blockers.some((b) => b.code === 'patient-link-changed'))
       setWaiting(!visitMissing(next.preview) && waitsBeforeEntering(next.preview.blockers))
+      // 番号の対応が替わったと分かったら、前の番号の患者について覚えた理由を捨てる（15.3）
+      const number = next.preview.externalPatientNumber
+      if (number !== null) setPatientStop((p) => (p !== null && p.number !== number ? null : p))
     }
     return next
   }, [encounterId, accessReason, patient.patientId, onUnauthorized, onForbidden])
@@ -552,6 +568,7 @@ export function MedicalDataSection(props: Props) {
     const unknown = () => {
       // 待つ間に窓を閉じていたら（台帳を読み直せなくなった）、開き直さない
       const open = openNow.current && !unreadNow.current
+      setPatientStop((p) => (p === null ? null : { ...p, sentAfter: true }))
       setWin({ ...w, phase: 'unknown', unsure: true, open })
       focusOn(open ? 'unknown' : 'retry')
     }
@@ -574,6 +591,7 @@ export function MedicalDataSection(props: Props) {
     if (!alive.current) return
     if (r.ok) {
       setRechecked(true)
+      setPatientStop(null)
       settle(sentMessage(r.value.status, formatTime(new Date())))
       return
     }
@@ -583,8 +601,22 @@ export function MedicalDataSection(props: Props) {
       settle({ kind: 'error', text: 'レセコンの中途データを読めなかったため、1つも送っていません。レセコンが動いているか確かめて、もう一度送ってください。' })
       return
     }
+    if (!recheck && p.status === 503 && p.type === 'receipt-patient-unavailable') {
+      settle({ kind: 'error', text: 'レセコンで患者を確かめられなかったため、1つも送っていません。レセコンが動いているか確かめて、もう一度送ってください。' })
+      return
+    }
     if (p.status >= 500) {
       unknown()
+      return
+    }
+    // 患者の照らしで止まった：下見には出ない理由なので覚えて、止まる理由の知らせ（14.4）に足す。番号の対応の変更は、下見の理由として出る
+    const stopped = p.status === 409 && p.type !== 'patient-link-changed' ? patientStopOf(p.type, p.body, w.preview.externalPatientNumber ?? '', recheck) : null
+    if (stopped !== null) {
+      setPatientStop(stopped)
+      setRechecked(true)
+      // 番号の形の確かめ直しだけは、14.5 の共通の文（「受理」などなら手で入れない）も出す
+      settle(recheck && !isHold(stopped) ? recheckMessage(409, p.type, stopped) : null)
+      focusOn('stop')
       return
     }
     if (p.status === 409 && p.type === 'source-changed-since-submission') setRenewFor(w.submissionId)
@@ -635,7 +667,11 @@ export function MedicalDataSection(props: Props) {
       }
       inquiryKey.current = null
       if (r.ok) finish({ kind: 'info', text: `照会しました（${formatTime(new Date())}）。結果は中途データの状態で確かめてください。` }, true)
-      else if (r.problem.type === 'inquiry-not-needed') finish({ kind: 'warning', text: '結果が分かっているので、照会は要りません。状態を読み直しました。' }, true)
+      else if (r.problem.type === 'inquiry-too-early') {
+        // 何も書かれていない。読み直して、待ちの形に戻す（15.4）
+        const again = parseInquiryWait(r.problem.body)
+        finish({ kind: 'warning', text: again === null ? `まだ照会していません。少し待ってから、もう一度［${label}］を押してください。` : `まだ照会していません。${formatTime(again.at)} ごろから照会できます。` }, true)
+      } else if (r.problem.type === 'inquiry-not-needed') finish({ kind: 'warning', text: '結果が分かっているので、照会は要りません。状態を読み直しました。' }, true)
       else if (r.problem.type === 'submission-in-progress') finish({ kind: 'warning', text: '送信中です。状態を読み直しました。' }, true)
       else if (r.problem.type === 'record-context-mismatch') finish({ kind: 'error', text: '開いている患者・受付と合いません。受付一覧から開き直してください。' }, false)
       else finish({ kind: 'error', text: '照会できませんでした。状態を読み直しました。' }, true)
@@ -668,11 +704,24 @@ export function MedicalDataSection(props: Props) {
    */
   const seen = view.kind === 'ok' && !missing && ledger.correctionContentsVersion !== null ? { version: ledger.correctionContentsVersion, at: view.at } : null
   const conflict = md?.status === 'conflict' && md.deletion === null
+  const blockers = preview?.blockers ?? []
+  /** 確かめ直しで返った理由で、読み直しが終わっていない間は、「1つも送っていません」と書く 14.4 の知らせにしない（最初の送信は届いているかもしれない。15.3）。 */
+  const settling14 = rereading && patientStop !== null && patientStop.recheck && !patientStop.sentAfter
   const stop =
-    preview !== null && !missing && turn !== null && visitStop === null && preview.blockers.length > 0
+    !missing && turn !== null && visitStop === null && !settling14 && (blockers.length > 0 || patientStop !== null)
       ? // 結果が分からない間は、相違と同じに「1つも送っていません」もレセコンで入れる案内も出さない（理由は出す。HZ-107）
-        stopOf(preview.blockers, { turn, conflict: conflict || unsure, settled, requests: preview.nutritionRequestsAwaitingRecord })
+        stopOf(blockers, {
+          turn,
+          conflict: conflict || unsure,
+          settled,
+          requests: preview?.nutritionRequestsAwaitingRecord ?? 0,
+          patient: patientStop === null ? null : { stop: patientStop, unsure },
+        })
       : null
+  /** 覚えた理由だけなら、送る操作は押せるままにする（直したことは、もう一度送らないと分からない。15.3）。 */
+  const blocked = stop !== null && blockers.length > 0
+  /** 14.4 の知らせにできない間（台帳を読み直せない・読み直している・「受理」「不明」など）も、「レセコンにも入れないで」を残す。 */
+  const heldText = patientStop !== null && patientHold && (unread || stop === null) ? medicalHeldText(patientStop, { unread, unsure: unsure || win?.unsure === true || md?.status === 'unknown' || md?.status === 'sending' }) : null
   const requestCount = preview?.nutritionRequestsAwaitingRecord ?? 0
   /**
    * 医師コードの誤り（符号14）で拒否された後の、次の手（14.6）。送った後に内容が変わっていれば、次の送り直しは新しい世代になる。
@@ -688,7 +737,7 @@ export function MedicalDataSection(props: Props) {
   const day = formatDate(encounter.serviceDate)
   const today = encounter.serviceDate === clinicToday()
   const externalVisitRef = ledger.visitLink?.externalVisitRef ?? ledger.state.externalVisitRef
-  const main = visitActionable || settled || enterByHand ? 'normal' : 'primary'
+  const main = visitActionable || settled || enterByHand || patientStop !== null ? 'normal' : 'primary'
   const operate = canOperate && !cancelled && visitStop === null
   /** 結果が分からない送信がある間は、確かめ直しだけにする。 */
   const unsettledSend = win !== null && !win.open
@@ -701,7 +750,7 @@ export function MedicalDataSection(props: Props) {
    * 止まる理由がある・会計済み・すべて手で入れる案内のある受付では、受理を待たせない（来ない受理を待って入れ忘れる。HZ-168）。
    */
   const afterAcceptance = md !== null && stop === null && visitStop === null && !missing && !settled && !enterByHand && mayBeAccepted(md, renew)
-  const labEntry: LabEntry = pendingResult ? 'hold' : afterAcceptance ? 'after' : 'now'
+  const labEntry: LabEntry = pendingResult || patientHold || visitHold ? 'hold' : afterAcceptance ? 'after' : 'now'
 
   const requestsForm = turn === null || visitStop !== null ? 'sent' : stop === null ? (unsure ? 'blocked' : enterByHand ? 'enter-all' : 'sendable') : stop.enterAll ? 'enter-all' : 'blocked'
   const requests =
@@ -717,10 +766,10 @@ export function MedicalDataSection(props: Props) {
     <Button
       id={ids.main}
       variant={conflict ? 'normal' : main}
-      disabled={busy || reading || inquiring || preview === null || stop !== null}
+      disabled={busy || reading || inquiring || preview === null || blocked}
       // 読み直している間も、押したボタンにフォーカスを残す（窓を閉じたときに戻る場所）
       aria-disabled={opening || undefined}
-      aria-describedby={stop !== null ? `${uid}-beside` : undefined}
+      aria-describedby={blocked ? `${uid}-beside` : undefined}
       onClick={() => void openWindow()}
     >
       {openLabels[op]}
@@ -728,23 +777,27 @@ export function MedicalDataSection(props: Props) {
   )
   const inquireTarget =
     md !== null && md.deletion === null && (md.status === 'unknown' || md.status === 'conflict') && md.submissionId !== null
-      ? { id: md.submissionId, label: '中途データを照会する' }
+      ? { id: md.submissionId, label: '中途データを照会する', wait: md.inquiryWait ?? null }
       : md !== null && md.deletion === 'unknown' && ledger.medicalDataDeletion !== null && ledger.medicalDataDeletion !== undefined
-        ? { id: ledger.medicalDataDeletion.submissionId, label: '削除を照会する' }
+        ? { id: ledger.medicalDataDeletion.submissionId, label: '削除を照会する', wait: ledger.medicalDataDeletion.inquiryWait }
         : null
+  const wait = inquireTarget?.wait ?? null
+  const waitPhase = useInquiryWait(wait)
   const inquireButton = operate && inquireTarget !== null && !unsettledSend && (
     <Button
       id={sendButton === false || conflict ? `${uid}-inquire` : undefined}
       variant={visitActionable ? 'normal' : 'primary'}
       data-main=""
       disabled={busy || reading}
-      aria-disabled={inquiring || undefined}
-      onClick={() => void inquire(inquireTarget.id, inquireTarget.label)}
+      // 待つ間も、フォーカスを受ける押せない形にする（15.4。UI-7-9）
+      aria-disabled={inquiring || waitPhase === 'waiting' || undefined}
+      aria-describedby={waitPhase === 'waiting' ? `${uid}-wait` : undefined}
+      onClick={() => waitPhase !== 'waiting' && void inquire(inquireTarget.id, inquireTarget.label)}
     >
       {inquireTarget.label}
     </Button>
   )
-  const beside = stop !== null && operate && !unsettledSend && (
+  const beside = stop !== null && blocked && operate && !unsettledSend && (
     <span id={`${uid}-beside`} className={styles.sub}>
       {stop.beside}
     </span>
@@ -757,6 +810,7 @@ export function MedicalDataSection(props: Props) {
   else if (visitStop === 'cancelled') visitNote = <p>レセコンの受付は取消済みです。この受付の中途データは送れません。</p>
   else if (visitStop === 'unsettled')
     visitNote = <p>レセコンの受付の取消の結果が、まだ分かっていません。結果が分かるまで、中途データは送れません。レセコンにも手で入れないでください。</p>
+  else if (visitByHand) visitNote = <p>この受付の来院は ZERO から送れないため、中途データも送れません（2 の知らせ）。</p>
   else if (missing) visitNote = <p>{ledger.state.mode === 'receipt_visit_link' ? 'レセコンの受付に結び付けると、中途データを送れます。' : '来院の送信が受理されると、中途データを送れます。'}</p>
 
   const patientBox = (
@@ -859,29 +913,39 @@ export function MedicalDataSection(props: Props) {
             </div>
           </Notice>
         )}
-        {!unread && stop !== null && (
-          <Notice kind={stop.onlyEmpty ? 'info' : 'warning'}>
-            <div id={ids.stop} tabIndex={-1} className={styles.stop}>
-              {stop.lead !== null && (
-                <p>
-                  <strong>{stop.lead}</strong>
-                </p>
-              )}
-              <ul className={styles.reasons}>
-                {stop.reasons.map((r) => (
-                  <li key={r}>{r}</li>
-                ))}
-              </ul>
-              {stop.ending !== null && (
-                <p>
-                  {stop.ending.lead}
-                  <strong>{stop.ending.strong}</strong>
-                  {stop.ending.rest}
-                </p>
+        {/* 照らしで止まった知らせは、読み直しの前後で文が替わっても、同じ要素のまま残す（フォーカスを body に落とさない） */}
+        {(heldText !== null || (!unread && stop !== null)) && (
+          <Notice kind={heldText === null && stop?.onlyEmpty === true ? 'info' : 'warning'}>
+            <div id={ids.stop} tabIndex={-1} className={styles.stop} data-hold={unread ? '' : undefined}>
+              {heldText !== null ? (
+                <StopBody text={heldText} />
+              ) : (
+                stop !== null && (
+                  <>
+                    {stop.lead !== null && (
+                      <p>
+                        <strong>{stop.lead}</strong>
+                      </p>
+                    )}
+                    <ul className={styles.reasons}>
+                      {stop.reasons.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                    {stop.ending !== null && (
+                      <p>
+                        {stop.ending.lead}
+                        <strong>{stop.ending.strong}</strong>
+                        {stop.ending.rest}
+                      </p>
+                    )}
+                  </>
+                )
               )}
             </div>
           </Notice>
         )}
+        {patientStop?.code === 'mismatch' && (heldText !== null || (!unread && stop !== null)) && <ZeroAddress address={patient.address} />}
         <MedicalDataCorrection
           encounterId={encounterId}
           patient={patient}
@@ -922,6 +986,7 @@ export function MedicalDataSection(props: Props) {
             </span>
           </div>
         )}
+        {!unread && !cancelled && inquireButton !== false && <InquiryWaitNote id={`${uid}-wait`} wait={wait} phase={waitPhase} narrow={false} />}
         {!unread && apart && (
           <div className={styles.apart}>
             <span>{settledText}</span>

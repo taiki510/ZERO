@@ -193,12 +193,16 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
     /// <summary>
     /// レセコンの患者の台帳に、患者番号の識別情報（氏名カナ・生年月日）を置く（レセコンでの患者登録を模す）。会計の結果の照会は、この識別情報を返す。
     /// レセコンの側の受付・置いた受付の識別情報は、作ったときに台帳に入る（最初の値）。ZERO から送った受付は識別情報を持たないので、この手段で置く。
+    /// 患者の照会（対応づけ・送る前の照らし。#1636）に答えるのは、この手段で置いた患者だけ。受付から入った識別情報には「照会に答えない」のまま。
     /// </summary>
     public void RegisterPatient(TenantId tenant, ExternalPatientNumber patient, ReceiptPatientIdentity identity)
     {
         ArgumentNullException.ThrowIfNull(identity);
         _mock.For(tenant).RegisterPatient(patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(patient)), identity);
     }
+
+    /// <summary>その医療機関で、患者の台帳にない番号の照会に「その番号の患者はいない」と答える（既定は「照会に答えない」。orca-adapter.md 4.5）。</summary>
+    public void AnswerNotFoundForUnknownPatients(TenantId tenant) => _mock.For(tenant).AnswerNotFoundForUnknownPatients();
 
     /// <summary>
     /// 開発の環境の組み立てだけが使う：会計の結果の照会のときに、その患者・その日に伝票のない受付がちょうど1つなら、架空の金額（請求 1230 円・入金 1230 円・未収 0 円）で
@@ -215,6 +219,16 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
     {
         ArgumentNullException.ThrowIfNull(patients);
         _mock.RegisterPatientsForEveryTenant([.. patients]);
+    }
+
+    /// <summary>
+    /// 開発の環境の組み立てだけが使う：どの医療機関でも、この患者番号の照会に「いない」と答える（ほかの台帳にない番号は、今までどおり答えない。#1636）。
+    /// HTTP の口にしない。
+    /// </summary>
+    public void AnswerNotFoundForEveryTenant(IEnumerable<ExternalPatientNumber> numbers)
+    {
+        ArgumentNullException.ThrowIfNull(numbers);
+        _mock.AnswerNotFoundForEveryTenant([.. numbers]);
     }
 
     // ---- 中途データ（billing-medical-data.md 5.2。試験の工場からだけ使う） ----

@@ -3,6 +3,7 @@
 // 栄養指導の記録の中身・記録の ID、請求用コードの値は持たない（14.3。REQ-701・HZ-169）。
 import { UnexpectedResponseError } from '../auth/session'
 import type { MedicalDataView, receiptVisitStop } from '../reception/api'
+import { isHold, medicalHoldEnding, medicalReasonText, type PatientStop } from './patientCheck'
 
 // ---- 下見の形 ----
 
@@ -341,6 +342,8 @@ type Kind = 'stop' | 'wait' | 'manual' | 'empty'
 /** 理由を並べる順（先に片付けるものが上。サーバーの順でない）。知らない符号は「待」の最後に入れる。 */
 const order: readonly (readonly [string, Kind])[] = [
   ['patient-link-changed', 'stop'],
+  // 患者の照らしで止まった理由のうち「止」に当たるもの（画面が覚えた理由にだけ使う。サーバーの下見の符号ではない）
+  ['patient-held', 'stop'],
   ['encounter-not-finished', 'wait'],
   ['no-finalized-record', 'wait'],
   ['open-prescription-correction', 'wait'],
@@ -349,6 +352,7 @@ const order: readonly (readonly [string, Kind])[] = [
   ['physician-link-missing', 'wait'],
   ['department-link-missing', 'wait'],
   ['same-day-medical-data-submitted', 'manual'],
+  ['receipt-patient-number-not-canonical', 'manual'],
   ['lab-claim-code-missing', 'manual'],
   ['drug-claim-code-missing', 'manual'],
   ['dose-not-convertible', 'manual'],
@@ -438,13 +442,26 @@ function enterAllEnding(o: { settled: boolean; requests: number }, condition: st
  * 止まる理由の知らせ（14.4）。先頭の文 → 理由 → 終わりの文1つ。手で入れる案内は、手で入れるしかない理由だけのときに限る
  * （ほかの理由が片付く前に入れると、別の患者の会計に入る（HZ-106）か、後で確定した分が漏れる（HZ-168・HZ-170））。
  */
-export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; conflict: boolean; settled: boolean; requests: number }): Stop {
+export function stopOf(
+  blockers: readonly Blocker[],
+  o: {
+    turn: SendTurn
+    conflict: boolean
+    settled: boolean
+    requests: number
+    /** 前に送って、患者の照らしで止まった理由（下見には出ないので、画面が覚えている。15.3。#1636）。unsure は、その後に送った結果が分からない間。 */
+    patient?: { readonly stop: PatientStop; readonly unsure: boolean } | null
+  },
+): Stop {
   const rank = (code: string) => {
     const i = order.findIndex(([c]) => c === code)
     return i === -1 ? unknownRank : i
   }
-  const sorted = [...blockers].sort((a, b) => rank(a.code) - rank(b.code))
+  const patient = o.patient ?? null
+  const remembered = patient === null ? null : { code: isHold(patient.stop) ? 'patient-held' : 'receipt-patient-number-not-canonical', names: [], count: 0, authors: [] }
+  const sorted = [...blockers, ...(remembered === null ? [] : [remembered])].sort((a, b) => rank(a.code) - rank(b.code))
   const kinds = new Set(sorted.map((b) => kindOf(b.code)))
+  const linkChanged = blockers.some((b) => b.code === 'patient-link-changed')
   const onlyDose = sorted.every((b) => kindOf(b.code) !== 'manual' || b.code === 'dose-not-convertible')
   const onlyEmpty = sorted.length > 0 && sorted.every((b) => b.code === 'medical-data-empty')
 
@@ -453,7 +470,11 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
   let hold = false
   if (kinds.has('stop')) {
     hold = true
-    ending = { lead: '', strong: 'レセコンにも入れないで、管理者に知らせてください。', rest: '患者番号が、別の患者のものになっているおそれがあります。' }
+    // 番号の対応の変更もあるときは、管理者に知らせる文を先に出す（15.3）
+    ending =
+      patient !== null && isHold(patient.stop) && !linkChanged
+        ? medicalHoldEnding(patient.stop)
+        : { lead: '', strong: 'レセコンにも入れないで、管理者に知らせてください。', rest: '患者番号が、別の患者のものになっているおそれがあります。' }
   } else if (o.conflict || kinds.has('empty') || !kinds.has('manual')) {
     ending = null // 相違ではレセコンに中途データがあるので、レセコンで入れる案内を出さない（MD-V15）
   } else if (kinds.has('wait')) {
@@ -477,7 +498,7 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
   else if (kinds.has('stop') || kinds.has('manual')) beside = 'ZERO からは送れません（上の理由）。'
   else if (onlyEmpty) beside = '送るものがありません（上の理由）。'
 
-  return { lead, reasons: sorted.map((b) => reasonText(b, onlyDose)), ending, beside, enterAll, hold, onlyEmpty }
+  return { lead, reasons: sorted.map((b) => (b === remembered && patient !== null ? medicalReasonText(patient.stop, patient.unsure) : reasonText(b, onlyDose))), ending, beside, enterAll, hold, onlyEmpty }
 }
 
 /** 手で入れるしかない理由と、片付くのを待つ理由が重なっているか（「まだレセコンに入れないでください」と出す受付。stopOf の hold のうち、患者番号の対応の変更でないもの）。 */

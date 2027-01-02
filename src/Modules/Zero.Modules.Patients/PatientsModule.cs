@@ -144,11 +144,11 @@ internal sealed class PatientDirectory(PatientQueries queries, IUnitOfWork unitO
 
         await unitOfWork.BeginAsync(cancellationToken);
         var list = ids.Distinct().ToList();
-        var rows = await queries.Current.Where(v => list.Contains(v.PatientId)).Select(v => new { v.PatientId, v.NameKana, v.BirthDate }).ToListAsync(cancellationToken);
+        var rows = await queries.Current.Where(v => list.Contains(v.PatientId)).Select(v => new { v.PatientId, v.NameKana, v.BirthDate, v.Sex }).ToListAsync(cancellationToken);
         foreach (var row in rows)
         {
             // 鍵は保存したカナから同じ規則で作り直す（保存の列 name_kana_key と同じ値になる）。
-            result[row.PatientId] = new PatientIdentityKey(PatientReading.TryCreateKey(row.NameKana, out var key) ? key : null, row.BirthDate);
+            result[row.PatientId] = new PatientIdentityKey(PatientReading.TryCreateKey(row.NameKana, out var key) ? key : null, row.BirthDate, SexCodes.Parse(row.Sex));
         }
 
         return result;

@@ -1,0 +1,22 @@
+.text,
+.address,
+.wait {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.steps {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin: var(--zero-space-half) 0 0;
+  padding-left: var(--zero-space-5);
+}
+
+/* 照会を待つ間の文：時刻になって文が短くなっても、下の節を上げない（左の面では2行分。billing-link-m3-ui.md 15.4） */
+.wait {
+  min-height: 1lh;
+}
+
+.narrow {
+  min-height: 2lh;
+}

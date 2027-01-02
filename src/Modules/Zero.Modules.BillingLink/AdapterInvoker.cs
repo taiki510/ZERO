@@ -197,6 +197,81 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
         }
     }
 
+    /// <summary>
+    /// 患者の照会（orca-adapter.md 4.1・4.5。#1636）。トランザクションの外で、DB の接続を持たずに呼ぶ。上限は部品の上限と同じ。
+    /// 戻り値を境目で検証する：番号が検証を経ていなければ「照会できない」、カナが ZERO の規則に合わない・性別が一覧にないときは、その項目だけを null にする（比べられないとして扱う）。
+    /// 答えないこと（NotSupported）を受け入れるのは、部品が <see cref="ReceiptSystemTraits.PatientInquiryOptional"/> を真とするとき（模擬）だけで、ほかは「照会できない」と読む。
+    /// ログに値を出さない。
+    /// </summary>
+    public async Task<PatientCall> FindPatientAsync(ReceiptPatientQuery query)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var signal = new CancellationTokenSource(options.AdapterTimeout);
+        Task<ReceiptPatientOutcome>? task = null;
+        ReceiptPatientOutcome? result;
+        try
+        {
+            task = adapter.FindPatientAsync(query, signal.Token);
+            if (task is null)
+            {
+                return PatientUnavailable(UnknownCause.MalformedResponse, null);
+            }
+
+            var wait = options.AdapterTimeout - Stopwatch.GetElapsedTime(started) + GraceAfterSignal(options);
+            result = await task.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, CancellationToken.None);
+        }
+        catch (TimeoutException) when (task is not null && !task.IsCompleted)
+        {
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return PatientUnavailable(UnknownCause.Timeout, null);
+        }
+        catch (OperationCanceledException) when (signal.IsCancellationRequested)
+        {
+            return PatientUnavailable(UnknownCause.Timeout, null);
+        }
+        catch (Exception ex)
+        {
+            return PatientUnavailable(UnknownCause.AdapterFault, ex.GetType().Name); // 型の名前だけ
+        }
+
+        switch (result)
+        {
+            case ReceiptPatientOutcome.Found { Patient: { Number.Value: not null, Identity: { } identity } patient }:
+                if (identity.NameKana is { } kana && !PatientReading.TryCreateKey(kana, out _))
+                {
+                    BillingLinkLog.PatientKanaOutsideRules(logger);
+                    identity = identity with { NameKana = null };
+                }
+
+                if (identity.Sex is { } sex && !Enum.IsDefined(sex))
+                {
+                    identity = identity with { Sex = null };
+                }
+
+                return new PatientCall(PatientCallKind.Found, patient with { Identity = identity });
+            case ReceiptPatientOutcome.NotFound:
+                return new PatientCall(PatientCallKind.NotFound, null);
+            case ReceiptPatientOutcome.NotSupported when adapter.DescribeTraits() is { PatientInquiryOptional: true }:
+                return new PatientCall(PatientCallKind.NotSupported, null);
+            case ReceiptPatientOutcome.AuthFailure:
+                BillingLinkLog.PatientUnavailable(logger, "auth_failure", null);
+                return PatientCall.Unavailable;
+            case ReceiptPatientOutcome.NotDelivered:
+                BillingLinkLog.PatientUnavailable(logger, "not_delivered", null);
+                return PatientCall.Unavailable;
+            case ReceiptPatientOutcome.Unknown u when Enum.IsDefined(u.Cause):
+                return PatientUnavailable(u.Cause, null);
+            default:
+                return PatientUnavailable(UnknownCause.MalformedResponse, null);
+        }
+    }
+
+    private PatientCall PatientUnavailable(UnknownCause cause, string? exceptionType)
+    {
+        BillingLinkLog.PatientUnavailable(logger, BillingStatusRules.CauseCode(cause), exceptionType);
+        return PatientCall.Unavailable;
+    }
+
     private ReceiptVisitListOutcome.Unknown Unavailable(UnknownCause cause, string? exceptionType)
     {
         BillingLinkLog.ListUnavailable(logger, BillingStatusRules.CauseCode(cause), exceptionType);

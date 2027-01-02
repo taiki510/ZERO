@@ -12,13 +12,16 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateOf, Mark, Notice, Panel, PatientNumber, StateLabel, TextField, ZeroLook } from '../ui'
-import { fetchEncounter, receiptVisitStop, type EncounterDetail } from '../reception/api'
+import { fetchEncounter, parseInquiryWait, receiptVisitStop, type EncounterDetail } from '../reception/api'
 import { formatTime, visitBillingCell, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { dialogOpen, focusLost, reveal } from './focus'
 import { guideOf, outcomeLabel } from './format'
 import { MedicalDataSection } from './MedicalDataSection'
+import { InquiryWaitNote, StopBody, ZeroAddress } from './PatientCheck'
+import { arrivedAfter, isHold, linkMismatchText, patientStopOf, sexComparable, visitStopForm, visitStopText, type PatientStop } from './patientCheck'
 import { SettlementPanel } from './SettlementPanel'
+import { useInquiryWait } from './useInquiryWait'
 import styles from './BillingScreen.module.css'
 import {
   externalNumberPattern,
@@ -54,6 +57,15 @@ type Message = { kind: 'error' | 'warning' | 'done'; text: string }
 
 /** 送信・送り直しの確かめ（画面B2）。key は開いたときに作り、結果が分かるまで変えない。 */
 type Confirm = { op: 'send' | 'resend'; key: string; phase: 'confirm' | 'sending' | 'unknown' }
+
+/**
+ * 対応づけの確かめ（画面B2）。askSex は、サーバーが「性別を比べられない」と答えた後（確かめの欄を出す）。confirmed は確かめの欄（窓を開くたびに空）。
+ * 最初の送信では、いつも印を付けない（先に「性別は比べられない」と決めてかからない。billing-link-m3-ui.md 15.2）。
+ */
+type LinkConfirm = { number: string; sending: boolean; askSex: boolean; confirmed: boolean }
+
+/** 操作の結果の後に、フォーカスを置く所（next は「次にすること」の最初の操作）。 */
+type FocusPlace = 'next' | 'message' | 'stop' | 'linkMessage'
 
 type SameDay = { encounterId: string | null; acceptedAt: string | null }
 
@@ -105,8 +117,14 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const [inquiring, setInquiring] = useState(false)
   const [numberInput, setNumberInput] = useState('')
   const [numberError, setNumberError] = useState<string | null>(null)
-  const [linkConfirm, setLinkConfirm] = useState<{ number: string; sending: boolean } | null>(null)
+  const [linkConfirm, setLinkConfirm] = useState<LinkConfirm | null>(null)
   const [linkMessage, setLinkMessage] = useState<Message | null>(null)
+  /** 対応づけで患者が合わなかった答え（番号の欄の入力は残す。次に対応づけるまで出す）。 */
+  const [linkMismatch, setLinkMismatch] = useState<PatientStop | null>(null)
+  /** 来院の送信が、患者の照らしで止まった理由（15.3）。窓を開く・やめる・読み直す・503 では消さない。画面を離れると消える。 */
+  const [visitStop, setVisitStop] = useState<PatientStop | null>(null)
+  /** その送信が送り直しだったか（文の言い分けだけに使う）。 */
+  const [stoppedResend, setStoppedResend] = useState(false)
   const alive = useRef(true)
   const seq = useRef(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -118,11 +136,16 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const sendingRef = useRef<HTMLParagraphElement>(null)
   const unknownRef = useRef<HTMLDivElement>(null)
   const linkSendingRef = useRef<HTMLParagraphElement>(null)
+  const linkSexRef = useRef<HTMLDivElement>(null)
   const focused = useRef(false)
   /** 操作の結果が出た後に「次にすること」へフォーカスを置く頼み（数が増えたら、読み直しが終わってから置く）。 */
   const [focusRequest, setFocusRequest] = useState(0)
   const focusHandled = useRef(0)
-  const requestFocus = useCallback(() => setFocusRequest((n) => n + 1), [])
+  const focusPlace = useRef<FocusPlace>('next')
+  const requestFocus = useCallback((place: FocusPlace = 'next') => {
+    focusPlace.current = place
+    setFocusRequest((n) => n + 1)
+  }, [])
   /** 操作を始めたときにフォーカスのあった所（押したボタンか入力の欄）。窓を閉じるとここへ戻る。結果の後は、ここから職員が動かしていないときだけ置き直す（UI-7-6）。 */
   const startedAt = useRef<Element | null>(null)
   const markStart = () => {
@@ -131,6 +154,11 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   /** 来院・対応づけの知らせ（左の面が送られていても、見える位置まで送る。UI-6-9）。 */
   const messageRef = useRef<HTMLDivElement>(null)
   const linkMessageRef = useRef<HTMLDivElement>(null)
+  /** 来院の知らせの文（フォーカスの置き場）と、照らしで止まった理由。 */
+  const messageTextRef = useRef<HTMLDivElement>(null)
+  const stopRef = useRef<HTMLDivElement>(null)
+  /** 節1の全体（番号の欄・ボタン・知らせを同時に見せる。15.2）。 */
+  const linkPartRef = useRef<HTMLElement>(null)
   /** 中途データの面に塗りの操作が出ているか（塗りは画面に1つ。会計の結果の確かめ直しの形を決める。VD-2-1）。 */
   const [medicalFilled, setMedicalFilled] = useState(false)
 
@@ -190,6 +218,10 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       setLoadError(null)
       // 送信の結果が分からないまま閉じていても、サーバーに送信があれば結果はサーバーの状態で分かる（同じ鍵で確かめ直す必要がない）。
       if (g.value.state.submissionId !== null) setPending((p) => (p?.op === 'send' ? null : p))
+      // 照らしで止まった理由を捨てる：その後の送信が届いていた、番号の対応が替わった（15.3）。ほかの読み直しでは捨てない
+      const status = g.value.state.status
+      const number = l.value?.externalPatientNumber ?? null
+      setVisitStop((v) => (v !== null && (arrivedAfter(v, status) || (v.code !== 'link-changed' && number !== null && number !== v.number)) ? null : v))
     } catch (error) {
       if (!alive.current || seq.current !== mine) return
       setUnread(true)
@@ -261,8 +293,17 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       // 待つ間に中途データの確かめの窓を開いていたら、窓の後ろへ奪わない（#1330）。職員が別の所（［受付一覧に戻る］など）へ移っていても奪わない（#822）
       const active = document.activeElement
       if (dialogOpen() || !(focusLost() || active === startedAt.current || active === headingRef.current)) return
-      focusNext()
-      reveal(messageRef.current ?? linkMessageRef.current)
+      const place = focusPlace.current
+      focusPlace.current = 'next'
+      const target = place === 'stop' ? stopRef.current : place === 'message' ? messageTextRef.current : place === 'linkMessage' ? linkMessageRef.current : null
+      if (target === null) {
+        focusNext()
+        reveal(messageRef.current ?? linkMessageRef.current)
+        return
+      }
+      // 止まった理由・「していません」と言い切る知らせは、次の操作より先に読ませる（15.2・15.3）
+      target.focus()
+      reveal(place === 'linkMessage' ? linkPartRef.current : target)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [focusRequest, loading, inquiring, confirm, linkConfirm, focusNext])
@@ -292,9 +333,15 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     else if (confirmPhase === 'unknown') unknownRef.current?.focus()
   }, [confirmPhase])
   const linkSending = linkConfirm?.sending ?? false
+  const askingSex = linkConfirm !== null && linkConfirm.askSex && !linkConfirm.sending
   useEffect(() => {
     if (linkSending) linkSendingRef.current?.focus()
-  }, [linkSending])
+    else if (askingSex) linkSexRef.current?.focus()
+  }, [linkSending, askingSex])
+
+  // 照会を待つ間（15.4）：残りの秒がたつまで、［照会する］を押せない形にする
+  const wait = state?.inquiryWait ?? null
+  const waitPhase = useInquiryWait(wait)
 
   const applyState = (next: BillingState) => {
     setLedger((l) => (l === null ? l : { ...l, state: next }))
@@ -304,6 +351,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
 
   const openLinkConfirm = () => {
     setLinkMessage(null)
+    setLinkMismatch(null)
     const value = normalizeExternalNumber(numberInput)
     setNumberInput(value)
     if (!externalNumberPattern.test(value)) {
@@ -313,25 +361,55 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     }
     setNumberError(null)
     markStart()
-    setLinkConfirm({ number: value, sending: false })
+    setLinkConfirm({ number: value, sending: false, askSex: false, confirmed: false })
   }
 
-  const sendLink = async (number: string) => {
-    setLinkConfirm({ number, sending: true })
+  const sendLink = async (c: LinkConfirm) => {
+    const { number } = c
+    const sexConfirmed = c.askSex && c.confirmed
+    setLinkConfirm({ ...c, sending: true })
     try {
-      const r = await linkPatient(patient.patientId, number, patient.patientNumber)
+      const r = await linkPatient(patient.patientId, number, patient.patientNumber, sexConfirmed)
       if (!alive.current) return
+      if (!r.ok && r.problem.status === 409 && r.problem.type === 'receipt-patient-sex-not-comparable') {
+        // 窓を閉じず、確かめの欄を出す（まだ対応づけていない）
+        setLinkConfirm({ number, sending: false, askSex: true, confirmed: false })
+        return
+      }
       setLinkConfirm(null)
+      if (!r.ok && r.problem.status === 409 && r.problem.type === 'receipt-patient-identity-mismatch') {
+        setLinkMismatch(patientStopOf(r.problem.type, r.problem.body, number, false))
+        requestFocus('linkMessage')
+        return
+      }
+      if (!r.ok && r.problem.status === 503 && r.problem.type === 'receipt-patient-unavailable') {
+        // この符号のときだけ「対応づけていません」と言い切る（ほかの 5xx は、対応ができていることがある）
+        setLinkMessage({ kind: 'error', text: 'レセコンで患者を確かめられなかったため、対応づけていません。レセコンが動いているか確かめて、もう一度［対応づける…］を押してください。続くときは管理者に知らせてください。' })
+        requestFocus('linkMessage')
+        return
+      }
       requestFocus()
       if (r.ok) {
         setLink(r.value)
         setNumberInput('')
-        setLinkMessage({ kind: 'done', text: `レセコンの患者番号 ${number} を対応づけました（未確認）。` })
+        const recorded = r.value?.externalPatientNumber ?? number
+        const result =
+          r.value?.verification === 'matched'
+            ? 'を対応づけました。氏名カナ・生年月日・性別が、レセコンの患者と合いました。'
+            : sexConfirmed
+              ? 'を対応づけました。性別は比べられなかったため、職員が確かめたことを記録しました。'
+              : 'を対応づけました（未確認）。'
+        setLinkMessage({
+          kind: 'done',
+          text: `レセコンの患者番号 ${recorded} ${result}${recorded === number ? '' : `入れた番号は ${number} ですが、レセコンの形の ${recorded} で記録しました。`}`,
+        })
         return
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'external-number-in-use') {
-        setNumberError('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
+        setNumberError('この番号は、既に別の患者に対応づけられています（先頭の 0 や、大文字・小文字だけが違う番号も同じ番号とみなします）。番号を確かめてください。番号が正しいときは、管理者に知らせてください。')
+      } else if (p.status === 409 && p.type === 'receipt-patient-not-found') {
+        setNumberError('レセコンに、この番号の患者が見つかりません。番号を確かめてください。レセコンにまだ登録していない患者なら、先にレセコンで登録してください。')
       } else if (p.status === 409 && p.type === 'patient-number-mismatch') {
         setLinkMessage({ kind: 'error', text: '開いている患者と合いません。患者を開き直してください。' })
       } else if (p.status === 409 && p.type === 'patient-link-exists') {
@@ -369,20 +447,23 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   }
 
   /** 結果が分かった：鍵を捨てる。 */
-  const settle = (text: Message | null, readAgain: boolean) => {
+  const settle = (text: Message | null, readAgain: boolean, place: FocusPlace = 'next') => {
     setConfirm(null)
     setPending(null)
     setMessage(text)
-    requestFocus()
+    requestFocus(place)
     if (readAgain) reload()
   }
 
   const sendConfirmed = async (c: Confirm) => {
     if (state === null) return
     const submissionId = state.submissionId
+    /** 結果が分からない送信の確かめ直しか（最初の送信は届いているかもしれないので、「送っていません」と言い切らない。15.3）。 */
+    const recheck = c.phase === 'unknown'
     setConfirm({ ...c, phase: 'sending' })
     const unknown = () => {
       if (!alive.current) return
+      setVisitStop((v) => (v === null ? null : { ...v, sentAfter: true }))
       setConfirm({ ...c, phase: 'unknown' })
     }
     let r: ApiResult<BillingState>
@@ -408,12 +489,25 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     }
     if (!alive.current) return
     if (r.ok) {
+      setVisitStop(null)
       applyState(r.value)
       settle(null, true)
       return
     }
     const p = r.problem
-    if (p.status === 503 && p.type === 'receipt-visit-list-unavailable') {
+    if (!recheck && p.status === 503 && p.type === 'receipt-patient-unavailable') {
+      settle({ kind: 'error', text: 'レセコンで患者を確かめられなかったため、来院を送っていません。レセコンが動いているか確かめて、もう一度送ってください。' }, false, 'message')
+      return
+    }
+    const stopped = p.status === 409 ? patientStopOf(p.type, p.body, link?.externalPatientNumber ?? '', recheck) : null
+    if (stopped !== null) {
+      setVisitStop(stopped)
+      setStoppedResend(c.op === 'resend')
+      settle(null, true, 'stop')
+      return
+    }
+    // 確かめ直しでは、レセコンの一覧を読めなくても最初の送信が届いたかは分からないまま（下の 5xx と同じに、同じ鍵の確かめ直しを残す）
+    if (!recheck && p.status === 503 && p.type === 'receipt-visit-list-unavailable') {
       // 送る前の確かめで相手の一覧を読めなかった：何も書いていない（結果が分からない、ではない。billing-link-m3.md 6.1）。
       settle({ kind: 'error', text: 'レセコンから受付の一覧を読めなかったため、送りませんでした（何も登録していません）。レセコンが動いているか確かめて、もう一度押してください。' }, false)
       return
@@ -509,7 +603,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   // ---- 照会（軽い。確かめの画面を出さない） ----
 
   const runInquiry = async () => {
-    if (state === null || state.submissionId === null || inquiring) return
+    if (state === null || state.submissionId === null || inquiring || waitPhase === 'waiting') return
     const key = inquiryKey.current ?? newKey()
     inquiryKey.current = key
     markStart()
@@ -531,6 +625,14 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         return
       }
       inquiryKey.current = null
+      if (p.status === 409 && p.type === 'inquiry-too-early') {
+        // 何も書かれていない。応答の待ちを当てて、待ちの形に戻す（画面の時計で早く押せても、サーバーが止める。15.4）
+        const again = parseInquiryWait(p.body)
+        setMessage({ kind: 'warning', text: again === null ? 'まだ照会していません。少し待ってから、もう一度［照会する］を押してください。' : `まだ照会していません。${formatTime(again.at)} ごろから照会できます。` })
+        if (again === null) reload()
+        else applyState({ ...state, inquiryWait: again })
+        return
+      }
       if (p.status === 409 && p.type === 'inquiry-not-needed') setMessage({ kind: 'warning', text: '結果が分かっているので、照会は要りません。状態を読み直しました。' })
       else if (p.status === 409 && p.type === 'submission-in-progress') setMessage({ kind: 'warning', text: '送信中です。状態を読み直しました。' })
       else if (p.status === 409 && p.type === 'legacy-submission') setMessage({ kind: 'error', text: 'この送信は医師・診療科の対応表より前の形のため、照会できません。レセコンで直接確かめてください。' })
@@ -586,6 +688,23 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   )
 
   const busy = loading || inquiring || confirm !== null || linkConfirm !== null
+  /** 覚えた理由の後に送った分の結果が分からない間（「送っていません」と言い切らず、直接受け付ける案内も出さない。15.3。HZ-107）。 */
+  const visitUnsure =
+    visitStop !== null &&
+    ((confirm !== null && confirm.phase !== 'confirm') || pending !== null || (visitStop.sentAfter && (state?.status === 'unknown' || state?.status === 'sending')))
+  const stopForm = visitStop === null ? null : visitStopForm(visitStop, { unsure: visitUnsure, read: !loading && !unread, unread, notSubmitted: state?.status === 'not_submitted' })
+  /** 番号の形が違って、レセコンで直接受け付けるよう案内しているか（節3にも、待っていても送れないことを出す）。 */
+  const enterVisitByHand = visitStop?.code === 'not-canonical' && stopForm === 'now'
+  const stopNotice = visitStop !== null && stopForm !== null && (
+    <div className={styles.messages}>
+      <Notice kind="warning">
+        <div ref={stopRef} tabIndex={-1}>
+          <StopBody text={visitStopText(visitStop, stopForm, stoppedResend)} />
+        </div>
+      </Notice>
+      {visitStop.code === 'mismatch' && <ZeroAddress address={patient.address} />}
+    </div>
+  )
   /** 来院の側に今する操作がある（中途データの操作を主の形にしない。14.6）。 */
   const visitActionable = guide !== null && canOperate && (pending !== null || ((guide.action === 'send' || guide.action === 'resend') && !guide.actionDisabled) || guide.action === 'inquire')
   /**
@@ -605,6 +724,8 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       busy={busy}
       unread={unread}
       visitActionable={visitActionable}
+      visitHold={isHold(visitStop)}
+      visitByHand={enterVisitByHand}
       reloadToken={readCount}
       focusToken={sectionFocus}
       onUnauthorized={env.onUnauthorized}
@@ -654,7 +775,15 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   } else if (canOperate && guide.action === 'inquire') {
     actionButton = (
       <>
-        <Button ref={actionRef} variant="primary" disabled={busy} onClick={() => void runInquiry()}>
+        <Button
+          ref={actionRef}
+          variant="primary"
+          disabled={busy}
+          // 待つ間も、フォーカスを受ける押せない形にする（UI-7-9）。時刻になると、その場所のまま押せる形に替わる
+          aria-disabled={waitPhase === 'waiting' || undefined}
+          aria-describedby={waitPhase === 'waiting' ? 'billing-inquiry-wait' : undefined}
+          onClick={() => void runInquiry()}
+        >
           照会する
         </Button>
         {guide.secondary === 'resend' && (
@@ -674,11 +803,11 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     resend: '送り直せたかどうか確かめられませんでした。［送り直されたか確かめる］を押してください（同じ送り直しとしてもう一度送ります。二重には送りません）。',
   } as const
   const statusText = encounter === null || state === null ? null : visitBillingCell({ status: encounter.status, billing: state })
-  const visitStop = state === null ? null : receiptVisitStop(state)
+  const receiptStop = state === null ? null : receiptVisitStop(state)
 
   const left = encounter === null || state === null || guide === null || statusText === null ? null : (
     <Panel title="来院と会計" titleHidden>
-      <section aria-labelledby="billing-link-title" className={`${styles.part} ${styles.part1}`}>
+      <section ref={linkPartRef} aria-labelledby="billing-link-title" className={`${styles.part} ${styles.part1}`}>
         <h3 id="billing-link-title">1. レセコンの患者番号</h3>
         {link === null ? (
           canOperate && encounter.status !== 'cancelled' ? (
@@ -719,14 +848,24 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
           <>
             <p>
               <span className={styles.externalNumber}>{link.externalPatientNumber}</span>
-              {link.verified ? '' : '（未確認：レセコンの患者情報とは照らしていません）'}　対応づけ：{staffName(link.linkedBy)} {monthDayTime(link.linkedAt)}
+              {link.verification === 'matched' ? '（対応づけたときに、レセコンの患者と合うことを確かめました）' : '（未確認：対応づけたときは、レセコンの患者と照らし終えていません。送る前に照らします）'}　対応づけ：{staffName(link.linkedBy)} {monthDayTime(link.linkedAt)}
             </p>
             <p className={styles.sub}>番号の誤りに気づいたら、送信しないで管理者に知らせてください（付け替えは今の版ではできません）。</p>
           </>
         )}
         {linkMessage !== null && (
-          <div ref={linkMessageRef}>
+          <div ref={linkMessageRef} tabIndex={-1}>
             <Notice kind={linkMessage.kind}>{linkMessage.text}</Notice>
+          </div>
+        )}
+        {linkMismatch !== null && link === null && (
+          <div className={styles.messages}>
+            <Notice kind="warning">
+              <div ref={linkMessageRef} tabIndex={-1}>
+                <StopBody text={linkMismatchText(linkMismatch)} />
+              </div>
+            </Notice>
+            <ZeroAddress address={patient.address} />
           </div>
         )}
       </section>
@@ -734,7 +873,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       <section aria-labelledby="billing-state-title" className={`${styles.part} ${styles.part2}`}>
         <h3 id="billing-state-title">
           2. 来院：{statusText.attention ? <Mark kind="caution">{statusText.text}</Mark> : <StateLabel kind="plain">{statusText.text}</StateLabel>}
-          {visitStop !== null && <span>{visitStop === 'cancelled' ? '（レセコンの受付は取消済み）' : '（レセコンの受付の取消の結果待ち）'}</span>}
+          {receiptStop !== null && <span>{receiptStop === 'cancelled' ? '（レセコンの受付は取消済み）' : '（レセコンの受付の取消の結果待ち）'}</span>}
         </h3>
         {/* 結果の分からない送信・送り直しがあるときは、操作は［…確かめる］だけなので、状態の文（「送り直せます」など）を出さず下の注意の文だけにする。 */}
         {guide.text !== null &&
@@ -753,13 +892,27 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
           </Notice>
         )}
         {inquiring && <p role="status">照会しています…</p>}
+        {stopNotice}
         {(pending !== null || message !== null) && (
           <div ref={messageRef} className={styles.messages}>
             {pending !== null && <Notice kind="warning">{unknownText[pending.op]}</Notice>}
-            {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+            {message !== null && (
+              <Notice kind={message.kind}>
+                <div ref={messageTextRef} tabIndex={-1}>
+                  {message.text}
+                </div>
+              </Notice>
+            )}
           </div>
         )}
         {actionButton !== null && <div className={styles.ops}>{actionButton}</div>}
+        {/* 時刻の前も後も、照会しても分からなかった後も残す（時刻で終わる文は、過ぎたら入れてよいと読める。15.4。HZ-107）。既に別の受付に結び付いている「不明」は照会で片付かないので除く */}
+        {state.status === 'unknown' && state.unknownCause !== 'encounter_already_linked' && encounter.status !== 'cancelled' && (
+          <p>
+            <strong>照会で結果が分かるまで、レセコンに手で入れないでください。</strong>
+          </p>
+        )}
+        {guide.action === 'inquire' && pending === null && canOperate && <InquiryWaitNote id="billing-inquiry-wait" wait={wait} phase={waitPhase} narrow />}
       </section>
 
       <SettlementPanel
@@ -842,13 +995,36 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
               <p>
                 レセコンの患者番号：<span className={styles.numberLarge}>{linkConfirm.number}</span>
               </p>
-              <p>レセコンの画面で、この番号の患者の氏名・生年月日がこの患者と同じかを見比べてください。</p>
+              <p>住所（ZERO）：{patient.address === null || patient.address.trim() === '' ? '（登録なし）' : patient.address}</p>
+              {!linkConfirm.askSex && (
+                <p>
+                  レセコンの画面で、この番号の患者の氏名（漢字）と住所が、この患者と同じかを見比べてください。
+                  {sexComparable(patient.sex)
+                    ? '氏名カナ・生年月日・性別は、ZERO がレセコンと照らします。'
+                    : '氏名カナ・生年月日は、ZERO がレセコンと照らします。性別は比べられないので、レセコンの画面で見てください。'}
+                </p>
+              )}
               <p>対応づけた後は、今の版では付け替えられません。</p>
+              {linkConfirm.askSex && (
+                <>
+                  <div ref={linkSexRef} tabIndex={-1}>
+                    <Notice kind="warning">
+                      氏名カナと生年月日は合いましたが、性別を比べられませんでした（性別が「不明」か「その他」の患者、またはレセコンに性別がない患者です）。まだ対応づけていません。
+                    </Notice>
+                  </div>
+                  <label className={styles.check}>
+                    <input type="checkbox" checked={linkConfirm.confirmed} disabled={linkConfirm.sending} onChange={(e) => setLinkConfirm({ ...linkConfirm, confirmed: e.target.checked })} />
+                    <span>
+                      レセコンの画面で {linkConfirm.number} の患者の氏名（漢字）・住所・性別を見て、この患者（{patient.name}　<PatientNumber value={patient.patientNumber} />）と同じ人であることを確かめました*
+                    </span>
+                  </label>
+                </>
+              )}
             </div>
           </DialogBody>
           {linkConfirm.sending && (
             <p role="status" ref={linkSendingRef} tabIndex={-1} className={styles.line}>
-              対応づけています…
+              レセコンの患者と照らして、対応づけています…（30秒ほどかかることがあります）
             </p>
           )}
           <DialogActions
@@ -858,7 +1034,12 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
               </Button>
             }
             action={
-              <Button variant="heavy" disabled={linkConfirm.sending} onClick={() => void sendLink(linkConfirm.number)}>
+              <Button
+                variant="heavy"
+                disabled={linkConfirm.sending || (linkConfirm.askSex && !linkConfirm.confirmed)}
+                disabledReason={linkConfirm.sending ? undefined : '確かめの欄を入れると押せます。'}
+                onClick={() => void sendLink(linkConfirm)}
+              >
                 対応づける
               </Button>
             }
@@ -873,10 +1054,16 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
           <DialogBody label="送る内容">
             <div className={styles.stack}>
               <p>
-                送る内容：レセコンの患者番号 <span className={styles.number}>{link.externalPatientNumber}</span>（未確認）／診療日 {formatDate(encounter.serviceDate)}／診療科 {encounter.department.name}
+                送る内容：レセコンの患者番号 <span className={styles.number}>{link.externalPatientNumber}</span>
+                {link.verification === 'matched' ? '' : '（未確認）'}／診療日 {formatDate(encounter.serviceDate)}／診療科 {encounter.department.name}
               </p>
               <p>
                 担当医 {staffName(encounter.attendingPhysician)}／来院の種類 {visitKindLabels[encounter.visitKind]}／確定した記録：あり
+              </p>
+              <p>
+                {sexComparable(patient.sex)
+                  ? '送る前に、氏名カナ・生年月日・性別をレセコンの患者と照らします。違えば送りません。'
+                  : '送る前に、氏名カナ・生年月日をレセコンの患者と照らします（性別は比べられません）。違えば送りません。'}
               </p>
               {confirm.op === 'resend' && state.lastAttempt !== null && (
                 <p>
@@ -935,6 +1122,15 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
               </>
             ) : (
               <p role="status">会計連携の状態を読み込んでいます…</p>
+            )}
+            {/* 照らしで止まった理由は、台帳を読み直せない間も残す（「レセコンにも入れないで」を失わせない。15.3。HZ-106・HZ-107） */}
+            {unread && visitStop !== null && (isHold(visitStop) || visitStop.recheck) && (
+              <section aria-labelledby="billing-stop-title" className={styles.messages}>
+                <h3 id="billing-stop-title">
+                  2. 来院：<Mark kind="caution">状態を読めません</Mark>
+                </h3>
+                {stopNotice}
+              </section>
             )}
           </div>
         )}

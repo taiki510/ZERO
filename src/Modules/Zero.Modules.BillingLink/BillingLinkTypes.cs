@@ -76,6 +76,25 @@ public readonly record struct ExternalPatientNumber
         return value.Value is not null;
     }
 
+    /// <summary>
+    /// 書き方が違うだけの同じ番号か（orca-adapter.md 4.3 の「ゆるい形」：数字だけなら先頭の 0 を除き、英字があれば小文字にそろえて比べる）。
+    /// 重なりと壊れた応答を見つけるためだけに使い、ゆるい形は保存も送信もしない。検証を経ていない値は、どの番号とも同じとしない。
+    /// </summary>
+    public bool IsSameNumberAs(ExternalPatientNumber other) =>
+        Value is not null && other.Value is not null && string.Equals(LooseForm(Value), LooseForm(other.Value), StringComparison.Ordinal);
+
+    /// <summary>ゆるい形（4.3）。DB の側の同じ決まりは <see cref="SubmissionLedger.LooseNumberSql"/>。</summary>
+    internal static string LooseForm(string value)
+    {
+        if (!value.All(char.IsAsciiDigit))
+        {
+            return value.ToLowerInvariant();
+        }
+
+        var trimmed = value.TrimStart('0');
+        return trimmed.Length == 0 ? "0" : trimmed;
+    }
+
     public override string ToString() => "ExternalPatientNumber(***)";
 }
 
@@ -331,12 +350,103 @@ public sealed record ReceiptVisitFacts(ReceiptPhysicianCode? Physician, ReceiptD
 }
 
 /// <summary>
-/// 相手が返す患者の識別情報（氏名カナ・生年月日。billing-link-m3.md 5節・6.4）。値がない項目は null。
+/// 相手が持つ患者の性別（orca-adapter.md 4.1。#1636）。相手は男女の2値しか持たない。返さない・読めない値は null で表し、ここに足さない。
+/// </summary>
+public enum ReceiptSex
+{
+    Male,
+    Female,
+}
+
+/// <summary>
+/// 相手が返す患者の識別情報（氏名カナ・生年月日・性別。billing-link-m3.md 5節・6.4、orca-adapter.md 4.1）。値がない・読めない項目は null。
 /// <see cref="ToString"/> は値を伏せる（患者情報をログ・例外の文に出さない）。
 /// </summary>
-public sealed record ReceiptPatientIdentity(string? NameKana, DateOnly? BirthDate)
+public sealed record ReceiptPatientIdentity(string? NameKana, DateOnly? BirthDate, ReceiptSex? Sex = null)
 {
     public override string ToString() => "ReceiptPatientIdentity(***)";
+}
+
+/// <summary>
+/// 患者の照会の問い合わせ（orca-adapter.md 4.1。#1636）。番号は、対応づけでは職員が入れた番号、送る前の照らしではその要求で相手に送る番号。
+/// </summary>
+public sealed record ReceiptPatientQuery(TenantId Tenant, ExternalPatientNumber Patient)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Tenant = ").Append(Tenant); // 医療機関のIDだけ
+        return true;
+    }
+}
+
+/// <summary>
+/// 相手の患者の登録（orca-adapter.md 4.1）。<paramref name="Number"/> は相手が返した番号で、照会の値を写さない（桁の埋め方が違うことがある）。
+/// <see cref="ToString"/> は値を出さない。
+/// </summary>
+public sealed record ReceiptPatientRecord(ExternalPatientNumber Number, ReceiptPatientIdentity Identity)
+{
+    public override string ToString() => "ReceiptPatientRecord(***)";
+}
+
+/// <summary>患者の照会の結果（orca-adapter.md 4.1）。派生の型ごとに PrintMembers を上書きし、値を出さない。</summary>
+public abstract record ReceiptPatientOutcome
+{
+    private protected ReceiptPatientOutcome()
+    {
+    }
+
+    /// <summary>その番号の患者がいる。</summary>
+    public sealed record Found(ReceiptPatientRecord Patient) : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>その番号の患者がいない。</summary>
+    public sealed record NotFound : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>認証・証明書の失敗。</summary>
+    public sealed record AuthFailure(ReceiptErrorCode? Code) : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>届いていないと言い切れる。</summary>
+    public sealed record NotDelivered : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>答えが分からない。</summary>
+    public sealed record Unknown(UnknownCause Cause, ReceiptErrorCode? Code) : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Cause = ").Append(Cause);
+            return true;
+        }
+    }
+
+    /// <summary>相手が患者の照会に答えない。受け入れるのは <see cref="ReceiptSystemTraits.PatientInquiryOptional"/> が真の部品（模擬）だけで、ほかは「不明」と読む。</summary>
+    public sealed record NotSupported : ReceiptPatientOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+}
+
+/// <summary>
+/// 部品が省けること（orca-adapter.md 4.5・6.4・8.1）。真にできるのは模擬の相手だけで、ほかの部品が1つでも真なら起動を止める
+/// （<see cref="BillingLinkModule.EnsureAdapterTraits"/>。患者の照らしを、実在の相手で黙って省かせない）。
+/// </summary>
+/// <param name="PatientInquiryOptional">患者の照会に答えないこと（<see cref="ReceiptPatientOutcome.NotSupported"/>）を受け入れる。</param>
+/// <param name="InstitutionInquiryOptional">医療機関の照会に答えないことを受け入れる（使うのは #1636 の B）。</param>
+/// <param name="InsuranceOptional">保険の照らしを省くことを受け入れる（使うのは #1636 の C）。</param>
+public sealed record ReceiptSystemTraits(bool PatientInquiryOptional, bool InstitutionInquiryOptional, bool InsuranceOptional)
+{
+    /// <summary>1つでも省けるとしているか。</summary>
+    public bool AnyOptional => PatientInquiryOptional || InstitutionInquiryOptional || InsuranceOptional;
 }
 
 /// <summary>日ごとのレセコンの受付の一覧の問い合わせ（billing-link-m3.md 5節）。部品は <paramref name="Tenant"/> の医療機関の受付だけを返す。</summary>
@@ -502,4 +612,13 @@ public interface IReceiptSystemAdapter
     /// ORCA では収納情報の照会（incomeinfv2）。
     /// </summary>
     Task<ReceiptSettlementOutcome> FindSettlementsAsync(ReceiptSettlementQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の照会（orca-adapter.md 4.1。#1636）。問い合わせた医療機関の患者だけを返す。番号は相手の応答の値を入れ（照会の値を写さない）、相手が返さない・読めない項目は null にする。
+    /// 対応づけのときと、来院・中途データを送る直前に呼ぶ。
+    /// </summary>
+    Task<ReceiptPatientOutcome> FindPatientAsync(ReceiptPatientQuery query, CancellationToken cancellationToken);
+
+    /// <summary>この部品が省けること（4.5）。相手にはつながない。</summary>
+    ReceiptSystemTraits DescribeTraits();
 }

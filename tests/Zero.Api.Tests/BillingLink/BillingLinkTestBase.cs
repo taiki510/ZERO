@@ -40,6 +40,12 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     /// </summary>
     protected virtual string AdapterTimeout => "00:00:10";
 
+    /// <summary>
+    /// 時間切れの「不明」の後、照会を待たせる時間（#1636 の A。orca-adapter.md 5節）。既にある試験は「不明」の直後に照会するので 0 にする（0 を許すのは模擬の相手だけ）。
+    /// 待たせることを確かめる試験（Issue1636InquiryHoldTests）だけが既定の60秒にする。
+    /// </summary>
+    protected virtual string InquiryHold => "00:00:00";
+
     /// <summary>B-12 の、コミットの後に接続が切れる差し替えを入れる試験が true にする。</summary>
     protected virtual bool UsesCommitFault => false;
 
@@ -59,6 +65,7 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         base.ConfigureHost(builder);
         builder.UseSetting("BillingLink:Adapter", "mock");
         builder.UseSetting("BillingLink:AdapterTimeout", AdapterTimeout);
+        builder.UseSetting("BillingLink:InquiryHold", InquiryHold);
         builder.ConfigureServices(services => services.AddLogging(logging => logging.AddProvider(LevelLog)));
         if (AdapterBehavior is { } behavior)
         {

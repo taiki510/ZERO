@@ -127,6 +127,7 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
             // 7.3：前提の確かめ直し以外の 409 は、止まった記録を1行足す。この送信の自動の送り直しは、職員が次の試行をするまで止まる。
             var store = services.GetRequiredService<BillingAutomationStore>();
             await store.InsertStopAsync(candidate.Submission, candidate.LastAttemptNumber, stop, ct);
+            RecordMismatchIfAny(services, stop, candidate.Patient, candidate.Encounter);
             await unitOfWork.CommitAsync(ct);
         }
 
@@ -330,9 +331,23 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
             case (true, "visit-link-missing"):
                 break; // 終えない
             default:
-                await EndAsync(unitOfWork, store, job, AutoSendOutcomes.Blocked, code ?? "unexpected-result",
+                // 止めた理由の行と、患者の違いの監査を、1つのトランザクションで書く。
+                await store.InsertOutcomeAsync(job.Id, AutoSendOutcomes.Blocked, code ?? "unexpected-result",
                     medical ? SubmissionKinds.MedicalData : SubmissionKinds.VisitRegistration, ct);
+                RecordMismatchIfAny(services, code, job.Patient, job.Encounter);
+                await unitOfWork.CommitAsync(ct);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// 患者の違いで止めた仕事を終わらせるときに、監査を1件残す（orca-adapter.md 4.2）。止めた行と同じトランザクションで書く（仕事はそこで終わるので、一回りごとに増えない）。
+    /// </summary>
+    private static void RecordMismatchIfAny(IServiceProvider services, string? code, PatientId patient, EncounterId encounter)
+    {
+        if (code == ReceiptPatientCheck.MismatchCode)
+        {
+            ReceiptPatientCheck.RecordMismatch(services.GetRequiredService<IAuditRecorder>(), patient, encounter);
         }
     }
 

@@ -159,8 +159,8 @@ BillingLink に2つの背景の処理を置く（同じ一回りに入れると�
 | 手順の結果 | 背景の処理の扱い |
 | --- | --- |
 | 部品を呼び、結果を書いた | 次の一回りで、結果に応じて 7.1 を読み直す（また `other_terminal_in_use` なら、回数が残っていれば次の時機に送り直す） |
-| 409（前提の確かめ直し以外。例：`receipt-visit-exists-elsewhere`、送った後の中身の変化、`visit-registration-not-used`、`encounter-cancelled`） | `auto_resend_stop` に1行足す（送信、止まった試行の番号 n、409 の符号）。この送信の自動の送り直しは、職員が次の試行をするまで止まる |
-| 503（`receipt-visit-list-unavailable` など、相手の一覧が読めない）、`commit-outcome-unknown`、`attempt-result-not-recorded`、DB の失敗 | 何も書かない。次の一回りで改めて試す（回数を使わない。部品を呼んでいないか、呼んだ試行は台帳に残っているので数えられる） |
+| 409（前提の確かめ直し以外。例：`receipt-visit-exists-elsewhere`、送った後の中身の変化、`visit-registration-not-used`、`encounter-cancelled`。レセコンの患者との照らしで止まる `receipt-patient-identity-mismatch`・`receipt-patient-not-found`・`receipt-patient-number-not-canonical` も同じ（#1636、`orca-adapter.md` 4.2）） | `auto_resend_stop` に1行足す（送信、止まった試行の番号 n、409 の符号）。この送信の自動の送り直しは、職員が次の試行をするまで止まる |
+| 503（`receipt-visit-list-unavailable` など、相手の一覧が読めない。患者を確かめられない `receipt-patient-unavailable` も同じ（#1636））、`commit-outcome-unknown`、`attempt-result-not-recorded`、DB の失敗 | 何も書かない。次の一回りで改めて試す（回数を使わない。部品を呼んでいないか、呼んだ試行は台帳に残っているので数えられる） |
 
 - 止まった記録は「止まった理由を医事職員に見せ、同じ 409 を一回りごとに繰り返さない」ためのもので、送信の状態（billing-link.md 6.4 の決め方）は変えない。
 
@@ -298,8 +298,8 @@ Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly fir
 | 409 `already-submitted`（中途データ） | `superseded`（職員が先に送った） |
 | 409 `already-submitted`（来院） | 終えない（職員が先に来院を送った。結び付けを待って中途データへ進む） |
 | 409 `visit-link-missing`（中途データ） | 終えない（d と同じ。ロックの前と後の間に結び付けの状態が変わった） |
-| ほかの 409（例：`physician-link-missing`、`receipt-visit-exists-elsewhere`、`visit-registration-not-used`、`dose-not-convertible`、`medical-data-empty`、`encounter-cancelled`、`patient-link-changed`、`receipt-medical-data-exists`、確定と同時の送信だけの `encounter-settled`） | `blocked`（符号と、どちらの送信で止まったか）。医事職員が原因を直して手で送る。背景の処理はこの受付をもう送らない |
-| 503（一覧が読めない）、`commit-outcome-unknown`、`attempt-result-not-recorded`、DB の失敗 | 終えない。次の一回りで同じ鍵で入り直す |
+| ほかの 409（例：`physician-link-missing`、`receipt-visit-exists-elsewhere`、`visit-registration-not-used`、`dose-not-convertible`、`medical-data-empty`、`encounter-cancelled`、`patient-link-changed`、`receipt-medical-data-exists`、レセコンの患者との照らしで止まる `receipt-patient-identity-mismatch`・`receipt-patient-not-found`・`receipt-patient-number-not-canonical`（#1636）、確定と同時の送信だけの `encounter-settled`） | `blocked`（符号と、どちらの送信で止まったか）。医事職員が原因を直して手で送る。背景の処理はこの受付をもう送らない |
+| 503（一覧が読めない、患者を確かめられない（`receipt-patient-unavailable`。#1636））、`commit-outcome-unknown`、`attempt-result-not-recorded`、DB の失敗 | 終えない。次の一回りで同じ鍵で入り直す |
 
 - 「不明」（どの原因でも）は、背景の処理が照会・送り直しのどちらもしない（受入条件5・6）。来院の送信が「不明」のままなら仕事は d で待ち、日の終わりに `expired` になる。中途データの送信が「不明」なら `submitted` で終わっている（送り直すのは職員の照会の後だけ）。
 - 確定と同時の送信は、世代1の送信（初めての送信）しか作らない。送った後に記録が変わったとき（BL-5 の印）の削除・新しい世代は、医事職員の判断のまま（自動にしない）。

@@ -107,7 +107,7 @@ internal sealed class ReceiptVisitOperations(
                 receiptDepartmentCode = i.Department.Value,
                 receiptPhysicianCode = i.Facts.Physician?.Value,
                 visitTime = i.Facts.VisitTime?.ToString("HH:mm", CultureInfo.InvariantCulture),
-                receiptIdentity = new { nameKana = i.PatientIdentity?.NameKana, birthDate = i.PatientIdentity?.BirthDate is { } bd ? Iso(bd) : null },
+                receiptIdentity = new { nameKana = i.PatientIdentity?.NameKana, birthDate = i.PatientIdentity?.BirthDate is { } bd ? Iso(bd) : null, sex = i.PatientIdentity?.Sex switch { ReceiptSex.Male => "male", ReceiptSex.Female => "female", _ => null } },
                 zeroPatient = banner is null ? null : new
                 {
                     patientId = banner.PatientId.Value,
@@ -577,9 +577,15 @@ internal sealed class ReceiptVisitOperations(
             new Dictionary<string, object?> { ["identityMatch"] = result });
     }
 
-    /// <summary>生年月日とカナの読みの鍵を比べる（6.4）。どちらかの側の値が欠ける・鍵が作れないときは not_comparable。</summary>
+    /// <summary>生年月日とカナの読みの鍵と、性別を比べる（6.4、orca-adapter.md 4.1）。どちらかの側の値が欠ける・鍵が作れないときは not_comparable。</summary>
     internal static string IdentityMatch(ReceiptPatientIdentity? receipt, PatientIdentityKey? zero)
     {
+        // 性別は、両方に男女があって違うときだけ効く（片方にないときは今までどおり。orca-adapter.md 4.1、#1636）。
+        if (PatientComparison.SexDiffers(receipt?.Sex, zero?.Sex) is true)
+        {
+            return Mismatch;
+        }
+
         if (receipt?.NameKana is not { } kana || receipt.BirthDate is not { } birth || zero?.Reading is not { } zeroReading || zero.BirthDate is not { } zeroBirth
             || !PatientReading.TryCreateKey(kana, out var receiptReading))
         {

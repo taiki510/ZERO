@@ -67,6 +67,18 @@ function visitKind(value: unknown): VisitKind {
   throw new UnexpectedResponseError('来院の種類の形が違います')
 }
 
+/**
+ * 早すぎる照会を止める待ち（orca-adapter.md 5節）。at は照会できるようになる時刻（見せるだけ）、seconds は応答の時点の残りの秒。
+ * 押せるようになる時は、端末の時計でなく seconds からの経過で決める（端末の時計がずれていても片付けられるように。HZ-107）。
+ */
+export type InquiryWait = { readonly at: string; readonly seconds: number }
+
+/** 待ちを読む。2つの項目は、両方あるか両方とも null（片方だけ・形違いは待ちなしとして扱う。早く押しても、サーバーが 409 で止める）。 */
+export function parseInquiryWait(r: Record<string, unknown>): InquiryWait | null {
+  const { inquirableAt: at, inquiryWaitSeconds: seconds } = r
+  return typeof at === 'string' && typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? { at, seconds } : null
+}
+
 /** 連携の状態（visit-flow.md 4.2節の BillingLinkStatusView）。 */
 export type BillingView = {
   readonly status: BillingStatus
@@ -107,6 +119,8 @@ export type BillingView = {
   readonly receiptVisitCancellation?: string | null
   /** レセコンの受付の取消の送信の状態（cancelling・cancelled・unknown など）。取消を送っていなければ null。 */
   readonly visitCancellation?: string | null
+  /** 照会を待つ間だけ（なければ null）。 */
+  readonly inquiryWait?: InquiryWait | null
 }
 
 /** 受付一覧・画面B の行に出す、最新の会計の結果の照会（14.9）。 */
@@ -150,6 +164,8 @@ export type MedicalDataView = {
   readonly cancelledDiseaseCount: number | null
   /** 最後の試行（画面B の台帳の応答だけ。拒否の符号と、送り直しの窓の「前回の結果」に使う）。受付一覧の行では null。 */
   readonly lastAttempt?: { readonly outcome: string | null; readonly errorCode: string | null; readonly at: string | null } | null
+  /** 照会を待つ間だけ（なければ null）。 */
+  readonly inquiryWait?: InquiryWait | null
 }
 
 /**
@@ -194,6 +210,7 @@ export function parseMedicalDataView(value: unknown): MedicalDataView | null {
     resendRequired: typeof r.resendRequired === 'boolean' ? r.resendRequired : null,
     cancelledDiseaseCount: typeof r.cancelledDiseaseCount === 'number' ? r.cancelledDiseaseCount : null,
     lastAttempt: lastAttemptOf(r.lastAttempt),
+    inquiryWait: parseInquiryWait(r),
   }
 }
 
@@ -233,6 +250,7 @@ export function parseBillingView(value: unknown): BillingView {
     changedAfterSubmission: parseChangedAfterSubmission(r.changedAfterSubmission),
     receiptVisitCancellation: typeof r.receiptVisitCancellation === 'string' ? r.receiptVisitCancellation : null,
     visitCancellation: typeof r.visitCancellation === 'string' ? r.visitCancellation : null,
+    inquiryWait: parseInquiryWait(r),
   }
 }
 

@@ -252,6 +252,13 @@
   margin: 0;
 }
 
+/* 確かめの欄（性別を比べられないとき。文が折り返しても、欄の下に回り込ませない） */
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--zero-space-1);
+}
+
 @media (min-width: 1600px) {
   .panes:not(.single) {
     grid-template-columns: 480px minmax(0, 1fr);

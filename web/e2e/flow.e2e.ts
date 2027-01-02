@@ -148,12 +148,12 @@ async function openBillingAndLink(page: Page, kana: string, number: string, exte
   await linkDialog.getByRole('button', { name: '対応づける', exact: true }).click()
   // 99007 のような故障の値は、1つの医療機関で1人にしか付けられない。同じ環境で2回流したときは、原因が分かるように止める。
   const alreadyUsed = page.getByText(/既に別の患者に対応づけられています/)
-  const linked = page.getByText(/未確認：レセコンの患者情報とは照らしていません/)
+  const linked = page.getByText(/未確認：対応づけたときは、レセコンの患者と照らし終えていません/)
   await expect(alreadyUsed.or(linked)).toBeVisible()
   if (await alreadyUsed.isVisible()) {
     throw new Error(`レセコンの患者番号 ${external} は、この環境で既に使われています。scripts/dev-app.sh destroy の後で up し直してください`)
   }
-  await expect(page.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeVisible()
+  await expect(page.getByText(/未確認：対応づけたときは、レセコンの患者と照らし終えていません/)).toBeVisible()
 }
 
 async function send(page: Page, external: string, shoot: Shoot = noShots): Promise<void> {

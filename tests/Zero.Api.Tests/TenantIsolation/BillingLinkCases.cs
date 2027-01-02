@@ -457,3 +457,16 @@ internal sealed class ListInsuranceLinkReviewsCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
+
+/// <summary>レセコンの患者番号の重なりの一覧（#1636、orca-adapter.md 4.4）。引数がないので、ほかの医療機関の患者が混ざらないことは Issue1636ReviewsTests が確かめる。</summary>
+internal sealed class ListPatientLinkReviewsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/patient-link-reviews";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/patient-link-reviews", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}

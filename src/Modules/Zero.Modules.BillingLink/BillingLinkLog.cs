@@ -34,4 +34,10 @@ internal static partial class BillingLinkLog
 
     [LoggerMessage(EventId = 24609, Level = LogLevel.Information, Message = "送る前の確かめで、レセコンの側に結び付けのない受付があるので送らなかった：受付={EncounterId} 件数={Count}")]
     public static partial void ReceiptVisitExistsElsewhere(ILogger logger, Guid encounterId, int count);
+
+    [LoggerMessage(EventId = 24610, Level = LogLevel.Warning, Message = "レセコンの患者を照会できなかった：原因={Cause} 例外の型={ExceptionType}")]
+    public static partial void PatientUnavailable(ILogger logger, string cause, string? exceptionType);
+
+    [LoggerMessage(EventId = 24611, Level = LogLevel.Warning, Message = "レセコンの患者の氏名カナが ZERO の規則に合わないので比べない")]
+    public static partial void PatientKanaOutsideRules(ILogger logger);
 }

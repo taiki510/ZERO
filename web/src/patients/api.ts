@@ -80,6 +80,9 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: str
 
 export type StaffRef = { readonly staffId: string; readonly displayName: string | null }
 
+/** 一覧の行から患者を見分けて開くのに要る項目（印を返さない一覧でも使う）。 */
+export type PersonRow = Omit<IdentityRow, 'hasSameKana' | 'hasActiveIdentityLink'>
+
 /** 検索の結果・候補・一覧に出る患者の識別情報（5.3節）。 */
 export type IdentityRow = {
   readonly patientId: PatientId
@@ -464,4 +467,37 @@ export const fieldLabels: Record<string, string> = {
 
 export function staffName(staff: StaffRef): string {
   return staff.displayName ?? '（名前のない職員）'
+}
+
+// ---- レセコンの患者番号の重なり（画面H の2つ目のタブ。orca-adapter.md 4.4、billing-link-m3-ui.md 15.5。#1636） ----
+
+/** 同じレセコンの患者番号に対応づいている患者の組。レセコンの番号は応答になく、画面にも出さない。 */
+export type NumberOverlapGroup = { readonly key: string; readonly people: readonly PersonRow[] }
+export type NumberOverlaps = { readonly groups: readonly NumberOverlapGroup[]; readonly groupCount: number; readonly truncated: boolean }
+
+/** 読むたびに監査が1件残るので、画面H を開いたときと［読み直す］のときだけ読む。 */
+export function fetchNumberOverlaps(): Promise<ApiResult<NumberOverlaps>> {
+  return call('GET', '/api/billing/patient-link-reviews', (v) => {
+    const r = rec(v)
+    if (typeof r.groupCount !== 'number' || typeof r.truncated !== 'boolean') throw new UnexpectedResponseError('重なりの組の数の形が違います')
+    // 組と患者の順は応答のまま
+    const groups = new Map<string, PersonRow[]>()
+    for (const item of list(r.items)) {
+      const x = rec(item)
+      if (typeof x.group !== 'number' || typeof x.age !== 'number') throw new UnexpectedResponseError('重なりの行の形が違います')
+      const key = String(x.group)
+      const people = groups.get(key) ?? []
+      people.push({
+        patientId: pid(x.patientId),
+        patientNumber: str(x.patientNumber, '患者番号'),
+        name: str(x.name, '氏名'),
+        nameKana: str(x.nameKana, 'カナ'),
+        birthDate: str(x.birthDate, '生年月日'),
+        age: x.age,
+        sex: sex(x.sex),
+      })
+      groups.set(key, people)
+    }
+    return { groups: [...groups].map(([key, people]) => ({ key, people })), groupCount: r.groupCount, truncated: r.truncated }
+  })
 }

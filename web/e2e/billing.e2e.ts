@@ -103,7 +103,7 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await expect(linkDialog.locator('[data-part="dialog-patient"]')).toContainText(`患者ID ${number}`)
   await expect(linkDialog).toContainText(`レセコンの患者番号：${external}`)
   await linkDialog.getByRole('button', { name: '対応づける', exact: true }).click()
-  await expect(page.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeVisible()
+  await expect(page.getByText(/未確認：対応づけたときは、レセコンの患者と照らし終えていません/)).toBeVisible()
   await expect(page.getByText(/対応づけ：架空 事務/)).toBeVisible()
   // 対応づけの後は「次にすること」の最初の操作にフォーカスを置く（UI-7-6、14.11節。body に落とさない）。
   await expect(state.getByRole('button', { name: '送信の内容を確かめる…' })).toBeFocused()

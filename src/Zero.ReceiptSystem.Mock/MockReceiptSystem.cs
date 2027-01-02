@@ -41,6 +41,9 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     /// </summary>
     private volatile IReadOnlyList<MockRegisteredPatient> _patientsForEveryTenant = [];
 
+    /// <summary>どの医療機関でも、患者の照会に「いない」と答える患者番号（開発の環境の組み立てだけが入れる。既定は空。#1636）。</summary>
+    private volatile IReadOnlyList<ExternalPatientNumber> _missingForEveryTenant = [];
+
     private int _arranged;
 
     /// <summary>開発の環境だけ：照会のときに、伝票のない受付の会計を確定させる（<see cref="MockReceiptSystemControl.SettleOnInquiryForEveryTenant"/>。billing-link-m3.md 14.7）。</summary>
@@ -187,6 +190,28 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     }
 
     /// <summary>
+    /// 患者の照会（orca-adapter.md 4.1・4.5。#1636）。答える元は会計の照会と同じ患者の台帳。桁を埋めない番号でも引け、返す番号は台帳の番号（123 で引いて 0000123 を返す）。
+    /// 台帳にない番号は既定で NotSupported（答えない）。<see cref="MockReceiptSystemControl.AnswerNotFoundForUnknownPatients"/> の後は NotFound。
+    /// </summary>
+    public Task<ReceiptPatientOutcome> FindPatientAsync(ReceiptPatientQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        cancellationToken.ThrowIfCancellationRequested(); // 合図の後に照会しない（10.3 の C9）
+        if (query.Patient.Value is null)
+        {
+            throw new ArgumentException("患者番号が検証を経ていません。", nameof(query));
+        }
+
+        var memory = For(query.Tenant);
+        memory.RegisterIfAbsent(_patientsForEveryTenant);
+        var found = memory.FindPatient(query.Patient);
+        return Task.FromResult(found is ReceiptPatientOutcome.NotSupported && _missingForEveryTenant.Any(n => n.IsSameNumberAs(query.Patient)) ? new ReceiptPatientOutcome.NotFound() : found);
+    }
+
+    /// <summary>省けること（4.5）。模擬の相手は、台帳にない患者の照会に答えない。医療機関の照会（#1636 の B）と保険の照らし（C）もまだ持たない。</summary>
+    public ReceiptSystemTraits DescribeTraits() => new(PatientInquiryOptional: true, InstitutionInquiryOptional: true, InsuranceOptional: true);
+
+    /// <summary>
     /// その医療機関で、ZERO の送信として受け付けた来院の写し（試験のコードからだけ使う）。レセコンの側で作った受付・故障で置いた受付は含めない
     /// （「模擬の相手に送信が届いたか」を数えるため。取り消した受付は、届いた記録として残す）。並びは診療日・通し番号の順。
     /// </summary>
@@ -210,6 +235,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     internal void SettleOnInquiryForEveryTenant() => _settleOnInquiry = true;
 
     internal void RegisterPatientsForEveryTenant(IReadOnlyList<MockRegisteredPatient> patients) => _patientsForEveryTenant = patients;
+
+    internal void AnswerNotFoundForEveryTenant(IReadOnlyList<ExternalPatientNumber> numbers) => _missingForEveryTenant = numbers;
 
     internal void Know(TenantId tenant, KnownCodes codes) => For(tenant).Know(codes);
 
@@ -285,6 +312,12 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         private readonly Dictionary<DateOnly, UnknownCause> _listFailures = [];
         private readonly HashSet<DateOnly> _placed = [];
         private readonly Dictionary<string, ReceiptPatientIdentity> _patients = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 患者の照会に答える番号（患者の登録の手段で置いた患者だけ。orca-adapter.md 4.5）。受付を置いたときに覚えた識別情報は、会計の照会には使うが、患者の照会には答えない。
+        /// </summary>
+        private readonly HashSet<string> _inquirable = new(StringComparer.Ordinal);
+        private bool _unknownPatientsNotFound;
         private readonly List<MockInvoice> _invoices = [];
         private KnownCodes? _known;
         private int _pending;
@@ -580,8 +613,37 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             {
                 foreach (var patient in patients)
                 {
-                    _patients.TryAdd(patient.Patient.Value ?? throw new InvalidOperationException("患者番号が検証を経ていません。"), patient.Identity);
+                    var number = patient.Patient.Value ?? throw new InvalidOperationException("患者番号が検証を経ていません。");
+                    _patients.TryAdd(number, patient.Identity);
+                    _inquirable.Add(number);
                 }
+            }
+        }
+
+        /// <summary>台帳にない番号の照会に「いない」と答えるか（既定は「答えない」）。</summary>
+        public void AnswerNotFoundForUnknownPatients()
+        {
+            lock (_gate)
+            {
+                _unknownPatientsNotFound = true;
+            }
+        }
+
+        /// <summary>患者を台帳から引く。文字の同じ番号を先に、なければ書き方の違う同じ番号を見る。</summary>
+        public ReceiptPatientOutcome FindPatient(ExternalPatientNumber asked)
+        {
+            lock (_gate)
+            {
+                var number = _inquirable.Contains(asked.Value)
+                    ? asked.Value
+                    : _inquirable.Order(StringComparer.Ordinal).FirstOrDefault(k => ExternalPatientNumber.TryParse(k, out var known) && known.IsSameNumberAs(asked));
+                if (number is null)
+                {
+                    return _unknownPatientsNotFound ? new ReceiptPatientOutcome.NotFound() : new ReceiptPatientOutcome.NotSupported();
+                }
+
+                _ = ExternalPatientNumber.TryParse(number, out var registered);
+                return new ReceiptPatientOutcome.Found(new ReceiptPatientRecord(registered, _patients[number]));
             }
         }
 
@@ -591,6 +653,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             lock (_gate)
             {
                 _patients[number] = identity;
+                _inquirable.Add(number);
             }
         }
 
@@ -690,6 +753,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                 _factsMissing.Clear();
                 _listFailures.Clear();
                 _patients.Clear();
+                _inquirable.Clear();
                 _invoices.Clear();
             }
         }

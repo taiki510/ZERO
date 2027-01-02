@@ -28,6 +28,7 @@ public sealed class Issue428NoHttpSurfaceTests : BillingLinkTestBase
         "SubmitMedicalDataAsync", "FindMedicalDataAsync", "DeleteMedicalDataAsync", // #430（billing-medical-data.md 5節の口）
         "CancelVisitAsync", // #431（billing-link-m3.md 12.7 の口）
         "FindSettlementsAsync", // #542（billing-link-m3.md 14.7 の口）
+        "FindPatientAsync", "DescribeTraits", // #1636（orca-adapter.md 4.1・4.5 の口）
     ];
 
     /// <summary>main に前からある、試験のコードが使う観察の口（billing-link.md 10.1）。#428 の試験用の手段はここに足さない。</summary>
@@ -171,6 +172,7 @@ public sealed class Issue428NoHttpSurfaceTests : BillingLinkTestBase
             "SubmitMedicalDataAsync", "FindMedicalDataAsync", "DeleteMedicalDataAsync", // billing-medical-data.md 5節の口（#430）
             "CancelVisitAsync", // billing-link-m3.md 12.7 の口（#431）
             "FindSettlementsAsync", // billing-link-m3.md 14.7 の口（#542）
+            "FindPatientAsync", "DescribeTraits", // orca-adapter.md 4.1・4.5 の口（#1636）
         };
 
         var extra = port.GetMethods().Select(m => m.Name).Where(n => !allowed.Contains(n)).ToList();

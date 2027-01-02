@@ -80,7 +80,8 @@ export type ReceiptVisitRow = {
   readonly serviceDate: string
   /** レセコンの受付時刻（HH:MM。なければ null）。 */
   readonly visitTime: string | null
-  readonly receiptIdentity: { readonly nameKana: string | null; readonly birthDate: string | null }
+  /** レセコンの側の識別情報。sex は male・female、レセコンが返さなければ null（orca-adapter.md 4.1）。 */
+  readonly receiptIdentity: { readonly nameKana: string | null; readonly birthDate: string | null; readonly sex: 'male' | 'female' | null }
   readonly receiptDepartment: { readonly code: string; readonly departmentId: string | null; readonly name: string | null }
   readonly receiptPhysician: { readonly code: string; readonly staffId: string | null; readonly displayName: string | null } | null
   readonly zeroPatient: {
@@ -135,7 +136,7 @@ export function parseReceiptVisitRow(value: unknown): ReceiptVisitRow {
     externalPatientNumber: str(r.externalPatientNumber, 'レセコンの患者番号'),
     serviceDate: str(r.serviceDate, '診療日'),
     visitTime: strOrNull(r.visitTime, '受付時刻'),
-    receiptIdentity: { nameKana: strOrNull(identity.nameKana, 'カナ'), birthDate: strOrNull(identity.birthDate, '生年月日') },
+    receiptIdentity: { nameKana: strOrNull(identity.nameKana, 'カナ'), birthDate: strOrNull(identity.birthDate, '生年月日'), sex: identity.sex === 'male' || identity.sex === 'female' ? identity.sex : null },
     receiptDepartment: { code: str(department.code, '診療科コード'), departmentId: strOrNull(department.departmentId, '診療科ID'), name: strOrNull(department.name, '診療科の名前') },
     receiptPhysician:
       physician === null

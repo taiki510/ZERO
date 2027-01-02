@@ -309,7 +309,7 @@ internal static class DevelopmentSeed
 
     internal const string ReceiptPatientNumberNotMatching = "RS0002";
 
-    /// <summary>開発の手引きの患者の氏名カナ（画面から登録して RS0001 を対応づける）。</summary>
+    /// <summary>開発の手引きの患者の氏名カナ（画面から、1960/04/01・男で登録して RS0001 を対応づける。性別も照らす。#1636）。</summary>
     internal const string ReceiptPatientKanaMatching = "カクウ　レセタロウ";
 
     internal const string ReceiptPatientBirthDateText = "1960-04-01";
@@ -321,16 +321,16 @@ internal static class DevelopmentSeed
 
     internal static IReadOnlyList<Zero.ReceiptSystem.Mock.MockPlacedVisit> ReceiptSideVisits()
     {
-        static Zero.ReceiptSystem.Mock.MockPlacedVisit Visit(string number, string kana, DateOnly birth, TimeOnly time) => new(
+        static Zero.ReceiptSystem.Mock.MockPlacedVisit Visit(string number, string kana, DateOnly birth, Zero.Modules.BillingLink.ReceiptSex sex, TimeOnly time) => new(
             Zero.Modules.BillingLink.ExternalPatientNumber.TryParse(number, out var n) ? n : throw new InvalidOperationException("開発の患者番号の形が誤っています。"),
             Zero.Modules.BillingLink.ReceiptDepartmentCode.TryParse("01", out var d) ? d : throw new InvalidOperationException("開発の診療科コードの形が誤っています。"),
             time,
             Zero.Modules.BillingLink.ReceiptPhysicianCode.TryParse(PhysicianCodeText(0), out var p) ? p : throw new InvalidOperationException("開発の医師コードの形が誤っています。"),
-            new Zero.Modules.BillingLink.ReceiptPatientIdentity(kana, birth));
+            new Zero.Modules.BillingLink.ReceiptPatientIdentity(kana, birth, sex));
         return
         [
-            Visit(ReceiptPatientNumberMatching, ReceiptPatientKanaMatching, ReceiptPatientBirthDate, new TimeOnly(9, 0, 0)),
-            Visit(ReceiptPatientNumberNotMatching, ReceiptPatientKanaNotMatching, new DateOnly(1971, 7, 7), new TimeOnly(9, 30, 0)),
+            Visit(ReceiptPatientNumberMatching, ReceiptPatientKanaMatching, ReceiptPatientBirthDate, Zero.Modules.BillingLink.ReceiptSex.Male, new TimeOnly(9, 0, 0)),
+            Visit(ReceiptPatientNumberNotMatching, ReceiptPatientKanaNotMatching, new DateOnly(1971, 7, 7), Zero.Modules.BillingLink.ReceiptSex.Male, new TimeOnly(9, 30, 0)),
         ];
     }
 
@@ -345,8 +345,32 @@ internal static class DevelopmentSeed
     [
         new(
             Zero.Modules.BillingLink.ExternalPatientNumber.TryParse(CasePatientNumber, out var n) ? n : throw new InvalidOperationException("開発の患者番号の形が誤っています。"),
-            new Zero.Modules.BillingLink.ReceiptPatientIdentity("カクウ　ハルコ", new DateOnly(1958, 6, 10))),
+            new Zero.Modules.BillingLink.ReceiptPatientIdentity("カクウ　ハルコ", new DateOnly(1958, 6, 10), Zero.Modules.BillingLink.ReceiptSex.Female)),
+        CheckedPatient(CheckMatchingNumber, CheckKana, new DateOnly(1961, 6, 30), Zero.Modules.BillingLink.ReceiptSex.Male),
+        CheckedPatient(CheckDifferentNumber, CheckDifferentKana, new DateOnly(1971, 7, 7), Zero.Modules.BillingLink.ReceiptSex.Female),
+        CheckedPatient(CheckWithoutSexNumber, CheckKana, new DateOnly(1961, 6, 30), null),
     ];
+
+    /// <summary>
+    /// 患者の照会と照らしを開発の環境で見るための番号（#1636。orca-adapter.md 9.4、billing-link-m3-ui.md 15.8）。氏名カナ「カクウ　テラシ」・1961/06/30・男の患者を
+    /// 画面で登録してから、01601（1601 と入れても通る）・01602（3項目とも違う）・01603（レセコンに性別がない）・01609（レセコンにいない）を対応づける。架空の値だけ。
+    /// </summary>
+    internal const string CheckMatchingNumber = "01601";
+    internal const string CheckDifferentNumber = "01602";
+    internal const string CheckWithoutSexNumber = "01603";
+    internal const string CheckMissingNumber = "01609";
+    internal const string CheckKana = "カクウ　テラシ";
+
+    /// <summary>01602 の患者のカナ。画面と応答のどこにも出てはならない（レセコンの側の値。orca-adapter.md 4.1）ので、ほかに現れない目印にする。</summary>
+    internal const string CheckDifferentKana = "カクウ　ベツジンメジルシ";
+
+    internal static Zero.Modules.BillingLink.ExternalPatientNumber ReceiptMissingPatient() => CheckNumber(CheckMissingNumber);
+
+    private static Zero.Modules.BillingLink.ExternalPatientNumber CheckNumber(string number) =>
+        Zero.Modules.BillingLink.ExternalPatientNumber.TryParse(number, out var n) ? n : throw new InvalidOperationException("開発の患者番号の形が誤っています。");
+
+    private static Zero.ReceiptSystem.Mock.MockRegisteredPatient CheckedPatient(string number, string kana, DateOnly birth, Zero.Modules.BillingLink.ReceiptSex? sex) =>
+        new(CheckNumber(number), new Zero.Modules.BillingLink.ReceiptPatientIdentity(kana, birth, sex));
 
     /// <summary>開発の初期データが対応表に入れる診療科コード（ZERO の符号と同じ値）。開発の環境の模擬の相手が知る診療科コード（#428）。</summary>
     internal static IReadOnlyList<Zero.Modules.BillingLink.ReceiptDepartmentCode> BillingDepartmentCodes() =>

@@ -77,6 +77,31 @@ public static class BillingReflection
     public static object Make(Type type, string text) =>
         TryMake(type, text) ?? throw new Xunit.Sdk.XunitException($"{type.Name} が試験の値 '{text}' を拒んだ（形は設計メモ 4.2 のとおりのはず）。");
 
+    /// <summary>
+    /// 相手の患者の識別情報（<c>ReceiptPatientIdentity</c>）を作る。性別は #1636 の A で足される（orca-adapter.md 4.1）ので、項目があれば入れ、なければ入れない。
+    /// <paramref name="sex"/> は <c>male</c>・<c>female</c>・null（相手が返さない）。項目がない版に性別を渡したら、実装がないとして落とす。
+    /// </summary>
+    public static object Identity(string? kana, DateOnly? birth, string? sex = null, Type? type = null)
+    {
+        type ??= Find("ReceiptPatientIdentity");
+        var ctor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
+        var hasSex = false;
+        var args = ctor.GetParameters().Select(p =>
+        {
+            var t = Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType;
+            if (t == typeof(string)) return kana;
+            if (t == typeof(DateOnly)) return (object?)birth;
+            if (t.Name != "ReceiptSex") throw new Xunit.Sdk.XunitException($"ReceiptPatientIdentity の引数 {t.Name} を作れない。");
+            hasSex = true;
+            if (sex is null) return null;
+            var name = sex == "male" ? "Male" : "Female";
+            return t.IsEnum ? Enum.Parse(t, name)
+                : t.GetProperty(name, BindingFlags.Public | BindingFlags.Static)?.GetValue(null) ?? t.GetField(name, BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+        }).ToArray();
+        if (sex is not null && !hasSex) throw new Xunit.Sdk.XunitException("ReceiptPatientIdentity に性別（ReceiptSex）がまだない（orca-adapter.md 4.1）。");
+        return ctor.Invoke(args);
+    }
+
     /// <summary>Guid から識別子の型を作る（<c>From</c> か Guid を受ける構築子）。</summary>
     public static object MakeId(Type type, Guid value)
     {

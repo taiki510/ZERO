@@ -59,6 +59,8 @@ public static class BillingLinkModule
         services.AddScoped<CorrectionOperations>();
         services.AddScoped<IEncounterBillingStatusSource>(sp => sp.GetRequiredService<SubmissionLedger>());
         services.AddScoped<AdapterInvoker>();
+        services.AddScoped<ReceiptPatientCheck>();
+        services.AddScoped<PatientLinkReviewOperations>();
         services.AddScoped<BillingOperations>();
         services.AddScoped<MedicalDataLedger>();
         services.AddScoped<MedicalDataOperations>();
@@ -89,6 +91,39 @@ public static class BillingLinkModule
         if (!services.IsService(typeof(IReceiptSystemAdapter)))
         {
             throw new InvalidOperationException("会計連携の部品（IReceiptSystemAdapter）が登録されていません。設定 BillingLink:Adapter を確かめてください（visit-flow.md 7.4）。");
+        }
+    }
+
+    /// <summary>
+    /// 起動時の確かめ（orca-adapter.md 4.5・5節。#1636）：模擬でない部品が、患者の照会などを省けると名乗る（照らしを黙って省く）か、照会の待ち時間が試行の期限より短い
+    /// （時間切れの直後に「ない」と読んで二重に登録する）なら、起動を止める。相手にはつながない。
+    /// </summary>
+    public static void EnsureAdapterTraits(IServiceProvider services, bool mock)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (mock)
+        {
+            return; // 模擬の相手は省いてよい。部品を作らない
+        }
+
+        EnsureAdapterTraits(services.GetRequiredService<IReceiptSystemAdapter>().DescribeTraits(), services.GetRequiredService<BillingLinkOptions>(), mock);
+    }
+
+    internal static void EnsureAdapterTraits(ReceiptSystemTraits traits, BillingLinkOptions options, bool mock)
+    {
+        if (mock)
+        {
+            return;
+        }
+
+        if (traits.AnyOptional)
+        {
+            throw new InvalidOperationException("会計連携の部品が、患者などの照会を省けるとしています。省けるのは模擬の相手だけです（orca-adapter.md 4.5）。");
+        }
+
+        if (options.InquiryHold < options.AttemptDeadline)
+        {
+            throw new InvalidOperationException($"{BillingLinkOptions.InquiryHoldKey} は試行の期限（{options.AttemptDeadline.TotalSeconds:0} 秒）以上にしてください。短い値は模擬の相手だけで使えます（orca-adapter.md 5節）。");
         }
     }
 
@@ -167,6 +202,9 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapPost("/patients/{patientId}/insurance-combination-links/{linkId}/removal", (PatientId patientId, string linkId, JsonElement body, InsuranceCombinationOperations ops, CancellationToken ct) => ops.RemoveAsync(patientId, linkId, body, ct))
             .RequireOperation(Operation.BillingOperate);
+        // レセコンの患者番号の重なりの一覧（orca-adapter.md 4.4。#1636）。患者の識別情報を返すが、レセコンの番号は返さない。この操作のままにしてよい理由は patients.md 5節の表。
+        api.MapGet("/billing/patient-link-reviews", (PatientLinkReviewOperations ops, CancellationToken ct) => ops.ListAsync(ct))
+            .RequireOperation(Operation.BillingOperateView);
         api.MapGet("/billing/insurance-link-reviews", (InsuranceCombinationOperations ops, CancellationToken ct) => ops.ReviewsAsync(ct))
             .RequireOperation(Operation.BillingOperateView);
         return api;

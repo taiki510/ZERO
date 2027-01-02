@@ -114,8 +114,8 @@ public abstract class Issue542Base : Issue434Base
         return new Case542(r, person, kana, birth);
     }
 
-    /// <summary>模擬の相手の患者の台帳に、患者番号の識別情報（氏名カナ・生年月日）を置く（<c>MockReceiptSystemControl.RegisterPatient</c>。設計メモ 14.7）。</summary>
-    protected void RegisterPatientAtReceipt(Guid tenant, string patientNumber, string kana, DateOnly birth)
+    /// <summary>模擬の相手の患者の台帳に、患者番号の識別情報（氏名カナ・生年月日。#1636 の A から性別も）を置く（<c>MockReceiptSystemControl.RegisterPatient</c>。設計メモ 14.7）。</summary>
+    protected void RegisterPatientAtReceipt(Guid tenant, string patientNumber, string kana, DateOnly birth, string? sex = null)
     {
         var control = Control();
         var method = control.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(m => m.Name == "RegisterPatient")
@@ -124,7 +124,7 @@ public abstract class Issue542Base : Issue434Base
         {
             "TenantId" => (object?)new TenantId(tenant),
             "ExternalPatientNumber" => BillingReflection.Make(p.ParameterType, patientNumber),
-            "ReceiptPatientIdentity" => Activator.CreateInstance(p.ParameterType, kana, birth),
+            "ReceiptPatientIdentity" => BillingReflection.Identity(kana, birth, sex, p.ParameterType),
             var other => throw new Xunit.Sdk.XunitException($"RegisterPatient の引数 {other} を結べない。"),
         }).ToArray();
         method.Invoke(control, args);
@@ -201,7 +201,7 @@ public abstract class Issue542Base : Issue434Base
     protected sealed record Inv(string Number, string? Group, DateOnly Date, string Department, long? Billed, long? Paid, long? Unpaid);
 
     /// <summary>台本の <c>Listed</c>：患者番号と識別情報（カナ・生年月日）は相手が返す値。null の識別情報は「欠けた応答」。</summary>
-    protected void Listed(string patientNumber, string? kana, DateOnly? birth, bool identity, IEnumerable<Inv> invoices, bool truncated = false)
+    protected void Listed(string patientNumber, string? kana, DateOnly? birth, bool identity, IEnumerable<Inv> invoices, bool truncated = false, string? sex = null)
     {
         var listType = BillingReflection.Find("ReceiptSettlementList");
         var invoiceType = BillingReflection.Find("ReceiptInvoice");
@@ -213,7 +213,7 @@ public abstract class Issue542Base : Issue434Base
         {
             var type = Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType;
             if (type.Name == "ExternalPatientNumber") return BillingReflection.Make(type, patientNumber);
-            if (type.Name == "ReceiptPatientIdentity") return identity ? Activator.CreateInstance(type, kana, birth) : null;
+            if (type.Name == "ReceiptPatientIdentity") return identity ? BillingReflection.Identity(kana, birth, sex, type) : null;
             if (type == typeof(bool)) return truncated;
             return array; // IReadOnlyList<ReceiptInvoice>
         }).ToArray();
