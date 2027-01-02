@@ -211,6 +211,16 @@ internal sealed class CorrectionOperations(
             return await RollbackAsync(refusal, ct);
         }
 
+        // 削除・取消も、応答のなかった直後は照会しない（orca-adapter.md 5節。来院・中途データと同じ決まり）。何も書かず、部品も呼ばない。
+        if (inquiry && state == Outcomes.Unknown)
+        {
+            var last = (await ledger.ReadAttemptsAsync(row.Encounter, row.Kind, ct)).Where(a => a.Submission == submissionId).Select(a => a.Attempt).LastOrDefault();
+            if (InquiryWait.Of(last, snapshot.Now, options.InquiryHold) is { } wait)
+            {
+                return await RollbackAsync(BillingOperations.TooEarly(wait, null), ct);
+            }
+        }
+
         if (!isCancellation && snapshot.LatestMedicalData?.Id != row.TargetId)
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "not-latest-generation",

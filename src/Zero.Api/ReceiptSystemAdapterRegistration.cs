@@ -15,6 +15,9 @@ internal static class ReceiptSystemAdapterRegistration
 
     private static readonly string[] MockEnvironments = ["Development", "Testing", "LocalCompose"];
 
+    /// <summary>設定で選んだ部品が模擬の相手か（起動時の確かめ <see cref="BillingLinkModule.EnsureAdapterTraits(IServiceProvider, bool)"/> に渡す。#1636）。</summary>
+    internal static bool IsMock(IConfiguration configuration) => string.Equals(configuration[AdapterKey], Mock, StringComparison.Ordinal);
+
     public static IServiceCollection AddReceiptSystemAdapter(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         var adapter = configuration[AdapterKey];

@@ -55,6 +55,7 @@ ReceptionModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<ISe
 RecordsModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 OrdersModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 BillingLinkModule.EnsureAdapterRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
+BillingLinkModule.EnsureAdapterTraits(app.Services, mock: ReceiptSystemAdapterRegistration.IsMock(app.Configuration));
 
 // 本番ではアプリ本体とは別の手順（--migrate）でスキーマを更新する。開発とテストでは起動時に更新してよい（移行用の接続で動く）。
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))

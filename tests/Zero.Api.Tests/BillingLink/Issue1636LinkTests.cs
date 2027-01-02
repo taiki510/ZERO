@@ -15,7 +15,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     // ---------- OR-01 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR01_all_three_items_match_links_as_matched_with_the_number_the_receipt_system_returned()
@@ -37,7 +36,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR01_the_mock_answers_from_its_patient_ledger_123_finds_0000123_and_the_visit_goes_out_with_the_returned_number()
@@ -58,7 +56,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData("124")]
     [InlineData("00124")]
     [InlineData("1230")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR01_a_patient_of_another_number_is_read_as_a_broken_answer_503_and_never_linked_even_when_the_identity_matches(string returned)
@@ -90,7 +87,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
 
     [Theory]
     [MemberData(nameof(Differences))]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR02_any_difference_or_missing_kana_stops_the_link_names_only_the_items_and_never_shows_the_other_patient(
@@ -112,7 +108,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR02_a_missing_birth_date_stops_the_link_as_not_comparable()
@@ -126,7 +121,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR02_the_comparison_uses_the_zero_patient_as_corrected_while_the_receipt_system_was_being_asked()
@@ -147,7 +141,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     // ---------- OR-03 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR03_an_unknown_number_is_409_and_not_linked_and_leaves_no_mismatch_audit()
@@ -168,7 +161,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData("Unknown", "MalformedResponse")]
     [InlineData("（例外）", null)]
     [InlineData("（null）", null)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR03_when_the_patient_cannot_be_asked_nothing_is_linked_503_and_a_later_try_works(string outcome, string? cause)
@@ -212,7 +204,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData("unknown", "male")]
     [InlineData("male", null)]
     [InlineData("unknown", null)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR04_when_only_the_sex_cannot_be_compared_the_link_needs_the_staff_confirmation_and_is_recorded(string zeroSex, string? receiptSex)
@@ -239,7 +230,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [Theory]
     [InlineData("male", "female")]
     [InlineData("female", "male")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR04_male_against_female_is_409_even_with_the_confirmation(string zeroSex, string receiptSex)
@@ -253,7 +243,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR04_a_different_birth_date_is_a_mismatch_even_when_the_sex_cannot_be_compared_and_was_confirmed()
@@ -271,7 +260,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     // ---------- OR-07 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR07_another_staff_linking_the_same_patient_while_the_receipt_system_is_asked_leaves_only_their_link()
@@ -288,7 +276,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [Theory]
     [InlineData("00123")]
     [InlineData("0000123")] // 文字は違うが、ゆるい形が同じ
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR07_another_patient_taking_the_same_number_while_the_receipt_system_is_asked_leaves_only_their_link(string taken)
@@ -304,7 +291,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR07_two_patients_linked_at_the_same_moment_with_two_spellings_of_one_number_leave_one_link()
@@ -343,7 +329,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData("00123", "123")]
     [InlineData("AB12", "ab12")]
     [InlineData("ab12", "Ab12")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR08_another_spelling_of_a_number_in_use_is_not_linked_to_a_second_patient(string existing, string typed)
@@ -382,7 +367,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData(Role.Nurse)]
     [InlineData(Role.Dietitian)]
     [InlineData(Role.Admin)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR11_a_role_that_may_not_link_gets_403_without_asking_the_receipt_system_and_the_denial_is_recorded(Role role)
@@ -404,7 +388,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-703")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR11_a_patient_of_another_clinic_is_404_without_asking_the_receipt_system()
@@ -427,7 +410,6 @@ public sealed class Issue1636LinkTests : Issue1636Base
     [InlineData("patient-number-mismatch")]
     [InlineData("patient-link-exists")]
     [InlineData("external-number-in-use")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     public async Task The_checks_that_exist_today_still_come_first_and_do_not_ask_the_receipt_system(string problem)
     {
@@ -454,7 +436,6 @@ public sealed class Issue1636RequiredInquiryTests : Issue1636Base
     protected override bool PatientInquiryRequired => true;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR03_not_supported_from_an_adapter_that_must_answer_is_503_for_linking_and_for_sending()

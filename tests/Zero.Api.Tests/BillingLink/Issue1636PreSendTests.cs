@@ -80,7 +80,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("md-resend", false)]
     [InlineData("md-resend", true)]
     [InlineData("md-new", false)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_a_different_or_not_comparable_patient_stops_every_send_before_anything_is_written_and_is_audited_with_the_encounter(string op, bool matched)
@@ -119,7 +118,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData("visit-send")]
     [InlineData("md-send")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_the_comparison_uses_the_current_zero_patient_not_the_one_at_linking(string op)
@@ -137,7 +135,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("visit-resend")]
     [InlineData("md-send")]
     [InlineData("md-resend")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_only_the_sex_not_being_comparable_does_not_stop_the_send(string op)
@@ -161,7 +158,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("md-send")]
     [InlineData("md-resend")]
     [InlineData("md-new")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-2")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_when_the_patient_cannot_be_asked_nothing_is_written_503_and_the_same_operation_works_later(string op)
@@ -196,7 +192,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("visit-resend")]
     [InlineData("md-send")]
     [InlineData("md-resend")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-2")]
     [Trait("Hazard", "HZ-107")]
     [Trait("Hazard", "HZ-106")]
@@ -235,7 +230,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-2")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_resending_a_visit_after_the_link_changed_or_was_removed_is_409_without_calling_the_receipt_system(bool removed)
@@ -262,7 +256,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_when_the_link_changes_while_the_patient_is_asked_the_new_number_is_asked_again_and_a_different_patient_stops_the_send()
@@ -281,7 +274,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_when_the_link_keeps_changing_while_the_patient_is_asked_the_send_stops_as_link_changed()
@@ -305,7 +297,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("visit-resend")]
     [InlineData("md-send")]
     [InlineData("md-resend")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR05_the_same_key_returns_the_current_state_before_the_patient_is_asked(string op)
@@ -327,7 +318,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData("visit-send")]
     [InlineData("md-send")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR05_two_requests_with_the_same_key_that_both_passed_the_first_check_send_once(string op)
@@ -354,7 +344,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData("visit-resend")]
     [InlineData("md-resend")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-2")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_the_automatic_resend_stops_once_for_a_different_patient_and_audits_once_as_the_system(string op)
@@ -382,7 +371,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData("visit-resend")]
     [InlineData("md-resend")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-2")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_the_automatic_resend_writes_nothing_while_the_patient_cannot_be_asked_and_sends_in_a_later_round(string op)
@@ -406,7 +394,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [Theory]
     [InlineData("visit_registration")]
     [InlineData("medical_data")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_sending_on_finalize_is_blocked_once_for_a_different_patient_at_the_step_that_found_it(string step)
@@ -427,7 +414,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR05_sending_on_finalize_waits_while_the_patient_cannot_be_asked_and_sends_later()
@@ -497,7 +483,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     [InlineData("visit-resend", Role.Nurse)]
     [InlineData("md-send", Role.Physician)]
     [InlineData("md-resend", Role.Dietitian)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR11_a_role_that_may_not_send_gets_403_without_asking_and_the_denial_is_recorded(string op, Role role)
@@ -524,7 +509,6 @@ public sealed class Issue1636PreSendTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-703")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR11_an_encounter_or_a_submission_of_another_clinic_is_404_without_asking()

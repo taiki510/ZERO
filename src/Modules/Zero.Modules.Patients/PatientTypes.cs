@@ -246,8 +246,10 @@ public readonly record struct PatientReadingKey
     public override string ToString() => "PatientReadingKey(***)";
 }
 
-/// <summary>患者の識別情報の鍵（今の版の読みの鍵と生年月日。どちらも欠けうる）。<see cref="ToString"/> は値を伏せる。</summary>
-public sealed record PatientIdentityKey(PatientReadingKey? Reading, DateOnly? BirthDate)
+/// <summary>
+/// 患者の識別情報の鍵（今の版の読みの鍵・生年月日・性別。読みの鍵と生年月日は欠けうる。性別は orca-adapter.md 4.1、#1636）。<see cref="ToString"/> は値を伏せる。
+/// </summary>
+public sealed record PatientIdentityKey(PatientReadingKey? Reading, DateOnly? BirthDate, Sex Sex)
 {
     public override string ToString() => "PatientIdentityKey(***)";
 }

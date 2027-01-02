@@ -52,7 +52,6 @@ public sealed class Issue1636OrderTests : Issue1636Base
     [Theory]
     [InlineData(1636)]
     [InlineData(20270102)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-106")]

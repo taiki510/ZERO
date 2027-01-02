@@ -36,7 +36,7 @@ internal sealed class MedicalDataOperations(
     IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
     IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, EncounterLedgerReader snapshots,
     IEncounterPrescriptionFacts prescriptionFacts, IEncounterDiseasesForBilling diseases, BillingActorContext actors, ILogger<MedicalDataOperations> logger,
-    IEncounterLabOrdersForBilling labOrders, INutritionRecordFacts nutritionFacts, IStaffDirectory staffDirectory, IPatientAccessAudit access)
+    IEncounterLabOrdersForBilling labOrders, INutritionRecordFacts nutritionFacts, IStaffDirectory staffDirectory, IPatientAccessAudit access, ReceiptPatientCheck patientCheck)
 {
     /// <summary>台帳の行の主体（職員の要求では職員、背景の処理では自動の種類。ADR-0038 決定4）。</summary>
     private BillingActor Actor => actors.Current;
@@ -80,7 +80,7 @@ internal sealed class MedicalDataOperations(
     }
 
     /// <summary>送る前の確かめ（6.1 の手順7a）で読んだ相手の中途データ。</summary>
-    internal sealed record PreSendList(ExternalPatientNumber Number, DateOnly ServiceDate, ReceiptDepartmentCode Department, IReadOnlyList<ReceiptMedicalDataEntry> Entries);
+    internal sealed record PreSendList(ExternalPatientNumber Number, DateOnly ServiceDate, ReceiptDepartmentCode Department, IReadOnlyList<ReceiptMedicalDataEntry> Entries, PatientAsked Patient);
 
     private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, MedicalDataSender sender, bool retried, PreSendList? preList, CancellationToken ct)
     {
@@ -202,13 +202,19 @@ internal sealed class MedicalDataOperations(
                 return ListUnavailable();
             }
 
-            return await SubmitCoreAsync(encounterId, body, sender, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed), ct);
+            return await SubmitCoreAsync(encounterId, body, sender, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed, await patientCheck.AskAsync(link.Number)), ct);
         }
 
         // 入り直しの後の結び付けの鍵が、抜けている間に読んだ一覧の鍵と違えば（付け替えなど）送らない（PR #465 の security の推奨）。
         if (!SameKey(preList, link.Number, link.ServiceDate, plan.Department))
         {
             return await RollbackAsync(VisitLinkChanged(), ct);
+        }
+
+        // 7b. 送る番号の患者が、この受付の患者か（orca-adapter.md 4.2、HZ-106）。番号は上の鍵の確かめで、照会した番号と同じ。
+        if (await patientCheck.PreSendRefusalAsync(preList.Patient, locked.PatientId, encounterId, ct) is { } otherPatient)
+        {
+            return otherPatient;
         }
 
         if (await ForeignCountAsync(preList, link.Number, link.ServiceDate, plan.Department, null, ct) is int foreign and > 0)
@@ -930,6 +936,12 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
         }
 
+        // 4e. 時間切れの送信の直後は照会しない（orca-adapter.md 5節、HZ-107）。何も書かず、部品も呼ばない。
+        if (inquiry && state.Wait is { } wait)
+        {
+            return await RollbackAsync(BillingOperations.TooEarly(wait, state), ct);
+        }
+
         // 4d. レセコンの受付の取消の結果を待つ間・結果が分からない間は、送り直しもしない（最初の送信の手順1a と同じ。12.6・12.13 の8。#1382、HZ-107）。
         // 4b より先に答える（4b の案内する新しい世代も、手順1a で断られる）。手順4 より後に置く（ほかの職員が送って受理・不明・送信中なら、そちらを答える。
         // 画面が「1つも送っていません」と書かないため）。4a の後の入り直しでも必ず通る。照会は中身を送らないので止めない。
@@ -969,12 +981,19 @@ internal sealed class MedicalDataOperations(
                 var listed = await invoker.ListMedicalDataAsync(new ReceiptMedicalDataQuery(tenant.Required, submission.Number, submission.ServiceDate, submission.Department));
                 return listed is null
                     ? ListUnavailable()
-                    : await RetryAsync(submissionId, body, mode, new PreSendList(submission.Number, submission.ServiceDate, submission.Department, listed), ct);
+                    : await RetryAsync(submissionId, body, mode,
+                        new PreSendList(submission.Number, submission.ServiceDate, submission.Department, listed, await patientCheck.AskAsync(submission.Number)), ct);
             }
 
             if (!SameKey(preList, submission.Number, submission.ServiceDate, submission.Department))
             {
                 return await RollbackAsync(VisitLinkChanged(), ct);
+            }
+
+            // 送る番号の患者が、この受付の患者か（orca-adapter.md 4.2、HZ-106）。
+            if (await patientCheck.PreSendRefusalAsync(preList.Patient, submission.Patient, submission.Encounter, ct) is { } otherPatient)
+            {
+                return otherPatient;
             }
 
             if (await ForeignCountAsync(preList, submission.Number, submission.ServiceDate, submission.Department, null, ct) is int foreign and > 0)

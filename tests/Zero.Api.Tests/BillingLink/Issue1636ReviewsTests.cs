@@ -29,7 +29,6 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR10_patients_sharing_one_number_are_listed_by_group_with_their_zero_identity_and_without_number_address_phone()
@@ -75,7 +74,6 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR10_only_the_current_link_of_each_patient_is_compared_and_links_of_the_same_moment_are_ordered_by_id()
@@ -97,7 +95,6 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-702")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR10_every_reading_leaves_one_audit_without_a_patient_even_for_no_group_and_nothing_is_shown_when_it_cannot_be_written()
@@ -128,7 +125,6 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR10_exactly_100_groups_are_not_truncated_101_are_and_a_group_of_three_is_never_cut()
@@ -158,7 +154,6 @@ public sealed class Issue1636ReviewsTests : Issue1636Base
     [InlineData(Role.Clerk, true)]
     [InlineData(Role.Dietitian, false)]
     [InlineData(Role.Admin, false)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task OR11_only_roles_that_may_view_billing_can_read_the_overlap_list(Role role, bool allowed)
     {

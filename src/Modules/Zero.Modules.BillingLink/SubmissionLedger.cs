@@ -42,6 +42,34 @@ internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? S
 
     /// <summary>中途データの状態のときだけ：「会計待ち」の印（marked・failed・not_tried。billing-medical-data.md 6.6）。</summary>
     public string? AwaitingBillingMark { get; init; }
+
+    /// <summary>送信が時間切れになった後、照会を待たせている間だけ（orca-adapter.md 5節）。待ちがなければ null。</summary>
+    public InquiryWait? Wait { get; init; }
+}
+
+/// <summary>
+/// 早すぎる照会を待たせる時間（orca-adapter.md 5節。#1636、HZ-107）：照会できる時刻と、応答を作った時点の残りの秒（端数は切り上げ）。
+/// 相手がまだ処理しているかもしれない間の照会は「ない」と答えうるので、その後に登録されると「届いていない」と示したままになる。
+/// </summary>
+internal sealed record InquiryWait(DateTimeOffset InquirableAt, int Seconds)
+{
+    /// <summary>応答が返らなかった原因だけ（応答が返っている malformed_response・duplicate_suspected などは待たせない）。</summary>
+    private static readonly string[] Unanswered =
+    [
+        BillingStatusRules.CauseCode(UnknownCause.Timeout), BillingStatusRules.CauseCode(UnknownCause.Transport), BillingStatusRules.CauseCode(UnknownCause.AdapterFault),
+    ];
+
+    /// <summary>最後の試行が相手に書く操作（mode = send）で、応答のない「不明」なら、試行の開始 + 待ち時間まで待たせる。DB の時計で比べる。過ぎていれば null。</summary>
+    public static InquiryWait? Of(LastAttempt? last, DateTimeOffset dbNow, TimeSpan hold)
+    {
+        if (last is not { Mode: AttemptModes.Send, Outcome: Outcomes.Unknown, UnknownCause: { } cause } || !Unanswered.Contains(cause))
+        {
+            return null;
+        }
+
+        var at = last.StartedAt + hold;
+        return at > dbNow ? new InquiryWait(at, (int)Math.Ceiling((at - dbNow).TotalSeconds)) : null;
+    }
 }
 
 /// <summary>
@@ -347,7 +375,12 @@ internal sealed class SubmissionLedger(
             var elsewhere = reader.GetBoolean(12);
             var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere, last?.DifferentItems,
                 last?.UnknownCause, last?.ErrorCode, last?.PartialRegistered);
-            states.Add(new LedgerState(encounter, submission, last, now, view) { LinkOwner = NullableString(reader, 14), AwaitingBillingMark = NullableString(reader, 17) });
+            states.Add(new LedgerState(encounter, submission, last, now, view) 
+            {
+                LinkOwner = NullableString(reader, 14),
+                AwaitingBillingMark = NullableString(reader, 17),
+                Wait = InquiryWait.Of(last, now, options.InquiryHold),
+            });
         }
 
         return states;
@@ -907,22 +940,68 @@ internal sealed class SubmissionLedger(
         return new CurrentLink(reader.GetGuid(0), number, reader.GetFieldValue<DateTimeOffset>(2), StaffId.From(reader.GetGuid(3)), reader.GetString(4));
     }
 
+    /// <summary>
+    /// 番号のゆるい形（orca-adapter.md 4.3。<see cref="ExternalPatientNumber.LooseForm"/> と同じ決まり）。列の名前は呼ぶ側が固定の文字列で置く（c.external_patient_number）。
+    /// </summary>
+    internal const string LooseNumberSql = "CASE WHEN c.external_patient_number ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(c.external_patient_number, '0'), ''), '0') ELSE lower(c.external_patient_number) END";
+
+    /// <summary>
+    /// その番号が、いまの対応のどれかで使われているか。文字が違っても同じ番号なら使われているとみなす（123 と 0000123。orca-adapter.md 4.3、HZ-106）。
+    /// </summary>
     public async Task<bool> NumberInUseAsync(ExternalPatientNumber number, CancellationToken ct)
     {
         await using var command = await CommandAsync(
-            "SELECT EXISTS (SELECT 1 FROM billing_link.patient_link_current WHERE tenant_id = @t AND external_patient_number = @n)", ct);
-        command.Parameters.AddWithValue("n", number.Value);
+            "SELECT EXISTS (SELECT 1 FROM billing_link.patient_link_current c WHERE c.tenant_id = @t AND " + LooseNumberSql + " = @n)", ct);
+        command.Parameters.AddWithValue("n", ExternalPatientNumber.LooseForm(number.Value));
         return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
-    /// <summary>対応の記録といまの対応を足す（M2.5 は確かめなし・付け替えなし）。返すのは対応の記録のID。</summary>
-    public async Task<Guid> InsertLinkAsync(PatientId patient, ExternalPatientNumber number, StaffId linkedBy, CancellationToken ct)
+    /// <summary>
+    /// 医療機関の患者番号の対応づけを1件ずつにする勧告ロック。書き方の違う同じ番号（123 と 0000123）は DB の一意の制約では止まらないので、
+    /// 使われていないことを確かめてから足すまでを、ほかの対応づけと重ねない（orca-adapter.md 4.3、OR-07）。トランザクションの終わりに外れる。
+    /// </summary>
+    public async Task LockPatientLinksAsync(CancellationToken ct)
+    {
+        await using var command = await CommandAsync("SELECT pg_advisory_xact_lock(hashtextextended('billing_link.patient_link:' || @t::text, 0))", ct);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// 書き方の違う同じ番号に2人以上が対応づいている、いまの対応のすべて（orca-adapter.md 4.4）。組の鍵（ゆるい形）は並べるためだけに使い、応答に出さない。
+    /// </summary>
+    public async Task<IReadOnlyList<OverlappingLink>> ListOverlappingLinksAsync(CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT n, link_id, patient_id, linked_at FROM (
+              SELECT x.*, count(*) OVER (PARTITION BY x.n) AS members FROM (
+                SELECT
+            """ + " " + LooseNumberSql + " AS n, " + """
+                       c.link_id, c.patient_id, l.linked_at
+                FROM billing_link.patient_link_current c
+                JOIN billing_link.patient_link l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
+                WHERE c.tenant_id = @t) x) y
+            WHERE members > 1
+            """, ct);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<OverlappingLink>();
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(new OverlappingLink(reader.GetString(0), reader.GetGuid(1), PatientId.From(reader.GetGuid(2)), reader.GetFieldValue<DateTimeOffset>(3)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 対応の記録といまの対応を足す（付け替えなし）。<paramref name="verification"/> は対応づけたときに相手の患者と照らしたか（orca-adapter.md 4.1・4.6）。返すのは対応の記録のID。
+    /// </summary>
+    public async Task<Guid> InsertLinkAsync(PatientId patient, ExternalPatientNumber number, StaffId linkedBy, string verification, CancellationToken ct)
     {
         var id = Guid.NewGuid();
         await using var command = await CommandAsync("""
             WITH link AS (
               INSERT INTO billing_link.patient_link (id, tenant_id, patient_id, external_patient_number, linked_by, verification)
-              VALUES (@id, @t, @p, @n, @by, 'not_verified') RETURNING id, tenant_id, patient_id, external_patient_number)
+              VALUES (@id, @t, @p, @n, @by, @v) RETURNING id, tenant_id, patient_id, external_patient_number)
             INSERT INTO billing_link.patient_link_current (tenant_id, patient_id, link_id, external_patient_number)
             SELECT tenant_id, patient_id, id, external_patient_number FROM link
             """, ct);
@@ -930,6 +1009,7 @@ internal sealed class SubmissionLedger(
         command.Parameters.AddWithValue("p", patient.Value);
         command.Parameters.AddWithValue("n", number.Value);
         command.Parameters.AddWithValue("by", linkedBy.Value);
+        command.Parameters.AddWithValue("v", verification);
         await command.ExecuteNonQueryAsync(ct);
         return id;
     }

@@ -325,8 +325,15 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkDepartmentLinked = Define("billing_link.department_linked", ChainKind.Audit);
     // 受付の結び付け（#429、docs/specs/billing-link-m3.md 6.2・6.4）。患者IDは結び付けた ZERO の受付の患者。レセコンの患者番号・氏名カナ・生年月日は入れない。
     public static readonly AuditAction BillingLinkReceiptVisitLinked = Define("billing_link.receipt_visit_linked", ChainKind.Audit, requiresPatient: true);
-    /// <summary>レセコンの受付の患者の識別情報が ZERO の患者と合わない・比べられないので止めた（誤った患者の対応を管理者が見つける手がかり。6.4）。</summary>
+    /// <summary>
+    /// レセコンの受付・患者の識別情報が ZERO の患者と合わない・比べられないので止めた（誤った患者の対応を管理者が見つける手がかり。6.4、orca-adapter.md 4.1・4.2）。
+    /// 送る前の照らしで止めたときは対象が受付。違った項目の名前・値は入れない。
+    /// </summary>
     public static readonly AuditAction BillingLinkReceiptIdentityMismatch = Define("billing_link.receipt_identity_mismatch", ChainKind.Audit, requiresPatient: true);
+    /// <summary>性別だけが比べられない患者を、職員が確かめて対応づけた（#1636、orca-adapter.md 4.1）。対象は対応の記録。</summary>
+    public static readonly AuditAction BillingLinkPatientLinkSexConfirmed = Define("billing_link.patient_link_sex_confirmed", ChainKind.Audit, requiresPatient: true);
+    /// <summary>レセコンの患者番号の重なりの一覧を見た（#1636、orca-adapter.md 4.4）。患者IDも対象もない。0組でも1件。</summary>
+    public static readonly AuditAction BillingLinkPatientLinkReviewsViewed = Define("billing_link.patient_link_reviews_viewed", ChainKind.Audit);
     /// <summary>受理・一致した照会を書くときに、ZERO の受付の側にすでに結び付けがあった（結び付けを足さず「不明」にした。6.2）。</summary>
     public static readonly AuditAction BillingLinkVisitLinkConflict = Define("billing_link.visit_link_conflict", ChainKind.Audit, requiresPatient: true);
     /// <summary>レセコンの受付の一覧を見た（示した ZERO の患者ごとに1行。対応のない行は件数の1行。6.4）。</summary>

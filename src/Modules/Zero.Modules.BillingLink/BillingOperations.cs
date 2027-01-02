@@ -26,7 +26,7 @@ internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
     BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, BillingActorContext actors, ILogger<BillingOperations> logger,
-    Zero.Modules.Orders.IEncounterDiseasesForBilling diseases)
+    Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, ReceiptPatientCheck patientCheck)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
@@ -158,13 +158,28 @@ internal sealed class BillingOperations(
         if (preList is null)
         {
             await unitOfWork.RollbackAsync(ct);
-            var listed = await ReadPreSendListAsync(summary.ServiceDate, ct);
+            var listed = await ReadPreSendListAsync(summary.ServiceDate, link.Number, ct);
             if (listed is null)
             {
                 return ListUnavailable();
             }
 
             return await SubmitCoreAsync(encounterId, body, retried, listed, ct);
+        }
+
+        // 5b. 照会した患者が、いま送る番号の患者か（照会している間に対応が変わったら、新しい番号で1回だけ読み直す。orca-adapter.md 4.2）。
+        if (preList.Patient.Number.Value != link.Number.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return preList.PatientReread
+                ? ReceiptPatientCheck.LinkChanged()
+                : await SubmitCoreAsync(encounterId, body, retried, preList with { Patient = await patientCheck.AskAsync(link.Number), PatientReread = true }, ct);
+        }
+
+        // 5c. 送る番号の患者が、この受付の患者か（照らすのは今の版。違えば何も書かない。HZ-106）。相手の受付の有無より先に見る（別の患者の受付を案内しない）。
+        if (await patientCheck.PreSendRefusalAsync(preList.Patient, encounterPatient, encounterId, ct) is { } otherPatient)
+        {
+            return otherPatient;
         }
 
         if (await ElsewhereAsync(preList, link.Number, summary.ServiceDate, department, ct) is { } elsewhere)
@@ -223,14 +238,14 @@ internal sealed class BillingOperations(
 
     // ---- 送る前の確かめ（billing-link-m3.md 6.1。ADR-0035 決定7） ----
 
-    /// <summary>送る前の確かめで読んだ相手の一覧（その日）。</summary>
-    private sealed record PreSendList(DateOnly ServiceDate, IReadOnlyList<ReceiptVisitListItem> Items);
+    /// <summary>送る前の確かめで読んだ相手の一覧（その日）と、送る番号の患者の照会の答え（orca-adapter.md 4.2）。<paramref name="PatientReread"/> は患者を読み直した後か（読み直しは1回だけ）。</summary>
+    private sealed record PreSendList(DateOnly ServiceDate, IReadOnlyList<ReceiptVisitListItem> Items, PatientAsked Patient, bool PatientReread);
 
-    /// <summary>トランザクションの外で、その日の相手の一覧を読む。読めなければ null（503 receipt-visit-list-unavailable）。</summary>
-    private async Task<PreSendList?> ReadPreSendListAsync(DateOnly serviceDate, CancellationToken ct)
+    /// <summary>トランザクションの外で、その日の相手の一覧と、送る番号の患者を読む。一覧を読めなければ null（503 receipt-visit-list-unavailable。患者は照会しない）。</summary>
+    private async Task<PreSendList?> ReadPreSendListAsync(DateOnly serviceDate, ExternalPatientNumber number, CancellationToken ct)
     {
         var outcome = await invoker.ListAsync(new ReceiptVisitListQuery(tenant.Required, serviceDate));
-        return outcome is ReceiptVisitListOutcome.Listed listed ? new PreSendList(serviceDate, listed.Items) : null;
+        return outcome is ReceiptVisitListOutcome.Listed listed ? new PreSendList(serviceDate, listed.Items, await patientCheck.AskAsync(number), PatientReread: false) : null;
     }
 
     /// <summary>
@@ -383,6 +398,18 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
         }
 
+        // 4e. 時間切れの送信の直後は照会しない（相手がまだ処理しているかもしれない。orca-adapter.md 5節、HZ-107）。何も書かず、部品も呼ばない。
+        if (inquiry && state.Wait is { } wait)
+        {
+            return await RollbackAsync(TooEarly(wait, state), ct);
+        }
+
+        // 4f. 送り直しは台帳の番号を送るので、その番号が患者のいまの対応でなければ送らない（対応がない場合を含む。4.2、HZ-106）。部品を呼ばず、何も書かない。照会は止めない。
+        if (!inquiry && (await ledger.FindCurrentLinkAsync(submission.Patient, ct))?.Number.Value != submission.Number.Value)
+        {
+            return await RollbackAsync(ReceiptPatientCheck.LinkChanged(), ct);
+        }
+
         // 4a. 送り直しの送る前の確かめ（6.1）。今の設定ではなく、送信の行に写した owner で分ける（ADR-0035 決定7。zero の行は、設定を receipt_system に
         // 変えた後でも確かめを通る）。外への呼び出しはトランザクションの外なので、まだ読んでいなければ取り消して読み、はじめから判定し直す。
         if (!inquiry && submission.Links.Owner == Owners.Zero)
@@ -390,8 +417,14 @@ internal sealed class BillingOperations(
             if (preList is null)
             {
                 await unitOfWork.RollbackAsync(ct);
-                var listed = await ReadPreSendListAsync(submission.ServiceDate, ct);
+                var listed = await ReadPreSendListAsync(submission.ServiceDate, submission.Number, ct);
                 return listed is null ? ListUnavailable() : await RetryAsync(submissionId, body, mode, listed, ct);
+            }
+
+            // 送る番号（台帳の行の番号）の患者が、この受付の患者か（orca-adapter.md 4.2）。番号は行の値なので、照会の間に変わらない。
+            if (await patientCheck.PreSendRefusalAsync(preList.Patient, submission.Patient, submission.Encounter, ct) is { } otherPatient)
+            {
+                return otherPatient;
             }
 
             if (await ElsewhereAsync(preList, submission.Number, submission.ServiceDate, submission.Department, ct) is { } elsewhere)
@@ -485,6 +518,11 @@ internal sealed class BillingOperations(
 
     /// <summary>時刻の秒を0にする（billing-link-m3.md 6.2.1）。</summary>
     internal static TimeOnly MinuteOf(TimeOnly time) => new(time.Hour, time.Minute, 0);
+
+    /// <summary>409 inquiry-too-early（今の状態と、照会できる時刻・残りの秒。orca-adapter.md 5節）。</summary>
+    internal static IResult TooEarly(InquiryWait wait, LedgerState? state) =>
+        Problem(StatusCodes.Status409Conflict, "inquiry-too-early", "レセコンがまだ処理しているかもしれません。少し待ってから照会してください", state,
+            new Dictionary<string, object?> { ["inquirableAt"] = wait.InquirableAt, ["inquiryWaitSeconds"] = wait.Seconds });
 
     internal static (string Code, string Title)? InquiryRefusal(BillingLinkStatusView view) => view.Status switch
     {
@@ -683,11 +721,11 @@ internal sealed class BillingOperations(
         // （#478 の臨床安全の必須1。「billing.operate だけを持つ職員は visit_cancellation の送信の状態を見ることはできる」）。
         var snapshot = await snapshots.ReadAsync(encounterId, ct);
         var cancellation = snapshot.Cancellation is { } c
-            ? FollowUpJson(c, snapshot.CancellationStatus!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.VisitCancellation, ct))
+            ? FollowUpJson(c, snapshot.CancellationStatus!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.VisitCancellation, ct), snapshot.Now)
             : null;
         var deletionRow = snapshot.LatestMedicalData is { } latest ? snapshot.DeletionOf(latest.Id) : null;
         var deletion = deletionRow is { } d
-            ? FollowUpJson(d, snapshot.DeletionStatus(snapshot.LatestMedicalData!)!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.MedicalDataDeletion, ct))
+            ? FollowUpJson(d, snapshot.DeletionStatus(snapshot.LatestMedicalData!)!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.MedicalDataDeletion, ct), snapshot.Now)
             : null;
 
         // 送った後に取消した病名の数（diseases.md 15.7 の4。名前・理由は返さない）。
@@ -720,15 +758,18 @@ internal sealed class BillingOperations(
     }
 
     /// <summary>取消・削除の送信（後追いの送信）の ID・状態・対象・最後の試行。送った中身（患者番号・理由）は入れない。</summary>
-    private static object FollowUpJson(SnapSubmission row, string status, IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)> attempts)
+    private object FollowUpJson(SnapSubmission row, string status, IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)> attempts, DateTimeOffset dbNow)
     {
         var last = attempts.Where(a => a.Submission.Value == row.Id).Select(a => a.Attempt).LastOrDefault();
+        var wait = status == Outcomes.Unknown ? InquiryWait.Of(last, dbNow, options.InquiryHold) : null;
         return new
         {
             submissionId = row.Id,
             targetSubmissionId = row.TargetId,
             status,
             needsInquiry = status == Outcomes.Unknown,
+            inquirableAt = wait?.InquirableAt,
+            inquiryWaitSeconds = wait?.Seconds,
             lastAttempt = last is null ? null : AttemptJson(last, BillingSubmissionId.From(row.Id)),
         };
     }
@@ -740,6 +781,9 @@ internal sealed class BillingOperations(
         previousAttemptNotDelivered = state.View.PreviousAttemptNotDelivered,
         rejectionCategory = BillingStatusRules.RejectionCode(state.View.RejectionCategory),
         needsInquiry = state.View.NeedsInquiry,
+        // 時間切れの送信の直後、照会を待たせている間だけ（orca-adapter.md 5節。待ちがなければ両方 null）。画面は時刻を inquirableAt で見せ、押せるかは残りの秒から数える。
+        inquirableAt = state.Wait?.InquirableAt,
+        inquiryWaitSeconds = state.Wait?.Seconds,
         sameDayVisitSubmittedElsewhere = state.View.SameDayVisitSubmittedElsewhere,
         submissionId = state.SubmissionId?.Value,
         lastAttempt = state.Last is null ? null : AttemptJson(state.Last, null),
@@ -797,9 +841,10 @@ internal sealed class BillingOperations(
         return json is null ? Results.Text("null", "application/json") : Results.Ok(json);
     }
 
-    public Task<IResult> LinkAsync(PatientId patientId, JsonElement body, CancellationToken ct) => LinkCoreAsync(patientId, body, retried: false, ct);
+    public Task<IResult> LinkAsync(PatientId patientId, JsonElement body, CancellationToken ct) => LinkCoreAsync(patientId, body, retried: false, null, ct);
 
-    private async Task<IResult> LinkCoreAsync(PatientId patientId, JsonElement body, bool retried, CancellationToken ct)
+    /// <param name="asked">相手の患者の照会の答え（orca-adapter.md 4.1）。null なら、足す手前でトランザクションを取り消して照会し、もう一度はじめから判定する。</param>
+    private async Task<IResult> LinkCoreAsync(PatientId patientId, JsonElement body, bool retried, PatientAsked? asked, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var banner = await patients.GetBannerAsync(patientId, ct);
@@ -809,9 +854,10 @@ internal sealed class BillingOperations(
         }
 
         // 形に合わない番号は 400。値は本文に写さない。全角を半角に直すのは画面だけで、サーバーは直さずに拒む。
-        var input = RequestBody.Read(body, "externalPatientNumber", "confirmedPatientNumber");
+        var input = RequestBody.Read(body, "externalPatientNumber", "confirmedPatientNumber", "sexNotComparedConfirmed");
         var numberText = input.String("externalPatientNumber", "レセコンの患者番号の形が正しくありません");
         var confirmedText = input.String("confirmedPatientNumber", "患者番号の形が正しくありません");
+        var sexConfirmed = input.Bool("sexNotComparedConfirmed", "性別を確かめた印の形が正しくありません");
         if (!ExternalPatientNumber.TryParse(numberText, out var number))
         {
             input.Errors["externalPatientNumber"] = ["レセコンの患者番号は英数字1〜20文字で入れてください"];
@@ -833,6 +879,12 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "patient-number-mismatch", "開いている患者と対応づけの患者が違います。患者を開き直してください"), ct);
         }
 
+        // 使われていないことを確かめてから足すまでを、ほかの対応づけと重ねない（書き方の違う同じ番号は、DB の一意の制約では止まらない。4.3）。
+        if (asked is not null)
+        {
+            await ledger.LockPatientLinksAsync(ct);
+        }
+
         if (await ledger.FindCurrentLinkAsync(patientId, ct) is not null)
         {
             return await RollbackAsync(LinkExists(), ct);
@@ -843,16 +895,38 @@ internal sealed class BillingOperations(
             return await RollbackAsync(NumberInUse(), ct);
         }
 
+        // 相手の患者の照会（トランザクションの外。接続もロックも持たない）。その間に別の職員が足したもの・患者の訂正を見落とさないよう、はじめから判定し直す。
+        if (asked is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return await LinkCoreAsync(patientId, body, retried, await patientCheck.AskAsync(number), ct);
+        }
+
+        var (refusal, comparison) = await patientCheck.JudgeAsync(asked, patientId, encounter: null, ct);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        // 性別だけが比べられない（ZERO が「その他」「不明」、相手が返さない）ときは、職員が確かめた印のある要求だけを通す。男女の違いは印があっても上で止まる。
+        var sexOnly = comparison is { OnlySexNotComparable: true };
+        if (sexOnly && !sexConfirmed)
+        {
+            return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "receipt-patient-sex-not-comparable",
+                "性別だけが比べられません。レセコンの画面で、この患者であることを確かめてください"), ct);
+        }
+
+        // 足すのは相手が返した番号（照会の番号を写さない。123 と 0000123 が同じ文字になる。4.3）。ゆるい形が同じなので、上の「使われている番号」の確かめはこの番号にも効く。
         Guid linkId;
         try
         {
-            linkId = await ledger.InsertLinkAsync(patientId, number, Staff, ct);
+            linkId = await ledger.InsertLinkAsync(patientId, asked.Call.Patient?.Number ?? number, Staff, comparison is { AllMatch: true } ? "matched" : "not_verified", ct);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
         {
             // 同じ患者・同じ番号の対応づけが同時に来た。やり直して 409 にする（エラーのログに出さない。visit-flow.md 6.0）。
             await unitOfWork.RollbackAsync(ct);
-            return await LinkCoreAsync(patientId, body, retried: true, ct);
+            return await LinkCoreAsync(patientId, body, retried: true, asked, ct);
         }
 
         recorder.Record(new AuditEvent(AuditAction.BillingLinkPatientLinked, AuditOutcome.Succeeded)
@@ -860,6 +934,15 @@ internal sealed class BillingOperations(
             Patient = patientId,
             Target = new AuditTarget(AuditTargetType.PatientLink, AuditTargetId.From(linkId)),
         });
+        if (sexOnly)
+        {
+            recorder.Record(new AuditEvent(AuditAction.BillingLinkPatientLinkSexConfirmed, AuditOutcome.Succeeded)
+            {
+                Patient = patientId,
+                Target = new AuditTarget(AuditTargetType.PatientLink, AuditTargetId.From(linkId)),
+            });
+        }
+
         var link = await ledger.FindCurrentLinkAsync(patientId, ct) ?? throw new InvalidOperationException("足した対応が見えません。");
         var json = await LinkJsonAsync(link, ct);
         await unitOfWork.CommitAsync(ct);

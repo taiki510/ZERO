@@ -187,6 +187,27 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     }
 
     /// <summary>
+    /// 患者の照会（orca-adapter.md 4.1・4.5。#1636）。答える元は会計の照会と同じ患者の台帳。桁を埋めない番号でも引け、返す番号は台帳の番号（123 で引いて 0000123 を返す）。
+    /// 台帳にない番号は既定で NotSupported（答えない）。<see cref="MockReceiptSystemControl.AnswerNotFoundForUnknownPatients"/> の後は NotFound。
+    /// </summary>
+    public Task<ReceiptPatientOutcome> FindPatientAsync(ReceiptPatientQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        cancellationToken.ThrowIfCancellationRequested(); // 合図の後に照会しない（10.3 の C9）
+        if (query.Patient.Value is null)
+        {
+            throw new ArgumentException("患者番号が検証を経ていません。", nameof(query));
+        }
+
+        var memory = For(query.Tenant);
+        memory.RegisterIfAbsent(_patientsForEveryTenant);
+        return Task.FromResult(memory.FindPatient(query.Patient));
+    }
+
+    /// <summary>省けること（4.5）。模擬の相手は、台帳にない患者の照会に答えない。医療機関の照会（#1636 の B）と保険の照らし（C）もまだ持たない。</summary>
+    public ReceiptSystemTraits DescribeTraits() => new(PatientInquiryOptional: true, InstitutionInquiryOptional: true, InsuranceOptional: true);
+
+    /// <summary>
     /// その医療機関で、ZERO の送信として受け付けた来院の写し（試験のコードからだけ使う）。レセコンの側で作った受付・故障で置いた受付は含めない
     /// （「模擬の相手に送信が届いたか」を数えるため。取り消した受付は、届いた記録として残す）。並びは診療日・通し番号の順。
     /// </summary>
@@ -285,6 +306,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         private readonly Dictionary<DateOnly, UnknownCause> _listFailures = [];
         private readonly HashSet<DateOnly> _placed = [];
         private readonly Dictionary<string, ReceiptPatientIdentity> _patients = new(StringComparer.Ordinal);
+        private bool _unknownPatientsNotFound;
         private readonly List<MockInvoice> _invoices = [];
         private KnownCodes? _known;
         private int _pending;
@@ -586,6 +608,33 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         }
 
         /// <summary>患者の台帳に識別情報を置く（同じ患者番号があれば置き換える。レセコンの患者登録を模す）。</summary>
+        /// <summary>台帳にない番号の照会に「いない」と答えるか（既定は「答えない」）。</summary>
+        public void AnswerNotFoundForUnknownPatients()
+        {
+            lock (_gate)
+            {
+                _unknownPatientsNotFound = true;
+            }
+        }
+
+        /// <summary>患者を台帳から引く。文字の同じ番号を先に、なければ書き方の違う同じ番号を見る。</summary>
+        public ReceiptPatientOutcome FindPatient(ExternalPatientNumber asked)
+        {
+            lock (_gate)
+            {
+                var number = _patients.ContainsKey(asked.Value)
+                    ? asked.Value
+                    : _patients.Keys.Order(StringComparer.Ordinal).FirstOrDefault(k => ExternalPatientNumber.TryParse(k, out var known) && known.IsSameNumberAs(asked));
+                if (number is null)
+                {
+                    return _unknownPatientsNotFound ? new ReceiptPatientOutcome.NotFound() : new ReceiptPatientOutcome.NotSupported();
+                }
+
+                _ = ExternalPatientNumber.TryParse(number, out var registered);
+                return new ReceiptPatientOutcome.Found(new ReceiptPatientRecord(registered, _patients[number]));
+            }
+        }
+
         public void RegisterPatient(string number, ReceiptPatientIdentity identity)
         {
             lock (_gate)

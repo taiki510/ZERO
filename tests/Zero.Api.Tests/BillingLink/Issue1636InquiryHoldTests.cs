@@ -108,7 +108,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     [InlineData("deletion", "Transport")]
     [InlineData("cancellation", "Timeout")]
     [InlineData("cancellation", "Transport")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR09_an_inquiry_right_after_an_unanswered_send_is_409_with_the_wait_and_works_when_the_wait_is_over(string kind, string cause)
@@ -138,7 +137,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     [InlineData("md", "MalformedResponse")]
     [InlineData("deletion", "MalformedResponse")]
     [InlineData("cancellation", "MalformedResponse")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR09_an_unknown_that_did_get_an_answer_can_be_inquired_at_once_and_both_fields_are_null(string kind, string cause)
@@ -151,7 +149,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR09_an_inquiry_that_itself_timed_out_does_not_make_the_next_inquiry_wait()
@@ -167,7 +164,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR09_pressing_twice_with_the_same_key_returns_the_current_state_and_not_too_early_even_while_a_resend_makes_others_wait()
@@ -189,7 +185,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
     public async Task OR09_while_waiting_a_resend_is_still_refused_and_an_accepted_send_has_no_wait()
@@ -205,7 +200,6 @@ public sealed class Issue1636InquiryHoldTests : Issue1636Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [Trait("Req", "REQ-703")]
     [Trait("Hazard", "HZ-107")]

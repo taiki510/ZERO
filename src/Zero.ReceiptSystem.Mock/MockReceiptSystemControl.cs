@@ -200,6 +200,9 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         _mock.For(tenant).RegisterPatient(patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(patient)), identity);
     }
 
+    /// <summary>その医療機関で、患者の台帳にない番号の照会に「その番号の患者はいない」と答える（既定は「照会に答えない」。orca-adapter.md 4.5）。</summary>
+    public void AnswerNotFoundForUnknownPatients(TenantId tenant) => _mock.For(tenant).AnswerNotFoundForUnknownPatients();
+
     /// <summary>
     /// 開発の環境の組み立てだけが使う：会計の結果の照会のときに、その患者・その日に伝票のない受付がちょうど1つなら、架空の金額（請求 1230 円・入金 1230 円・未収 0 円）で
     /// 会計を確定させる（開発の初期データの命令は別のプロセスで、模擬の記憶に伝票を足せないため。HTTP の口にしない。billing-link-m3.md 14.7）。

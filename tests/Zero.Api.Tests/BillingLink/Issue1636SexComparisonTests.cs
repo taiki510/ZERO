@@ -30,7 +30,6 @@ public sealed class Issue1636SexComparisonTests : Issue1636Base
     [InlineData("male", null, "match")]
     [InlineData("other", "male", "match")]
     [InlineData("unknown", "female", "match")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-108")]
     public async Task OR29_the_receipt_visit_list_shows_the_receipt_sex_and_a_sex_that_differs_is_a_mismatch(string zeroSex, string? receiptSex, string expected)
@@ -47,7 +46,6 @@ public sealed class Issue1636SexComparisonTests : Issue1636Base
     [Theory]
     [InlineData("link")]
     [InlineData("create")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-108")]
     public async Task OR29_a_receipt_visit_whose_sex_alone_differs_cannot_be_linked_or_turned_into_an_encounter(string op)
@@ -86,7 +84,6 @@ public sealed class Issue1636SexComparisonTests : Issue1636Base
     [InlineData("female", "patient_mismatch")]
     [InlineData("male", "found")]
     [InlineData(null, "found")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-510-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task OR29_the_settlement_inquiry_reads_a_different_sex_as_another_patient_and_cannot_be_settled(string? receiptSex, string expected)
