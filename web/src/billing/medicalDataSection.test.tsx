@@ -148,7 +148,7 @@ function scene(o: Scene = {}) {
 }
 
 const permissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate']
-const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions, idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions, idleTimeoutSeconds: 600, environment: null }
 
 const workspace = (session: Session) => <Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />
 

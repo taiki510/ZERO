@@ -20,10 +20,10 @@ internal static class StaffListEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
-        api.MapGet("/admin/staff", ListAsync).RequireOperation(Operation.StaffRead);
-        api.MapGet("/admin/staff/export", ExportAsync).RequireOperation(Operation.StaffRead);
-        api.MapGet("/admin/privileges", PrivilegesAsync).RequireOperation(Operation.StaffRead);
-        api.MapGet("/admin/privileges/export", ExportPrivilegesAsync).RequireOperation(Operation.StaffRead);
+        api.MapGet("/admin/staff", ListAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        api.MapGet("/admin/staff/export", ExportAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        api.MapGet("/admin/privileges", PrivilegesAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        api.MapGet("/admin/privileges/export", ExportPrivilegesAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
     }
 
     private static UserId Me(HttpContext context) => SessionClaims.Read(context.User)!.Value.User;

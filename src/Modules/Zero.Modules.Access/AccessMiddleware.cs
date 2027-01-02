@@ -17,6 +17,8 @@ namespace Zero.Modules.Access;
 /// 進まずに断る。対象は AllowAnonymous の目印のないすべての口（session-user-match.md 3.2節。口ごとに付けないので、付け忘れない）。</item>
 /// <item>セッションの状態（業務画面に進める・ロック中・新しいパスワードが要る）と、いまの職種を認証情報に足す。認可はこれで決める
 /// （職種は要求ごとに DB から読むので、変更は次の要求から効く。REQ-701 の3）。</item>
+/// <item>戻した環境の見直しの間（門が閉じていて、見直し役として入っている）は、目印（<see cref="AllowedWhileReviewingMetadata"/>）のない口を 403 で断る
+/// （docs/specs/db-backup-restore.md 6.2）。対象は AllowAnonymous の目印のないすべての口。</item>
 /// <item>業務のAPIの要求（無操作の時刻を進めない目印のないもの）なら、無操作の時刻を進める。</item>
 /// <item>ログインの入口以外では、いまの医療機関（<see cref="ITenantContext"/>）を Cookie の医療機関に設定する。</item>
 /// </list>
@@ -56,6 +58,11 @@ internal static class AccessMiddleware
                 await ScreenUserClaim.Refuse(context, check, cookie.User).ExecuteAsync(context);
                 return;
             }
+            else if (validated.Environment is { Reviewing: true } && endpoint is not null && !anonymous && endpoint.Metadata.GetMetadata<AllowedWhileReviewingMetadata>() is null)
+            {
+                await StaffDoorEndpoints.NotOpen().ExecuteAsync(context);
+                return;
+            }
             else
             {
                 context.User = WithState(context.User, validated);
@@ -83,6 +90,15 @@ internal static class AccessMiddleware
         identity.AddClaim(new Claim(SessionClaims.LoginId, session.LoginId.Value));
         identity.AddClaim(new Claim(SessionClaims.DisplayName, session.DisplayName));
         identity.AddClaim(new Claim(SessionClaims.IdleSeconds, ((int)session.IdleLockAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture)));
+        if (session.Environment is { } environment)
+        {
+            identity.AddClaim(new Claim(SessionClaims.EnvironmentPhase, environment.Reviewing ? EnvironmentNotice.ReviewingPhase : EnvironmentNotice.OpenPhase));
+            if (environment.RestoredTo is { } restoredTo)
+            {
+                identity.AddClaim(new Claim(SessionClaims.EnvironmentRestoredTo, restoredTo.ToString("O", CultureInfo.InvariantCulture)));
+            }
+        }
+
         // 職種は業務画面に進めるセッションにだけ足す（ロック中・新しいパスワードが要る間は、どの操作も行えない）。
         if (session.State == SessionState.Active)
         {

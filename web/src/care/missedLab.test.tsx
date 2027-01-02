@@ -61,7 +61,7 @@ function serve(server: Server) {
 }
 
 const nurse: Session = {
-  userId: 'dev-nurse', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600,
+  userId: 'dev-nurse', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600, environment: null,
   permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read', 'record.history.read.view', 'specimen.collect.view'],
 }
 const squeeze = (t: string | null) => (t ?? '').replace(/\s+/g, '')

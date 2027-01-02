@@ -36,7 +36,7 @@ type Held = { readonly kind: 'active' | 'locked' | 'passwordChange'; readonly us
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const pending = (user: User) => ({ userId: user.userId, tenantCode: user.tenantCode })
-const sessionBody = (user: User) => ({ ...user, staffId: `staff-${user.tenantCode}-${user.userId}`, roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view'], idleTimeoutSeconds: 600 })
+const sessionBody = (user: User) => ({ ...user, staffId: `staff-${user.tenantCode}-${user.userId}`, roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view'], idleTimeoutSeconds: 600, environment: null })
 const stateReply = (held: Held) => {
   if (held === null) return new Response('', { status: 401 })
   if (held.kind === 'locked') return json({ locked: true, ...pending(held.user) })

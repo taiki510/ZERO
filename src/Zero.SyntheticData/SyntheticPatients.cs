@@ -122,6 +122,8 @@ internal static class SyntheticPatients
                 case PatientRegistrationKind.RequestIdReused:
                     total = total.Plus(new SyntheticRunResult(0, 0, 1));
                     continue; // 患者が入っていないので、保険・アレルギーも付けない
+                case PatientRegistrationKind.PatientNumberNotConfirmed:
+                    throw new InvalidOperationException("この医療機関では、患者番号の確かめが終わっていないため、患者を登録できません（戻した環境か、取り込んだ医療機関です）。--confirm-patient-number で開けてから使ってください。");
                 default:
                     // 生成器の規則が登録の入力の検査と食い違っている（試験 T2 が落ちるはずの誤り）。値は出さない。
                     throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"生成した {patient.Index} 件目が登録の入力の検査を通りません。"));

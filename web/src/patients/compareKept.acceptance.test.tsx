@@ -101,7 +101,7 @@ const followUpsOf = (k: Key): Json => ({ patientId: k, openCount: 1, openExplain
 // ───────── 偽のサーバー（セッションのロックを含む） ─────────
 
 const session: Session = {
-  userId: 'clerk-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['clerk'], idleTimeoutSeconds: 600,
+  userId: 'clerk-01', tenantCode: 'kakuu-01', displayName: '試験 職員', roles: ['clerk'], idleTimeoutSeconds: 600, environment: null,
   permissions: [
     'patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view', 'allergy.record.view', 'allergy.record.food.view', 'allergy.record', 'allergy.record.food',
     'insurance.record.view', 'insurance.record', 'appointment.manage.view', 'appointment.manage', 'care.task.read', 'care.enrollment.manage',

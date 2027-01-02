@@ -167,7 +167,7 @@ export const closesOf = (calls: Call[]) => calls.filter((c) => c.method === 'POS
 const care = ['care.task.read', 'care.extraction.run', 'care.task.handle', 'patient.basic.read']
 const clinic = ['appointment.manage', 'appointment.manage.view', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view']
 export const nurse: Session = {
-  userId: 'dev-nurse-02', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600, permissions: [...care, ...clinic, 'care.enrollment.manage', 'record.history.read.view'],
+  userId: 'dev-nurse-02', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600, environment: null, permissions: [...care, ...clinic, 'care.enrollment.manage', 'record.history.read.view'],
 }
 export const physician: Session = { ...nurse, userId: 'dev-physician', displayName: '試験 医師A', roles: ['physician'] }
 export const clerk: Session = { ...nurse, userId: 'dev-clerk', displayName: '試験 医事A', roles: ['clerk'], permissions: [...care, ...clinic] }

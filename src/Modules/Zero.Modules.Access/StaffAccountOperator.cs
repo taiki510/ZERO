@@ -78,6 +78,7 @@ internal static class StaffAccountOperator
         RunAsync(ownerConnectionString, tenant, locked: false, async work =>
         {
             var (target, others) = await work.LoadRecoveryAsync(loginId, suspend, cancellationToken);
+            await StaffDoor.RequireRecoveryOrOpenAsync(work.UnitOfWork, tenant, target.User.Id, cancellationToken);
             return (target.Person, (IReadOnlyList<Person>)others.Select(o => o.Person).ToList());
         }, cancellationToken);
 
@@ -150,6 +151,7 @@ internal static class StaffAccountOperator
         return await RunAsync(ownerConnectionString, tenant, locked: true, async work =>
         {
             var ((user, person), others) = await work.LoadRecoveryAsync(loginId, suspend, cancellationToken);
+            var door = await StaffDoor.RequireRecoveryOrOpenAsync(work.UnitOfWork, tenant, user.Id, cancellationToken);
             if (PasswordPolicy.Validate(password, user.LoginId, user.DisplayName) is { } weak)
             {
                 throw new InvalidOperationException(weak + "何も変えていません。");
@@ -196,6 +198,9 @@ internal static class StaffAccountOperator
                     already.Add(before);
                 }
             }
+
+            // 戻した環境の門が閉じている間に戻した管理者は、この回の見直し役として入れる（db-backup-restore.md 6.2、#1643）。
+            await door.RecordReviewerAsync(work.UnitOfWork, tenant, user.Id, cancellationToken);
 
             // 戻した人は使える管理者なので、ここで止めた人が管理者でも、使える管理者は0人にならない（4.2 の1）。
             await work.CommitAsync(cancellationToken);

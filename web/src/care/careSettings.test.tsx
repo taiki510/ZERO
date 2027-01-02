@@ -361,7 +361,7 @@ describe('#1057 継続管理の日数の設定', () => {
     ['dietitian', ['patient.basic.read', 'care.task.read'], false],
   ])('行き先の「継続管理の設定」は settings.read があるときだけ（%s）', async (role, permissions, shown) => {
     server()
-    const session = { userId: 'dev-x', displayName: '試験 職員', roles: [role], permissions, idleTimeoutSeconds: 600 } as Session
+    const session = { userId: 'dev-x', displayName: '試験 職員', roles: [role], permissions, idleTimeoutSeconds: 600, environment: null } as Session
     render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
     await act(async () => {})
     const nav = within(screen.getByRole('navigation', { name: '業務の行き先' }))

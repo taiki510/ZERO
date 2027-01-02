@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Zero.Kernel;
@@ -14,6 +15,9 @@ public static class TenancyModule
 {
     /// <summary>このモジュールが所有するDBスキーマ。</summary>
     public const string Schema = "tenancy";
+
+    /// <summary>追記だけの表（起動時の確かめ <c>DatabaseRoleGuard</c> が使う）。医療機関を作った場所（<see cref="TenantEnvironment"/>、#1643）。アプリは読むだけで、INSERT も持たない。</summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables = ["tenancy.tenant_origin"];
 
     /// <summary>表示名の長さの上限。</summary>
     public const int DisplayNameMaxLength = 100;
@@ -56,7 +60,7 @@ public static class TenancyModule
         db.Tenants.Add(record);
         try
         {
-            await db.SaveChangesAsync(cancellationToken);
+            await SaveCreatedAsync(db, record.Id, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -122,6 +126,32 @@ public static class TenancyModule
     {
         await using var db = CreateOwnerContext(ownerConnectionString);
         return await db.Tenants.AsNoTracking().Select(t => t.Code).ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 新しく作る医療機関の行と、作った場所の行（<see cref="TenantOrigins"/>）を、1つのトランザクションで残す（docs/specs/db-backup-restore.md 5.2）。
+    /// 取り込む医療機関の分は <see cref="TenantImports.CreateInactiveTenantAsync"/> が書く。ほかの道で作った医療機関は行を持たず、門が閉じる。
+    /// </summary>
+    private static async Task SaveCreatedAsync(TenancyDbContext db, TenantId tenant, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await TenantOrigins.RecordAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(), tenant, TenantOrigins.Created, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>運用者のコマンド：すべての医療機関（無効のものも含む）を、コードの順に返す。呼ぶ側のトランザクションで読む（<c>--begin-recovery</c>）。</summary>
+    public static async Task<IReadOnlyList<(TenantId Id, string Code)>> ListTenantsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT id, code FROM tenancy.tenant ORDER BY code", connection, transaction);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var tenants = new List<(TenantId, string)>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            tenants.Add((new TenantId(reader.GetGuid(0)), reader.GetString(1)));
+        }
+
+        return tenants;
     }
 
     internal static TenancyDbContext CreateOwnerContext(string ownerConnectionString)

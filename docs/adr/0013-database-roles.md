@@ -63,8 +63,10 @@
 | `zero_app_login` | パスワードを受け取ったときだけする | `zero_app` と同じ | `zero_app` の一員であることだけ。自分では何も所有せず、直接の権限も持たない | アプリの実行 |
 | `zero_purge` | しない | `zero_app` と同じ | 破棄用の関数の実行権限と、DBへの CONNECT だけ（本番前に作る） | ― |
 | `zero_purge_login` | パスワードを受け取ったときだけする | `zero_app` と同じ | `zero_purge` の一員であることだけ | 破棄の手順（本番前に作る） |
+| `zero_backup`（#1643 で追加） | パスワードを受け取ったときだけする | `zero_app` と同じ。ただし **BYPASSRLS**。`default_transaction_read_only = on` | 既定の役割 `pg_read_all_data` の一員であることと、DBへの CONNECT だけ。書き込みと `SECURITY DEFINER` の関数の実行の権限は持たない | バックアップを取るだけ（`docs/specs/db-backup-restore.md` 3.2）。アプリ・移行・復元には使わない |
 
 - 実行用の利用者（`zero_app_login`）は、どの表の所有者でもなく、`zero_owner` の一員でもなく、`BYPASSRLS` を持たない。属性は一員になっても受け継がれない（P2）ので、ログインする利用者そのものに付いていないことを確かめる。
+- （#1643 で追加）`zero_backup` だけが `BYPASSRLS` を持つ。行単位のセキュリティが効いたまま写しを取ると、行が黙って欠けるため。守りの本体は、書き込みの権限を1つも持たないこと（`default_transaction_read_only` は接続の側で外せるので、念のための設定）。全医療機関の患者の情報を読める資格情報になるので、アプリの構成に入っていたら起動を止める。
 - 所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` のように、選択肢をすべて明示して作る（P12）。`zero_purge_login` も同じ。`SET FALSE` にするのは、受け皿の役割に `SET ROLE` で切り替える必要がないため。（ADR-0069 で足した：`zero_owner` を `zero_app` の一員にする。`ADMIN FALSE, INHERIT FALSE, SET TRUE`。医療機関の取り込みで、所有者から弱い役割へ切り替えるためだけに使う。）
 - ログインする役割は、パスワードを受け取らなかったときは `NOLOGIN` にする。パスワードを付けないだけでは、認証の方式が `trust` の経路（公式の PostgreSQL のコンテナの中のソケット接続など）からログインできてしまう（P14）。
 - 権限は、ログインしない役割（`zero_app`、`zero_purge`）に与え、ログインする利用者はその一員にする。資格情報を入れ替えるとき（NFR-046）や、将来、外部連携やAIの処理を別のプロセスに分けたとき（ADR-0002）に、移行ファイルの権限を書き換えずに、ログインする利用者だけを足し替えられるようにするため。
@@ -74,10 +76,10 @@
 
 アプリに管理用の手順 `--bootstrap-db` を設け、管理用の接続で次を行う。何度実行しても同じ結果になるように作る。手順の順番とテストでの動かし方は設計メモ 3.2・6.1 に書く。
 
-- 対象のDBの所有者（`pg_database.datdba`）が、ここで作るロール（`zero_owner`、`zero_app`、`zero_app_login`、`zero_purge`、`zero_purge_login`）のどれかなら、何も変えずに止める。DBの所有者は `pg_database_owner` の一員として扱われ、DB単位の設定の変更とDBの削除ができる（P15・P16）。マネージドの PostgreSQL では `CREATE DATABASE zero OWNER <アプリの利用者>` がよくある手順なので、ここで気づけるようにする。
+- 対象のDBの所有者（`pg_database.datdba`）が、ここで作るロール（`zero_owner`、`zero_app`、`zero_app_login`、`zero_backup`、`zero_purge`、`zero_purge_login`）のどれかなら、何も変えずに止める。DBの所有者は `pg_database_owner` の一員として扱われ、DB単位の設定の変更とDBの削除ができる（P15・P16）。マネージドの PostgreSQL では `CREATE DATABASE zero OWNER <アプリの利用者>` がよくある手順なので、ここで気づけるようにする。
 - 上のロールがなければ作り、属性を表のとおりにそろえる（既にあれば `ALTER ROLE` で直す）。
-- 所属を上のとおりにそろえる。それ以外の所属（`pg_` で始まる既定の役割への所属を含む）があれば取り除く。
-- そのDBで `PUBLIC` の権限を取り消す（`REVOKE ALL ON DATABASE … FROM PUBLIC`、一時表の作成 `TEMPORARY` を含む。P3）。`zero_owner`・`zero_app`（`zero_purge` を作ったら `zero_purge` も）に CONNECT、`zero_owner` に CREATE（スキーマを作るため）を与える。TEMPORARY は誰にも与えない。`zero_app`・`zero_purge` には CREATE も与えない。
+- 所属を上のとおりにそろえる。それ以外の所属（`pg_` で始まる既定の役割への所属を含む。`zero_backup` の `pg_read_all_data` だけを除く。#1643）があれば取り除く。
+- そのDBで `PUBLIC` の権限を取り消す（`REVOKE ALL ON DATABASE … FROM PUBLIC`、一時表の作成 `TEMPORARY` を含む。P3）。`zero_owner`・`zero_app`（`zero_purge` を作ったら `zero_purge` も。#1643 から `zero_backup` も）に CONNECT、`zero_owner` に CREATE（スキーマを作るため）を与える。TEMPORARY は誰にも与えない。`zero_app`・`zero_purge` には CREATE も与えない。
 - `public` スキーマの `PUBLIC` の権限を取り消す（`REVOKE ALL ON SCHEMA public FROM PUBLIC`。新しいDBでは CREATE は既定でないが、古い版から上げたDBに備えて明示する。P7）。
 - ログインする利用者のパスワードは、環境変数またはファイルで受け取ったときだけ設定する。平文をサーバーの記録に残さないよう、SCRAM の検証子に変換してから送る（実装で確かめる。できなければ、パスワードの設定はこの手順から外し、運用の手順にする）。
 
@@ -165,6 +167,7 @@
 | `ConnectionStrings:Zero` | 通常の起動 | `zero_app_login` |
 | `ConnectionStrings:ZeroMigration` | `--migrate`、開発とテストの起動時の移行（`Database:MigrateOnStartup`） | `zero_owner` |
 | `ConnectionStrings:ZeroAdmin` | `--bootstrap-db` | 管理用 |
+| `ConnectionStrings:ZeroBackup`（#1643。名前だけを先に決めた） | バックアップのスクリプト（分2で作る）。アプリの構成に入っていたら起動を止める | `zero_backup` |
 
 | 環境 | 渡し方 |
 | --- | --- |

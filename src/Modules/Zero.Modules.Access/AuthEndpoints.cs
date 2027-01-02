@@ -68,18 +68,18 @@ internal static class AuthEndpoints
         auth.MapPost("/login", LoginAsync).AllowAnonymous().RequireLoginSourceLimit(api.ServiceProvider)
             .WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance);
         auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
-        auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance).AllowWhileReviewing();
 
         // 画面で入力などの操作が続いていることを知らせ、無操作の時刻を進める（authentication.md 3.3節の5）。業務画面に進めるセッションだけ
         // （既定の方針）。ロック中は 403 で、時刻も進めない。
-        auth.MapPost("/activity", () => Results.NoContent());
-        auth.MapPost("/password", ChangePasswordAsync).RequireAuthorization(PasswordChangePolicy);
-        auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy);
-        auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy);
-        api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy);
+        auth.MapPost("/activity", () => Results.NoContent()).AllowWhileReviewing();
+        auth.MapPost("/password", ChangePasswordAsync).RequireAuthorization(PasswordChangePolicy).AllowWhileReviewing(); // 見直し役は仮のパスワードで入るので、変更を通さないと見直しへ進めない
+        auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy).AllowWhileReviewing();
+        auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy).AllowWhileReviewing();
+        api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy).AllowWhileReviewing();
 
         // パスワードを変えずに、失敗のロックだけを解く（#146、authentication.md 12.6節）。
-        api.MapPost("/admin/users/{userId}/unlock", UnlockAsync).RequireAuthorization(AdminPolicy);
+        api.MapPost("/admin/users/{userId}/unlock", UnlockAsync).RequireAuthorization(AdminPolicy).AllowWhileReviewing();
     }
 
     /// <summary>GET・HEAD・OPTIONS 以外の要求で、偽造リクエスト対策のトークンを確かめる（まとまりに付ける既定の確かめ）。</summary>
@@ -139,6 +139,7 @@ internal static class AuthEndpoints
         var state = user.FindFirstValue(SessionClaims.State);
         var loginId = user.FindFirstValue(SessionClaims.LoginId);
         var tenantCode = user.FindFirstValue(SessionClaims.TenantCode);
+        var environment = SessionClaims.Environment(user);
         return state switch
         {
             SessionClaims.ActiveState => Results.Ok(new
@@ -152,8 +153,17 @@ internal static class AuthEndpoints
                 // 並びは職種の定義の順（医師・看護師・管理栄養士・医事職員・管理者）。職種のない利用者は空。ロック中の応答には含めない。
                 roles = SessionRoleNames(SessionClaims.Roles(user)),
                 // 画面の出し分けの補助（ADR-0005）。サーバーは要求ごとに操作の認可をかける。職種のない利用者は空（NFR-008 の3）。
-                permissions = OperationPolicy.StaticPermissions(SessionClaims.Roles(user)),
+                // 戻した環境の見直しの間は、見直しに要る権限だけにする（db-backup-restore.md 6.2）。
+                permissions = environment is { Reviewing: true }
+                    ? StaffDoorEndpoints.Reviewing(OperationPolicy.StaticPermissions(SessionClaims.Roles(user)))
+                    : OperationPolicy.StaticPermissions(SessionClaims.Roles(user)),
                 idleTimeoutSeconds = int.Parse(user.FindFirstValue(SessionClaims.IdleSeconds)!, System.Globalization.CultureInfo.InvariantCulture),
+                // 戻した環境であることと、その時点 T（authentication.md 7.1節、#1643）。始めからの環境でも項目を省かず null を返す（画面が、古いサーバーと見分ける）。
+                environment = environment is null ? null : new
+                {
+                    phase = environment.Reviewing ? EnvironmentNotice.ReviewingPhase : EnvironmentNotice.OpenPhase,
+                    restoredTo = environment.RestoredTo,
+                },
             }),
             SessionClaims.LockedState => Results.Ok(new { locked = true, userId = loginId, tenantCode }),
             SessionClaims.PasswordChangeState => Results.Json(new { passwordChangeRequired = true, userId = loginId, tenantCode }, statusCode: StatusCodes.Status403Forbidden),
@@ -209,7 +219,7 @@ internal static class AuthEndpoints
             {
                 // 匿名の利用者に結びついたトークンを渡す（前のセッションを終えていても、次のログインで使える。#234）。
                 IssueRequestToken(context);
-                return LoginFailed();
+                return outcome is LoginOutcome.EnvironmentNotOpen ? StaffDoorEndpoints.NotOpen() : LoginFailed();
             }
 
             familiar.Remember(key, source, success.SucceededAt);
@@ -268,7 +278,7 @@ internal static class AuthEndpoints
         });
 
         var state = success.Kind == SessionKind.Full ? SessionState.Active : SessionState.PasswordChangeRequired;
-        context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.Staff, success.Roles, success.IdleLockAfter));
+        context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.Staff, success.Roles, success.IdleLockAfter, success.Environment));
         IssueRequestToken(context);
     }
 

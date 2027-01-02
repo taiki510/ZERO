@@ -20,7 +20,7 @@ afterEach(() => {
 })
 
 const patient = { patientId: 'p-1', patientNumber: '0000215', name: '架空　夏男', nameKana: 'カクウ　ナツオ', birthDate: '1961-07-02', sex: 'male', age: 65, hasSameKana: false } as unknown as PatientDetail
-const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看子', roles: ['nurse'], permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'], idleTimeoutSeconds: 600 }
+const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看子', roles: ['nurse'], permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'], idleTimeoutSeconds: 600, environment: null }
 const target = { followUpId: 'f-1', name: '電話で連絡', memo: '架空のメモ', state: 'pending', instructedBy: { staffId: 'd-1', displayName: '架空 一郎' }, instructedAt: '2026-12-16T06:05:00Z', collectedOn: '2026-12-14' }
 const WAITING = '検体の確かめ待ち（医師）'
 const UNDONE = '同じ検体かもしれない結果の取消あり'

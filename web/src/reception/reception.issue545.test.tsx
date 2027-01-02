@@ -227,7 +227,7 @@ function fakeServer(server: Server) {
 const physicianPermissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view']
 
 function session(roles: string[], permissions: string[]): Session {
-  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600 }
+  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600, environment: null }
 }
 
 const physician = session(['physician'], physicianPermissions)

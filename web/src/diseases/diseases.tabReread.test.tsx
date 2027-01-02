@@ -120,7 +120,7 @@ const physician: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const orderTabs = () => within(screen.getByRole('tablist', { name: '指示の面' }))

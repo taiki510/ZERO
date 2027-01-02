@@ -6,12 +6,13 @@
 // この画面に戻る（docs/specs/web-shell.md 2.1節、authentication.md 3.3節）。
 // 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
-import { Button, Notice, TextField } from '../ui'
+import { Button, TextField } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
-import { loginErrorMessage, reauthFailedMessage } from './loginMessages'
+import { LoginFailureNotice } from './LoginFailureNotice'
+import { loginFailureOf, reauthFailedMessage, type LoginFailure } from './loginMessages'
 import { useFocusAfterFailure } from './useFocusAfterFailure'
 
 export const switchUserFailedMessage = 'ログアウトできませんでした。もう一度［別の利用者でログインする］を押してください。'
@@ -44,7 +45,7 @@ export function LockScreen({ user, onUnlocked, onPasswordChangeRequired, onSwitc
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [tenantCode, setTenantCode] = useState(user.tenantCode ?? '')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<LoginFailure | null>(null)
   // 送っている操作。どちらかを送っている間は、両方のボタンを押せなくする。
   const [pending, setPending] = useState<'reauth' | 'switch' | null>(null)
   // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
@@ -79,7 +80,7 @@ export function LockScreen({ user, onUnlocked, onPasswordChangeRequired, onSwitc
         onPasswordChangeRequired(e.user)
         return
       }
-      setError(loginErrorMessage(e, reauthFailedMessage))
+      setError(loginFailureOf(e, reauthFailedMessage))
       inFlight.current = false
       setPending(null)
       focusAfterFailure({ origin, target: passwordField, cleared: [passwordField, codeField] })
@@ -95,7 +96,7 @@ export function LockScreen({ user, onUnlocked, onPasswordChangeRequired, onSwitc
     try {
       await onSwitchUser()
     } catch {
-      setError(switchUserFailedMessage)
+      setError({ kind: 'error', paragraphs: [switchUserFailedMessage] })
       switching.current = false
       setPending(null)
       focusAfterFailure({ origin, target: switchButton, cleared: [] })
@@ -151,7 +152,7 @@ export function LockScreen({ user, onUnlocked, onPasswordChangeRequired, onSwitc
             value={code}
             onChange={(event) => setCode(event.target.value)}
           />
-          {error !== null && <Notice kind="error">{error}</Notice>}
+          {error !== null && <LoginFailureNotice failure={error} />}
           <div className={styles.actions}>
             <Button
               type="submit"

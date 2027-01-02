@@ -19,8 +19,8 @@ internal static class PermissionSettingEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
-        api.MapGet("/settings", ListAsync).RequireOperation(Operation.SettingsRead);
-        api.MapPut("/settings/{key}", PutAsync).RequireOperation(Operation.SettingsUpdate)
+        api.MapGet("/settings", ListAsync).RequireOperation(Operation.SettingsRead).AllowWhileReviewing();
+        api.MapPut("/settings/{key}", PutAsync).RequireOperation(Operation.SettingsUpdate).AllowWhileReviewing()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16 * 1024)); // tenant-settings.md 8節
     }
 

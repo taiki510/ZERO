@@ -113,7 +113,7 @@ describe('#1296 追記の確定：保存が終わる前に離れるのをやめ�
     identityLinks: [{ linkId: 'link-1', reason: '架空の理由', createdAt: '2026-12-01T00:00:00Z', createdBy: me, removal: null, otherPatient: { patientId: 'p-2', patientNumber: '12357', name: '架空　花子', nameKana: 'カクウ　ハナコ', birthDate: '1975-05-05', sex: 'female' } }],
   }
   const session: Session = {
-    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
     permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view'],
   }
   const nav = (name: string) => button(screen.getByRole('navigation', { name: '業務の行き先' }), name)

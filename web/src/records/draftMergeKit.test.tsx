@@ -274,7 +274,7 @@ export class Sessions {
   }
 }
 export const idleSeconds = 600
-export const doctorHere: Session = { ...doctorSession, staffId: 'd-1', tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds }
+export const doctorHere: Session = { ...doctorSession, staffId: 'd-1', tenantCode: 'kakuu-01', idleTimeoutSeconds: idleSeconds, environment: null }
 export const otherDoctor: Session = { ...doctorHere, userId: 'dev-doctor-2', staffId: 'd-2', displayName: '架空 二郎' }
 
 // ---- 画面を出す ----

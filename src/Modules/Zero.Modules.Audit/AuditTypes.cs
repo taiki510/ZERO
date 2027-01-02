@@ -433,6 +433,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction SecurityReviewed = Define("settings.security_reviewed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
+    // ---- 戻した環境の門を開けた（#1643、docs/specs/db-backup-restore.md 5.3。操作した者は system）。対象は環境の記録の行（回） ----
+    public static readonly AuditAction RecoveryStaffOpened = Define("recovery.staff_opened", ChainKind.Audit);
+    public static readonly AuditAction RecoveryPatientNumberConfirmed = Define("recovery.patient_number_confirmed", ChainKind.Audit);
+
     // ---- 医療機関単位の書き出しと取り込み（#274、docs/specs/tenant-export.md 6.1・6.2・6.3.2節。操作した者は system。audit の連鎖） ----
     // 符号は設計メモの文字列のまま（点を含まない2つは、運用者の手順そのものを表す。12節の一覧にも足した）。対象は書き出しID・利用者。
     public static readonly AuditAction TenantExport = Define("tenant_export", ChainKind.Audit);
@@ -513,6 +517,9 @@ public sealed class AuditTargetType
 
     /// <summary>運用者がアカウントに行ったこと（access.operator_account_action の行。#84 の実装D、同13節）。</summary>
     public static readonly AuditTargetType OperatorAccountAction = new("operator_account_action");
+
+    /// <summary>環境の記録の行（platform.environment_event。#1643）。戻した環境の門を開けた記録が、どの回のものかを指す。</summary>
+    public static readonly AuditTargetType EnvironmentEvent = new("environment_event");
 
     /// <summary>認証の設定（auth.*）の変更（access.auth_setting_change の行。#84 の実装F、同11.1・13節）。</summary>
     public static readonly AuditTargetType AuthSettingChange = new("auth_setting_change");

@@ -30,8 +30,16 @@ internal static class DatabaseMigrator
             throw new InvalidOperationException("移行用の接続文字列 ConnectionStrings:ZeroMigration が設定されていません（ADR-0013）。");
         }
 
-        await EnsureRunningAsOwnerAsync(connectionString, cancellationToken);
+        var empty = await EnsureRunningAsOwnerAsync(connectionString, cancellationToken);
         await PlatformModule.MigrateAsync(connectionString, cancellationToken);
+        if (empty)
+        {
+            // 空の DB に初めて移行を当てたときだけ、始めからの環境として記録する。移行の SQL には書かない：この表ができる前の世代を戻して移行したときに、
+            // 門が最初から開くため（docs/specs/db-backup-restore.md 5.2、ADR-0072）。この後で移行が止まったら、もう一度 --migrate を動かせば続きから当たる。
+            // ここより前（Platform の移行と、この記録の間）で止まった DB は、記録がなく門が閉じるので、作り直す。
+            await EnvironmentRecords.RecordInitialAsync(connectionString, cancellationToken);
+        }
+
         await AuditModule.MigrateAsync(connectionString, cancellationToken);
         await TenancyModule.MigrateAsync(connectionString, cancellationToken);
         await AccessModule.MigrateAsync(connectionString, cancellationToken);
@@ -44,7 +52,8 @@ internal static class DatabaseMigrator
         await CareSupportModule.MigrateAsync(connectionString, cancellationToken);
     }
 
-    private static async Task EnsureRunningAsOwnerAsync(string connectionString, CancellationToken cancellationToken)
+    /// <returns>モジュールのスキーマが1つもない（何も入っていない）DB なら true。</returns>
+    private static async Task<bool> EnsureRunningAsOwnerAsync(string connectionString, CancellationToken cancellationToken)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
@@ -62,8 +71,10 @@ internal static class DatabaseMigrator
             "SELECT n.nspname, r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = ANY (@schemas)", connection);
         owners.Parameters.AddWithValue("schemas", ModuleSchemas);
         await using var reader = await owners.ExecuteReaderAsync(cancellationToken);
+        var empty = true;
         while (await reader.ReadAsync(cancellationToken))
         {
+            empty = false;
             if (reader.GetString(1) != DatabaseRoleGuard.Owner)
             {
                 throw new InvalidOperationException(
@@ -71,5 +82,7 @@ internal static class DatabaseMigrator
                     "開発用DBなら、ボリュームを作り直してください（docker compose -f deploy/compose.yaml down -v の後に起動し直し、--bootstrap-db から行う）。");
             }
         }
+
+        return empty;
     }
 }

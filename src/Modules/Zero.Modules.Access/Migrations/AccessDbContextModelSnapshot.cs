@@ -838,7 +838,7 @@ namespace Zero.Modules.Access.Migrations
 
                     b.ToTable("session", "access", t =>
                         {
-                            t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive', 'usage_stopped')");
+                            t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive', 'usage_stopped', 'environment_recovered')");
 
                             t.HasCheckConstraint("ck_session_ended", "(ended_at IS NULL AND end_reason IS NULL) OR (ended_at IS NOT NULL AND end_reason IS NOT NULL)");
 

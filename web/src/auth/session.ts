@@ -10,7 +10,8 @@
 //                            新しいパスワードが要る（管理者の再設定の後）なら 403 と { passwordChangeRequired: true, userId, tenantCode }、
 //                            未ログイン・失効は 401。偽造リクエスト対策のトークンを Cookie（XSRF-TOKEN）で渡す
 //   POST /api/auth/login   ：body { tenantCode, userId, password, secondFactorCode }。成功は 200 と Session、
-//                            新しいパスワードが要るなら 403、失敗は 401
+//                            新しいパスワードが要るなら 403、失敗は 401。戻した環境の確かめが終わっていない医療機関では、
+//                            見直し役の正しい入力のほかはすべて 403（type が environment-not-open。#1643）
 //   POST /api/auth/lock    ：サーバーのセッションをロックする（204）
 //   POST /api/auth/activity：画面で操作が続いていることを知らせ、サーバーの無操作の時刻を進める（204。失効なら 401、ロック中は 403）
 //   POST /api/auth/logout  ：サーバーのセッションを終える（204）
@@ -19,6 +20,14 @@
 // このヘッダーと、画面が表示している利用者の申告（X-Zero-Screen-User）は、通信の出口（http.ts）が付ける。
 // ログインとセッションの確認には、利用者を申告しない（docs/specs/session-user-match.md 4.1 の1）。
 import { loginRound, sendRequest, startLoginRound } from './http'
+
+/**
+ * 写しから戻した環境であること（db-backup-restore.md 6.2、authentication.md 7.1節。#1643）。始めからの環境では null。
+ * reviewing は使い始める前の見直しの間（見直し役の管理者だけが入れる）で、restoredTo（戻した時点）が分からないことがある。open は全員が使う段。
+ */
+export type RestoredEnvironment =
+  | { readonly phase: 'reviewing'; readonly restoredTo: string | null }
+  | { readonly phase: 'open'; readonly restoredTo: string }
 
 /** ログイン中の利用者の情報。サーバーの応答を検証したものだけをこの型にする。 */
 export type Session = {
@@ -36,6 +45,7 @@ export type Session = {
   readonly permissions: readonly string[]
   /** 操作がないときに画面をロックするまでの秒数。医療機関ごとの設定でサーバーが決める。 */
   readonly idleTimeoutSeconds: number
+  readonly environment: RestoredEnvironment | null
 }
 
 /** サーバーが「認証されていない」（401）と答えたことを表す。 */
@@ -43,6 +53,17 @@ export class UnauthorizedError extends Error {
   constructor() {
     super('認証されていません')
     this.name = 'UnauthorizedError'
+  }
+}
+
+/**
+ * 戻した環境の確かめが終わっていないので、この医療機関ではまだログインできない（403 environment-not-open。#1643）。
+ * パスワードの正誤・利用者の有無によらず同じ答えなので、入力の誤りとしては知らせない。
+ */
+export class EnvironmentNotOpenError extends Error {
+  constructor() {
+    super('使い始める前の確かめが終わっていません')
+    this.name = 'EnvironmentNotOpenError'
   }
 }
 
@@ -87,13 +108,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export const maxIdleTimeoutSeconds = 60 * 60
 
+/** 戻した環境のこと。項目がない・知らない段・読めない時刻は誤りにする（黙って札を消すと、失われた記録をないものと読む）。 */
+function parseEnvironment(value: unknown): RestoredEnvironment | null {
+  if (value === null) return null
+  if (isRecord(value)) {
+    const { phase, restoredTo } = value
+    if (typeof restoredTo === 'string' && !Number.isNaN(Date.parse(restoredTo)) && (phase === 'reviewing' || phase === 'open')) return { phase, restoredTo }
+    if (restoredTo === null && phase === 'reviewing') return { phase, restoredTo }
+  }
+  throw new UnexpectedResponseError('セッションの応答の環境の形が違います')
+}
+
 /**
  * サーバーの応答を Session として検証する。形が違えば例外にし、推測で補わない。
  * 自動ロックの時間が読めないときに既定値で補うと、医療機関が短くした設定が黙って長くなるため。
  */
 export function parseSession(value: unknown): Session {
   if (!isRecord(value)) throw new UnexpectedResponseError('セッションの応答の形が違います')
-  const { userId, displayName, staffId, tenantCode, roles, permissions, idleTimeoutSeconds } = value
+  const { userId, displayName, staffId, tenantCode, roles, permissions, idleTimeoutSeconds, environment } = value
   if (typeof userId !== 'string' || userId === '') {
     throw new UnexpectedResponseError('セッションの応答に利用者IDがありません')
   }
@@ -129,6 +161,7 @@ export function parseSession(value: unknown): Session {
     roles: [...roles],
     permissions: [...permissions],
     idleTimeoutSeconds,
+    environment: parseEnvironment(environment),
   }
 }
 
@@ -178,6 +211,7 @@ async function readState(response: Response): Promise<SessionState> {
   if (response.status === 403) {
     const body: unknown = await response.json().catch(() => null)
     if (isRecord(body) && body.passwordChangeRequired === true) return { kind: 'passwordChange', user: parsePendingUser(body) }
+    if (isRecord(body) && body.type === 'urn:zero:problem:environment-not-open') throw new EnvironmentNotOpenError()
     throw new UnexpectedResponseError('HTTP 403')
   }
   if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)

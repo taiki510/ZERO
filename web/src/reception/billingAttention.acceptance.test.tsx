@@ -305,7 +305,7 @@ function cellOf(r: HTMLElement, header: string): HTMLElement {
 
 async function openReception(items: Raw[]) {
   serve(items)
-  const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view'], idleTimeoutSeconds: 600 }
+  const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view'], idleTimeoutSeconds: 600, environment: null }
   render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   await screen.findByText(/時点の内容/)

@@ -138,7 +138,7 @@ const permissions = [
   'appointment.manage',
   'appointment.manage.view',
 ]
-const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions, idleTimeoutSeconds: 600 }
+const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions, idleTimeoutSeconds: 600, environment: null }
 const renderWorkspace = (p: readonly string[] = permissions) =>
   render(<Workspace session={{ ...session, permissions: [...p] }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 

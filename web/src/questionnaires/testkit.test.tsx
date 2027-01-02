@@ -414,7 +414,7 @@ afterEach(() => {
 const base = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'allergy.record.view', 'questionnaire.import.view']
 const session = (userId: string, me: typeof clerk, role: string, permissions: readonly string[]): Session =>
   // staffId は、いまの Session（auth/session.ts）にない。17.6 の「あなたが入力しました」は staffId の一致で決めるので、応答に足す必要がある（PR の本文に書いた）。
-  ({ userId, displayName: me.displayName, staffId: me.staffId, roles: [role], permissions, idleTimeoutSeconds: 3600 }) as Session
+  ({ userId, displayName: me.displayName, staffId: me.staffId, roles: [role], permissions, idleTimeoutSeconds: 3600, environment: null }) as Session
 export const asClerk = session('dev-clerk', clerk, 'clerk', [...base, 'questionnaire.import'])
 export const asNurse = session('dev-nurse', nurse, 'nurse', [...base, 'questionnaire.import'])
 export const asDoctor = session('dev-doctor', doctor, 'physician', [...base, 'questionnaire.import', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'])

@@ -28,7 +28,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看子', roles: ['nurse'], permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'], idleTimeoutSeconds: 600 }
+const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看子', roles: ['nurse'], permissions: ['patient.basic.read', 'record_history.read', 'lab_result.respond'], idleTimeoutSeconds: 600, environment: null }
 const clerk: Session = { ...nurse, userId: 'dev-clerk', displayName: '架空 花子', roles: ['clerk'], permissions: ['patient.basic.read', 'lab_result.respond'] }
 const dietitian: Session = { ...nurse, userId: 'dev-dietitian', displayName: '架空 栄子', roles: ['dietitian'] }
 const physician: Session = { ...nurse, userId: 'dev-doctor', displayName: '架空 二郎', roles: ['physician'], permissions: [...nurse.permissions, 'lab_result.confirm'] }

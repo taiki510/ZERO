@@ -73,7 +73,7 @@ const session: Session = {
   displayName: '架空 事務',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 const form = () => screen.getByRole('form', { name: '氏名・生年月日・性別の訂正', hidden: true })
 const field = (label: string) => within(form()).getByLabelText<HTMLInputElement>(label)

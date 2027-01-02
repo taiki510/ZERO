@@ -10,6 +10,7 @@ const valid = {
   roles: ['physician'],
   permissions: ['test.read'],
   idleTimeoutSeconds: 300,
+  environment: null,
 }
 
 describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）', () => {

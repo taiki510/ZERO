@@ -110,7 +110,7 @@ describe('#821 受入条件（受付IDだけで開く口）・HZ-113：処方の
 // ---- 会計連携の［その受付の会計連携を開く］ ----
 
 const staff = { staffId: 'c-1', displayName: '架空 医事' }
-const clerk: Session = { userId: 'dev-clerk', displayName: staff.displayName, roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate'], idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-clerk', displayName: staff.displayName, roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate'], idleTimeoutSeconds: 600, environment: null }
 
 /** 同じ患者の、同じ日・同じ診療科の2つの受付（10:55 と 11:20）。1つ目の送信は 409 で断られ、2つ目が既に送られている。 */
 function serveBilling(second: () => Response | Promise<Response>) {

@@ -24,7 +24,7 @@ export * from './documentKit.test'
 
 const base = ['patient.basic.read', 'patient.basic.read.view', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'prescription.print', 'prescription.print.view']
 const printing = ['document.print', 'document.print.view']
-const sessionOf = (role: string, displayName: string, permissions: string[]): Session => ({ userId: `dev-${role}`, tenantCode: 'kakuu-01', displayName, roles: [role], permissions, idleTimeoutSeconds: 600 })
+const sessionOf = (role: string, displayName: string, permissions: string[]): Session => ({ userId: `dev-${role}`, tenantCode: 'kakuu-01', displayName, roles: [role], permissions, idleTimeoutSeconds: 600, environment: null })
 export const doctor: Session = { ...doctorSession, tenantCode: 'kakuu-01', permissions: [...new Set([...doctorSession.permissions, ...base])] }
 export const nurse = sessionOf('nurse', '架空 看子', [...base, 'record.history.read', 'record.history.read.view', ...printing])
 export const clerk = sessionOf('clerk', '架空 事務子', [...base, 'billing.operate', ...printing])

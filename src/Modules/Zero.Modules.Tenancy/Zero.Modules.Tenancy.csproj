@@ -18,9 +18,11 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- 依存の向き（docs/specs/m2-modules.md 3節）：Tenancy → Kernel, Audit。Audit はまだない（#86）。 -->
+  <!-- 依存の向き（docs/specs/m2-modules.md 3節）：Tenancy → Kernel, Audit, Platform。Audit はまだ使っていない。
+       Platform は、門の判定（TenantEnvironment）が環境の記録を読むために使う（#1643、ADR-0072）。 -->
   <ItemGroup>
     <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
   </ItemGroup>
 
 </Project>

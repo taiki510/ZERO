@@ -63,6 +63,7 @@ public static class AccessModule
         "access.user_notice_ack", // 本人が知らせを確かめた記録（#84 の実装E、同 5.8）
         "access.permission_setting_change", "access.auth_setting_change", "access.security_review", // 設定の変更の履歴と、確かめた記録（#84 の実装F、同 5.9・11章）
         "access.operator_account_action", // 運用者がアカウントに行ったこと（#84 の実装D、同 5.10。zero_app は SELECT だけで、INSERT も持たない）
+        "access.recovery_opening", "access.recovery_reviewer", // 戻した環境の、職員を入れる門を開けた記録と見直し役（#1643、db-backup-restore.md 6.2。zero_app は SELECT だけ）
     ];
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
@@ -399,10 +400,14 @@ internal static class AccessOperator
             throw new InvalidOperationException("この医療機関には、すでに利用者がいます。初期の管理者は一度だけ作れます。");
         }
 
+        // 戻した環境で作った・取り込んだ医療機関の最初の管理者は、見直し役にもなる（db-backup-restore.md 6.2）。環境の記録がないまま門が閉じているなら断る。
+        var userId = UserId.New();
+        var door = requireNoUsers ? await StaffDoor.RequireRecoveryOrOpenAsync(unitOfWork, tenant, userId, cancellationToken) : null;
+
         var now = clock.GetUtcNow();
         var user = new UserAccount
         {
-            Id = UserId.New(), LoginId = loginId, DisplayName = name, PasswordHash = PasswordPolicy.Hash(password),
+            Id = userId, LoginId = loginId, DisplayName = name, PasswordHash = PasswordPolicy.Hash(password),
             SecondFactorSecret = secondFactorSecret, CreatedAt = now,
         };
         db.Users.Add(user);
@@ -422,6 +427,11 @@ internal static class AccessOperator
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             throw new InvalidOperationException($"利用者ID {loginId} はこの医療機関ですでに使われています。", ex);
+        }
+
+        if (door is not null)
+        {
+            await door.RecordReviewerAsync(unitOfWork, tenant, user.Id, cancellationToken);
         }
 
         await unitOfWork.CommitAsync(cancellationToken);
@@ -463,6 +473,8 @@ internal static class AccessOperator
             throw new ArgumentException(reason, nameof(password));
         }
 
+        var door = await StaffDoor.RequireRecoveryOrOpenAsync(unitOfWork, tenant, user.Id, cancellationToken); // --create-initial-admin と同じ（見直し役にもなる）
+
         // 再発行の途中（仮のパスワード・鍵）があれば置き換える。鍵は運用者が登録したことを表して登録者を空にする（--create-initial-admin と同じ）。
         var secret = OneTimeCode.NewSecret();
         var now = clock.GetUtcNow();
@@ -479,6 +491,7 @@ internal static class AccessOperator
         scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(
             new AuditEvent(AuditAction.ImportedAdminReissued, AuditOutcome.Succeeded) { Target = AuditTarget.OfUser(user.Id) });
         await db.SaveChangesAsync(cancellationToken);
+        await door.RecordReviewerAsync(unitOfWork, tenant, user.Id, cancellationToken);
         await unitOfWork.CommitAsync(cancellationToken);
 
         // 残した監査の記録の連鎖の番号と日時（秘密ではない。運用の記録との突き合わせに出す。6.3.2節）。

@@ -60,7 +60,7 @@ export const twoDrafts = (encounterId = 'e-1') => [
 ]
 
 const physicianPermissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view']
-export const session = (over: Partial<Session> = {}): Session => ({ userId: 'dev-doctor', tenantCode: 'kakuu-01', displayName: '架空 一郎', roles: ['physician'], permissions: physicianPermissions, idleTimeoutSeconds: 600, ...over })
+export const session = (over: Partial<Session> = {}): Session => ({ userId: 'dev-doctor', tenantCode: 'kakuu-01', displayName: '架空 一郎', roles: ['physician'], permissions: physicianPermissions, idleTimeoutSeconds: 600, environment: null, ...over })
 export const nutritionistOnly = session({ userId: 'dev-nutritionist', displayName: '架空 栄子', roles: ['dietitian'], permissions: ['patient.basic.read', 'appointment.manage.view', 'record.nutrition.write', 'record.nutrition.write.view'] })
 export const adminOnly = session({ userId: 'dev-admin', displayName: '架空 管理', roles: ['administrator'], permissions: ['record.unfinalized.read_all'] })
 

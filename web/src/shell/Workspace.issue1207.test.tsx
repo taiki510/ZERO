@@ -233,7 +233,7 @@ const session: Session = {
   displayName: clerk.displayName,
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'prescription.print', 'prescription.print.view'],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 function renderWorkspace(patient: { patientId: string; accessReason: string | null } | null = null) {

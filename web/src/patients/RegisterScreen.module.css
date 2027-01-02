@@ -84,3 +84,13 @@
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-bold);
 }
+
+/* 新しい患者の登録の止まりの知らせ（段落が2つか3つ） */
+.stopped {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.stopped p {
+  margin: 0;
+}

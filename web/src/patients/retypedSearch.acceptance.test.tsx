@@ -118,7 +118,7 @@ const clerk = {
   staffId: 'c-1',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'appointment.manage', 'appointment.manage.view', 'billing.operate', 'billing.operate.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 } as unknown as Session
 
 beforeEach(() => {

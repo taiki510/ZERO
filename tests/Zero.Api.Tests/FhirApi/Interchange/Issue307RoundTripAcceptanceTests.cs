@@ -233,6 +233,12 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["patients.registration_dismissed_candidate.*"] = "書き出さない",
         ["patients.correction_review_acknowledgement.*"] = "書き出さない",
         ["patients.patient_number_counter.*"] = "書き出さない",
+        // 患者番号を確かめた記録（#1643。fhir-interchange.md 5.4）：その環境にだけ意味がある。列を足したら分け方を決めるよう、列ごとに書く
+        ["patients.patient_number_recovery.environment_event_id"] = "書き出さない", ["patients.patient_number_recovery.tenant_id"] = "書き出さない",
+        ["patients.patient_number_recovery.previous_body"] = "書き出さない", ["patients.patient_number_recovery.card_body"] = "書き出さない",
+        ["patients.patient_number_recovery.paper_body"] = "書き出さない", ["patients.patient_number_recovery.previous_environment_body"] = "書き出さない",
+        ["patients.patient_number_recovery.new_body"] = "書き出さない", ["patients.patient_number_recovery.confirmed_by"] = "書き出さない",
+        ["patients.patient_number_recovery.confirmed_at"] = "書き出さない",
         // 背景の台帳（この設計の範囲外。11節）
         ["patients.allergy_entry_version.*"] = "書き出さない（範囲外）",
         ["patients.background_entry.*"] = "書き出さない（範囲外）",

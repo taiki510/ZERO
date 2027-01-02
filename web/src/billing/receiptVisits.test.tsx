@@ -121,7 +121,7 @@ const clerk: Session = {
   displayName: '架空 医事',
   roles: ['clerk'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'billing.operate'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 const nurse: Session = { ...clerk, userId: 'dev-nurse', roles: ['nurse'], permissions: ['patient.basic.read', 'appointment.manage.view', 'billing.operate.view'] }
 const admin: Session = { ...clerk, userId: 'dev-admin', roles: ['admin'], permissions: ['settings.read', 'settings.update'] }

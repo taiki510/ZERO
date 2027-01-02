@@ -19,7 +19,7 @@ export const written = '電話の内容を書き足した所見'
 // ---- 場面：患者 p-1（p-2 と「同一人物の疑い」で結び付く）の受付 e-1。処方・検査・依頼の下書きが1つずつ、確定した処方・検査・依頼が1つずつ、追記の下書きが1つ ----
 
 const session: Session = {
-  userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+  userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600, environment: null,
   permissions: [
     'patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view',
     'order.confirm', 'order.confirm.view', 'order.nutrition_request.confirm', 'order.nutrition_request.confirm.view',

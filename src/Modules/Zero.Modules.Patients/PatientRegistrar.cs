@@ -53,6 +53,9 @@ public enum PatientRegistrationKind
 
     /// <summary>同じ識別子が別の中身（または別の職員）で使われている。</summary>
     RequestIdReused,
+
+    /// <summary>戻した環境・取り込んだ医療機関で、患者番号の確かめ（運用者の <c>--confirm-patient-number</c>）が済んでいない。何も登録していない。</summary>
+    PatientNumberNotConfirmed,
 }
 
 /// <summary>
@@ -101,6 +104,8 @@ public sealed record PatientRegistrationResult
         PatientId = registered?.Id,
         PatientNumber = registered is null ? null : new PatientNumber(registered.PatientNumber),
     };
+
+    internal static PatientRegistrationResult NumberNotConfirmed() => new(PatientRegistrationKind.PatientNumberNotConfirmed);
 
     public override string ToString() => $"PatientRegistrationResult({Kind})";
 }
@@ -175,6 +180,15 @@ internal sealed class PatientRegistrar(PatientCoreQueries queries, IUnitOfWork u
         if (await ByRequestIdAsync(requestId, ct) is { } existing)
         {
             return await SameRequestAsync(existing, demographics, staff, ct);
+        }
+
+        // 患者番号の門（db-backup-restore.md 6.3）。送り直しには前の結果を返すので、手順2の後に見る。候補の前に見るのは、登録できないのに
+        // ほかの患者の情報を見せない（閲覧の記録も残さない）ため。連番を進めるのと同じトランザクションの中にある。
+        if (!await PatientNumberDoor.IsOpenAsync(unitOfWork, tenant.Required, ct))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            // 手順2との間に、同じ requestId の登録が終わっていることはない（門が閉じている間は誰も登録できない）。
+            return PatientRegistrationResult.NumberNotConfirmed();
         }
 
         // 手順3：ロックの前の確かめ。候補があり、見せた候補のすべてを含む「別人として登録」がなければ、何も登録しない。

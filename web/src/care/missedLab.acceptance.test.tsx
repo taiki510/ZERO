@@ -128,7 +128,7 @@ function fakeServer(server: Server) {
 
 const care = ['care.task.read', 'care.extraction.run', 'care.task.handle', 'patient.basic.read']
 const nurse: Session = {
-  userId: 'dev-nurse-02', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600,
+  userId: 'dev-nurse-02', displayName: '試験 看護師A', roles: ['nurse'], idleTimeoutSeconds: 600, environment: null,
   permissions: [...care, 'care.enrollment.manage', 'lab_result.import.view', 'record.history.read.view', 'specimen.collect.view'],
 }
 const clerk: Session = { ...nurse, userId: 'dev-clerk', roles: ['clerk'], permissions: [...care, 'lab_result.import.view'] }

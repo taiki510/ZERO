@@ -10,7 +10,7 @@ const session = {
   displayName: '試験 花子',
   roles: ['physician'],
   permissions: [],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 function stubApi(statusResponse: () => Response) {

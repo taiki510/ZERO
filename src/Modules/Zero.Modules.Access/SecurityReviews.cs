@@ -19,8 +19,8 @@ internal static class SecurityReviewEndpoints
     public static void Map(IEndpointRouteBuilder api)
     {
         // 設定と職員の両方の中身を返すので、両方を読める人だけ。
-        api.MapGet("/settings/security-review/diff", DiffAsync).RequireOperation(Operation.SettingsRead).RequireOperation(Operation.StaffRead);
-        api.MapPost("/settings/security-review", ConfirmAsync).RequireOperation(Operation.SecurityReviewConfirm)
+        api.MapGet("/settings/security-review/diff", DiffAsync).RequireOperation(Operation.SettingsRead).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        api.MapPost("/settings/security-review", ConfirmAsync).RequireOperation(Operation.SecurityReviewConfirm).AllowWhileReviewing()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16 * 1024));
     }
 

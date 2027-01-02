@@ -168,7 +168,7 @@ const clerk = {
     'patient.basic.read', 'patient.register', 'patient.register.view', 'appointment.manage', 'appointment.manage.view',
     'billing.operate', 'billing.operate.view', 'prescription.print', 'prescription.print.view',
   ],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 } as unknown as Session
 
 function show(onForbidden: () => void = () => undefined) {

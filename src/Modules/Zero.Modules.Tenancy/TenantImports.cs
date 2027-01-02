@@ -73,6 +73,7 @@ public static class TenantImports
     /// <summary>
     /// 医療機関を、目録のID・コード・表示名・作った日時のまま、無効の状態で作る（T2。IDを振り直さない。ADR-0028 の決定3）。
     /// 同じIDかコードがあれば、DB の一意の制約の例外（SQLSTATE 23505）のまま出す：同時に2つ流したときの守りの本体。
+    /// 取り込んだ場所の行（<see cref="TenantOrigins"/>）も一緒に書く（docs/specs/db-backup-restore.md 5.2）。所有者の役割のうちに呼ぶ。
     /// </summary>
     public static async Task CreateInactiveTenantAsync(
         IUnitOfWork unitOfWork, TenantId id, TenantCode code, string displayName, DateTimeOffset createdAt, CancellationToken cancellationToken)
@@ -85,14 +86,16 @@ public static class TenantImports
             throw new ArgumentException($"表示名は1〜{TenancyModule.DisplayNameMaxLength}文字で、前後に空白のないものにしてください。", nameof(displayName));
         }
 
+        var connection = (NpgsqlConnection)unitOfWork.Connection;
+        var transaction = (NpgsqlTransaction)unitOfWork.Transaction;
         await using var command = new NpgsqlCommand(
-            "INSERT INTO tenancy.tenant (id, code, display_name, status, created_at) VALUES (@id, @code, @name, 'inactive', @created)",
-            (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+            "INSERT INTO tenancy.tenant (id, code, display_name, status, created_at) VALUES (@id, @code, @name, 'inactive', @created)", connection, transaction);
         command.Parameters.AddWithValue("id", id.Value);
         command.Parameters.AddWithValue("code", code.Value);
         command.Parameters.AddWithValue("name", displayName);
         command.Parameters.AddWithValue("created", createdAt.ToUniversalTime());
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await TenantOrigins.RecordAsync(connection, transaction, id, TenantOrigins.Imported, cancellationToken);
     }
 
     /// <summary>取り込む医療機関の表示名として受け付けるか（目録の検証で、何も書く前に確かめる）。</summary>

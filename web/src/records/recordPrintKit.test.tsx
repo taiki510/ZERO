@@ -243,7 +243,7 @@ export class Server {
 
 const base = ['patient.basic.read', 'patient.basic.read.view']
 const history = ['record.history.read', 'record.history.read.view']
-const sessionOf = (role: string, permissions: string[]): Session => ({ userId: `dev-${role}`, displayName: doctor.displayName, roles: [role], permissions, idleTimeoutSeconds: 300 })
+const sessionOf = (role: string, permissions: string[]): Session => ({ userId: `dev-${role}`, displayName: doctor.displayName, roles: [role], permissions, idleTimeoutSeconds: 300, environment: null })
 export const physician = sessionOf('physician', [...base, ...history, 'record.physician.write', 'record.physician.write.view', 'record.version.print', 'record.version.print.view', 'lab_result.confirm', 'lab_result.confirm.view'])
 export const nurse = sessionOf('nurse', [...base, ...history])
 export const dietitianSession = sessionOf('dietitian', [...base, ...history])

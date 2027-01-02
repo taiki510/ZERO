@@ -516,7 +516,7 @@ export const isOpenList = (c: Call) => c.path === '/api/prescriptions/open-corre
 // ---------- 画面 ----------
 
 const base = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view', 'prescription.print', 'prescription.print.view']
-export const physician: Session = { userId: 'dev-doctor', displayName: doctor.displayName, roles: ['physician'], permissions: base, idleTimeoutSeconds: 6000 } as Session
+export const physician: Session = { userId: 'dev-doctor', displayName: doctor.displayName, roles: ['physician'], permissions: base, idleTimeoutSeconds: 6000, environment: null } as Session
 export const clerk: Session = { ...physician, userId: 'dev-clerk', displayName: '架空 事務子', roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'prescription.print', 'prescription.print.view'] }
 
 export function show(session: Session = physician, patient: { patientId: string; accessReason: string | null } | null = null) {

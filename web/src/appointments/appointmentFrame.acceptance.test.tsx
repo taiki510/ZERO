@@ -141,7 +141,7 @@ function fakeServer(server: Server) {
 }
 
 const clerkPermissions = ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view']
-const clerk: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerkPermissions, idleTimeoutSeconds: 600 }
+const clerk: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions: clerkPermissions, idleTimeoutSeconds: 600, environment: null }
 
 function renderWorkspace(permissions: readonly string[] = clerkPermissions) {
   render(<Workspace session={{ ...clerk, permissions: [...permissions] }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)

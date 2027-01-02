@@ -18,9 +18,11 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Kernel"] = [],
         ["Zero.Modules.Platform"] = [],
         ["Zero.Modules.Audit"] = ["Zero.Kernel"],
-        ["Zero.Modules.Tenancy"] = ["Zero.Kernel", "Zero.Modules.Audit"],
+        // #1643（ADR-0072）。門の判定が Platform の環境の記録を読む。
+        ["Zero.Modules.Tenancy"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Platform"],
         ["Zero.Modules.Access"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy"],
-        ["Zero.Modules.Patients"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Access"],
+        // #1643（ADR-0072）。患者番号の門が Tenancy の判定を使う。
+        ["Zero.Modules.Patients"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access"],
         // #244（docs/specs/visit-flow.md 4.1節、ADR-0023）。Tenancy は設計メモの表で許されているが、今は使わない。
         // #546（questionnaire-intake.md 3.3節、ADR-0054）。Reception は問診の画像を確かめる部品（Zero.ImageFiles）を使う。部品は何も参照しない（QI-14）。
         ["Zero.Modules.Reception"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.ImageFiles"],

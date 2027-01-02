@@ -10,7 +10,7 @@ const session = {
   tenantCode: 'kakuu-01',
   roles: ['physician'],
   permissions: [],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 function json(body: unknown, status = 200) {

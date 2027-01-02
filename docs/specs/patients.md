@@ -158,7 +158,8 @@ Issue #87 は「REQ-201〜203・208・209 の受入条件をすべて満たす�
 - 番号の作り方：`INSERT … VALUES (いまの医療機関, 1) ON CONFLICT (tenant_id) DO UPDATE SET last_body = patient_number_counter.last_body + 1 RETURNING last_body` で連番の本体を得て、`患者番号 = 本体 × 10 + Damm(本体)` とする。最初の患者の本体は 1。
 - この文は行をロックするので、同じ医療機関の登録は1件ずつ進む（5.1節の重複の確かめをロックの下で行うために使う）。登録を取り消すと連番も戻る（同じトランザクション）。
 - PostgreSQL の順序（sequence）を使わないのは、順序に行単位のセキュリティが効かず、医療機関ごとに分けるには医療機関ごとに順序を作る必要があるため。
-- 行が消えたり戻ったりしても、`patients.patient` の一意制約が同じ番号の二度目の発行を止める（登録が失敗するだけで、二人に同じ番号は付かない）。`zero_app` に DELETE は与えない。
+- 行が消えたり戻ったりしても、`patients.patient` の一意制約が同じ番号の二度目の発行を止める（登録が失敗するだけで、二人に同じ番号は付かない）。`zero_app` に DELETE は与えない。**ただし、DB を写しから戻したときは成り立たない**：患者の行も失われるので、渡した番号が別の患者に付きうる。戻した環境と、取り込んだ医療機関では、運用者が `--confirm-patient-number` で確かめるまで、この連番を進めない（患者番号の門。`db-backup-restore.md` 6.3・6.6、HZ-319。#1643）。
+- 確かめると、連番は渡した最大の番号から 1000 進む。だから**欠番が出る**。番号が続いていることに頼る処理を作らない。
 
 ### 4.3 `patients.demographics_version`（基本情報の版。追記だけ）
 
@@ -339,6 +340,8 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 - #87 の実装では、REQ-701 の表（`docs/requirements/common.md`）にこの行を足し、試験の写し `Req701Table` にも足す。要求の文書の変更なので、要求分析の担当（analyst）のレビューを受ける。
 
 ### 5.1 登録 `POST /api/patients`（`patient.register`）
+
+登録できるかを先に読む口：`GET /api/patients/registration-status`（`patient.register`。#1643）は `{ "accepting": true }` を返す。`false` は患者番号の門が閉じていること（4.2）。画面は登録の画面を開いたときに1回読む。患者の情報を返さないので、監査に残さない。
 
 要求：
 
@@ -648,6 +651,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 | --- | --- | --- |
 | `urn:zero:problem:duplicate-candidates` | 409 | 5.1 の手順3・5 |
 | `urn:zero:problem:request-id-reused` | 409 | 5.1 の手順2 |
+| `urn:zero:problem:patient-number-not-confirmed` | 409 | 5.1。患者番号の門が閉じている（4.2。#1643）。登録済みの `requestId` の送り直し（200）より後、重複の候補より前に返すので、候補の患者は返さない。何も登録せず、連番も進めない |
 | `urn:zero:problem:version-conflict` | 409 | 5.5 |
 | `urn:zero:problem:review-not-required` | 409 | 5.7 |
 | `urn:zero:problem:already-linked` | 409 | 5.8 |

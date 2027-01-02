@@ -69,7 +69,7 @@ const P = {
 }
 
 function session(roles: string[], permissions: string[]): Session {
-  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600 }
+  return { userId: 'dev-x', displayName: '試験 職員', roles, permissions, idleTimeoutSeconds: 600, environment: null }
 }
 
 function renderAfterLogin(s: Session, patient: { patientId: string; accessReason: string | null } | null = null) {

@@ -192,7 +192,7 @@ const physician: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'record.history.read.view', 'lab_result.confirm', 'lab_result.confirm.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const nurse: Session = { ...physician, userId: 'dev-nurse', roles: ['nurse'], permissions: ['patient.basic.read', 'record.history.read.view'] }

@@ -229,6 +229,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `access.approval_policy`・`access.approval_policy_change` | 範囲外（設定） | 取り込んだ先は「兼務を認めない」から始める（`staff-administration.md` 14節） |
 | `access.session`、`access.password_reset`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
 | `access.auth_event`、`access.authorization_denial`、`access.second_factor_change`、`access.operator_account_action`、`access.user_notice_ack` | v1 の範囲外 | 認証と認可の出来事の履歴（`second_factor_change` は 35節。`operator_account_action` は、運用者がロックを解いた・管理者を戻した理由と、認めた接続元。`user_notice_ack` は、本人が知らせを確かめた記録。`staff-administration.md` 5.8・5.10・14節）。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
+| `platform.environment_event`、`tenancy.tenant_origin`、`access.recovery_opening`、`access.recovery_reviewer`、`patients.patient_number_recovery` | 範囲外 | 写しから戻した環境かどうかと、その門を開けた記録（#1643、`db-backup-restore.md` 5.2）。環境に結び付くもので、移した先では、移した先の記録から始める。目録の `scope.excluded` の `auth_history` に載る |
 | `access.auth_setting`、`access.auth_setting_change`、`access.permission_setting`、`access.permission_setting_change`、`access.security_review`、`audit.setting_change` | v1 の範囲外 | 医療機関の設定と、設定を確かめた記録（`staff-administration.md` 14節・21.7節）。設定の書き出しは、設定の画面を含めて M4 で範囲に足す。v1 の取り込み先は既定の設定で動く |
 | `patients.patient` | 書き出す | `patients.patient` |
 | `patients.patient_number_counter` | 書き出す | `patients.patient_number_counter`（1行）。患者番号の最大値から計算できるが、将来、破棄の手順（ADR-0013）で患者が消えると最大値が下がり、同じ患者番号を別の患者に振り直す危険があるので、作り直さず書き出す。取り込みでは「書き出した値」と「取り込んだ患者番号の最大の本体」の大きいほうにする |

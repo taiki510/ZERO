@@ -110,7 +110,7 @@ function fakeServer(server: Server = {}) {
 
 const nurse: Session = {
   userId: 'dev-nurse', displayName: '試験 看護師A', roles: ['nurse'],
-  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'], idleTimeoutSeconds: 600,
+  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'], idleTimeoutSeconds: 600, environment: null,
 }
 
 async function openMetrics() {

@@ -86,7 +86,7 @@ function fakeServer(server: { list: (url: string, n: number) => Response | Promi
 }
 
 const permissions = ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view']
-const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions, idleTimeoutSeconds: 600 }
+const session: Session = { userId: 'dev-x', displayName: '試験 職員', roles: ['clerk'], permissions, idleTimeoutSeconds: 600, environment: null }
 
 async function openList() {
   render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)

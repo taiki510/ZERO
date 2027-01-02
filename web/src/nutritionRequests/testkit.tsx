@@ -236,14 +236,14 @@ export const dietitian: Session = {
   displayName: meRef.displayName,
   roles: ['dietitian'],
   permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.nutrition.write', 'record.nutrition.write.view', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 export const nurse: Session = {
   userId: 'dev-nurse',
   displayName: '架空 美咲',
   roles: ['nurse'],
   permissions: ['patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.nutrition.write.view', 'appointment.manage', 'appointment.manage.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 export const physicianViewer: Session = {
   ...nurse,

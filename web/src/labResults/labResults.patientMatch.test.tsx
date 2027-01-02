@@ -45,7 +45,7 @@ const session: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'record_history.read', 'lab_result.confirm'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 const p1 = {

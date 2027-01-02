@@ -56,7 +56,7 @@ A の危険は、量が増えると1つのトランザクションが長くな�
 | P1 | 始める前の確かめ（読むだけ。下の「P1 の確かめ」） | `zero_owner` |
 | P2 | `tenancy.import_event` に `started` を書き、コミットする（別のトランザクション） | `zero_owner` |
 | T1 | トランザクションを始め、いまの医療機関を設定する | `zero_owner` |
-| T2 | 医療機関を `inactive` で作る（ID・コード・表示名・作った日時は目録のまま） | `zero_owner` |
+| T2 | 医療機関を `inactive` で作る（ID・コード・表示名・作った日時は目録のまま）。始めからの環境なら、「ここで取り込んだ」の行（`tenancy.tenant_origin`。`db-backup-restore.md` 5.2、#1643）も書く | `zero_owner` |
 | T3 | 参照するマスタの版を読み込み、今の版を合わせる | `zero_owner` |
 | T4 | `SET LOCAL ROLE zero_app`。`current_user` が `zero_app` であることを読んで確かめ、違えば止める | 切り替え |
 | T5 | 各部分の `ImportAsync` を、今の順（`SectionOrder`）で呼ぶ | `zero_app` |

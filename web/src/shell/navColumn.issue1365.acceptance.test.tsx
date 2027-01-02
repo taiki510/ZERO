@@ -117,7 +117,7 @@ function fakeServer({ owner = 'zero', countsFail = false }: Server): void {
   )
 }
 
-const session = (role: Role, granted?: readonly string[]): Session => ({ userId: 'dev-x', displayName: '試験 職員', roles: [role], permissions: permissionsOf(role, granted), idleTimeoutSeconds: 600 })
+const session = (role: Role, granted?: readonly string[]): Session => ({ userId: 'dev-x', displayName: '試験 職員', roles: [role], permissions: permissionsOf(role, granted), idleTimeoutSeconds: 600, environment: null })
 function open(s: Session, ref: { patientId: string; accessReason: null } | null): void {
   render(<Workspace session={s} patient={ref as never} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 }

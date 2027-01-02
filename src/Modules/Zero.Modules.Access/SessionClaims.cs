@@ -25,6 +25,10 @@ internal static class SessionClaims
     public const string Staff = "zero:staff";
     public const string IdleSeconds = "zero:idle_seconds";
 
+    /// <summary>戻した環境の段（<see cref="EnvironmentNotice.ReviewingPhase"/>・<see cref="EnvironmentNotice.OpenPhase"/>）。始めからの環境では付けない。</summary>
+    public const string EnvironmentPhase = "zero:environment_phase";
+    public const string EnvironmentRestoredTo = "zero:environment_restored_to";
+
     public const string ActiveState = "active";
     public const string LockedState = "locked";
     public const string PasswordChangeState = "password_change";
@@ -57,6 +61,12 @@ internal static class SessionClaims
     /// <summary>要求ごとに足した職種（業務画面に進めるセッションのときだけ）。</summary>
     public static IReadOnlySet<StaffRole> Roles(ClaimsPrincipal principal) =>
         principal.HasClaim(State, ActiveState) ? StaffRoles.FromStored(principal.FindAll(Role).Select(c => c.Value)) : new HashSet<StaffRole>();
+
+    /// <summary>戻した環境のこと（<see cref="EnvironmentNotice"/>）。始めからの環境なら null。</summary>
+    public static EnvironmentNotice? Environment(ClaimsPrincipal principal) =>
+        principal.FindFirstValue(EnvironmentPhase) is not { } phase ? null : new EnvironmentNotice(
+            phase == EnvironmentNotice.ReviewingPhase,
+            principal.FindFirstValue(EnvironmentRestoredTo) is { } at ? DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind) : null);
 
     public static string StateName(SessionState state) => state switch
     {

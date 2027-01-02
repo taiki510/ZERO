@@ -53,7 +53,7 @@ function fakeServer(server: Server = {}) {
 
 const nurse: Session = {
   userId: 'dev-nurse-02', displayName: '試験 看護師A', roles: ['nurse'],
-  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'], idleTimeoutSeconds: 600,
+  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'], idleTimeoutSeconds: 600, environment: null,
 }
 const button = (name: string | RegExp, scope: HTMLElement = document.body) => within(scope).getByRole('button', { name })
 const press = (name: string | RegExp, scope?: HTMLElement) => {

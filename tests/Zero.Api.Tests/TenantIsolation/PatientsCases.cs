@@ -92,6 +92,19 @@ internal sealed class CorrectionReviewsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+/// <summary>新しい患者を登録できるか（患者番号の門。#1643）。いまの医療機関の答えだけで、患者の情報を返さない。</summary>
+internal sealed class RegistrationStatusCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/patients/registration-status";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/patients/registration-status", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 internal sealed class CorrectionReviewCountCase : ITenantIsolationCase
 {
     public string Method => "GET";

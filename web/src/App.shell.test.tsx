@@ -17,7 +17,7 @@ const session = {
   displayName: '試験 花子',
   roles: ['physician'],
   permissions: ['test.read'],
-  idleTimeoutSeconds: 300,
+  idleTimeoutSeconds: 300, environment: null,
 }
 
 function json(body: unknown, status = 200) {

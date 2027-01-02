@@ -221,6 +221,8 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
         [
             "POST api/patients",
             "POST api/patients/search",
+            // 患者番号の門（#1643、db-backup-restore.md 6.3）。患者の情報を返さず、監査に残さない。試験は Access/Issue1643PatientNumberDoorTests.cs。
+            "GET api/patients/registration-status",
             "GET api/patients/{}",
             "POST api/patients/{}/demographics-versions",
             "GET api/patients/correction-reviews",

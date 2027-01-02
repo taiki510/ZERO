@@ -109,7 +109,7 @@ function show(over: Partial<Fake> = {}) {
     }),
   )
   const session: Session = {
-    userId: 'dev-x', displayName: clerk.displayName, roles: ['clerk'], idleTimeoutSeconds: 300,
+    userId: 'dev-x', displayName: clerk.displayName, roles: ['clerk'], idleTimeoutSeconds: 300, environment: null,
     permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'insurance.record.view', 'prescription.print', 'prescription.print.view'],
   }
   render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)

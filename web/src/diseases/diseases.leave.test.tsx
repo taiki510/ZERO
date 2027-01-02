@@ -66,7 +66,7 @@ const physician: Session = {
   displayName: '架空 一郎',
   roles: ['physician'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'],
-  idleTimeoutSeconds: 600,
+  idleTimeoutSeconds: 600, environment: null,
 }
 
 // 一覧を読み込む間は［病名を付ける］が押せない（disabled）ので、押せるようになってから押す

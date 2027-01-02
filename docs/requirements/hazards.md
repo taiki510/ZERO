@@ -35,7 +35,7 @@
 | HZ-001〜099 | 患者の識別（登録・検索・患者を開く・切り替え・基本情報の訂正・二重登録） | REQ-201〜204・208・209、REQ-205 の7、NFR-014、NFR-015、NFR-027 |
 | HZ-101〜199 | 受付・診療録・会計連携の流れ（受付の作成と取消、診察の記録の下書きと確定、受付の状態、レセコンへの送信） | REQ-103、REQ-105、REQ-301、REQ-303、REQ-320、REQ-501〜503・505、NFR-012 の3・4、NFR-027 の3・4 |
 | HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断と検査漏れの抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜813（`care.md`。#555 で #273 の設計と実装から書き起こした。検査漏れは #562、`missed-lab-follow-up.md`） |
-| HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
+| HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し）、バックアップからの復旧（HZ-319〜321） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028。復旧は NFR-040、`docs/specs/db-backup-restore.md`（#1632・#1643）、ADR-0072 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
 | HZ-501〜600 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認）。処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056）。文書の作成と出力（HZ-583〜600。REQ-324 の3・5、REQ-330〜333、`documents.md`、ADR-0063。#550。続きの番号の HZ-600 もここに含める） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
 | HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示、問診の項目の設定） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |
@@ -3378,6 +3378,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：運用者が引っ越しのために書き出した後も、元の環境で職員が受付・記録を続ける（医療機関を無効にしていない）。書き出しの後の記録は取り込み先に入らず、取り込み先で使い始めると、その間の記録が欠けたまま診療が続く。
 - 害：取り込み先で、直近の受診の記録・確定した所見・訂正が見えず、それを前提に判断する。
+- バックアップから戻したとき（#1643）：元の環境を止めずに戻した環境を使い始めると、両方の環境に職員が入り、同じ患者の記録が2つに分かれる。対策：戻した環境の職員の門は、運用者が「元の環境を止めた」と答えるまで開かない（`db-backup-restore.md` 6.1 の1・6.2）。確かめている試験：`tests/Zero.Api.Tests/Access/Issue1643StaffDoorTests.cs` の `BR24_open_to_staff_refuses_without_a_reviewer_or_an_answer_and_changes_nothing`。残る危険：本当に止めたかは機械で確かめられない。元の環境の DB は自分の環境と合うので、もう一度起動すると門は開いている。
 - 対策：書き出しは、実行した時点の一貫した読み取り（REPEATABLE READ）で、目録に書き出しの日時を書き、監査に `tenant_export` を残す（`tenant-export.md` 6.1節）。引っ越しの手順では、書き出しの前に元の医療機関を `--deactivate-tenant` で無効にし（ログインと業務の操作が止まる）、アプリを止める。今のコマンドは有効な医療機関しか書き出せないので、アプリを止めたまま、書き出す間だけ有効に戻す。書き出しの後と、使い始める直前に、元の監査の `tenant_export` より後の記録が 0件であることを数える（手順書 `docs/operations/moving.md` 7・12.3節。#1633 でなぞった。数え方は、元へ戻してログインすると 0 でなくなることまで見た）。
 - 確かめている試験：`Export_RecordsTheExportInTheAuditChainWithAnActorKindOfSystemButNotInsideTheArchive`（書き出しの記録が元の監査に残る）。無効の医療機関は書き出せない（`Export_RefusesAnUnknownOrDeactivatedTenantCodeAndWritesNothing`）ので、v1 では「書き出す間だけ有効にする」運用になる。
 - 対策（古い書き出しの入った DB を、最新を復元できたと読み違えない。#1634、`tenant-import-retry.md` 4節の P1 の4）：取り込み先にもう医療機関があるとき、「この書き出しは取り込み済み」と「別の書き出しが入っています。この書き出しは入っていません」（入っている書き出しの ID と取り込んだ日時つき）を分けて出す。書き出しの ID が同じでファイルの中身が違うときは、そのことも出す。確かめている試験：`Issue1634ImportAtomicityTests` の `IR5_the_refusal_tells_the_export_already_in_from_another_export_and_from_altered_files`。残る危険：#1634 より前に取り込んだ医療機関には取り込みの記録がないので、どの書き出しが入っているかは出ない。
@@ -3590,6 +3591,61 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策（`tenant-import-retry.md` 4節の T8・T9）：有効にすることと成功の記録を、データと同じトランザクションの最後に行う。失敗すると医療機関の行がないので、後から有効にできるものも残らない。取り込みが終わるまで、ほかの接続からは見えない。取り込みの部品が途中でコミットしようとすると、全体を取り消す。
 - 確かめている試験：`Issue1634ImportAtomicityTests` の `IR1_a_failure_at_any_stage_leaves_every_table_as_before_and_the_same_export_is_imported_into_the_same_database_afterwards`・`IR3_after_an_unknown_commit_outcome_the_same_command_ends_with_exactly_one_import`・`IR6_while_an_import_runs_it_is_invisible_others_can_write_and_a_second_import_of_it_is_refused`・`IR9_a_part_that_tries_to_commit_stops_the_whole_import_and_nothing_is_left`・`IR_in_any_order_of_refused_failed_and_correct_imports_the_clinic_is_either_absent_or_whole_and_others_are_untouched`。
 - まだ確かめていないこと（残る危険）：書き出しのファイルそのものから行が抜けていた場合は、抜け方によっては止まらない（HZ-316 などの同じ限界。守れるのは署名。M4-06）。#1634 より前の取り込みの失敗で残った無効の医療機関は、そのまま残っている（消す口は作っていない）。
+
+### HZ-319 戻した後に、失われた患者の番号が別の患者に付く（#1643）
+
+- 起こりうること：障害で、時点 T の写しから環境を戻す。T の後に登録した患者 X の行は失われ、番号の連番も T の値に戻る。そのまま新患を登録すると、X の診察券に刷ってある番号が別の患者 Y に付く。道は3つある。
+  - 戻した直後に、職員がいつもどおり新患を登録する。
+  - 一度戻して番号を進めた後に、同じ世代か、もっと古い世代からもう一度戻す（1回目の復旧の後に渡した番号が、もう一度出る）。
+  - 復元の始末を通らずに起動する。先に立ち上げた環境へ写しを流し込んだ場合や、環境の記録ができる前の世代を戻した場合を含む。
+- 害：X が前の診察券を出すと、Y の記録が開く。Y のアレルギー・処方を X のものとして診療する、X の会計が Y に付く（HZ-002・HZ-106 と同じ害）。X の行がないので、DB の一意の制約では止まらない。
+- 対策（`db-backup-restore.md` 5・6.3、ADR-0072）：DB が「どの環境のものか」の記録を持ち、合わなければ登録を 409 `patient-number-not-confirmed` で断る。連番も進めない。開けるには、運用者が `--confirm-patient-number` で、これまでに渡した最も大きい患者番号を3か所（診察券・T の後に刷った紙・前に戻した環境）について1つずつ答える。新しい番号は、戻した連番と3つの答えの最も大きいものに 1000 を足した所から始める。検査数字の合わない番号は断り、大きすぎる番号は打ち直しを求める。患者が1人でもいれば「なし」3つでは開かない。取り込んだ医療機関も、確かめるまで登録できない。画面は、登録の画面を開いた時点で止まりを知らせ、入力を残す。
+- 確かめている試験（`tests/Zero.Api.Tests/Access/Issue1643<略号>Tests.cs`）：
+  - 3つの道：PatientNumberDoor `BR11_numbers_given_after_T_are_never_given_to_another_patient_even_when_the_same_or_an_older_generation_is_restored_again`・`Whatever_the_order_of_registering_restoring_and_confirming_no_number_is_given_to_two_patients`（登録・復元・確かめを乱数の順で並べる）、EnvironmentRecord `BR23_every_order_of_restoring_a_copy_leaves_the_staff_and_patient_number_doors_closed_until_the_recovery_is_done`（戻し方の順番ごと。実際の `pg_restore`）・`BR17_a_generation_taken_before_the_gate_tables_existed_gets_no_initial_row_when_restored_by_hand_and_migrated_and_stays_closed`、DoorState `BR24_each_row_of_the_state_table_without_recovery_opens_or_closes_the_two_doors`。
+  - 答えの確かめ：PatientNumberDoor `The_new_start_is_the_largest_of_the_restored_counter_and_the_three_answers_plus_the_margin_and_is_recorded`・`BR11_an_answer_that_cannot_be_right_is_refused_and_neither_the_counter_nor_the_door_moves`・`An_answer_far_above_the_counter_is_accepted_when_the_same_number_is_typed_again`・`Three_times_none_is_accepted_only_when_the_restored_database_has_no_patient_and_then_numbers_start_above_the_margin`。
+  - 断り方：PatientNumberDoor `While_closed_a_registration_already_done_answers_200_bad_input_400_and_everything_else_409_without_candidates`（送り直しは 200 のまま、候補の患者を返さない）。取り込んだ医療機関：ImportedClinic `An_imported_clinic_lets_its_reissued_admin_in_as_before_but_registers_patients_only_after_the_number_is_confirmed`、RecoveredSiteImport `A_clinic_imported_after_the_recovery_is_closed_and_its_reissued_admin_is_the_reviewer`。
+  - 画面：`web/src/shell/recoveryGates.issue1643.acceptance.test.tsx` の `#1643 E-7・E-8・E-9 患者の登録の止まり` の各試験、通し試験 `web/e2e/recovery-gates.e2e.ts` の `#1643 E-7`（サーバーの応答は偽のもの）。
+  - 壊して確かめた（#1643 の PR）：「ここで書いた行か」の照らし（`written_xid`）を外すと、`BR23` の、動いていた環境へ流し込む順番（`RunningThenCleanItself`・`RunningEmptiedThenDataOnly`）と `BR24` の `not-written-here` が落ちる。「この環境で作った医療機関か」の照らし（`tenant_origin`）を外すと、`BR23` の、先に移行を当ててから流し込む順番（`MigrateThenRestore`・`MigrateThenDataOnly`・`MigrateCreateTenantThenDataOnly`・`MigrateThenGenerationWithoutGateTables`）と `BR24` の `no-origin`・`origin-*` が落ちる。
+- まだ確かめていないこと（残る危険）：
+  - **運用者が、渡した最大の番号を 1000 より多く小さく答えると、番号が重なりうる。** 答えが正しいかは機械で確かめられない。控えの取り方と、分からないときの調べ方は手順書に書く（分2。#1632）。
+  - 門を開けた環境に、後から一部の表だけを流し込んだ、環境の記録がない世代を `--clean` で流し込んだ、取り込んだ医療機関に同じ医療機関の写しを重ねた場合は、開いたままになりうる（`db-backup-restore.md` 5.3 の11・12節）。データの置き場を丸ごと写して戻した場合も、`--begin-recovery` を動かすまで開いている。どちらも手順書だけが対策になる。
+  - 失われた X が来院したときに、Y の番号と重なっていないことを画面が教える仕組みはない（本人の診察券の番号で検索すると「見つからない」になる）。
+
+### HZ-320 正しい環境で門が閉じ、診療を始められない・過去の記録やアレルギーを見られない（#1643）
+
+- 起こりうること：
+  - DB の版を上げる（`pg_upgrade`）、別のサーバーへ移す、などの正しい作業で、環境を表す組が変わり、翌朝に全職員がログインできない。
+  - 動いている環境で、運用者が `--begin-recovery` を誤って動かす。
+  - 環境の記録の行を書き直す移行を後から作り、更新した全部の環境の門が閉じる。
+  - 門が開いた朝に、閉じている間に何度も試した職員が、失敗の数のためにロックされている。
+- 害：アレルギー・服薬中の薬・前回の検査値を見られないまま診療する。全員が紙に切り替わり、後の書き写しで誤る。
+- 対策（`db-backup-restore.md` 6.2・9節、ADR-0072）：`--begin-recovery` は、DB の名前と T の打ち直しを求め、終わらせるセッションの数を先に出す。閉じた環境は、`--begin-recovery` から同じ手順で開けられる（別の道具は要らない）。見直し役でない人の失敗は数えない。ログインの知らせは「確かめを行う管理者だけがログインできます」と、次にすること（いつ使えるかを管理者に尋ねる）を出し、入力の誤りとは書かない。環境の記録を書き直す移行は試験で止める。
+- 確かめている試験：
+  - StaffDoor `Failed_attempts_of_a_person_who_is_not_a_reviewer_change_nothing_about_them_and_they_enter_at_the_first_try_after_the_door_opens`、EnvironmentRecord `Begin_recovery_refuses_a_missing_future_or_mistyped_answer_and_changes_nothing`・`Begin_recovery_shows_how_many_sessions_it_will_end_and_records_T_and_who_ran_it`、`An_empty_database_gets_exactly_one_initial_row_on_the_first_migrate_and_a_clinic_made_there_opens_both_doors`（始めからの環境は閉じない）。
+  - `tests/Zero.Api.Tests/Access/EnvironmentRecordTableShapeTests.cs` の `No_migration_after_the_first_one_rewrites_the_environment_record_or_points_a_foreign_key_at_it`。移行の文だけを見る。
+  - 画面：`recoveryGates.issue1643.acceptance.test.tsx` の `#1643 E-2` の各試験、通し試験 `#1643 E-1`。
+- まだ確かめていないこと（残る危険）：
+  - `pg_upgrade` と DB の移し替えは、実際には試していない。診療の時間の外に行い、直後に門を開けるまでを作業の段に入れる（手順書。分2）。
+  - 門が閉じている間に過去の記録だけを読む口はない。停止の間の読み方は M4-14 の手順で決める。
+  - 運用者がその場にいないと、誰も門を開けられない。
+
+### HZ-321 どの時点まで戻ったかを知らずに、失われた記録・訂正をないものとして、または取り消した誤りを正しいものとして診療する（#1643）
+
+- 起こりうること：T の後に記録したアレルギー・中止した薬・訂正・取り消しが、戻した環境では最初からなかったように見える。取り消した検査結果の結び付け（別人の結果）が、正しいものとして戻る。復旧に立ち会っていない職員は、それを知らずに診る。運用者が T に、写しを取り始めた時刻（02:00）でなく、戻す作業をした時刻（10:30）を入れると、札と説明がその時刻になり、02:00〜10:30 に失われた記録がそろっているように見える。
+- 害：アレルギーのある薬を処方する。中止した薬を続ける。別人の検査値で判断する。
+- 対策（`db-backup-restore.md` 6.2・6.5、画面の設計は #1643 のコメント）：戻した環境では、帯1に「戻した環境：<T> の時点」の札を全職種・全画面で出し、消す操作を置かない。押すと、失われるもの・戻ってしまうものと、確かめることの説明が開く。職員を入れる門は、運用者が「T を全職員に知らせた」と答え、T を打ち直すまで開かない。T が分からないままでは開けられない。運用者のコマンドは、T を尋ねる所で「この DB の中身が、いつまでのものか（写しを取り始めた時刻）です。戻す作業をした時刻ではありません」と出し、違っていたら止めて `--begin-recovery` からやり直すよう案内する（`docs/operations/staff-accounts.md` 3.2 にも例つきで書く）。T の後に無効にした職員・変えたパスワードで、見直しの前に入れない。
+- 確かめている試験：
+  - StaffDoor `BR19_the_session_answer_says_open_and_T_to_every_role_after_the_door_opens_and_null_in_an_environment_from_the_start`・`BR24_open_to_staff_refuses_without_a_reviewer_or_an_answer_and_changes_nothing`・`BR16_staff_disabled_or_given_a_new_password_after_T_cannot_enter_before_the_review_and_only_the_recovered_admin_can`・`A_session_row_that_lived_at_T_answers_401_everywhere_without_being_ended_by_the_reading`、EnvironmentRecord `BR18_when_T_is_unknown_neither_door_can_be_opened_until_begin_recovery_is_run_again_with_T`。
+  - RecoveredTimeMeaning `Every_place_that_asks_for_T_says_it_is_when_the_copy_was_taken_and_not_when_it_was_restored`（T を尋ねる文だけ）。
+  - 画面：`recoveryGates.issue1643.acceptance.test.tsx` の `#1643 E-3・E-5 BR-19（画面の分）` の各試験、通し試験 `#1643 E-3`・`#1643 E-5`（5つの職種の帯1に T の全文が見える。サーバーの応答は偽のもの）。
+- まだ確かめていないこと（残る危険）：
+  - **札は、その患者に失われた記録があるかを示さない。** 患者ごとの注意は出さず、対象の患者の洗い出し、アレルギー・既往・他院の処方薬の入れ直し、中止した薬の確かめは、手順書だけが対策になる（6.5。分2の #1632 で書く）。
+  - **運用者が打った T が正しいかは、機械で確かめられない。** 断るのは形の違いと未来の時刻だけで、打ち直しは同じ文字かを見るだけである。文で説明しても、誤った T を入れれば、札も説明もその時刻のまま残り、患者番号の問い（T の後に刷った紙）の答えも小さくなりうる（HZ-319）。DB に残る最も新しい記録の時刻と比べて知らせることは、まだしていない（分2の #1632）。
+  - 戻した環境を書き出して別の環境へ引っ越すと、環境の記録は書き出さない（`tenant-export.md` 4.2）ので、記録の抜けは残るのに、移した先では札が出ない。
+  - 札の T は、最後の復旧の1回だけを示す。2回戻した場合に、前の回で失われた期間は出ない。
+  - 札はいつまでも出るので、見慣れて読まれなくなる。消す条件は決めていない。
+  - 復旧の後に作った医療機関には失われた記録がないが、同じ札が出る。
+  - 印刷した紙（過去に刷った診療録など）には、戻した環境の記録であることは出ない。
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 

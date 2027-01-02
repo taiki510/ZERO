@@ -19,13 +19,13 @@ internal static class StaffChangeEndpoints
     public static void Map(IEndpointRouteBuilder api)
     {
         var changes = api.MapGroup("/admin/staff-changes");
-        changes.MapGet("/", ListAsync).RequireOperation(Operation.StaffRead);
-        changes.MapGet("/{changeId}", GetAsync).RequireOperation(Operation.StaffRead);
-        changes.MapPost("/{changeId}/approve", ApproveAsync).RequireOperation(Operation.StaffApprove);
-        changes.MapPost("/{changeId}/reject", RejectAsync).RequireOperation(Operation.StaffApprove);
-        changes.MapPost("/{changeId}/withdraw", WithdrawAsync).RequireOperation(Operation.StaffManage);
-        api.MapGet("/admin/approval-policy", GetPolicyAsync).RequireOperation(Operation.StaffRead);
-        api.MapPut("/admin/approval-policy", ChangePolicyAsync).RequireOperation(Operation.StaffManage);
+        changes.MapGet("/", ListAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        changes.MapGet("/{changeId}", GetAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        changes.MapPost("/{changeId}/approve", ApproveAsync).RequireOperation(Operation.StaffApprove).AllowWhileReviewing();
+        changes.MapPost("/{changeId}/reject", RejectAsync).RequireOperation(Operation.StaffApprove).AllowWhileReviewing();
+        changes.MapPost("/{changeId}/withdraw", WithdrawAsync).RequireOperation(Operation.StaffManage).AllowWhileReviewing();
+        api.MapGet("/admin/approval-policy", GetPolicyAsync).RequireOperation(Operation.StaffRead).AllowWhileReviewing();
+        api.MapPut("/admin/approval-policy", ChangePolicyAsync).RequireOperation(Operation.StaffManage).AllowWhileReviewing();
     }
 
     private static UserId Me(HttpContext context) => SessionClaims.Read(context.User)!.Value.User;

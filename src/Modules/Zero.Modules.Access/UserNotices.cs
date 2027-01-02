@@ -66,9 +66,9 @@ internal static class UserNoticeEndpoints
     {
         // 方針を付けないので、既定の方針（業務画面に進めるセッション）になる。
         var notices = api.MapGroup("/auth/notices");
-        notices.MapGet("/", ListAsync);
-        notices.MapPost("/ack", AcknowledgeAsync);
-        notices.MapGet("/count", CountAsync).WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        notices.MapGet("/", ListAsync).AllowWhileReviewing();
+        notices.MapPost("/ack", AcknowledgeAsync).AllowWhileReviewing();
+        notices.MapGet("/count", CountAsync).WithMetadata(DoesNotExtendSessionMetadata.Instance).AllowWhileReviewing();
     }
 
     private static UserId Me(HttpContext context) => SessionClaims.Read(context.User)!.Value.User;

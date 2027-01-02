@@ -293,7 +293,7 @@ describe('REQ-105-2 #545 14.8：診察画面の見出しの［状態を戻す］
   }
 
   function session(permissions: string[]): Session {
-    return { userId: 'dev-x', displayName: '試験 職員', roles: ['physician'], permissions, idleTimeoutSeconds: 600 }
+    return { userId: 'dev-x', displayName: '試験 職員', roles: ['physician'], permissions, idleTimeoutSeconds: 600, environment: null }
   }
 
   const physicianPermissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view']

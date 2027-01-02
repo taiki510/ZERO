@@ -92,7 +92,7 @@ type Server = ReturnType<typeof serve>
 
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 const session: Session = {
-  userId: 'dev-clerk', displayName: '架空 事務', roles: ['clerk'], idleTimeoutSeconds: 600,
+  userId: 'dev-clerk', displayName: '架空 事務', roles: ['clerk'], idleTimeoutSeconds: 600, environment: null,
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
 }
 
