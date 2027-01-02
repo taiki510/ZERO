@@ -170,7 +170,7 @@ GRANT zero_app TO zero_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 - 所有者は全部の表を持つので、読み書きできるデータは増えない。ただし、**表の所有者を `zero_app` に移せるようになる**（所属がないと `ALTER TABLE … OWNER TO zero_app` は断られる）。誤った移行で移ると、アプリがトリガーや行単位のセキュリティを外せる。これは今ある守り（起動時の確かめ `DatabaseRoleGuard` の条件5と、試験の `OwnershipViolationsAsync`）が止める。
 - 逆向き（アプリから所有者へ）の所属は作らない。
 - 今ある環境では `--bootstrap-db` をもう一度流す（何度流しても同じ結果になる。`deploy/compose.yaml` では起動のたびに流れる）。
-- 起動時の確かめ（`DatabaseRoleGuard`）は `zero_app_login` の所属だけを見るので変わらない。役割の試験（`RoleViolationsAsync`）に、この所属の選択肢を照らす行を足す。
+- 起動時の確かめ（`DatabaseRoleGuard`）は `zero_app_login` の所属だけを見るので変わらない。誤って `zero_owner` の接続で起動したときは、条件2（所属）には当たらなくなるが、条件3（切り替えられる役割がある）と条件5（所有するものがある）で今までどおり止まる（`DatabaseRoleGuardTests` の NFR015_2）。役割の試験（`RoleViolationsAsync`）に、この所属の選択肢を照らす行を足す。
 
 残る限界：T5 の間に SQL を差し込まれると、`RESET ROLE` で所有者に戻れる。今も同じプロセスが所有者の資格情報を持っているので、新しく開く穴ではない。取り込みの SQL に値を埋め込まない今の決まりが守りになる。
 
