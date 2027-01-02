@@ -110,7 +110,7 @@ public sealed class Issue1629OrderNumberExportTests : TenantExportTestBase
         await AssertNextNumberAsync(target, admin, x, 5);
     }
 
-    /// <summary>古い版（番号より前の版39）の書き出しには、移行と同じ決まりで番号を付ける（8節）：最初の確定の順で、取消したものも含み、下書きには付けない。</summary>
+    /// <summary>古い版（番号より前の版40）の書き出しには、移行と同じ決まりで番号を付ける（8節）：最初の確定の順で、取消したものも含み、下書きには付けない。</summary>
     [Fact]
     [Trait("Req", "REQ-411-2")]
     public async Task SC14_an_export_from_before_the_numbers_gets_them_in_the_order_of_finalization_and_the_next_order_continues()
@@ -118,7 +118,7 @@ public sealed class Issue1629OrderNumberExportTests : TenantExportTestBase
         var x = await SceneAsync();
         await ImportLabAsync(x, "A-2", x.O2, x.P2); // 番号より前の版の結果は、UUID だけで返っている
         var folder = await ExportOkAsync(x.S.Tenant);
-        Issue345FormatVersionTests.MakeVersion39(folder);
+        Issue345FormatVersionTests.MakeVersion40(folder);
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
 

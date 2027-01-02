@@ -87,10 +87,10 @@ public static class OrdersPortability
     public const int PrescriptionSlipSinceFormatVersion = 27;
 
     /// <summary>
-    /// 検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した形の版（specimen-collection.md 8節、tenant-export.md 36節。#1629）。
+    /// 検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した形の版（specimen-collection.md 8節、tenant-export.md 37節。#1629）。
     /// 古い版には番号がないので、取り込みで、移行と同じ決まり（最初の確定の順）で確定した指示に付ける。
     /// </summary>
-    public const int LabOrderNumberSinceFormatVersion = 40;
+    public const int LabOrderNumberSinceFormatVersion = 41;
 
     /// <summary>確定した版のない指示（下書きだけ）に依頼番号がある、の規則の符号（specimen-collection.md 8節）。</summary>
     public const string LabOrderNumberNotFinalizedRule = "orders.lab_order_number_not_finalized";

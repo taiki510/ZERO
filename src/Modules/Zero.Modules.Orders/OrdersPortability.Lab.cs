@@ -180,7 +180,7 @@ internal sealed partial class OrdersPortableSection
                    finalized_from_revision, finalize_request_id, patient_demographics_version
             FROM orders.lab_order_version WHERE tenant_id = @tenant ORDER BY lab_order_id, version_number
             """, cancellationToken);
-        // 依頼番号と連番（形の版40。specimen-collection.md 8節）。番号は検査用の数字を含む値のまま書く。
+        // 依頼番号と連番（形の版41。specimen-collection.md 8節）。番号は検査用の数字を含む値のまま書く。
         await Write(writer, LabNumber, """
             SELECT lab_order_id, number, issued_at FROM orders.lab_order_number WHERE tenant_id = @tenant ORDER BY number
             """, cancellationToken);
@@ -2005,7 +2005,7 @@ internal sealed partial class OrdersPortableSection
     }
 
     /// <summary>
-    /// 番号のない古い版（版39以下）の書き出しに、移行（20270102100000_LabOrderNumbers）と同じ決まりで番号を付ける：確定した版のある指示（取消したものを含む）に、
+    /// 番号のない古い版（版40以下）の書き出しに、移行（20270102100000_LabOrderNumbers）と同じ決まりで番号を付ける：確定した版のある指示（取消したものを含む）に、
     /// 最初の確定の順、同じ時刻なら指示の ID の順（DB の uuid の順と同じ、16進の文字の順）。版は指示ごとに1つなので、その確定の時刻を使う。
     /// </summary>
     private static List<LbNumberIn> AssignOrderNumbers(List<LbVersionIn> versions) =>

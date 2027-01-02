@@ -103,6 +103,7 @@ internal static class TenantExportTableCatalog
 
         ["reception.__ef_migrations_history"] = NotTenantData(Migrations),
         ["reception.department"] = Same("reception.department"),
+        ["reception.department_change"] = Same("reception.department_change"), // 診療科の変更の記録（#1635。形の版40）
         ["reception.encounter"] = Same("reception.encounter"),
         ["reception.encounter_status_change"] = Same("reception.encounter_status_change"),
         ["reception.encounter_state"] = Rebuilt,
@@ -170,7 +171,7 @@ internal static class TenantExportTableCatalog
         ["orders.lab_order_item"] = Same("orders.lab_order_item"),
         ["orders.lab_order_draft"] = Same("orders.lab_order_draft"),
         ["orders.lab_order_version"] = Same("orders.lab_order_version"),
-        ["orders.lab_order_number"] = Same("orders.lab_order_number"), // 検査の依頼番号と連番（#1629、specimen-collection.md 8節。形の版40から）
+        ["orders.lab_order_number"] = Same("orders.lab_order_number"), // 検査の依頼番号と連番（#1629、specimen-collection.md 8節。形の版41から）
         ["orders.lab_order_number_counter"] = Same("orders.lab_order_number_counter"),
         ["orders.lab_order_cancellation"] = Same("orders.lab_order_cancellation"),
         ["orders.lab_result_source"] = Same("orders.lab_result_source"),

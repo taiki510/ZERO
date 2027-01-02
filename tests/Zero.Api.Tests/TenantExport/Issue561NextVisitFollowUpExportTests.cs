@@ -182,7 +182,7 @@ public sealed class Issue561NextVisitFollowUpExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = await ExportOkAsync(x.C.Tenant);
-        Assert.Equal(PreviousFormatVersion + 8, (int)ManifestOf(folder)["formatVersion"]!); // 次回の目安の列で版33、その後 #550（文書と様式）が版34に、#550 の C（印刷・交付・渡し方・設定）が版35に、#84（利用状態と変更の履歴）が版36に、#550 の D（記録の版の印刷）が版37に、#84 の実装B（権限の変更の申請と承認）が版38に、#84 の実装C（職員を登録した人）が版39に、#1629（検査の依頼番号）が版40に上げた（それぞれの PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 9, (int)ManifestOf(folder)["formatVersion"]!); // 次回の目安の列で版33、その後 #550（文書と様式）が版34に、#550 の C（印刷・交付・渡し方・設定）が版35に、#84（利用状態と変更の履歴）が版36に、#550 の D（記録の版の印刷）が版37に、#84 の実装B（権限の変更の申請と承認）が版38に、#84 の実装C（職員を登録した人）が版39に、#1635（診療科の版番号と変更の記録）が版40に、#1629（検査の依頼番号）が版41に上げた（それぞれの PR で合わせた）
         // 足した項目がファイルに書かれている（往復で両側とも欠けていて一致する、を防ぐ）
         var tasks = RowsOf(folder, TaskFile);
         Assert.True((bool)tasks.Single(r => (string?)r["id"] == x.Confirmed.ToString())[AddedToTask]!);
