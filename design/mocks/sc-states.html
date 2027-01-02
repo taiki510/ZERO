@@ -52,7 +52,7 @@
       <div class="dialog-body" role="region" aria-label="取り違えた検体" tabindex="0">
         <p>次の検体が別の患者のものだったことを記録します。元に戻せません。</p>
         <p><b>血液</b>：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン<br>指示の番号 <span class="mono">K0000059</span>　指示の日 2026/12/12（土）　架空 一郎 医師</p>
-        <p>取り違えた検体：<b>採取を記録していない検体</b></p>
+        <p>取り違えた検体：<b>血液　採取を記録していない検体</b></p>
         <div class="notice caution"><b>注意</b><div class="li-body"><span><b>もう一方の患者の検体も確かめてください。</b>入れ替わっているなら、その患者の画面でも取り違えを記録します。</span><span><b>この患者さんの検査は、まだ済んでいません。</b>指示した医師に、採り直しの新しい指示が要ることを伝えてください。</span><span>この指示に届く結果は、採り直した分も「照合できなかった結果」に入ります。検査に出していたら、検査会社に連絡してください。</span></div></div>
       </div>
       <div><label for="v">理由（500文字まで）</label><span class="sub">　相手の患者の氏名・患者IDは書かないでください。</span><textarea id="v" rows="1"></textarea></div><p class="cannot">理由を入れると［取り違えを記録する］を押せます。</p>
@@ -70,15 +70,21 @@
       </div>
       <div><label for="v">取消の理由（500文字まで）</label><span class="sub">　相手の患者の氏名・患者IDは書かないでください。</span><textarea id="v" rows="1">隣の席の患者の管に貼っていた</textarea></div>
       <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">採取を取消にする</button></div>
-    </div></section><section><h2>（12）段：一部の結果が先に付いた（採り残し）。上は尿がまだ。下は血液の採取の記録を忘れ、血液の結果が届いている</h2><section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
+    </div></section><section><h2>（12）段：一部の結果が先に付いた（採り残し）。上は尿の記録がない。中は血液の採取の記録を忘れ、血液の結果が届いている。下は血液の結果が付いた後に、その血液を使えないとして取消した</h2><section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
    <div class="sc-order"><div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　院内　結果あり　<span class="mark caution">未採取の検体あり</span></span><button>検査の紙を印刷する</button></div>
-   <div class="notice caution"><b>注意</b><span><b>採る前に、どの検体の結果が届いているかを［検査結果］で確かめてください。</b>結果が届いている検体は、採り直さないでください。</span></div>
+   <div class="notice caution"><b>注意</b><span><b>尿は、採取の記録がありません。採る前に、尿の結果が届いていないかを［検査結果］で確かめてください。</b>届いていれば、採り直さないでください。</span></div>
    <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>血液</b>：HbA1c、空腹時血糖</span><span><span class="state">採取済み</span> 10:42 架空 看子</span><button class="heavy">採取を取消にする</button></div>
    <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>尿</b>：尿一般、尿中アルブミン</span><span><span class="sc-todo">未採取</span></span><span></span></div></div></section>
    <section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
    <div class="sc-order"><div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　院内　結果あり　<span class="mark caution">未採取の検体あり</span></span><button>検査の紙を印刷する</button></div>
-   <div class="notice caution"><b>注意</b><span><b>採る前に、どの検体の結果が届いているかを［検査結果］で確かめてください。</b>結果が届いている検体は、採り直さないでください。</span></div>
+   <div class="notice caution"><b>注意</b><span><b>血液は、採取の記録がありません。採る前に、血液の結果が届いていないかを［検査結果］で確かめてください。</b>届いていれば、採り直さないでください。</span></div>
    <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>血液</b>：HbA1c、空腹時血糖</span><span><span class="sc-todo">未採取</span></span><span></span></div>
+   <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>尿</b>：尿一般、尿中アルブミン</span><span><span class="state">採取済み</span> 10:50 架空 看子</span><button class="heavy">採取を取消にする</button></div></div></section>
+   <section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
+   <div class="sc-order"><div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　院内　結果あり　<span class="mark caution">未採取の検体あり</span></span><button>検査の紙を印刷する</button></div>
+   <div class="notice caution"><b>注意</b><span><b>血液は、前の採取が取消されています。</b>血液の結果が届いていても、取消した検体のものかもしれません。採り直すか分からなければ、指示した医師に聞いてください。</span></div>
+   <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>血液</b>：HbA1c、空腹時血糖</span><span><span class="sc-todo">未採取</span></span><span></span></div>
+   <div class="sc-trace"><span class="sub"><span class="state voided">取消した採取</span> 血液 10:42 架空 看子（取消：架空 看子 11:30　区分：検体が使えない　理由：溶血）</span><button class="quiet">取り違えを記録する</button></div>
    <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>尿</b>：尿一般、尿中アルブミン</span><span><span class="state">採取済み</span> 10:50 架空 看子</span><button class="heavy">採取を取消にする</button></div></div></section></section><section><h2>（13）段：採り直した後。取消した採取ごとに1行で、その採取だけのボタンを出す</h2><section class="sc-stage"><div class="sc-head"><h2>本日の検査（この受付に当たる検査の指示 1件）</h2><button>採取を記録する</button><button>読み直す</button></div>
    <div class="sc-order"><div class="sc-line"><span class="sc-grow">指示の日 本日（2026/12/12）　架空 一郎 医師　当日　外注　検体採取済み</span><button>検査の紙を印刷する</button></div>
    <div class="sc-spec" style="grid-template-columns:minmax(0,1fr) auto auto"><span><b>血液</b>：HbA1c、空腹時血糖</span><span><span class="state">採取済み</span> 11:20 架空 護</span><button class="heavy">採取を取消にする</button></div>
