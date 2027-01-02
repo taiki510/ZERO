@@ -49,7 +49,7 @@ const appt = (over: Json = {}): Json => ({
 })
 
 /** appointments は、この患者の予約の読みへの答え。post は、書き込みへの答え（n は何回目か。0から）。 */
-function fakeServer(appointments: () => Response, post: (url: string, n: number) => Response | Promise<Response> = () => json({}, 404)) {
+function fakeServer(appointments: () => Response, post: (url: string, n: number) => Response | Promise<Response> = () => json({}, 404), options: Json = { departments: [department], physicians: [] }) {
   let posts = 0
   vi.stubGlobal(
     'fetch',
@@ -58,7 +58,7 @@ function fakeServer(appointments: () => Response, post: (url: string, n: number)
       if (url === '/api/patients/search') return json({ results: [jiro], truncated: false })
       if (init?.method === 'POST') return post(url, posts++)
       if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
-      if (url === '/api/reception/options') return json({ departments: [department], physicians: [] })
+      if (url === '/api/reception/options') return json(options)
       if (url.startsWith('/api/patients/p-5/appointments')) return appointments()
       if (url.startsWith('/api/patients/p-5/encounters/today')) return json({ patientId: 'p-5', serviceDate: TODAY, items: [] }) // 今日の受付は0件（#1302）
       if (/^\/api\/patients\/p-5(\?|$)/.test(url)) return json(detail)
@@ -176,6 +176,32 @@ describe('#820 患者の基本情報：主な操作は1つ（VD-2-1）・やめ�
       expect(document.activeElement).toBe(within(todayCard()).getByRole('button', { name }))
     })
   }
+})
+
+describe('#1635 使わない診療科の予約を受け付ける', () => {
+  it('診療科の欄を空にして始め、選ぶまで受け付けの要求を送らない（REQ-701）', async () => {
+    let sent = 0
+    const other = { id: 'dep-2', code: '02', name: '糖尿病内科' }
+    const doctor = { staffId: 's-2', displayName: '試験 医師' }
+    fakeServer(
+      () => json({ serverToday: TODAY, items: [appt()] }),
+      () => {
+        sent += 1
+        return json({}, 500)
+      },
+      { departments: [other], physicians: [doctor] },
+    )
+    renderWorkspace()
+    await openPatient()
+    await within(todayCard()).findByText(/10:00/)
+    press(within(todayCard()).getByRole('button', { name: 'この予約で受け付ける' }))
+    const panel = await within(todayCard()).findByRole('region', { name: /^受付を作る/ })
+    const choice = await within(panel).findByRole('radio', { name: '糖尿病内科' })
+    expect(choice).toHaveProperty('checked', false)
+    press(within(panel).getByRole('button', { name: '受け付ける' }))
+    expect(await within(panel).findByText('診療科を選んでください')).toBeTruthy()
+    expect(sent).toBe(0)
+  })
 })
 
 describe('#820 予約の窓：結果が分からない後の送り直しが断られても、できなかったと言い切らない（HZ-201）', () => {

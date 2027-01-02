@@ -21,10 +21,11 @@ public static class ReceptionModule
 
     /// <summary>
     /// 起動時の確かめ（DatabaseRoleGuard の条件7）で、実行用の利用者が UPDATE・DELETE・TRUNCATE・TRIGGER を持たないことを確かめる追記だけの表。
-    /// 問診の確定版の表（docs/specs/questionnaire-intake.md 5.1〜5.6。#546）。questionnaire_item・questionnaire_state は UPDATE を持つので載せない。
+    /// 診療科の変更の記録（#1635）と、問診の確定版の表（docs/specs/questionnaire-intake.md 5.1〜5.6。#546）。questionnaire_item・questionnaire_state は UPDATE を持つので載せない。
     /// </summary>
     public static readonly IReadOnlyList<string> AppendOnlyTables =
     [
+        "reception.department_change",
         "reception.questionnaire",
         "reception.questionnaire_change",
         "reception.questionnaire_item_change",
@@ -107,6 +108,7 @@ public static class ReceptionModule
     public static IEndpointRouteBuilder MapReceptionEndpoints(this IEndpointRouteBuilder api)
     {
         ReceptionEndpoints.Map(api);
+        DepartmentEndpoints.Map(api);
         EncounterRevertEndpoints.Map(api);
         ReceptionListEndpoints.Map(api);
         EncounterInsuranceEndpoints.Map(api);

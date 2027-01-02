@@ -108,6 +108,7 @@ internal static class TenantExportTableCatalog
 
         ["reception.__ef_migrations_history"] = NotTenantData(Migrations),
         ["reception.department"] = Same("reception.department"),
+        ["reception.department_change"] = Same("reception.department_change"), // 診療科の変更の記録（#1635。形の版40）
         ["reception.encounter"] = Same("reception.encounter"),
         ["reception.encounter_status_change"] = Same("reception.encounter_status_change"),
         ["reception.encounter_state"] = Rebuilt,
