@@ -249,6 +249,75 @@ namespace Zero.Modules.Reception.Migrations
                     b.ToTable("appointment_state", "reception");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Reception.DepartmentChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean")
+                        .HasColumnName("active");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("PreviousName")
+                        .HasColumnType("text")
+                        .HasColumnName("previous_name");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_department_change");
+
+                    b.HasIndex("TenantId", "DepartmentId", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ix_department_change_tenant_id_department_id_revision");
+
+                    b.ToTable("department_change", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_department_change_kind", "kind IN ('created','updated')");
+
+                            t.HasCheckConstraint("ck_department_change_name", "char_length(name) BETWEEN 1 AND 40");
+
+                            t.HasCheckConstraint("ck_department_change_previous_name", "previous_name IS NULL OR char_length(previous_name) BETWEEN 1 AND 40");
+
+                            t.HasCheckConstraint("ck_department_change_revision", "revision >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Reception.DepartmentRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -273,6 +342,12 @@ namespace Zero.Modules.Reception.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("revision");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
@@ -292,6 +367,8 @@ namespace Zero.Modules.Reception.Migrations
                             t.HasCheckConstraint("ck_department_code", "code ~ '^[0-9A-Za-z]{1,10}$'");
 
                             t.HasCheckConstraint("ck_department_name", "char_length(name) BETWEEN 1 AND 40");
+
+                            t.HasCheckConstraint("ck_department_revision", "revision >= 1");
                         });
                 });
 
@@ -852,6 +929,17 @@ namespace Zero.Modules.Reception.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_appointment_state_appointment_event_tenant_id_appointment_i");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.DepartmentChangeRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.DepartmentRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "DepartmentId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_department_change_department_tenant_id_department_id");
                 });
 
             modelBuilder.Entity("Zero.Modules.Reception.EligibilityCheckRow", b =>

@@ -27,6 +27,9 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
 
     public DbSet<DepartmentRow> Departments => Set<DepartmentRow>();
 
+    /// <summary>診療科の変更の記録（reception.department_change。追記だけ。#1635）。</summary>
+    public DbSet<DepartmentChangeRow> DepartmentChanges => Set<DepartmentChangeRow>();
+
     public DbSet<EncounterRow> Encounters => Set<EncounterRow>();
 
     public DbSet<StatusChangeRow> StatusChanges => Set<StatusChangeRow>();
@@ -82,12 +85,31 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_department_code", "code ~ '^[0-9A-Za-z]{1,10}$'");
                 t.HasCheckConstraint("ck_department_name", "char_length(name) BETWEEN 1 AND 40");
+                t.HasCheckConstraint("ck_department_revision", "revision >= 1");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
             // active の既定 true は移行の SQL で付ける（EF の既定値にすると、false を入れたときに既定値と見分けられないため）。
+            entity.Property(x => x.Revision).HasDefaultValue(1).HasSentinel(0);
             entity.HasAlternateKey(x => new { x.TenantId, x.Id });
             entity.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        });
+
+        // 診療科の変更の記録（#1635）。追記だけ（zero_app は SELECT・INSERT）。
+        modelBuilder.Entity<DepartmentChangeRow>(entity =>
+        {
+            entity.ToTable("department_change", t =>
+            {
+                t.HasCheckConstraint("ck_department_change_kind", "kind IN ('created','updated')");
+                t.HasCheckConstraint("ck_department_change_name", "char_length(name) BETWEEN 1 AND 40");
+                t.HasCheckConstraint("ck_department_change_previous_name", "previous_name IS NULL OR char_length(previous_name) BETWEEN 1 AND 40");
+                t.HasCheckConstraint("ck_department_change_revision", "revision >= 1");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.ChangedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => new { x.TenantId, x.DepartmentId, x.Revision }).IsUnique();
+            entity.HasOne<DepartmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.DepartmentId }).HasPrincipalKey(d => new { d.TenantId, d.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<EncounterRow>(entity =>
@@ -347,6 +369,37 @@ internal sealed class DepartmentRow : ITenantScoped
     public int DisplayOrder { get; set; }
 
     public bool Active { get; set; }
+
+    /// <summary>同時の変更を見分ける版番号（作ったときが1。変えるたびに1増える。#1635）。</summary>
+    public int Revision { get; set; } = 1;
+}
+
+/// <summary>診療科の変更の記録（誰が・いつ・前の名前。追記だけ。#1635）。</summary>
+internal sealed class DepartmentChangeRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public DepartmentId DepartmentId { get; set; }
+
+    /// <summary>created か updated。</summary>
+    public required string Kind { get; set; }
+
+    public required string Name { get; set; }
+
+    /// <summary>この変更で名前が変わったときの、前の名前。変わらなければ null。</summary>
+    public string? PreviousName { get; set; }
+
+    public int DisplayOrder { get; set; }
+
+    public bool Active { get; set; }
+
+    public int Revision { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+
+    public StaffId ChangedBy { get; set; }
 }
 
 /// <summary>受付（1件1行、変えない）。保険は持たない（M3 で受付と保険の選択を結ぶ表を足す。visit-flow.md 10.2節）。</summary>
