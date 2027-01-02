@@ -19,6 +19,9 @@ namespace Zero.Api.Tests.Orders;
 public sealed class Issue1668MasterOrderIndependenceTests : Issue1668TestBase
 {
     private const int Steps = 40;
+    /// <summary>先に決まった並びで1回ずつ通してから、乱数で並べる（選ばれない操作があっても、どの操作も1回は成り立つ）。</summary>
+    private static readonly string[] Opening = ["使えない処方", "読み込む", "確定する", "読み込む", "打ち直し違いの切り替え", "切り替える", "確定する", "中身の違う同じ版", "壊れたファイル", "読み込み直し"];
+
     private static readonly string[] Versions = ["2027.4.1", "2027.4.2", "2027.4.3"];
 
     /// <summary>版ごとに、含量（100・200・300 mg）と用法の回数が違う。</summary>
@@ -49,9 +52,7 @@ public sealed class Issue1668MasterOrderIndependenceTests : Issue1668TestBase
         var done = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var log = new List<string>();
 
-        // 先に決まった並びで1回ずつ通してから、乱数で並べる（選ばれない操作があっても、どの操作も1回は成り立つ）
-        var operations = new[] { "使えない処方", "読み込む", "確定する", "読み込む", "打ち直し違いの切り替え", "切り替える", "確定する", "中身の違う同じ版", "壊れたファイル", "読み込み直し" }
-            .Concat(Enumerable.Range(0, Steps).Select(_ => "乱数")).ToList();
+        var operations = Opening.Concat(Enumerable.Range(0, Steps).Select(_ => "乱数")).ToList();
         foreach (var planned in operations)
         {
             var operation = planned != "乱数" ? planned : random.Next(8) switch

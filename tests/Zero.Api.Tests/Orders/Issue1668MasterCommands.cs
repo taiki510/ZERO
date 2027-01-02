@@ -180,6 +180,12 @@ internal sealed class TypedLines(params (string Line, Func<Task>? Before)[] line
 {
     private int _next;
 
+    /// <summary>何も打たない。</summary>
+    public TypedLines()
+        : this(Array.Empty<(string, Func<Task>?)>())
+    {
+    }
+
     public TypedLines(params string[] lines)
         : this([.. lines.Select(l => (l, (Func<Task>?)null))])
     {

@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Zero.Api.Tests.Auth;
-using Zero.Modules.Access.Domain;
+using Zero.Api.Tests.Authorization;
 using static Zero.Api.Tests.Orders.MasterFiles;
 
 namespace Zero.Api.Tests.Orders;
@@ -249,7 +249,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
     [Trait("Hazard", "HZ-114")]
     public async Task MF5_a_tenfold_strength_change_with_the_same_name_is_shown_with_both_values_before_fifty_one_renamed_drugs()
     {
-        JsonObject File(string version, string amount, bool after) => File_(version, ("drugs", [.. Renamed(after), Tablet("KY9001", "架空経口薬L錠", amount)]));
+        static JsonObject File(string version, string amount, bool after) => File_(version, ("drugs", [.. Renamed(after), Tablet("KY9001", "架空経口薬L錠", amount)]));
         var tenant = await ClinicAsync(File(Old, "250", false), File(New, "25", true));
 
         foreach (var run in new[] { await DiffAsync(tenant, "drug", New), await UseOkAsync(tenant, "drug", New) })
@@ -302,7 +302,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
         };
         var result = tablet.Select((t, i) => (t.Key, T($"KC{i:D4}"), With(T($"KC{i:D4}"), t.Value))).ToList();
         // 単位の表示名（1つのファイルの中では符号と1対1なので、この薬だけが使う単位で試す）、投与総量の単位の桁
-        JsonObject Label(string label) => Tablet("KC0100", "架空比べ薬ラベル錠", "10", "kakuu_b", label, 1);
+        static JsonObject Label(string label) => Tablet("KC0100", "架空比べ薬ラベル錠", "10", "kakuu_b", label, 1);
         result.Add(("単位の表示名", Label("架空B"), Label("架空C")));
         result.Add(("投与総量の単位の桁", Injection("KC0101", "架空比べ注"), With(Injection("KC0101", "架空比べ注"), d => d["totalUnits"]![0]!["decimals"] = 1)));
         result.Add(("投与総量の単位", Injection("KC0102", "架空比べ注2"), With(Injection("KC0102", "架空比べ注2"), d => d["totalUnits"]!.AsArray().Add(TotalUnit("tablet", "錠", 0)))));
@@ -350,7 +350,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
             return drug;
         }
 
-        JsonObject File(string version, string symbol, string amount) => File_(version, ("drugs", [.. Enumerable.Range(1, 60).Select(i => Liquid(i, symbol)), Tablet("KY9001", "架空経口薬L錠", amount)]));
+        static JsonObject File(string version, string symbol, string amount) => File_(version, ("drugs", [.. Enumerable.Range(1, 60).Select(i => Liquid(i, symbol)), Tablet("KY9001", "架空経口薬L錠", amount)]));
         var tenant = await ClinicAsync(File(Old, "kakuu_ml", "250"), File(New, "kakuu_mL", "25"));
 
         var run = await UseOkAsync(tenant, "drug", New);
@@ -367,7 +367,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
     public async Task MF5_a_renamed_drug_whose_new_name_no_longer_matches_its_strength_is_never_cut_off()
     {
         // 申し送り R1：含量は 5 mg のまま、名前だけが 5mg から 50mg に誤った薬と、数は同じで単位だけが違う薬。名前の違い50件の外にある
-        JsonObject File(string version, bool after) => File_(version, ("drugs",
+        static JsonObject File(string version, bool after) => File_(version, ("drugs",
         [
             .. Renamed(after), Tablet("KS9001", after ? "架空誤記薬M錠 50mg" : "架空誤記薬M錠 5mg", "5"),
             Tablet("KS9002", after ? "架空誤記薬N錠 250mg" : "架空誤記薬N錠 250架空μg", "250", "kakuu_ug", "架空μg"),

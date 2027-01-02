@@ -191,7 +191,7 @@ public sealed class Issue1668MasterFileRefusalTests
 
     private static byte[] LeakFile(string name)
     {
-        string Drug(string extra) => $$"""{"source":"架空の外部マスタ","version":"2027.1.5","publishedOn":"2027-01-01","drugs":[{{{extra}}}]}""";
+        static string Drug(string extra) => $$"""{"source":"架空の外部マスタ","version":"2027.1.5","publishedOn":"2027-01-01","drugs":[{{{extra}}}]}""";
         return name switch
         {
             "氏名を鍵にした JSON" => Encoding.UTF8.GetBytes($$$"""{"{{{PatientName}}}":{"{{{PatientNumber}}}":"{{{PatientPhone}}}"}}"""),
@@ -270,10 +270,12 @@ public sealed class Issue1668MasterFileRefusalTests
             Assert.Contains((string)json["version"]!, run.Text, StringComparison.Ordinal);
             Assert.Contains((string)json["publishedOn"]!, run.Text, StringComparison.Ordinal);
             foreach (var digest in Digests(Text(file)).Values) Assert.Contains(digest, run.Text, StringComparison.Ordinal);
-            foreach (var group in new[] { "drugs", "usages", "diseases", "modifiers", "labTests" }.Where(g => json[g] is not null))
+            foreach (var group in Groups.Where(g => json[g] is not null))
                 Assert.Matches($@"(?<!\d){json[group]!.AsArray().Count}\s*件", run.Text);
         }
     }
+
+    private static readonly string[] Groups = ["drugs", "usages", "diseases", "modifiers", "labTests"];
 
     /// <summary>架空の薬60件。31番目だけ、含量の桁が1つ多い（名前は「50」で含量が 500）。</summary>
     private static JsonObject SixtyDrugs() => File_("2027.1.5", ("drugs",
