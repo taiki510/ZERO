@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Orders;
 /// #1629（リスクA）の受入試験：依頼番号の移行（SC-15。設計メモ 3.1 の「既にある確定した指示」）。前の版のスキーマに、確定・取消・訂正・下書き・破棄のある指示を入れてから移行を当てる
 /// （<see cref="Issue540MigrationTests"/> の形。所有者にも行単位のセキュリティが効くので、読み方を誤ると0件のまま黙って終わる）。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 [Trait("Req", "REQ-411-2")]
 public sealed class Issue1629OrderNumberMigrationTests : Issue533LabResultTestBase

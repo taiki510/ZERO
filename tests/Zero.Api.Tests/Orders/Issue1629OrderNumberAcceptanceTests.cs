@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Orders;
 /// #1629（リスクA）の受入試験：検査の依頼番号は、指示の確定と同じトランザクションで1つだけ付き、変わらず、使い回されず、医療機関ごとに分かれる（SC-4）。
 /// 桁が増える境目は <see cref="Issue1629OrderNumberDatabaseTests"/>。推測した点は <see cref="Issue1629OrderNumbers"/> の頭。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 [Trait("Req", "REQ-411-2")]
 public sealed class Issue1629OrderNumberAcceptanceTests : Issue532LabTestBase

@@ -81,6 +81,8 @@ internal static class OrdersExportCatalog
             "id", "labOrderId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
             "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
         ],
+        ["orders/lab_order_number.ndjson"] = ["labOrderId", "number", "issuedAt"], // #1629（版40。specimen-collection.md 8節）
+        ["orders/lab_order_number_counter.ndjson"] = ["lastBody"],
         ["orders/lab_order_cancellation.ndjson"] =
         [
             "labOrderId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
@@ -192,6 +194,8 @@ internal static class OrdersExportCatalog
         ["orders/lab_order_item.ndjson"] = ["contentId", "itemNo"],
         ["orders/lab_order_draft.ndjson"] = ["labOrderId", "versionNumber"],
         ["orders/lab_order_version.ndjson"] = ["labOrderId", "versionNumber"],
+        ["orders/lab_order_number.ndjson"] = ["labOrderId"],
+        ["orders/lab_order_number_counter.ndjson"] = [], // 医療機関に1行
         ["orders/lab_order_cancellation.ndjson"] = ["labOrderId"],
         ["orders/lab_result_source.ndjson"] = ["id"],
         ["orders/lab_result_import.ndjson"] = ["id"],

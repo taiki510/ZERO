@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 指示が同じかを UUID の文字だけで比べていると、番号で返った結果で守りが黙って効かなくなる。そこで、どの場面も採取日を変え、「同じ指示」だけが根拠になるようにする。
 /// 前の結果と送り直しの書き方の組（番号と番号、UUID と番号、番号と UUID）と、前の結果が指示に結び付いていたか・ファイルの番号だけが指示を指すかを掛け合わせる。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 public sealed class Issue1629OrderNumberResendAcceptanceTests : Issue1169SpecimenDoubtTestBase
 {

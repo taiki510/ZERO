@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Orders;
 ///  J4 取消した指示に生きている結び付けがない。
 /// 要る前提（下書き・結び付いた結果など）がなければその場で作るので、どの操作も飛ばされない。落ちたら種と操作の列を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 public sealed class Issue1629OrderNumberOrderIndependenceTests : Issue533LabResultTestBase
 {

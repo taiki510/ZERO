@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 設計メモにない点：ファイルの名前と項目は今ある表に倣った推測（<see cref="N"/> の N2）。取り込みの新しい規則の名前は決まっていないので照らさず、
 /// 「規則と行で示して拒む・DB の例外で落ちない・値を出さない・使える医療機関も行も残らない」を見る。今ある規則（自動の結び付けの照らし）で拒むはずのものは、その名前まで照らす。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 [Trait("Hazard", "HZ-308")]
 public sealed class Issue1629OrderNumberExportTests : TenantExportTestBase
@@ -119,7 +118,7 @@ public sealed class Issue1629OrderNumberExportTests : TenantExportTestBase
         var x = await SceneAsync();
         await ImportLabAsync(x, "A-2", x.O2, x.P2); // 番号より前の版の結果は、UUID だけで返っている
         var folder = await ExportOkAsync(x.S.Tenant);
-        MakeVersion39(folder);
+        Issue345FormatVersionTests.MakeVersion39(folder);
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
 
@@ -200,27 +199,6 @@ public sealed class Issue1629OrderNumberExportTests : TenantExportTestBase
     }
 
     // ======================= 部品 =======================
-
-    /// <summary>
-    /// 今の書き出しを、版39の形（依頼番号と連番のファイルがない。#1629 より前）に直す。実装の PR で Issue345FormatVersionTests の鎖（MakeVersion38 から下）に移して、ほかの版の試験と共有する。
-    /// </summary>
-    private static void MakeVersion39(string folder)
-    {
-        string[] files = [NumberFile, CounterFile];
-        foreach (var path in files)
-        {
-            Assert.True(File.Exists(Path.Combine(folder, path)), $"書き出しに {path} がない");
-            File.Delete(Path.Combine(folder, path));
-        }
-
-        RewriteManifest(folder, m =>
-        {
-            Assert.Equal(40, (int)m["formatVersion"]!);
-            m["formatVersion"] = 39;
-            var entries = m["files"]!.AsArray();
-            foreach (var entry in entries.Where(f => files.Contains((string?)f!["path"])).ToList()) entries.Remove(entry);
-        });
-    }
 
     /// <summary>数の項目を、書き出しと同じ JSON の種類（数か文字）で書き換える。</summary>
     private static void Set(JsonObject row, string field, long value)

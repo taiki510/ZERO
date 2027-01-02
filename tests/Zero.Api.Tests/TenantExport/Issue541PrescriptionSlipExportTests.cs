@@ -129,7 +129,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal(before, await SlipRowsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 13, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に、#557（台帳の登録の確かめと主担当の履歴）が版32に、#561（次回の目安による抽出の列）が版33に、#550（文書と様式）が版34に、#550 の C（印刷・交付・渡し方・設定）が版35に、#84（利用状態と変更の履歴）が版36に、#550 の D（記録の版の印刷）が版37に、#84 の実装B（権限の変更の申請と承認）が版38に、#84 の実装C（職員を登録した人）が版39に上げた（#547・#535・#562 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 14, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に、#557（台帳の登録の確かめと主担当の履歴）が版32に、#561（次回の目安による抽出の列）が版33に、#550（文書と様式）が版34に、#550 の C（印刷・交付・渡し方・設定）が版35に、#84（利用状態と変更の履歴）が版36に、#550 の D（記録の版の印刷）が版37に、#84 の実装B（権限の変更の申請と承認）が版38に、#84 の実装C（職員を登録した人）が版39に、#1629（検査の依頼番号）が版40に上げた（#547・#535・#562 の PR で合わせた）
 
         var contents = await TextsAsync(target.Database, "SELECT content_sha256 || '|' || content FROM orders.prescription_slip WHERE tenant_id = @t ORDER BY issue_number", ("t", x.S.Tenant.Id));
         Assert.Equal(2, contents.Count);

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Patients;
 public sealed class Issue1629PatientNumberInputTests
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1629")]
     [Trait("Req", "REQ-101-2")]
     public void A_patient_number_with_a_noncharacter_or_an_unpaired_surrogate_is_refused_without_an_exception()

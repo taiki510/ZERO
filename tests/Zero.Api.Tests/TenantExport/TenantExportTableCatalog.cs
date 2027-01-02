@@ -170,6 +170,8 @@ internal static class TenantExportTableCatalog
         ["orders.lab_order_item"] = Same("orders.lab_order_item"),
         ["orders.lab_order_draft"] = Same("orders.lab_order_draft"),
         ["orders.lab_order_version"] = Same("orders.lab_order_version"),
+        ["orders.lab_order_number"] = Same("orders.lab_order_number"), // 検査の依頼番号と連番（#1629、specimen-collection.md 8節。形の版40から）
+        ["orders.lab_order_number_counter"] = Same("orders.lab_order_number_counter"),
         ["orders.lab_order_cancellation"] = Same("orders.lab_order_cancellation"),
         ["orders.lab_result_source"] = Same("orders.lab_result_source"),
         ["orders.lab_result_import"] = Same("orders.lab_result_import"),

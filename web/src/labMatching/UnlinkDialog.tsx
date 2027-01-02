@@ -109,7 +109,7 @@ export function UnlinkDialog({ snapshot, onDone, onLate }: { snapshot: UnlinkSna
           </p>
           <p>届いた項目：{detail.itemNames.join('、')}</p>
           <p>
-            結び付け：{methodText(link)}　{formatDateTime(link.linkedAt)}　検査の指示：
+            結び付け：{methodText(link, detail.subject.orderRef)}　{formatDateTime(link.linkedAt)}　検査の指示：
             {link.order !== null ? `${formatDate(link.order.serviceDate)}（${staffText(link.order.author)}）` : 'なし（指示を選ばずに結び付けた）'}
           </p>
           <ReviewLine detail={detail} link={link} />

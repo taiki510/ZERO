@@ -86,6 +86,24 @@ public static class OrdersPortability
     /// </summary>
     public const int PrescriptionSlipSinceFormatVersion = 27;
 
+    /// <summary>
+    /// 検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した形の版（specimen-collection.md 8節、tenant-export.md 36節。#1629）。
+    /// 古い版には番号がないので、取り込みで、移行と同じ決まり（最初の確定の順）で確定した指示に付ける。
+    /// </summary>
+    public const int LabOrderNumberSinceFormatVersion = 40;
+
+    /// <summary>確定した版のない指示（下書きだけ）に依頼番号がある、の規則の符号（specimen-collection.md 8節）。</summary>
+    public const string LabOrderNumberNotFinalizedRule = "orders.lab_order_number_not_finalized";
+
+    /// <summary>確定した版のある指示に依頼番号がない、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberMissingRule = "orders.lab_order_number_missing";
+
+    /// <summary>依頼番号の本体が、医療機関の中で1から欠けずに続いていない、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberSequenceBrokenRule = "orders.lab_order_number_sequence_broken";
+
+    /// <summary>依頼番号の連番が、番号の本体の最大（番号の行の数）と違う、の規則の符号（8節）。</summary>
+    public const string LabOrderNumberCounterMismatchRule = "orders.lab_order_number_counter_mismatch";
+
     /// <summary>発行・交付・始末の患者か、発行の版・医師が、処方の版と違う、の規則の符号（prescription-slips.md 13節）。</summary>
     public const string SlipMismatchRule = "orders.slip_mismatch";
 
@@ -301,7 +319,7 @@ internal sealed partial class OrdersPortableSection(
     [
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         DiseaseCancellationItem,
-        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
+        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabNumber, LabNumberCounter, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
         NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck,
         FollowUpKind, FollowUp, FollowUpAction, FollowUpWithdrawal, FollowUpCorrectionAck, FollowUpUnlinkAck, FollowUpBlockedAck,

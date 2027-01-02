@@ -45,7 +45,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     // ---------- 番号の読み方 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_a_result_returned_with_the_order_number_and_the_patient_number_is_linked_to_that_order_of_that_patient_and_sending_it_again_adds_nothing()
     {
@@ -64,7 +63,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
 
     /// <summary>ファイルの文字は、3.1 の書式のとおりでなければ読まない（人の入力と違い、直さない。4.4.1）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_a_number_with_a_wrong_check_digit_or_not_written_exactly_in_the_format_is_order_ref_invalid()
     {
@@ -85,7 +83,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     [Trait("Req", "REQ-703")]
     public async Task SC6_a_number_that_was_never_issued_here_is_order_not_found_even_if_another_clinic_has_it_and_no_trace_of_that_clinic_is_shown()
@@ -110,7 +107,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     // ---------- 患者の取り違え ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     [Trait("Hazard", "HZ-001")]
     public async Task SC6_an_order_number_with_another_patients_number_is_never_linked_to_either_of_them()
@@ -125,7 +121,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
 
     /// <summary>番号で返った結果だけ、カナも読みの鍵で比べる（4.4.2）。生年月日・性別は今までどおり。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_a_result_returned_with_the_number_is_not_linked_when_only_the_kana_the_birth_date_or_the_sex_differs_or_the_kana_cannot_be_read()
     {
@@ -157,7 +152,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     /// 5つがすべて同じなら結び付く：設計メモ 4.4.2 と9節に書かれた残る危険で、ここで振る舞いを固定する（宛先の医療機関は確かめていない）。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     [Trait("Req", "REQ-703")]
     [InlineData("birth", false)]
@@ -187,7 +181,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     // ---------- 指示の状態 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_a_number_of_a_cancelled_order_is_order_cancelled_and_a_specimen_collected_before_the_order_is_not_linked()
     {
@@ -199,7 +192,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
 
     /// <summary>取り込みは、番号から引いた指示の受付もロックして読み直す（4.4.1 の「ロックする指示の洗い出し」）。受付の行を別の接続が持っている間は待ち、その間に決まった状態で照らす。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_an_import_by_number_waits_for_the_encounter_lock_of_the_order()
     {
@@ -224,7 +216,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task SC6_cancelling_an_order_and_importing_its_result_by_number_at_the_same_time_never_leaves_a_live_result_on_a_cancelled_order()
     {
@@ -246,7 +237,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
 
     /// <summary>並べ（7.4）と手の結び付け（7.5）も同じ読み方で、番号が指す指示を「ファイルと同じ」とする。番号がほかの欄の違いを打ち消すことはない。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-521")]
     public async Task SC6_linking_by_hand_marks_the_order_of_the_number_as_the_same_and_still_asks_a_reason_for_another_order_or_a_different_kana()
@@ -291,7 +281,6 @@ public sealed class Issue1629OrderNumberMatchingAcceptanceTests : Issue533LabRes
 
     /// <summary>訂正のファイルは、届いた文字のまま比べる（4.4.1 の「替えないもの」）。書き方が変われば、同じ指示でも拒む。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-3")]
     public async Task SC6_a_correction_with_the_same_number_is_accepted_and_one_that_switches_between_the_uuid_and_the_number_is_refused_as_a_whole()
     {

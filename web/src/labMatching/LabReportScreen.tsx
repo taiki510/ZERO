@@ -15,7 +15,7 @@ import { liveLink, remainingAfterUnlinks, type LinkedPatient, type ReportDetail,
 import styles from './labMatching.module.css'
 import { AlreadyUnlinked, CurrentState, IdentityChanged, NoticeArea, RemainsAtPatient, type Target } from './parts'
 import { useAlive, useArrivalFocus, useReportReader, type FreshRead } from './reader'
-import { differingFieldsText, fileSexText, identityChanged, methodText, notWritten, staffText } from './text'
+import { byOrderNumber, differingFieldsText, fileSexText, identityChanged, methodText, notWritten, staffText } from './text'
 import { UnlinkDialog, type UnlinkOutcome, type UnlinkSnapshot } from './UnlinkDialog'
 
 type Props = {
@@ -378,8 +378,10 @@ function LinkFacts({ link, detail }: { link: ReportLink; detail: ReportDetail })
     <dl className={styles.kv}>
       <dt>結び付けた方法</dt>
       <dd>
-        {methodText(link)}　{formatDateTime(link.linkedAt)}
-        {link.method === 'auto' && <span className={`${styles.block} ${styles.sub}`}>氏名・カナは、比べていません。左の「ファイルに書かれたこと」と目で比べてください。</span>}
+        {methodText(link, detail.subject.orderRef)}　{formatDateTime(link.linkedAt)}
+        {link.method === 'auto' && (
+          <span className={`${styles.block} ${styles.sub}`}>{byOrderNumber(detail.subject.orderRef) ? '氏名' : '氏名・カナ'}は、比べていません。左の「ファイルに書かれたこと」と目で比べてください。</span>
+        )}
       </dd>
       {link.differingFields.length > 0 && (
         <>
@@ -419,7 +421,7 @@ function PastLinks({ detail }: { detail: ReportDetail }) {
             <li key={l.linkNo}>
               <PatientLine patient={l.patient} />
               <span>
-                {methodText(l)}　{formatDateTime(l.linkedAt)}
+                {methodText(l, detail.subject.orderRef)}　{formatDateTime(l.linkedAt)}
                 {l.differingFields.length > 0 && `　違った欄：${differingFieldsText(l.differingFields)}`}
                 {l.reason !== null && `　理由：${l.reason}`}
               </span>

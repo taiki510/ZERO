@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Orders;
 /// 3か所（orders の関数・patients の関数と患者番号・この試験の独立の計算）で同じであること、7桁から8桁に増える境目（SC-4）。実装より先に qa が書いた。
 /// SQLSTATE：CHECK 23514、外部キー 23503、一意・主キー 23505、非NULL 23502、権限と行単位のセキュリティ 42501、追記だけの表のトリガー ZR005（検査結果の表と同じ関数。3節）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1629")]
 [Trait("Req", "REQ-411-2")]
 public sealed class Issue1629OrderNumberDatabaseTests : Issue533LabResultTestBase
