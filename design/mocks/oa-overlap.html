@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：レセコンの患者番号の重なり（#1636）</title>
+<link rel="stylesheet" href="oa.css">
+</head>
+<body>
+<!-- docs/specs/billing-link-m3-ui.md 15.5。画面H のタブ。 値・氏名はすべて架空。 -->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span><span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li><li><a href="#" aria-current="page">同一人物の疑いの一覧</a></li></ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>同一人物の疑いの一覧</h1><span class="sub">11:20 の時点</span><button>読み直す</button></div>
+      <div class="oa-single"><section class="pane"><div class="tabs" role="tablist"><button role="tab" aria-selected="false">同一人物の疑いの印</button><button role="tab" aria-selected="true">レセコンの患者番号の重なり（2組）</button></div>
+        <div class="content"><p>1組の患者は、レセコンの同じ患者番号に対応づけられています（先頭の 0 や、大文字・小文字だけが違う番号を含む）。どちらかの番号が誤っているか、同じ人を二重に登録しています。レセコンの画面で確かめて、管理者に知らせてください。付け替えは今の版ではできません。</p>
+        <table class="rows oa-pairs"><thead><tr><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>性別</th></tr></thead><tbody><tr><td><button class="quiet mono">0003456</button></td><td>架空 花子</td><td>カクウ ハナコ</td><td>1975/05/05（満51歳）</td><td>女</td></tr><tr><td><button class="quiet mono">0004821</button></td><td>架空 華子</td><td>カクウ ハナコ</td><td>1975/05/05（満51歳）</td><td>女</td></tr></tbody><tbody><tr><td><button class="quiet mono">0000789</button></td><td>架空 次郎</td><td>カクウ ジロウ</td><td>1990/02/02（満36歳）</td><td>男</td></tr><tr><td><button class="quiet mono">0000798</button></td><td>架空 三郎太</td><td>カクウ サブロウタ</td><td>1958/11/30（満68歳）</td><td>男</td></tr><tr><td><button class="quiet mono">0005120</button></td><td>見本 一</td><td>ミホン ハジメ</td><td>1988/07/07（満38歳）</td><td>男</td></tr></tbody></table></div></section></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
