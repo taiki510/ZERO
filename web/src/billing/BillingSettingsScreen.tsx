@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFailureText } from '../patients/env'
 import { useReportUnsaved } from '../shell/unsaved'
 import { Button, Notice, Panel, TextArea, ZeroLook } from '../ui'
+import { BillingMappings } from './BillingMappings'
 import styles from './BillingSettingsScreen.module.css'
 import { focusLost } from './focus'
 import { ownerGuidance, ownerLabels } from './receiptFormat'
@@ -28,8 +29,12 @@ function Frame({ children }: { children: ReactNode }) {
   )
 }
 
-/** onDirtyChange：保存していない入力（変える先・変える理由）があるか（UI-3-8。#1386）。 */
-export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+/**
+ * onDirtyChange：保存していない入力（対応づけの欄・持ち主の変える先と理由）があるか（UI-3-8。#1386）。
+ * canMap：診療科・医師の対応づけ（billing.mapping.manage。#1641）を出すか。ないときは API も呼ばない。
+ */
+export function BillingSettingsScreen({ canUpdate, canMap = false, onDirtyChange }: { canUpdate: boolean; canMap?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+  const [mappingDirty, setMappingDirty] = useState(false)
   const failureText = useFailureText()
   const [settings, setSettings] = useState<BillingSettings | 'loading' | { error: string }>('loading')
   const [n, setN] = useState(0)
@@ -61,11 +66,14 @@ export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate:
   }, [n, failureText])
 
   const shown = typeof settings === 'object' && !('error' in settings) ? settings : null
-  useReportUnsaved(onDirtyChange, shown !== null && ((choice !== null && choice !== shown.receiptVisitOwner) || reason !== ''), false)
+  useReportUnsaved(onDirtyChange, mappingDirty || (shown !== null && ((choice !== null && choice !== shown.receiptVisitOwner) || reason !== '')), false)
 
+  // 対応づけと持ち主は別々に読み、片方の失敗でもう片方を消さない
+  const mappings = canMap && <BillingMappings onDirtyChange={setMappingDirty} />
   if (settings === 'loading') {
     return (
       <Frame>
+        {mappings}
         <p role="status" className={styles.text}>
           会計連携の設定を読み込んでいます…
         </p>
@@ -75,6 +83,7 @@ export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate:
   if ('error' in settings) {
     return (
       <Frame>
+        {mappings}
         <Notice kind="error">{settings.error}</Notice>
       </Frame>
     )
@@ -113,6 +122,7 @@ export function BillingSettingsScreen({ canUpdate, onDirtyChange }: { canUpdate:
 
   return (
     <Frame>
+      {mappings}
       <Panel title="レセコンの受付の持ち主" variant="card">
         <div className={styles.card}>
           <p className={styles.text}>

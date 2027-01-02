@@ -636,7 +636,7 @@ internal static partial class LabResultsEndpoints
         // 確認した医師に加えて、対応を指示した医師も既読にできる（#536。結果への対応の設計メモ 6.7。知らせは指示した医師にも出る）。
         // 同じ検体かもしれない別の報告の側で確認・指示した医師も、その報告が後で取り消されていても通す（取り込みメモ 6.4.1。#1145）。
         // 同じ報告の、同じ患者への前の結び付けで確認・指示した医師も通す（同。#1199）。どちらも、記録の版を刷った医師を含む（documents.md 7.4.4。#550）。
-        var facts = new LabResultMatching.LinkFacts(link.Id, report.Id, link.LinkNo, link.PatientId, link.LabOrderId, report.CollectedOn, report.OrderRefText);
+        var facts = new LabResultMatching.LinkFacts(link.Id, report.Id, link.LinkNo, link.PatientId, link.LabOrderId, report.CollectedOn, report.FileOrder.Order);
         if (!LabResultMatching.ConcernsUnlink(facts, (await store.LinksInvolvingMeAsync([link.PatientId], ct)).Select(l => l.Link)))
         {
             await unitOfWork.RollbackAsync(ct);

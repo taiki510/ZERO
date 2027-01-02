@@ -26,7 +26,7 @@ internal sealed record LiveReportSummary(
     Guid ReportId, string AccessionNo, Guid LinkId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, bool IdentityDiffer,
     int DemographicsVersion, DateTimeOffset LinkedAt, DateOnly CollectedOn, DateOnly ReportedOn, Guid SourceId, string SourceCode, string SourceName, string ItemNames,
     bool HasUrgentFlag, bool HasAbnormalFlag, bool HasOutOfReference, bool Corrected, string ReviewState, DateTimeOffset PendingSince, LabBlockedMark? Blocked,
-    Guid? LastReviewedBy, DateTimeOffset? LastReviewedAt, bool ReviewedByMe, LabBlockedMark? UnackedBlockedForMe, string? OrderRefText)
+    Guid? LastReviewedBy, DateTimeOffset? LastReviewedAt, bool ReviewedByMe, LabBlockedMark? UnackedBlockedForMe, LabOrderId? FileOrder)
 {
     /// <summary>「別の報告で結び付けの取消あり」の印（取り込みメモ 6.4.1 の API の3。#1145）。読む職員の全員に返す。</summary>
     public bool SameSpecimenUnlinked { get; init; }
@@ -38,7 +38,7 @@ internal sealed record LiveReportSummary(
     public bool SameSpecimenUnlinkExists { get; init; }
 
     /// <summary>同じ検体と見なす条件（6.2.1）の材料。</summary>
-    public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, LinkNo, PatientId, LabOrderId, CollectedOn, OrderRefText);
+    public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, LinkNo, PatientId, LabOrderId, CollectedOn, FileOrder);
 }
 
 /// <summary>患者の今の値の1点（6.3 の CurrentPatientLabValues）。</summary>
@@ -173,7 +173,7 @@ internal sealed partial class LabResultStore
     {
         var result = new Dictionary<string, ExistingReportState>(StringComparer.Ordinal);
         var reports = await Db.QueryAsync($"SELECT {ReportColumns}, r.content_sha256 FROM orders.lab_report r WHERE r.source_id = @s AND r.accession_no = ANY(@a)",
-            r => (Report: MapReport(r), Sha: r.GetFieldValue<byte[]>(14)), ct, ("s", source), ("a", accessions.ToArray()));
+            r => (Report: MapReport(r), Sha: r.GetFieldValue<byte[]>(15)), ct, ("s", source), ("a", accessions.ToArray()));
         if (reports.Count == 0)
         {
             return result;
@@ -259,7 +259,7 @@ internal sealed partial class LabResultStore
                 bc.at, bc.n, bc.reason, bc.rejection_id,
                 lr.reviewed_by, lr.reviewed_at,
                 EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
-                bm.at, bm.n, bm.reason, bm.rejection_id, r.order_ref_text
+                bm.at, bm.n, bm.reason, bm.rejection_id, r.order_ref_text, {LabFileOrderRef.NumberedOrderSql("r")}
             FROM orders.lab_result_link l
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
@@ -280,7 +280,7 @@ internal sealed partial class LabResultStore
             """, r => new LiveReportSummary(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.GetInt16(3), r.GetGuid(4), Opt<Guid>(r, 5), r.GetGuid(6), r.GetString(7),
             r.GetBoolean(8), r.GetInt32(9), r.GetFieldValue<DateTimeOffset>(10), r.GetFieldValue<DateOnly>(11), r.GetFieldValue<DateOnly>(12), r.GetGuid(13), r.GetString(14),
             r.GetString(15), r.GetString(16), r.GetBoolean(17), r.GetBoolean(18), r.GetBoolean(19), r.GetBoolean(20), r.GetString(21), r.GetFieldValue<DateTimeOffset>(22),
-            MapBlocked(r, 23), Opt<Guid>(r, 27), Opt<DateTimeOffset>(r, 28), r.GetBoolean(29), MapBlocked(r, 30), Text(r, 34)), ct,
+            MapBlocked(r, 23), Opt<Guid>(r, 27), Opt<DateTimeOffset>(r, 28), r.GetBoolean(29), MapBlocked(r, 30), ReadFileOrder(r, 34, 35).Order), ct,
             ("me", CurrentStaff.Value), ("p", patient), ("rep", report));
 
     /// <summary>報告の取り込めていない訂正の印（結び付けによらない。照合できなかった報告にも付く。6.10 の2）。</summary>
@@ -455,7 +455,7 @@ internal sealed partial class LabResultStore
         var printed = await PrintedLinksOfMeAsync(ct);
         var candidates = await Db.QueryAsync($"""
             WITH mine AS (SELECT m.patient_id FROM orders.lab_result_link m WHERE {InvolvesMe("m")} OR m.id = ANY(@printed))
-            SELECT l.id, r.id, l.link_no, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text,
+            SELECT l.id, r.id, l.link_no, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, {LabFileOrderRef.NumberedOrderSql("r")},
                 coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
                 (SELECT max(w.reviewed_at) FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
                 u.unlinked_at, u.unlinked_by, u.reason
@@ -465,7 +465,7 @@ internal sealed partial class LabResultStore
             WHERE EXISTS (SELECT 1 FROM mine WHERE mine.patient_id = u.patient_id)
               AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack a WHERE a.tenant_id = u.tenant_id AND a.link_id = u.link_id AND a.staff_id = @me)
             ORDER BY u.unlinked_at, r.id
-            """, r => new UnlinkNoticeRow(MapLinkFacts(r, 0), r.GetString(7), Opt<DateTimeOffset>(r, 8), r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetString(11)),
+            """, r => new UnlinkNoticeRow(MapLinkFacts(r, 0), r.GetString(8), Opt<DateTimeOffset>(r, 9), r.GetFieldValue<DateTimeOffset>(10), r.GetGuid(11), r.GetString(12)),
             ct, ("me", CurrentStaff.Value), ("printed", printed));
 
         var patients = candidates.Select(c => c.PatientId).Distinct().ToList();

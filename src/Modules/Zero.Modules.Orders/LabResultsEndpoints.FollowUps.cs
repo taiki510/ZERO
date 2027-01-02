@@ -282,7 +282,30 @@ internal static partial class LabResultsEndpoints
         return Results.Json(new { kindId = kind.Id, code, name, handling, assigneeRole = role, active, displayOrder = order }, statusCode: StatusCodes.Status201Created);
     }
 
-    /// <summary>名前・active・並びだけを変える（符号・扱い・担当の職種は変えない。知らない項目は 400。5.1）。</summary>
+    /// <summary>画面が直し始めたときに見た値（name・active・displayOrder）。省くと黙った上書きが戻るので必須（7.5。#1670）。</summary>
+    private static (string Name, bool Active, short DisplayOrder)? ReadExpectedKind(RequestBody input)
+    {
+        const string message = "変える前の値の指定が正しくありません";
+        if (input.Element("expected") is { } element)
+        {
+            var expected = RequestBody.Read(element, "name", "active", "displayOrder");
+            var name = expected.String("name", message);
+            if (expected.Errors.Count == 0 && name is not null
+                && expected.Element("active") is { ValueKind: JsonValueKind.True or JsonValueKind.False } active
+                && expected.Element("displayOrder") is { ValueKind: JsonValueKind.Number } number && number.TryGetInt16(out var order))
+            {
+                return (name, active.GetBoolean(), order);
+            }
+        }
+
+        input.Errors["expected"] = [message];
+        return null;
+    }
+
+    /// <summary>
+    /// 名前・active・並びだけを変える（符号・扱い・担当の職種は変えない。知らない項目は 400。5.1）。
+    /// 行のロックの中で今の値を <c>expected</c> と比べ、違えば何も変えずに 409（別の職員の変更を黙って上書きしない。#1670）。
+    /// </summary>
     private static async Task<IResult> UpdateFollowUpKindAsync(Guid kindId, JsonElement body, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
         CancellationToken ct)
     {
@@ -293,15 +316,22 @@ internal static partial class LabResultsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "name", "active", "displayOrder");
+        var input = RequestBody.Read(body, "requestId", "name", "active", "displayOrder", "expected");
         _ = input.String("requestId", "要求の識別子が正しくありません");
         var name = ReadKindName(input);
         var active = ReadActive(input);
         var order = ReadDisplayOrder(input);
+        var expected = ReadExpectedKind(input);
         if (input.ErrorResult() is { } invalid)
         {
             await unitOfWork.RollbackAsync(ct);
             return invalid;
+        }
+
+        if (expected != (kind.Name, kind.Active, kind.DisplayOrder))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("lab-followup-kind-changed", "この種類は、開いた後に変更されています。読み直してください");
         }
 
         await store.UpdateFollowUpKindAsync(kindId, name!, active, order, ct);

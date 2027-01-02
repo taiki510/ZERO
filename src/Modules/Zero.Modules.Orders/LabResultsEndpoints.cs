@@ -546,7 +546,12 @@ internal static partial class LabResultsEndpoints
         }
 
         // 6・7. 照合に使う指示の受付を ID の順にロックし、ロックの下で指示の状態を読み直して照合を決める。
-        var orderIds = fresh.Select(f => LabOrderId.TryParse(f.Report.OrderRef, out var id) ? id.Value : Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
+        //      指示の識別子は、ID か、この医療機関の依頼番号（specimen-collection.md 4.4.1）。番号の行は追記だけなので、ロックする受付を決めるために先に引いてよい。
+        var orderNumbers = fresh.Select(f => LabOrderNumber.TryParseExact(f.Report.OrderRef, out var n) ? (LabOrderNumber?)n : null).OfType<LabOrderNumber>().Distinct().ToList();
+        var orderByNumber = await store.OrdersByNumberAsync(orderNumbers, ct);
+        LabFileOrderRef FileOrderOf(LabResultFileReport report) =>
+            LabFileOrderRef.Read(report.OrderRef, n => orderByNumber.TryGetValue(n, out var found) ? found : null);
+        var orderIds = fresh.Select(f => FileOrderOf(f.Report).Order?.Value).OfType<Guid>().Distinct().ToList();
         var beforeLock = await store.OrderFactsAsync(orderIds, ct);
         foreach (var encounter in beforeLock.Values.Select(o => o.EncounterId).Distinct().Order())
         {
@@ -566,7 +571,7 @@ internal static partial class LabResultsEndpoints
         var autoLinked = new List<(Guid ReportId, PatientId Patient)>();
         foreach (var (report, contentSha) in fresh)
         {
-            var outcome = LabResultMatching.Auto(report, orders, byNumber, undone);
+            var outcome = LabResultMatching.Auto(report, FileOrderOf(report), orders, byNumber, undone);
             var reportId = Guid.NewGuid();
             newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
                 report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,

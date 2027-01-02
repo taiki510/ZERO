@@ -447,7 +447,7 @@ export function DepartmentSettingsScreen({ canUpdate, onDirtyChange }: Props) {
                         </Button>
                       </div>
                     </form>
-                    <p className={shared.sub}>足した診療科の受付は、レセコンの診療科コードを対応づけるまで、会計連携で送れません。対応づけは、この画面ではできません。</p>
+                    <p className={shared.sub}>足した診療科の受付は、レセコンの診療科コードを対応づけるまで、会計連携で送れません。対応づけは「会計連携の設定」でします。</p>
                   </div>
                 </Panel>
               )}
