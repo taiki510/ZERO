@@ -191,7 +191,7 @@ public sealed record FinalizedDiseaseForBilling(
 
 - `orders.master_release.kind` と `orders.master_current.kind` の CHECK を `kind IN ('drug','usage','disease')` に広げる（移行で CHECK を落として張り直す。既存の行は `drug`・`usage` だけなので違反しない）。1つの版（`kind = 'disease'`）が病名と修飾語の両方を持つ。
 - 架空のマスタ：`src/Modules/Zero.Modules.Orders/Masters/zero-fictional-disease-master-2026.12.1.json`（出典 `ZERO架空マスタ`、版 `2026.12.1`）。病名の名前は一般の病名（例：2型糖尿病、本態性高血圧症、脂質異常症、急性上気道炎）でよいが、**ZERO の符号（`ZD0001` など）と傷病名コード・修飾語コードは架空の値**にし、実在の MEDIS の病名交換用コード・レセプト電算処理の傷病名コードを写さない（OQ-09。本物のマスタは M4 の前）。架空の7桁は `9` で始め（例 `9000001`）、未コード化の符号 `0000999` と重ならないことを読み込みで確かめる。
-- 読み込みは処方のマスタと同じ流れ（`OrdersModule.SeedDevelopmentMastersAsync`、要約値 `content_sha256` の照合、`master-version-content-changed`）。
+- 読み込みは処方のマスタと同じ流れ（`OrdersModule.SeedDevelopmentMastersAsync`、要約値 `content_sha256` の照合、`master-version-content-changed`）。外の病名のマスタは、運用者のコマンド `--load-master` で読み込む（#1668。`order-master-loading.md` 4〜6節。1つのファイルに `diseases` と `modifiers` の両方が要る）。
 
 `orders.disease_master`（病名。版ごと）
 

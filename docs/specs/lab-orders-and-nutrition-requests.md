@@ -167,7 +167,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 - `orders.master_release.kind` と `master_current.kind` の CHECK に `'lab'` を足す（`diseases.md` 5.2 と同じ移行の形）。
 - 架空のマスタ：`src/Modules/Zero.Modules.Orders/Masters/zero-fictional-lab-master-2026.12.1.json`（出典 `ZERO架空マスタ`、版 `2026.12.1`）。検査の名前は一般の名前（例：HbA1c、空腹時血糖、尿一般、AST、ALT、LDLコレステロール、eGFR を含む血清クレアチニン）でよいが、**符号（`ZL0001` など）は架空**にし、JLAC10 などの公開のコードを写さない（#64 の仮の方針。利用条件は researcher の調査を待つ。本物のマスタは M4 の前の OQ-09）。CASE-01 の場面6の検査（HbA1c、空腹時血糖）を入れる。
-- 読み込みは処方のマスタと同じ流れ（種まき、要約値 `content_sha256`、`master-version-content-changed`、目録 `OrderMasterCatalog`。一度埋め込んだファイルは変えない・消さない。ADR-0039 の決定2）。
+- 読み込みは処方のマスタと同じ流れ（種まき、要約値 `content_sha256`、`master-version-content-changed`、目録 `OrderMasterCatalog`。一度埋め込んだファイルは変えない・消さない。ADR-0039 の決定2）。外の検査のマスタは、運用者のコマンド `--load-master` で読み込み、`--use-master` で切り替える（#1668。`order-master-loading.md` 4〜6節）。切り替えで中身の変わる検査を、使っているセットが指しているときは、セットの名前を見せ、その数を打ち直してもらう。
 
 `orders.lab_test`（検査。版ごと）
 

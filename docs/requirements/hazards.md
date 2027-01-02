@@ -241,6 +241,12 @@ M3 の段（資格確認・予診・検査・栄養指導・処方箋・次回�
 | 投与総量の理由 | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityCauseTests.cs`（#911） |
 | 投与総量DB | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityDatabaseTests.cs`（#911） |
 | 投与総量マスタ | `tests/Zero.Api.Tests/Orders/Issue911TotalUnitMasterTests.cs`（#911） |
+| マスタ検証 | `tests/Zero.Api.Tests/Orders/Issue1668MasterFileRefusalTests.cs`（外のマスタのファイルの検証と、中身の見せ方。受入テスト。#1668） |
+| マスタ読み込み | `tests/Zero.Api.Tests/Orders/Issue1668MasterLoadTests.cs`（運用者の読み込み。受入テスト。#1668） |
+| マスタ切り替え | `tests/Zero.Api.Tests/Orders/Issue1668MasterSwitchTests.cs`（今の版の切り替えと、違いの一覧。受入テスト。#1668） |
+| マスタ要約値 | `tests/Zero.Api.Tests/Orders/Issue1668MasterDigestTests.cs`（埋め込みと見本の要約値・行が変わらないこと。受入テスト。#1668） |
+| マスタ順番 | `tests/Zero.Api.Tests/Orders/Issue1668MasterOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える。受入テスト。#1668） |
+| マスタ実装 | `tests/Zero.Api.Tests/Orders/Issue1668MasterImplementationTests.cs`（名前と含量の照らし・符号の付け替え・セットの照らしの細部。実装の試験。#1668） |
 | 投与総量の順番 | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityOrderIndependenceTests.cs`（#911） |
 | 処方箋出入 | `tests/Zero.Api.Tests/TenantExport/Issue541PrescriptionSlipExportTests.cs`（書き出しと取り込み。PS-45） |
 | 投与総量書き出し | `tests/Zero.Api.Tests/TenantExport/Issue911TotalQuantityExportTests.cs`（#911） |
@@ -1502,6 +1508,12 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 投与総量が1日量×日数に対して足りない・多すぎることは、ソフトは計算も比べもしない（`prescription-slips.md` 3.4 の案 B を採らない）。守りは医師の確定前の確認だけ（残りの危険）。
   - 内服用滴剤（記載要領では投与総量）は、今の投与経路（`oral`）では内服と見分けられず、投与総量を求めない（`prescription-slips.md` 15節の8）。
   - 投与総量は会計連携（レセコン）に送らない（`billing-medical-data.md` 4.4。`prescription-slips.md` 15節の9）。
+- マスタのファイルの含量・単位・桁が誤っている、または別の出典・版に替えて同じ符号が別の薬になる（#1668。`order-master-loading.md` 4.3・5.2・6節）：
+  - 起こりうること：外から入れたマスタで、ある薬の含量が 250 mg でなく 25 mg になっている、`ug` の表示が「mg」になっている、用法の回数が違う。医師は画面の名前と量を信じて処方し、数倍から千倍ずれた量が確定する。医療機関の全員の処方に同時に及ぶ。
+  - 対策：(1) 読み込むときに、食い違うファイルを拒む（単位の符号と表示が1対1でない、成分量の単位と含量の単位が違う、含量の桁が入れられる桁を超える、投与総量の単位がない。1つでも合わなければ全部を読み込まない）。(2) 読み込みと切り替えを分け、今の版がある種類は、読み込んだだけでは使われない。(3) 切り替えの前に、量に効く違い（含量・単位・桁・投与経路・用法の時点と回数）を、薬ごとに前と後の値つきで、件数で切らずに、含量の違いを先頭にして出す。名前か含量が変わり、名前の数と含量が合わなくなった薬も切らずに出す。(4) 最初の版では、医療機関の名前・含量の範囲・抜き取り20件・名前と含量が合わない薬を見せる。(5) どちらも、版の文字を打ち直さないと書かない。打ち直しの後にファイルを読み直さない。
+  - 確かめている試験：マスタ検証 `MF2_a_file_that_breaks_one_rule_of_the_form_is_refused_with_its_place_by_check_and_by_load_before_the_database_is_used`・`MF2_a_file_whose_units_strengths_or_names_contradict_is_refused_with_its_place_and_its_digest_is_still_shown`・`MF14_check_shows_the_range_of_strengths_and_twenty_samples_from_the_first_to_the_last_and_list_shows_every_row`・`MF14_a_drug_whose_name_does_not_match_its_strength_is_pointed_out_without_being_refused`・`MF14_check_runs_in_production_without_any_connection_string_and_shows_the_source_version_digests_and_counts`／マスタ読み込み `MF2_none_of_the_refused_files_changes_any_table_even_when_the_version_is_typed`・`MF14_the_first_release_shows_the_clinic_the_contents_and_that_it_becomes_current_and_writes_nothing_until_the_version_is_typed`・`MF14_the_rows_written_are_the_bytes_that_were_shown_even_if_the_file_is_replaced_while_the_version_is_typed`・`MF5_loading_a_second_release_does_not_change_the_current_one_and_tells_how_to_switch`／マスタ切り替え `MF5_a_tenfold_strength_change_with_the_same_name_is_shown_with_both_values_before_fifty_one_renamed_drugs`・`MF5_sixty_strength_changes_sixty_decimals_changes_and_sixty_usage_changes_are_all_shown_before_the_version_is_typed`・`MF5_every_difference_that_changes_how_a_dose_is_written_or_read_is_listed_with_its_drug_and_usage`・`MF5_renaming_only_the_symbol_of_a_unit_is_one_line_with_a_count_and_does_not_bury_a_strength_change`・`MF5_a_renamed_drug_whose_new_name_no_longer_matches_its_strength_is_never_cut_off`・`MF5_the_clinic_name_both_releases_and_the_strength_and_usage_changes_are_shown_before_the_version_is_typed`・`MF5_added_removed_and_stopped_drugs_and_the_ones_without_a_claim_code_are_counted_and_added_drugs_show_their_strength`・`MF5_a_wrong_answer_or_a_release_that_is_not_loaded_changes_nothing`／マスタ要約値 `MF6_the_embedded_masters_pass_the_same_checks_except_the_reserved_source_and_the_total_units_of_the_three_old_releases`／マスタ実装 `A_drug_name_is_compared_with_the_strength_by_number_and_by_the_unit_that_directly_follows_it`・`A_renamed_unit_symbol_whose_decimals_also_changed_is_not_folded_into_the_summary`。
+  - 残る危険：形も食い違いもない誤り（名前も含量も同じように誤っている、請求用コードが別の薬）は、ソフトでは見つからない。最初の版と増える薬には比べる相手がなく、全部は見せない（抜き取りと50件まで）。見つけるのは、違いの一覧を見る医師。見ないまま打ち直せば、そのまま使われる。本物のマスタの変換を確かめる方法は決めていない（同 12節の1。OQ-09）。
+  - 残る危険：誤ったマスタで確定した処方は、前の版へ戻しても直らない。戻すときに、誤った版を指す確定済みの件数は出るが、どの患者かの一覧を出す口はない（同 12節の7。本番前）。
 - 紹介状に書く処方の量（#550。作成・確定・取り込み・印刷・交付は実装した。書く画面は E2a、一覧・印刷・交付・訂正・取消の画面は E2b、写しの窓は PR #1488 で実装した）：文にするときに量の名前・基準が落ちる。対策（`documents.md` 4節）：処方箋の量の書き方と同じ1つの関数を通し、求まらない量は「計算できない」「記載なし」と出して行を落とさない。危険事象と確かめている試験は HZ-598（DOC-35）。
 
 ### HZ-115 記録を確定した後に処方の下書きが残り、「診察終了」の受付から処方が漏れる
@@ -1532,8 +1544,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：確定した処方と処方箋・会計連携の内容が食い違う。使えない薬が処方される。
 - 対策：`prescriptions.md` 3.2節。読み込んだ版の行（`master_release`・`drug`・`drug_unit`・`usage`）は、所有者を含むどの役割からも UPDATE・DELETE・TRUNCATE できない（トリガー、SQLSTATE `ZR002`）。同じ出典・版で中身の要約値が違うファイルは読み込まない。処方の行は版の行を外部キーで指し、行ごとに出典と版が分かる（REQ-402 の9）。写した行の薬・用法が今の版で使えなければ印を付け、確定を 409 `master-entry-unavailable` で止める（REQ-403 の3）。
 - 確かめている試験：処方DB `REQ402_9_even_the_owner_cannot_update_or_delete_a_loaded_master_release_row_ZR002`・`REQ402_9_switching_the_current_master_release_is_allowed_for_the_owner`／処方量 `REQ402_9_each_line_shows_the_master_source_and_version_of_its_drug_and_usage`・`REQ402_9_a_save_naming_a_master_release_that_is_no_longer_current_is_409_master_release_changed`／処方照合 `REQ403_3_a_copied_line_whose_drug_became_unavailable_is_marked_and_cannot_be_finalized_until_the_physician_reselects_it`・`REQ403_3_a_copied_line_from_an_old_master_release_is_marked_release_outdated_when_the_entry_changed_and_blocks_finalize`。投与総量の単位（#911）：投与総量マスタ `PS41_*`（読み込んだ行の書き換えの拒否・分離・前の版の読み直し）／投与総量受入 `PS43_copying_after_the_master_changed_moves_a_line_to_the_current_release_only_when_its_total_unit_set_is_the_same`（単位の組が同じときだけ今の版に移す）。
+- 確かめている試験（外のマスタの読み込みと切り替え。#1668）：マスタ読み込み `MF4_a_file_with_the_same_source_and_version_but_different_contents_is_refused_and_nothing_changes`（同じ出典・版で中身・公開日の違う6通り）・`MF4_when_one_kind_of_the_file_is_loaded_and_the_other_has_different_contents_neither_is_written`・`MF4_loading_the_same_file_again_changes_nothing_adds_no_audit_and_asks_nothing`・`MF4_even_the_owner_cannot_update_or_delete_the_loaded_rows`／マスタ切り替え `MF5_after_a_switch_finalized_orders_read_as_before_drafts_must_be_reselected_and_going_back_counts_the_orders_that_point_to_the_left_release`（切り替えても、確定した処方・病名・検査の指示の読み方が変わらず、書きかけは選び直しになる）／マスタ順番 `In_any_order_of_loads_switches_refusals_and_prescriptions_what_was_finalized_and_loaded_never_changes`（種 1668・16681・166811）。
 - まだ確かめていないこと：
-  - 同じ出典・版で中身を変えたファイルの読み込みを止めることの自動の試験はない（読み込みの口は開発の種まきだけ。本物のマスタの読み込みのコマンド（OQ-09）のチケットで試験を置く）。
   - 医療機関の削除・保存期間の後の削除でマスタの行を消す流れ（`prescriptions.md` 13節の6）。
   - 取り込みの経路で、取り込み先のマスタの中身が元と違う危険は HZ-309、マスタの版がなくて取り込めない危険は HZ-310。
 
@@ -1648,7 +1660,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：転帰の付け忘れ・二重の主病のまま会計・診療が進む。訂正の前の内容が失われ、誰が何を確定したかが分からなくなる（REQ-320・321）。
 - 対策：#466 の受入条件5。版は追記だけ（`zero_app` に UPDATE・DELETE・TRUNCATE を与えない）。版は前の版を指す1本の列で、同じ版を2つの版が置き換えることを一意の制約が拒む。変える操作は患者ごとの勧告ロックの下で前提の版が今の版かを確かめ、違えば 409 `disease-version-conflict`（`diseases.md` 5.3・6.0節）。版が指した中身に修飾語を足すと `ZR003`。病名・修飾語のマスタの行は所有者からも書き換え・削除・TRUNCATE できない（`ZR002`）。送る傷病名コードは版が指すマスタの行の値（今の版で引き直さない。4.3節）。
 - 確かめている試験：病名API `DZ07_AC5_two_changes_sent_at_the_same_time_from_the_same_version_one_wins_and_the_other_is_409_disease_version_conflict`・`DZ07_a_change_based_on_a_superseded_version_is_409_disease_version_conflict_and_does_not_overwrite`・`DZ11_AC5_outcome_updated_and_corrected_make_versions_2_3_4_and_earlier_versions_and_contents_do_not_change`／病名DB `DZ05_AC5_the_version_chain_is_linear_numbered_without_gaps_and_a_correction_needs_a_reason`・`DZ06_AC5_…`・`DZ08_AC5_even_the_owner_cannot_update_or_delete_a_loaded_disease_master_row_ZR002`・`DZ08_AC5_even_the_owner_cannot_truncate_the_disease_master`／病名読み `DZ15_AC3_AC4_ListAsync_returns_only_the_versions_finalized_on_that_encounter_the_latest_per_disease_with_typed_fields`（新しいマスタの版で符号が変わっても版の値）／病名順番 `DZ25_…`（I2・I3）／病名実装 `DZ08_the_fictional_disease_master_loads_once_and_a_file_with_the_same_version_but_changed_content_is_refused`。
-- まだ確かめていないこと：本物のマスタ（MEDIS 標準病名マスタなど。OQ-09）の読み込みの口はまだなく、架空のマスタの開発の種まきだけ。
+- 確かめている試験（外の病名のマスタ。#1668）：マスタ切り替え `MF5_after_a_switch_finalized_orders_read_as_before_drafts_must_be_reselected_and_going_back_counts_the_orders_that_point_to_the_left_release`（病名のマスタを切り替えても、確定した病名は自分の版の名前と傷病名コードで読まれ、書きかけは選び直しになる）。
+- まだ確かめていないこと：本物のマスタ（MEDIS 標準病名マスタなど。OQ-09）では確かめていない。読み込みの口はある（運用者の `--load-master`・`--use-master`）が、試したのは架空のファイルだけ。
 
 ### HZ-127 「診察終了」の後に病名の版が増える、または受付の外で付けた転帰がレセコンに届かない
 
@@ -2194,7 +2207,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策（PR #1067 の臨床安全 M1）：届いたか分からない送信の後に、送らない検査だけを手で入れさせない（処方・病名が漏れたまま「受理」になりうる）。試験は HZ-107 の `HZ-107・HZ-171_…`。結果が分かっている状態では入れる案内を残す（中途送信画面実装 `結果が分かっている…では、採った検査を入れる案内のままにする…（HZ-168）` の8件。#822 から、未送信と削除済みでは「中途データが受理された後に」の順番つきの文になる）。
 - 対策と確かめている試験（#822。`billing-link-m3-ui.md` 14.3）：すべてをレセコンで入れる受付で、表の量の出ない処方の行に「量・用法・日数は、医師に確かめてください。」を書く（量を確かめる先がないまま、推し量って入れさせない）。会計器受入「量の出ない処方の行（…）だけに、…」。手で入れるしかない受付では、送らない検査の枠に受理を待つ文を出さない（HZ-168 の試験）。
 - まだ確かめていないこと（#822）：医師に確かめた量を正しく入れたかは、ZERO では確かめられない（HZ-111）。
-- まだ確かめていないこと：白黒での見分け（MD-V13）は画面の確認で見る。本物のマスタの読み込み（M4 の前、OQ-09）で、古い版を指す指示が残る移行の手順は決めていない。
+- 対策と確かめている試験（外のマスタ。#1668）：今の版を切り替える前に、後の版で使える薬・検査のうち請求用コードのないものの件数を「会計へ送るときに止まります」と添えて出す。マスタ切り替え `MF5_added_removed_and_stopped_drugs_and_the_ones_without_a_claim_code_are_counted_and_added_drugs_show_their_strength`。件数を出すだけで、切り替えは止めない。
+- まだ確かめていないこと：白黒での見分け（MD-V13）は画面の確認で見る。マスタを切り替えた日に、前の版（請求用コードのない版）を指す当日の指示が残っている受付をどうするかの手順は決めていない（OQ-09）。
 
 ### HZ-172 今日診ていない所見・聞いていない答えが、ひな形から記録に残る（#547）
 
@@ -3473,8 +3487,11 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_Import_StopsBeforeWritingWhenTheTargetHasNoMasterOfTheSameSourceAndVersion`（目録にない版で止まる）、`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`（埋め込みのマスタを変えない・消さない）、`Orders_Import_OldFormatReportsPrescriptionsNotInExport`・`Issue447BillingLinkPrescriptionExportTests.BillingLink_Import_OldFormatWithDrugItemsReportsPrescriptionsNotInExportWithOnlyACount`（古い版の知らせ）（#447）
 - 確かめている試験（病名。#554）：`Issue554DiseaseExportTests.Disease_Import_AcceptsCorrectionThatOnlyReselectsTheSameEntryFromTheCurrentRelease`（同じ病名・修飾語を今のマスタの版で選び直した正しい訂正を拒まず、引っ越し・復元が止まらない。#575 の臨床安全のレビューの推奨4。比べ方を符号だけにすると落ちることを壊して確かめた）、`Disease_Import_StopsBeforeWritingWhenTheDiseaseMasterReferenceIsWrong`（目録にない版で止まる）、`Disease_Import_FormatVersion7ExportIsReadAsWithoutDiseasesAndAVersion7ExportWithDiseaseFilesIsRefused`・`Issue345FormatVersionTests.A_version_8_export_without_disease_files_is_imported_with_no_diseases_and_reports_diseases_not_in_export`・`Issue554BillingLinkDiseaseExportTests.BillingLink_Import_Version7WithDiseaseItemsReportsDiseasesNotInExportWithOnlyACount`（古い版の知らせ）、`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`（病名のマスタ 2026.12.2 を足した）。
 - 確かめている試験（処方箋。#541）：処方箋出入 `PS45_an_export_of_the_previous_format_version_is_imported_as_having_no_slips`・`PS45_an_old_format_version_that_carries_slip_files_is_refused`
+- 対策（外のマスタ。#1668、`order-master-loading.md` 4.4節・ADR-0071）：一度受け付けた原本を、後の版の ZERO が拒まないように、検証を「形」と「中身」に分け、引っ越しでは「形」だけをかける。投与総量の単位の確かめも、読み込むときだけに移した（取り込みでは拒まない）。埋め込みのマスタと見本の、要約値と DB の行が変わらないことを固定値で見る。
+- 確かめている試験（外のマスタの、読み込む側の分だけ）：マスタ検証 `MF15_when_a_later_ZERO_adds_a_unit_a_file_accepted_before_still_passes_the_form_and_only_the_content_check_refuses_it`・`MF15_the_reader_takes_bytes_and_touches_neither_the_database_files_clock_nor_network_nor_the_embedded_catalog`／マスタ要約値 `MF6_the_digest_and_every_stored_row_of_the_embedded_releases_and_of_the_samples_never_change`／マスタ実装 `The_shared_loading_used_by_the_import_does_not_refuse_an_injection_without_total_units`。
 - まだ確かめていないこと：
-  - 外から目録を足す道（OQ-09、M4 の前）がまだないので、本物のマスタを使った医療機関の移行はできない。
+  - **外のマスタを読み込んで使い始めた医療機関は、今は書き出しても取り込めない**（移行も、書き出しからの復元もできない）。取り込みに外のマスタを渡す `--masters` は、#1668 の次の PR で作る（`order-master-loading.md` 7節・11節の B）。それまで、外のマスタの読み込みは架空のデータの試しだけに使う。
+  - 外のマスタの原本をなくすと、`--masters` ができた後も移行できない（同 10節）。
   - 形の版8以下の書き出しは病名を含まない（病名は #554 の版9から）。取り込みは成功し、版7・8では出力に `orders.disease_not_in_export` を出す（`tenant-export.md` 16.6）。この書き出しから取り込んだ先で、処方と病名を送った受付の中途データを削除すると、送り直しが病名なしになりうる（16.10 の1。守りは #582。本番前）。
   - 形の版6以下の書き出しは処方を含まない。取り込みは成功し、出力に「処方は書き出しにない」を出す（15.5 の最後）が、処方の履歴は取り込み先にない（HZ-305 と同じ害）。
   - （検査。#733）形の版15以下の書き出しは検査の指示・検査結果を含まない。取り込みは成功し、出力に知らせ `orders.lab_not_in_export` を出す（`tenant-export.md` 20.6）が、取り込み先には検査の指示・結果がなく、照合できなかった報告と、緊急の印（`HH`・`LL` などの検査会社の印）のついた結果も消える。取り込み先で「本日の検査あり」が出ず、結果の来た検査を確かめられない（HZ-305 と同じ害）。確かめている試験：`Issue733LabExportTests.Lab_Import_AnOldFormatExportIsReadAsWithoutLabAndAnOldFormatExportWithLabFilesIsRefused`。
@@ -3746,6 +3763,11 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：セットは符号で持ち、読むときに今の版で引き直して、ない・使えない符号に `availability`（`not-in-release`・`unavailable`）の印を付けて返す（3.4・7.1節）。保存・確定は今の版の使える検査だけを受け付ける（`lab-test-unavailable`・`master-entry-unavailable`）。
 - 確かめている試験：検査受入 `LO8_only_the_admin_creates_and_updates_sets_and_a_set_with_an_unknown_code_is_400_and_physicians_read_active_sets_with_availability`・`LO_master_the_same_test_twice_or_an_unknown_or_unavailable_code_or_an_old_release_is_refused_and_a_retired_test_cannot_be_finalized`
 画面（#532）：検査画面 `REQ-410-1：使えない・版にない項目は足さず、名前（なければ符号）と理由を知らせに出す。既に入っている検査も知らせる。知らせは保存の後も残る`
+- マスタを切り替えたら、セットの同じ符号が別の検査になる（#1668。`order-master-loading.md` 6.2節）：
+  - 起こりうること：セットは検査の符号だけを持つ。別の出典の検査マスタに替えると、`ZL0001` が別の検査や別の検体になりうる。符号はあって使えるので `availability` の印は付かず、医師は前と同じつもりでセットを使い、別の検査が出る・違う検体を採る。
+  - 対策：切り替えの前に、使っているセットのうち、指す検査の名前・検体が変わる、なくなる、使えなくなるものを、セットの名前と検査の前後つきで全部出し、後の版の文字に続けて、その数を打ち直してもらう。今の版にない符号が後の版に現れるものも数える（2回続けて切り替えた間に、別の検査に替わった場合）。待つ間にセットが変わったら止める。セットに入っていない検査の検体の違いも、切らずに出す。
+  - 確かめている試験：マスタ切り替え `MF5_when_a_test_used_by_an_active_set_changes_the_sets_are_named_before_their_number_must_be_typed`（名前・検体・なくなる・使えなくなるの4通り）・`MF5_the_number_of_sets_is_not_asked_when_no_active_set_uses_a_changed_test`・`MF5_the_switch_stops_when_the_affected_sets_changed_while_the_answer_was_awaited_even_if_their_number_is_the_same`／マスタ実装 `A_set_is_affected_when_a_code_that_vanished_comes_back_as_another_test`。
+  - 残る危険：数を打てば切り替えられ、医師の画面には何の知らせも出ない。セットを直す・止める画面はまだなく（API だけ）、手順書で「影響のあるセットがある間は切り替えない。先にセットを止める」と決める（同 6.2節・12節の4。本番前）。使っていないセットは数えないので、後で使うように戻すと、別の検査を指していることに気づかない。
 - まだ確かめていないこと：実際の使えなくなったセットを使う流れを、本物のサーバーを通して確かめていない（部品の試験は模擬の応答）。
 
 ### HZ-506 書き手が不在で、別の患者に出した検査の指示を取り消せず、その患者の次の受付で「本日の検査あり」と出て採血しうる
@@ -5707,3 +5729,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2027-01-01：同じ PR の臨床安全の必須 M3 の直しで、HZ-118 に、取消の窓で元に戻せないことと残る指示に気づかない場面の対策・試験・残る危険を足し、HZ-503・HZ-508 から結び付けた。HZ-115 の残る危険に、確定を送っている間に現れた注意を足した（書き手は開発担当）。
 - 2027-01-01：#821 の最後（面に残った古い形の載せ替え）の実装の PR で、HZ-537 の残る危険のうち、低い画面で候補の一覧が面の外に隠れることを、欄と選んでいる候補が見える位置まで面を送る形で直し、対策と試験を書いた。HZ-152 に、［取消にする］が折れたときの間隔を測る試験を、HZ-128 に、破線の下線を見る試験を足した（書き手は開発担当）。
 - 2027-01-02：#1633 の引っ越しの手順書（`docs/operations/moving.md`）の PR で、HZ-305・HZ-306・HZ-313・HZ-316・HZ-512 などの「手順書（M4）で決める」を、書いた節への参照と残る危険に直した。HZ-313 に、抽出の条件を1つも使っていないと「台帳の要確認」がいつも 0件と出ることを足した（書き手は基盤担当）。
+- 2027-01-02：#1668 の実装 A（外のマスタの読み込みと切り替え）の PR で、HZ-114 に、マスタの含量・単位の誤りと、同じ符号が別の薬になる場面を、HZ-505 に、切り替えでセットが別の検査を指す場面を足した。HZ-116 の「まだ確かめていないこと」から、同じ出典・版で中身の違うファイルを拒むことを消し、HZ-116・126・171・310 に試験を結び付けた。HZ-310 に、外のマスタを使い始めた医療機関は、取り込みの口ができるまで移行できないことを書いた（書き手は開発担当）。
