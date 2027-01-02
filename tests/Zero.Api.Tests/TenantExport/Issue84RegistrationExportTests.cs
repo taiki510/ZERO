@@ -311,7 +311,7 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
         var (staff, change) = await RegisterAsync(w.A, Newcomer, Role.Nurse);
         await OkAsync(StaffApproval.ApproveAsync(w.B, change));
         var folder = Clone(await ExportOkAsync(w.Tenant));
-        Issue345FormatVersionTests.MakeVersion39(folder); // 版40（#1635）の分を先に戻す
+        Issue345FormatVersionTests.MakeVersion39(folder); // 後の版で足した分（版41の検査の依頼番号 #1629、版40の診療科の版番号と変更の記録 #1635）を先に戻し、登録した人だけの違いにする
         Rewrite(folder, StaffFile, rows =>
         {
             foreach (var row in rows) Assert.True(row.Remove("registeredBy"), "書き出しに registeredBy がない");

@@ -113,7 +113,7 @@ internal static partial class LabResultsEndpoints
         var result = new List<(PatientUndoneLinkRow, LabResultMatching.SameSpecimenGrounds)>();
         foreach (var undone in await store.UndoneLinksOfPatientsAsync([patient.Value], ct))
         {
-            if (LabResultMatching.SameSpecimen(report.Id, patient.Value, report.OrderRefText, report.CollectedOn, undone.Link) is { } same)
+            if (LabResultMatching.SameSpecimen(report.Id, patient.Value, report.FileOrder.Order, report.CollectedOn, undone.Link) is { } same)
             {
                 result.Add((undone, same));
             }
@@ -244,7 +244,7 @@ internal static partial class LabResultsEndpoints
                     serviceDate = Iso(o.ServiceDate),
                     author = names(o.Author),
                     testNames = o.TestNames,
-                    matchesFileOrderRef = report.OrderRefText is not null && !withOrder.OrderRef,
+                    matchesFileOrderRef = report.FileOrder.Form != LabFileOrderRefForm.None && !withOrder.OrderRef,
                     orderRefDiffers = withOrder.OrderRef,
                     // 採取日がこの指示の診療日より前（指示より前に採った検体。自動の照合の規則11と同じ境界。6.3 の6）。
                     collectedBeforeOrder = withOrder.CollectedOn,
@@ -645,7 +645,7 @@ internal static partial class LabResultsEndpoints
         // (1) 取り消した（取り消すとした）後に同じ患者に残る報告。取り消した後、この報告が同じ患者に結び付け直されていれば、生きている結び付けの側にだけ出す。
         // (2) 生きている結び付けの側の、前の取消：別の報告のものと、同じ報告を同じ患者に結び付け直したもの。
         // どちらも職員の書いた理由・受付番号を含むので、照合を受け持つ職員（取り込みの閲覧）にだけ返す。ほかの職員（管理栄養士）には、真偽の印だけ。
-        LabResultMatching.LinkFacts FactsOf(LabResultLinkRow l) => new(l.Id, l.ReportId, l.LinkNo, l.PatientId, l.LabOrderId, report.CollectedOn, report.OrderRefText);
+        LabResultMatching.LinkFacts FactsOf(LabResultLinkRow l) => new(l.Id, l.ReportId, l.LinkNo, l.PatientId, l.LabOrderId, report.CollectedOn, report.FileOrder.Order);
         var remainingOf = new Dictionary<Guid, List<RemainingReport>>();
         var previousOf = new List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same, bool SameReport)>();
         if (canSeeMatching)

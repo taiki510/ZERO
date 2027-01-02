@@ -207,6 +207,11 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_order_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["orders.lab_order_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_order_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 検査の依頼番号と連番（#1629、docs/specs/specimen-collection.md 3節）。番号は追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE も
+        // トリガーが拒む）。連番は INSERT … ON CONFLICT DO UPDATE で進めるので UPDATE が要る。消させない。
+        // 番号の性格「確定版・保存期間あり」の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じPRで足す。
+        ["orders.lab_order_number"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_order_number_counter"] = new("SELECT", "INSERT", "UPDATE"),
         // 検査結果（#533、docs/specs/lab-results-import.md 5節）。検査会社は設定の表（名前と active だけ変える。符号・形式・削除はトリガーが拒む）。
         // 取り込み・報告・値・結び付け・取消・拒んだ取り込みは追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
         // 性格は「確定版・保存期間あり」（設計メモ 5節）。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、ここはその写し（PR #655 で両方に載せた）。
@@ -358,6 +363,7 @@ internal static class DatabasePrivilegeManifest
         ["access.text_array_is_distinct"] = ["zero_app", "zero_app_login"],
         // #87（docs/specs/patients.md 4.1節）。患者番号の CHECK 制約の評価に要る。表を読まない不変の関数で、SECURITY DEFINER ではない。
         ["patients.damm_is_valid"] = ["zero_app", "zero_app_login"],
+        ["orders.damm_is_valid"] = ["zero_app", "zero_app_login"], // 検査の依頼番号の CHECK（#1629。patients.damm_is_valid と同じ扱い）
     };
 
     /// <summary>SECURITY DEFINER にしてよい関数（schema.name）。M2 時点では空。</summary>

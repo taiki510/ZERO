@@ -482,6 +482,8 @@
 | `GET /api/lab-followup-kinds` | 使っている種類（`active`）を `display_order` の順に（医師が選ぶ） |
 | `GET/POST/PUT /api/admin/lab-followup-kinds` | 種類の一覧・登録・名前と `active` と `display_order` の変更（5.1） |
 
+- `PUT` の本文には、変える前の値 `expected: { name, active, displayOrder }` が必須（ないか形が違えば 400）。行のロックの中で今の値と比べ、違えば何も変えずに 409 `lab-followup-kind-changed`（別の職員の変更を黙って上書きしない。#1670）。画面は「検査結果への対応の設定」（`experience-design.md` の F-管理-10）。
+
 ## 8. 監査
 
 | 符号 | いつ | 中身（患者の情報の文字・メモ・理由は入れない） |

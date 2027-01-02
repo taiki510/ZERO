@@ -289,12 +289,14 @@ public sealed class Issue429OwnerSettingTests : Issue429Base
             ["departmentId"] = s.Internal.ToString(),
             ["receiptDepartmentCode"] = "07",
             ["reason"] = "試験の付け替え",
+            ["expectedReceiptCode"] = "01",
         }));
         await AssertLinkedOkAsync(await admin.PostAsync("/api/billing/department-links", new System.Text.Json.Nodes.JsonObject
         {
             ["departmentId"] = s.Diabetes.ToString(),
             ["receiptDepartmentCode"] = "01",
             ["reason"] = "試験の付け替え",
+            ["expectedReceiptCode"] = "03",
         }));
         var created = await AssertStatusAsync(await CreateFromReceiptAsync(s.Clerk, CreateFromBody(s, p.PatientId, today, r1)), HttpStatusCode.Created);
         var e2 = (string)created!["encounterId"]!;

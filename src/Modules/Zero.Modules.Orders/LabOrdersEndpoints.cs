@@ -720,6 +720,12 @@ internal static class LabOrdersEndpoints
         }
 
         await store.MarkFinalizedAsync(draft, version.Id, ct);
+        if (version.VersionNumber == 1)
+        {
+            // 依頼番号（docs/specs/specimen-collection.md 3.1）。指示1件に1つなので、最初の確定でだけ付ける。同じ鍵の送り直しは上で前の結果を返すので、ここへは来ない。
+            await store.IssueNumberAsync(order.Id, ct);
+        }
+
         var saved = await store.VersionAsync(version.Id, ct) ?? throw new InvalidOperationException("確定した版が見えません。");
 
         // 8. 監査。

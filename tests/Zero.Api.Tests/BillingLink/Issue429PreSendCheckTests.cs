@@ -204,15 +204,16 @@ public sealed class Issue429PreSendCheckTests : Issue429Base
         Assert.Equal("accepted", Status(await SubmitOkAsync(s.Clerk, first)));
 
         var (admin, _) = await AdminOfAsync(s);
-        async Task Relink(Guid department, string code) =>
+        async Task Relink(Guid department, string code, string current) =>
             Assert.True((await admin.PostAsync("/api/billing/department-links", new System.Text.Json.Nodes.JsonObject
             {
                 ["departmentId"] = department.ToString(),
                 ["receiptDepartmentCode"] = code,
                 ["reason"] = "試験の付け替え",
+                ["expectedReceiptCode"] = current,
             })).IsSuccessStatusCode);
-        await Relink(s.Internal, "07");   // 内科を 07 に
-        await Relink(s.Diabetes, "01");   // 外した 01 を糖尿病内科に
+        await Relink(s.Internal, "07", current: "01");   // 内科を 07 に
+        await Relink(s.Diabetes, "01", current: "03");   // 外した 01 を糖尿病内科に
 
         // 同じ ZERO の診療科（内科）の2つ目：送る符号は 07 で違うが、ZERO の診療科が同じなので 409
         var sameZero = await FinalizedVisitAsync(s, 1, number, sameDayReason: "同じ日の再診（試験）", existingPatientId: first.PatientId, existingZeroNumber: first.ZeroNumber);

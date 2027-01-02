@@ -107,8 +107,17 @@ const unmatchedReasons: Record<string, string> = {
   'previously-unlinked': '前に結び付けを取り消した検体かもしれない',
 }
 
-export function unmatchedReasonText(row: Pick<UnmatchedRow, 'reason' | 'unlinkedAt'>): string {
+/**
+ * ファイルの指示の番号が、ZERO の依頼番号（K と数字。docs/specs/specimen-collection.md 3.1）の形か。依頼番号で返った結果だけ、
+ * サーバーは自動の照合でカナも比べる（同 4.4.2）ので、画面の文を分ける。前からの識別子（UUID）は K で始まらない。
+ */
+export function byOrderNumber(orderRef: string | null): boolean {
+  return orderRef !== null && /^K[0-9]+$/.test(orderRef)
+}
+
+export function unmatchedReasonText(row: Pick<UnmatchedRow, 'reason' | 'unlinkedAt' | 'subject'>): string {
   if (row.reason === 'unlinked') return `結び付けを取り消した${row.unlinkedAt !== null ? `（${monthDayTime(row.unlinkedAt)}）` : ''}`
+  if (row.reason === 'demographics-mismatch' && byOrderNumber(row.subject.orderRef)) return '生年月日・性別・カナのどれかが患者の情報と違う'
   return own(unmatchedReasons, row.reason) ?? `不明な理由（${row.reason}）`
 }
 
@@ -155,8 +164,8 @@ export function monthDayTime(at: string): string {
   return formatDateTime(at).slice(5)
 }
 
-export function methodText(link: Pick<ReportLink, 'method' | 'linkedBy'>): string {
-  if (link.method === 'auto') return '自動（患者ID・生年月日・性別が一致）'
+export function methodText(link: Pick<ReportLink, 'method' | 'linkedBy'>, orderRef: string | null): string {
+  if (link.method === 'auto') return byOrderNumber(orderRef) ? '自動（患者ID・生年月日・性別・カナが一致）' : '自動（患者ID・生年月日・性別が一致）'
   if (link.method === 'manual') return `手で結び付けた（${staffText(link.linkedBy)}）`
   return `不明な方法（${link.method}）`
 }

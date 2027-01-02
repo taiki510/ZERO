@@ -355,11 +355,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// changeRequestId・approvedBy・approvalKind を足した（#84 の実装B、staff-administration.md 14節、tenant-export.md 34節）。
     /// 39：職員を登録した人（access/staff.ndjson の registeredBy）を足した（#84 の実装C、staff-administration.md 14節、tenant-export.md 35節）。
     /// 40：診療科の版番号（reception/department.ndjson の revision）と、診療科の変更の記録（reception/department_change.ndjson）を足した（#1635）。
+    /// 41：検査の依頼番号と連番（orders/lab_order_number.ndjson・lab_order_number_counter.ndjson）を足した（#1629、specimen-collection.md 8節、tenant-export.md 37節）。
     /// </summary>
-    public const int CurrentVersion = 40;
+    public const int CurrentVersion = 41;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
