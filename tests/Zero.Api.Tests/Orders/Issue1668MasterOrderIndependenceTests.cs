@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Orders;
 /// I5 監査は、成功した読み込みと切り替えの分だけ増える。
 /// </summary>
 [Trait("Issue", "1668")]
-[Trait("Status", "Pending")]
 public sealed class Issue1668MasterOrderIndependenceTests : Issue1668TestBase
 {
     private const int Steps = 40;

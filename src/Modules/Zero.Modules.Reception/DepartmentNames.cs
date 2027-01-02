@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Zero.Kernel.Text;
 
 namespace Zero.Modules.Reception;
 
@@ -22,15 +23,15 @@ internal static class DepartmentNames
     /// </summary>
     private static bool IsForbidden(Rune rune) =>
         rune == Rune.ReplacementChar
-        || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
-            or UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned;
+        || UnseenText.IsControlOrFormat(rune)
+        || Rune.GetUnicodeCategory(rune) is UnicodeCategory.OtherNotAssigned;
 
     private static string Visible(string text)
     {
         var kept = new StringBuilder(text.Length);
         foreach (var rune in text.EnumerateRunes())
         {
-            if (!IsForbidden(rune) && !IsUnseenMark(rune))
+            if (!IsForbidden(rune) && !UnseenText.IsUnseenMark(rune))
             {
                 kept.Append(rune.ToString());
             }
@@ -38,9 +39,4 @@ internal static class DepartmentNames
 
         return kept.ToString();
     }
-
-    /// <summary>分類は書式の文字でないが画面に出ない文字：異体字セレクタ、結合の印、ハングルの埋め草、点字の空白。</summary>
-    private static bool IsUnseenMark(Rune rune) => rune.Value is
-        (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF) or (>= 0x180B and <= 0x180D) or 0x180F
-        or 0x034F or 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800;
 }

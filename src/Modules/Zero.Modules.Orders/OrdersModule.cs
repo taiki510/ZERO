@@ -12,6 +12,7 @@ using Zero.Kernel;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 using Zero.Modules.Reception;
 using Zero.Modules.Records;
 
@@ -283,6 +284,7 @@ public static class OrdersModule
     internal static async Task<int> LoadMasterAsync(string ownerConnectionString, TenantId tenant, string json, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        RequireTotalUnits(MasterReleasesOf(json)); // DB に触る前に確かめる（取り込みでは確かめない。order-master-loading.md 4.3節）
 
         // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く。
         await using var provider = OwnerServices(ownerConnectionString);
@@ -297,7 +299,7 @@ public static class OrdersModule
 
     /// <summary>
     /// マスタのファイルの中の版ごとの (種類, 出典, 版, 公開日, 要約値, 中身)。要約値は正規化した JSON の SHA-256（docs/specs/tenant-export.md 15.10 の4）。
-    /// 医薬品・用法のファイルは種類 drug と usage の2つ、病名のファイル（diseases と modifiers を持つ）は種類 disease の1つ（diseases.md 5.2節）。
+    /// 医薬品・用法のファイルは種類 drug と usage のうち書いてあるもの、病名のファイル（diseases と modifiers を持つ）は種類 disease の1つ（diseases.md 5.2節）。
     /// 読み込み（<see cref="LoadMasterAsync(string, TenantId, string, CancellationToken)"/>）とマスタの目録（<see cref="OrderMasterCatalog"/>）が同じ計算を使う。
     /// </summary>
     internal static IReadOnlyList<(string Kind, string Source, string Version, DateOnly PublishedOn, string Sha256, JsonNode Items)> MasterReleasesOf(string json)
@@ -306,8 +308,6 @@ public static class OrdersModule
         var source = (string?)root["source"] ?? throw new InvalidOperationException("マスタの出典がありません。");
         var version = (string?)root["version"] ?? throw new InvalidOperationException("マスタの版がありません。");
         var publishedOn = DateOnly.Parse((string?)root["publishedOn"] ?? "", CultureInfo.InvariantCulture);
-        var drugs = root["drugs"]?.AsArray() ?? [];
-        var usages = root["usages"]?.AsArray() ?? [];
         // 病名のマスタのファイル（diseases と modifiers を持つ）は、1つの版（kind = 'disease'）が病名と修飾語の両方を持つ（diseases.md 5.2節）。
         var diseaseFile = root["diseases"] is not null;
         var diseaseItems = new JsonObject { ["diseases"] = root["diseases"]?.DeepClone() ?? new JsonArray(), ["modifiers"] = root["modifiers"]?.DeepClone() ?? new JsonArray() };
@@ -315,7 +315,13 @@ public static class OrdersModule
         var labFile = root["labTests"] is not null;
         var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) }
             : labFile ? new[] { ("lab", root["labTests"]!.DeepClone()) }
-            : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
+            // 医薬品・用法は、書いてある種類だけを版にする（片方だけのファイルから空の版を作ると、今の版になったときに選べるものがなくなる。order-master-loading.md 4.1節）。
+            : new[] { ("drug", root["drugs"]), ("usage", root["usages"]) }.Where(k => k.Item2 is not null).Select(k => (k.Item1, (JsonNode)k.Item2!.AsArray())).ToArray();
+        if (kinds.Length == 0)
+        {
+            throw new InvalidOperationException("マスタのファイルに、医薬品・用法・病名・検査のどれもありません。");
+        }
+
         var result = new List<(string, string, string, DateOnly, string, JsonNode)>();
         foreach (var (kind, items) in kinds)
         {
@@ -337,111 +343,68 @@ public static class OrdersModule
         IUnitOfWork unitOfWork, TenantId tenant, string json, string? onlyKind, bool makeCurrent, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
-        var releases = MasterReleasesOf(json);
-        RequireTotalUnits(releases);
-
         var connection = (NpgsqlConnection)unitOfWork.Connection;
         var tx = (NpgsqlTransaction)unitOfWork.Transaction;
-        async Task<int> Exec(string sql, params (string Name, object? Value)[] parameters)
-        {
-            await using var batch = PrescriptionStore.Batch(connection, tx, sql, parameters);
-            return await batch.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        async Task<object?> Scalar(string sql, params (string Name, object? Value)[] parameters)
-        {
-            await using var batch = PrescriptionStore.Batch(connection, tx, sql, parameters);
-            return await batch.ExecuteScalarAsync(cancellationToken);
-        }
-
         var loaded = 0;
-        foreach (var (kind, source, version, publishedOn, sha, items) in releases.Where(r => onlyKind is null || r.Kind == onlyKind))
+        foreach (var (kind, source, version, publishedOn, sha, items) in MasterReleasesOf(json).Where(r => onlyKind is null || r.Kind == onlyKind))
         {
-            var existing = await Scalar("SELECT content_sha256 FROM orders.master_release WHERE kind = @k AND source = @s AND version = @v",
-                ("k", kind), ("s", source), ("v", version)) as string;
             Guid releaseId;
-            if (existing is not null)
+            if (await FindReleaseAsync(connection, tx, tenant, kind, source, version, cancellationToken) is { } existing)
             {
-                if (existing != sha)
+                if (existing.ContentSha256 != sha)
                 {
                     throw new InvalidOperationException("master-version-content-changed：同じ出典・版のマスタを、中身を変えて読み込もうとしました。直すときは版を上げてください。");
                 }
 
-                releaseId = (Guid)(await Scalar("SELECT id FROM orders.master_release WHERE kind = @k AND source = @s AND version = @v", ("k", kind), ("s", source), ("v", version)))!;
+                releaseId = existing.Id;
             }
             else
             {
-                releaseId = MasterReleaseIdOf(tenant, kind, source, version);
-                await Exec("""
-                    INSERT INTO orders.master_release (id, tenant_id, kind, source, version, published_on, content_sha256)
-                    VALUES (@id, @t, @k, @s, @v, @p, @sha)
-                    """, ("id", releaseId), ("t", tenant.Value), ("k", kind), ("s", source), ("v", version), ("p", publishedOn), ("sha", sha));
-                if (kind == "disease")
-                {
-                    await LoadDiseaseItemsAsync(Exec, tenant, releaseId, items.AsObject());
-                }
-
-                if (kind == "lab")
-                {
-                    await LoadLabItemsAsync(Exec, tenant, releaseId, items.AsArray());
-                }
-
-                foreach (var item in kind is "disease" or "lab" ? new JsonArray() : items.AsArray())
-                {
-                    if (kind == "drug")
-                    {
-                        var code = (string)item!["code"]!;
-                        var strength = item["strength"];
-                        await Exec("""
-                            INSERT INTO orders.drug (tenant_id, release_id, release_kind, code, name, name_kana, product_unit, strength_amount, strength_unit, route, available, claim_code)
-                            VALUES (@t, @r, 'drug', @c, @n, @k, @pu, @sa, @su, @route, @av, @claim)
-                            """, ("t", tenant.Value), ("r", releaseId), ("c", code), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                            ("pu", (string)item["productUnit"]!), ("sa", strength is null ? null : decimal.Parse((string)strength["amount"]!, CultureInfo.InvariantCulture)),
-                            ("su", strength is null ? null : (string)strength["unit"]!), ("route", (string)item["route"]!), ("av", (bool)item["available"]!),
-                            ("claim", (string?)item["claimCode"])); // 請求用コード（billing-medical-data.md 4.5。ない版は NULL）
-                        foreach (var unit in item["units"]!.AsArray())
-                        {
-                            await Exec("""
-                                INSERT INTO orders.drug_unit (tenant_id, release_id, drug_code, unit_code, unit_label, substance, decimals)
-                                VALUES (@t, @r, @c, @u, @l, @s, @d)
-                                """, ("t", tenant.Value), ("r", releaseId), ("c", code), ("u", (string)unit!["code"]!), ("l", (string)unit["label"]!),
-                                ("s", (string)unit["substance"]!), ("d", (short)(int)unit["decimals"]!));
-                        }
-
-                        // 投与総量に使える単位（prescription-slips.md 5.2。注射・外用の薬だけが持つ。要らない薬では書かない）
-                        foreach (var unit in item["totalUnits"]?.AsArray() ?? [])
-                        {
-                            await Exec("""
-                                INSERT INTO orders.drug_total_unit (tenant_id, release_id, drug_code, unit_code, unit_label, decimals)
-                                VALUES (@t, @r, @c, @u, @l, @d)
-                                """, ("t", tenant.Value), ("r", releaseId), ("c", code), ("u", (string)unit!["code"]!), ("l", (string)unit["label"]!),
-                                ("d", (short)(int)unit["decimals"]!));
-                        }
-                    }
-                    else
-                    {
-                        await Exec("""
-                            INSERT INTO orders.usage (tenant_id, release_id, release_kind, code, name, timings, times_per_day, duration_kind, available)
-                            VALUES (@t, @r, 'usage', @c, @n, @tm, @x, @k, @av)
-                            """, ("t", tenant.Value), ("r", releaseId), ("c", (string)item!["code"]!), ("n", (string)item["name"]!),
-                            ("tm", item["timings"]!.AsArray().Select(x => (string)x!).ToArray()), ("x", item["timesPerDay"] is null ? null : (short)(int)item["timesPerDay"]!),
-                            ("k", (string)item["durationKind"]!), ("av", (bool)item["available"]!));
-                    }
-                }
-
+                releaseId = await InsertReleaseAsync(connection, tx, tenant, new OrderMasterFileRelease(kind, source, version, publishedOn, sha), OrderMasterItems.FromJson(kind, items), cancellationToken);
                 loaded++;
             }
 
             if (makeCurrent)
             {
-                await Exec("""
+                await using var current = PrescriptionStore.Batch(connection, tx, """
                     INSERT INTO orders.master_current (tenant_id, kind, release_id) VALUES (@t, @k, @r)
                     ON CONFLICT (tenant_id, kind) DO UPDATE SET release_id = EXCLUDED.release_id WHERE orders.master_current.release_id IS DISTINCT FROM EXCLUDED.release_id
-                    """, ("t", tenant.Value), ("k", kind), ("r", releaseId));
+                    """, [("t", tenant.Value), ("k", kind), ("r", releaseId)]);
+                await current.ExecuteNonQueryAsync(cancellationToken);
             }
         }
 
         return loaded;
+    }
+
+    /// <summary>読み込んである版（種類・出典・版で1つ）。なければ null。</summary>
+    internal static async Task<(Guid Id, string ContentSha256, DateOnly PublishedOn, DateTimeOffset LoadedAt)?> FindReleaseAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, TenantId tenant, string kind, string source, string version, CancellationToken cancellationToken)
+    {
+        await using var batch = PrescriptionStore.Batch(connection, transaction, """
+            SELECT id, content_sha256, published_on, loaded_at FROM orders.master_release WHERE tenant_id = @t AND kind = @k AND source = @s AND version = @v
+            """, [("t", tenant.Value), ("k", kind), ("s", source), ("v", version)]);
+        await using var reader = await batch.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? (reader.GetGuid(0), reader.GetString(1), reader.GetFieldValue<DateOnly>(2), reader.GetFieldValue<DateTimeOffset>(3))
+            : null;
+    }
+
+    /// <summary>1つの版とその行を入れる（コミットしない。今の版は変えない）。版の ID を返す。種まき・取り込み・運用者の読み込みが同じ関数を使う（order-master-loading.md 6.1節）。</summary>
+    internal static async Task<Guid> InsertReleaseAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, TenantId tenant, OrderMasterFileRelease release, MasterContent content, CancellationToken cancellationToken)
+    {
+        var releaseId = MasterReleaseIdOf(tenant, release.Kind, release.Source, release.Version);
+        await using (var insert = PrescriptionStore.Batch(connection, transaction, """
+            INSERT INTO orders.master_release (id, tenant_id, kind, source, version, published_on, content_sha256)
+            VALUES (@id, @t, @k, @s, @v, @p, @sha)
+            """, [("id", releaseId), ("t", tenant.Value), ("k", release.Kind), ("s", release.Source), ("v", release.Version), ("p", release.PublishedOn), ("sha", release.ContentSha256)]))
+        {
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await OrderMasterItems.InsertAsync(connection, transaction, tenant, releaseId, content, cancellationToken);
+        return releaseId;
     }
 
     /// <summary>
@@ -453,7 +416,7 @@ public static class OrdersModule
         [("ZERO架空マスタ", "2026.12.1"), ("ZERO架空マスタ", "2026.12.2"), ("ZERO架空マスタ", "2026.12.3")];
 
     /// <summary>
-    /// マスタの読み込みの確かめ（prescription-slips.md 3.4 の R6、PS-38）：医薬品の版で、投与経路が注射・外用なのに投与総量の単位（totalUnits）がない薬があれば、
+    /// 開発の種まきの読み込みの確かめ（prescription-slips.md 3.4 の R6、PS-38。運用者の読み込みは <see cref="OrderMasterFileReader"/> が同じ決まりを確かめ、取り込みでは確かめない）：医薬品の版で、投与経路が注射・外用なのに投与総量の単位（totalUnits）がない薬があれば、
     /// 読み込みを拒む（master-total-units-missing。抜けた薬の符号を出す）。版は何も入れない（DB に触る前に確かめる）。今の版のファイルは対象の外
     /// （<see cref="ReleasesWithoutTotalUnits"/>。版の文字が一致するものだけ。文字列の大小では比べない）。
     /// </summary>
@@ -510,75 +473,16 @@ public static class OrdersModule
         }
     }
 
-    private static ServiceProvider OwnerServices(string ownerConnectionString)
+    /// <summary>所有者の接続で、Kernel と監査（運用者のコマンドの出来事を残す。操作した者は system）だけを組み立てる。</summary>
+    internal static ServiceProvider OwnerServices(string ownerConnectionString)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
             .Build();
         var services = new ServiceCollection();
         services.AddZeroKernel(configuration);
+        services.AddAuditModule();
         services.AddLogging();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    }
-
-    /// <summary>検査のマスタの行を入れる（5.2節）。符号の書式（ZL と4桁）は値の型で確かめてから入れる（DB の CHECK も拒む）。</summary>
-    private static async Task LoadLabItemsAsync(Func<string, (string Name, object? Value)[], Task<int>> exec, TenantId tenant, Guid releaseId, JsonArray items)
-    {
-        foreach (var item in items)
-        {
-            if (!LabTestCode.TryParse((string?)item!["code"], out var code))
-            {
-                throw new InvalidOperationException("検査のマスタの符号が ZL と4桁の数字ではありません。");
-            }
-
-            // 請求用コード（9桁。billing-medical-data.md 12.4、#543）。ない版（2026.12.1）は NULL。書式は値の型で確かめる（DB の CHECK も拒む）。
-            var claimText = (string?)item["claimCode"];
-            if (claimText is not null && !LabTestClaimCode.TryParse(claimText, out _))
-            {
-                throw new InvalidOperationException("検査のマスタの請求用コードが9桁の数字ではありません。");
-            }
-
-            await exec("""
-                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available, claim_code)
-                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av, @claim)
-                """, [("t", tenant.Value), ("r", releaseId), ("c", code.Value), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!), ("claim", claimText)]);
-        }
-    }
-
-    /// <summary>
-    /// 病名・修飾語のマスタの行を入れる（diseases.md 5.2節）。傷病名コード（7桁）・修飾語コード（4桁）の書式と、未コード化の符号 0000999 と重ならないことは、
-    /// 値の型で確かめてから入れる（DB の CHECK も拒む）。
-    /// </summary>
-    private static async Task LoadDiseaseItemsAsync(Func<string, (string Name, object? Value)[], Task<int>> exec, TenantId tenant, Guid releaseId, JsonObject items)
-    {
-        foreach (var item in items["diseases"]!.AsArray())
-        {
-            var claim = (string?)item!["claimCode"];
-            if (!DiseaseClaimCode.TryParse(claim, out var claimCode) || claimCode == DiseaseClaimCode.Uncoded)
-            {
-                throw new InvalidOperationException("病名のマスタの傷病名コードが7桁の数字でないか、未コード化の符号と重なっています。");
-            }
-
-            await exec("""
-                INSERT INTO orders.disease_master (tenant_id, release_id, release_kind, code, name, name_kana, claim_code, available)
-                VALUES (@t, @r, 'disease', @c, @n, @k, @cc, @av)
-                """, [("t", tenant.Value), ("r", releaseId), ("c", (string)item["code"]!), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                ("cc", claimCode.Value), ("av", (bool)item["available"]!)]);
-        }
-
-        foreach (var item in items["modifiers"]!.AsArray())
-        {
-            if (!DiseaseModifierClaimCode.TryParse((string?)item!["claimCode"], out var claimCode))
-            {
-                throw new InvalidOperationException("修飾語のマスタの修飾語コードが4桁の数字ではありません。");
-            }
-
-            await exec("""
-                INSERT INTO orders.disease_modifier_master (tenant_id, release_id, release_kind, code, name, name_kana, position, claim_code, available)
-                VALUES (@t, @r, 'disease', @c, @n, @k, @p, @cc, @av)
-                """, [("t", tenant.Value), ("r", releaseId), ("c", (string)item["code"]!), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                ("p", (string)item["position"]!), ("cc", claimCode.Value), ("av", (bool)item["available"]!)]);
-        }
     }
 }

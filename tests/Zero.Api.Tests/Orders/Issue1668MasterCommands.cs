@@ -310,8 +310,11 @@ internal static class MasterReaderAdapter
     /// <summary>
     /// バイト列を、照らす単位の表（符号 → 表示名）を渡して読む。返すのは、(a) 形の検証を通ったかと、(b) 中身の検証に合わない所の数。
     /// </summary>
-    public static (bool FormAccepted, int ContentProblems) Read(byte[] file, IReadOnlyDictionary<string, string> knownUnits) =>
-        throw new Xunit.Sdk.XunitException($"読む部品を呼ぶ1行を、実装のPRでここに書く（#1668 の実装前。{file.Length} バイト、単位 {knownUnits.Count} 件）");
+    public static (bool FormAccepted, int ContentProblems) Read(byte[] file, IReadOnlyDictionary<string, string> knownUnits)
+    {
+        var read = OrderMasterFileReader.Read(file, knownUnits);
+        return (read.Form.Count == 0, read.ContentProblems.Count);
+    }
 }
 
 /// <summary>

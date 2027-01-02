@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Orders;
 /// R3：含量の違いを最初に、符号だけの付け替えはまとめる、R5：セットにない検査の検体の違い）。推測した点は Issue1668MasterCommands.cs の L1〜L4。
 /// </summary>
 [Trait("Issue", "1668")]
-[Trait("Status", "Pending")]
 public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
 {
     private const string Old = "2027.1.5";

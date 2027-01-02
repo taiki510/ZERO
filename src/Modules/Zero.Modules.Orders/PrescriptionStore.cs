@@ -130,6 +130,9 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
                 short[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = array },
                 Guid[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = array },
                 string[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array },
+                short?[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Smallint) { Value = array },
+                decimal?[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Numeric) { Value = array },
+                bool[] array => new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Boolean) { Value = array },
                 _ => new NpgsqlParameter(name, value ?? DBNull.Value),
             });
         }

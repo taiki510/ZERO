@@ -76,7 +76,6 @@ public sealed class Issue1668MasterDigestTests : Issue1668TestBase
     [Fact]
     [Trait("Req", "NFR-033")]
     [Trait("Hazard", "HZ-114")]
-    [Trait("Status", "Pending")]
     public async Task MF6_the_embedded_masters_pass_the_same_checks_except_the_reserved_source_and_the_total_units_of_the_three_old_releases()
     {
         using var folder = new MasterFolder();

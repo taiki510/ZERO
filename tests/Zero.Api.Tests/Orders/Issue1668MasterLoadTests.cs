@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Orders;
 /// 設計メモ docs/specs/order-master-loading.md 6.1・6.3節・10節、13.2節の MF-1・MF-2（DB が変わらないこと）・MF-4・MF-7・MF-8・MF-14。推測した点は Issue1668MasterCommands.cs の L1〜L4。
 /// </summary>
 [Trait("Issue", "1668")]
-[Trait("Status", "Pending")]
 public sealed class Issue1668MasterLoadTests : Issue1668TestBase
 {
     private const string ClinicName = "架空第一クリニック";

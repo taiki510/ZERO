@@ -24,6 +24,8 @@ namespace Zero.Api;
 /// （docs/specs/staff-administration.md 12節、<see cref="SelfApprovalCommand"/>。医療機関コードを標準入力で打ち直す）</item>
 /// <item><c>--unlock-user</c>・<c>--recover-admin</c>・<c>--disable-user</c>・<c>--reactivate-user</c>：ロックの解除、管理者の復旧、職員の無効化と戻し
 /// （同 12節、<see cref="StaffAccountCommands"/>。使う順番は docs/operations/staff-accounts.md）</item>
+/// <item><c>--check-master</c>・<c>--load-master</c>・<c>--diff-master</c>・<c>--use-master</c>：マスタのファイルの検証と読み込み、今の版との違いと切り替え
+/// （docs/specs/order-master-loading.md 5・6節、<see cref="OrderMasterCommands"/>。読み込みと切り替えは、版の文字を標準入力で打ち直す）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関・利用者・患者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164・#91）</item>
 /// <item><c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>：指定した医療機関に、同じ種から同じ架空の患者を入れる
 /// （開発・試験の構成で、開発用DBにだけ。docs/specs/synthetic-patients.md 5.3節、#91）</item>
@@ -43,6 +45,13 @@ internal static class OperatorCommands
         ArgumentNullException.ThrowIfNull(output);
         try
         {
+            // ほかの手順より先に見る：余った引数に別の手順（--migrate など）が混ざっていても、それを動かさずに断る。
+            if (OrderMasterCommands.Matches(args))
+            {
+                DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment);
+                return await OrderMasterCommands.RunAsync(configuration, args, input, output, cancellationToken);
+            }
+
             if (args.Contains("--bootstrap-db", StringComparer.Ordinal))
             {
                 var passwords = DatabaseBootstrapper.ReadPasswordsFromEnvironment();
@@ -234,7 +243,7 @@ internal static class OperatorCommands
         return args[(index + 1)..(index + 1 + count)];
     }
 
-    private static string Required(IConfiguration configuration, string name) =>
+    internal static string Required(IConfiguration configuration, string name) =>
         configuration.GetConnectionString(name) is { Length: > 0 } value
             ? value
             : throw new InvalidOperationException($"接続文字列 ConnectionStrings:{name} が設定されていません。");

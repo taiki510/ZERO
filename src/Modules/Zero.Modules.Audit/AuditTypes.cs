@@ -441,6 +441,12 @@ public sealed partial class AuditAction
     public static readonly AuditAction TenantImportClockToleranceWidened = Define("tenant_import.clock_tolerance_widened", ChainKind.Audit);
     public static readonly AuditAction ImportedAdminReissued = Define("imported_admin.reissued", ChainKind.Audit);
 
+    // ---- マスタの版（#1668、docs/specs/order-master-loading.md 6.3節。運用者の手順 --load-master・--use-master。操作した者は system。audit の連鎖） ----
+    // 符号は設計メモの文字列のまま。対象は版の行 orders.master_release。今の版でなくなった版も1件で残す（引っ越しの後の最初の切り替えでは、前の版を master_switch からたどれないため）。
+    public static readonly AuditAction MasterLoad = Define("master_load", ChainKind.Audit);
+    public static readonly AuditAction MasterSwitch = Define("master_switch", ChainKind.Audit);
+    public static readonly AuditAction MasterReplaced = Define("master_replaced", ChainKind.Audit);
+
     /// <summary>
     /// FHIR / JP Core の書き出し（#307、docs/specs/fhir-interchange.md 6節の5。運用者の手順 --export-fhir。操作した者は system）。対象は書き出しID。
     /// 符号は医療機関の書き出しと同じ形（点を含まない、運用者の手順そのものを表す語）。
@@ -527,6 +533,9 @@ public sealed class AuditTargetType
 
     /// <summary>患者の基本情報の版（patients.demographics_version の行。#87）。</summary>
     public static readonly AuditTargetType PatientDemographicsVersion = new("patient_demographics_version");
+
+    /// <summary>マスタの版（orders.master_release の行。#1668、docs/specs/order-master-loading.md 6.3節）。</summary>
+    public static readonly AuditTargetType OrderMasterRelease = new("order_master_release");
 
     /// <summary>同一人物の疑いの印（patients.identity_link の行。#87）。</summary>
     public static readonly AuditTargetType IdentityLink = new("identity_link");
