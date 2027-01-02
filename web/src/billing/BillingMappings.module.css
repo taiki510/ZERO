@@ -1,0 +1,33 @@
+/* 会計連携の対応づけ（#1641）。表と行の下の欄の形は、診療科の設定と同じく records/measurementItems.module.css を使い、ここは列と欄の割り方だけを持つ。 */
+.nameColumn {
+  width: 38%;
+}
+
+.stateColumn {
+  width: 16%;
+}
+
+.actionColumn {
+  width: 18%;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: start;
+}
+
+/* 理由は200文字まで書けるので、欄を割り当ての幅いっぱいにする */
+.reason {
+  width: 100%;
+}
+
+.text {
+  margin: 0;
+}
+
+.message:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
