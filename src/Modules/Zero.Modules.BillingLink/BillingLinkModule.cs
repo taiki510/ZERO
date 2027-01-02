@@ -166,6 +166,9 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperateView);
         api.MapPost("/billing/department-links", (JsonElement body, MappingOperations ops, CancellationToken ct) => ops.LinkDepartmentAsync(body, ct))
             .RequireOperation(Operation.BillingMappingManage);
+        // 対応づける管理者の画面の一覧（対応のない診療科・医師も返す。#1641）。管理者は billing.operate.view を持たないので、対応づけと同じ権限の口を置く。
+        api.MapGet("/billing/mappings", (MappingOperations ops, CancellationToken ct) => ops.ListMappingsAsync(ct))
+            .RequireOperation(Operation.BillingMappingManage);
         // 持ち主が receipt_system の医療機関の、レセコンの受付の一覧・結び付け・作る（billing-link-m3.md 6.4。#429）。一覧はその日の全患者の識別情報を返すので、
         // 見る操作（billing.operate.view）には広げない。作る口の appointment.manage は Reception の口の中で確かめる（6.4.1）。
         // 会計連携の設定の今の値（画面の表示の補助。billing-link-m3-ui.md 10節の6）。会計連携を見られる職種（行き先の列）と、

@@ -28,6 +28,8 @@
 }
 
 .column {
+  display: grid;
+  gap: var(--zero-panel-gap);
   max-width: calc(64 * var(--zero-space-4));
 }
 

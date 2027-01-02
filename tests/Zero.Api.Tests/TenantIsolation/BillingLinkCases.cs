@@ -191,6 +191,19 @@ internal sealed class LinkDepartmentCase : ITenantIsolationCase
         clientOfA.PostAsJsonAsync("/api/billing/department-links", new { departmentId = Guid.NewGuid(), receiptDepartmentCode = "91" }, ct);
 }
 
+// 対応づけの画面の一覧（#1641）。ID を取らず、自分の医療機関の診療科・医師だけを返す（別の医療機関が出ないことは BillingLink/Issue1641MappingTests.cs）。
+internal sealed class ListBillingMappingsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/mappings";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/mappings", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 // 会計連携の設定の今の値（#429、billing-link-m3-ui.md 10節の6）。ID を取らず、自分の医療機関の値だけを返す。
 internal sealed class GetBillingSettingsCase : ITenantIsolationCase
 {

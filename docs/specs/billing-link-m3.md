@@ -203,6 +203,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 - 409：`receipt-physician-code-in-use`・`receipt-department-code-in-use`（符号がいまほかの職員・診療科の対応にある）、`physician-link-unchanged`・`department-link-unchanged`（同じ符号への付け替え）。同時の要求で一意制約に当たったら、1回だけやり直して 400・409 にする（5xx にしない）。
 - 付け替えは、いまの対応の行をロックしてから、前の記録を指す記録（理由つき）を足し、いまの対応の `link_id` と符号を書き換える。いまの対応の `tenant_id`・職員・診療科の書き換えはトリガーが SQLSTATE `ZB001` で拒む。
 - 監査 `billing_link.physician_linked`・`department_linked` は患者を持たず、対象は足した対応の記録（対象の職員・診療科・符号・付け替えの理由は記録の行から辿る）。操作した利用者は監査の行の利用者。
+- 対応づける画面（#1641。会計連携の設定）：2つの `POST` の本文に `expectedReceiptCode`（画面で見ていた今のコード。対応なしは null。**省いたときも null**）があり、いまの対応と違えば 409 `physician-link-changed`・`department-link-changed`（何も書かない）。別の管理者が先に変えた対応を黙って上書きしない。この確かめは、理由の確かめ・同じ符号の 409 より先に行う。画面の一覧は `GET /api/billing/mappings`（`billing.mapping.manage`。管理者は `billing.operate.view` を持たないので別の口にする）：`{departments: [{departmentId, name, active, link}], physicians: [{staffId, displayName, userId, usageStatus, isPhysician, link}]}`。診療科は使わないものも含む全部（表示の順）、医師は医師の職種を持つ職員の全部（利用停止・無効も含む）と、対応があるが職種を外れた職員（表示名、利用者ID の順）。`link` は `receiptDepartmentCode`・`receiptPhysicianCode` と `linkedAt`・`linkedBy`（なければ null）。対応を外す口はない。
 - 開発の初期データ（`--seed-dev-data`）は、医師の利用者すべてに `D0001` からの医師コードを、有効な診療科すべてに ZERO と同じ符号を対応づける（架空の値）。
 
 ### 6.2 照会と内容の比べ（BL-3）

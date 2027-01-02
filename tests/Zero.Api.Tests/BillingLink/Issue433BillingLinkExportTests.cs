@@ -75,11 +75,11 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
         // 医師・診療科の付け替え（対応表の権限を持つ管理者の API）。付け替えた後の符号も模擬の相手が知る（D0002・08）
         await OkAsync(await adminBrowser.PostAsync("/api/billing/physician-links", new JsonObject
         {
-            ["staffId"] = s.PhysicianStaff.StaffId.ToString(), ["receiptPhysicianCode"] = "D0002", ["reason"] = "架空の理由：医師コードの付け替え",
+            ["staffId"] = s.PhysicianStaff.StaffId.ToString(), ["receiptPhysicianCode"] = "D0002", ["reason"] = "架空の理由：医師コードの付け替え", ["expectedReceiptCode"] = "D0001",
         }));
         await OkAsync(await adminBrowser.PostAsync("/api/billing/department-links", new JsonObject
         {
-            ["departmentId"] = s.Diabetes.ToString(), ["receiptDepartmentCode"] = "08", ["reason"] = "架空の理由：診療科コードの付け替え",
+            ["departmentId"] = s.Diabetes.ToString(), ["receiptDepartmentCode"] = "08", ["reason"] = "架空の理由：診療科コードの付け替え", ["expectedReceiptCode"] = "03",
         }));
         await OwnerAsync(adminBrowser, ZeroOwner, 0);
 
