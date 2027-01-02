@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Npgsql;
 using Zero.Kernel;
 using Zero.Kernel.Data;
@@ -22,8 +23,9 @@ namespace Zero.Api;
 
 /// <summary>
 /// 医療機関単位の書き出しと取り込みの運用者の手順（docs/specs/tenant-export.md 3.1節・6節、ADR-0028）。HTTP の API と画面は作らない。
-/// 各モジュールの書き出し・取り込みの口（<see cref="ITenantPortableSection"/>）を依存の順に呼ぶ。読み書きは実行用の利用者（ConnectionStrings:Zero）で
-/// 作業の単位を通して行い（行単位のセキュリティの内側）、医療機関の作成・有効化だけを移行用の利用者（ConnectionStrings:ZeroMigration）で行う。
+/// 各モジュールの書き出し・取り込みの口（<see cref="ITenantPortableSection"/>）を依存の順に呼ぶ。書き出しは実行用の利用者（ConnectionStrings:Zero）で読む。
+/// 取り込みは所有者の利用者（ConnectionStrings:ZeroMigration）の1つのトランザクションで行い、各部分がデータを入れる間だけ実行用の役割（zero_app）に切り替える
+/// （docs/specs/tenant-import-retry.md、ADR-0069）。どちらも、医療機関のデータは行単位のセキュリティの内側で読み書きする。
 /// 出力には件数・書き出しID・ハッシュ値・拒んだ理由（ファイル・行・項目・規則）だけを出し、患者の情報を出さない。
 /// </summary>
 internal static class TenantPortabilityCommands
@@ -80,7 +82,7 @@ internal static class TenantPortabilityCommands
         PortableFolderWriter writer;
         try
         {
-            await using var services = BuildServices(app, configuration);
+            await using var services = BuildServices(app, configuration, new ImportClockTolerance(), configure: null);
             await using var scope = services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant.Id, cancellationToken);
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -137,13 +139,30 @@ internal static class TenantPortabilityCommands
 
     // ---- 取り込み（6.2節） ----
 
-    public static async Task<int> ImportAsync(IConfiguration configuration, string folderText, TextWriter output, CancellationToken cancellationToken)
+    /// <summary>
+    /// 取り込む（docs/specs/tenant-import-retry.md 4節、ADR-0069）。検証（何も書かない）と始める前の確かめの後、医療機関の作成・マスタ・データ・監査・有効化・成功の記録を
+    /// 1つのトランザクションで行う。どの段階で失敗しても取り込みの記録（tenancy.import_event）のほかは何も残らず、同じ DB でもう一度取り込める。
+    /// 終了コードは、入った 0、入らなかった 1、コミットの結果が分からない 2。
+    /// </summary>
+    /// <param name="configuration">接続文字列（使うのは ConnectionStrings:ZeroMigration だけ）と、連携元の構成。</param>
+    /// <param name="folderText">書き出したフォルダ。</param>
+    /// <param name="clockToleranceMinutes">2つの時計のずれの幅（分。10〜1440。7節）。</param>
+    /// <param name="output">案内と結果の出力先。</param>
+    /// <param name="cancellationToken">取り消し。</param>
+    /// <param name="configure">組み立ての最後に登録を足す。試験だけが使う（運用者のコマンドからは渡せない）。</param>
+    public static async Task<int> ImportAsync(
+        IConfiguration configuration, string folderText, int clockToleranceMinutes, TextWriter output, CancellationToken cancellationToken,
+        Action<IServiceCollection>? configure = null)
     {
         var owner = Required(configuration, "ZeroMigration");
-        var app = Required(configuration, "Zero");
         var folder = Path.GetFullPath(folderText);
+        var tolerance = new ImportClockTolerance(clockToleranceMinutes);
 
-        await using var services = BuildServices(app, configuration);
+        await using var services = BuildServices(owner, configuration, tolerance, services =>
+        {
+            services.AddImportUnitOfWork();
+            configure?.Invoke(services);
+        });
         await using var scope = services.CreateAsyncScope();
         var sections = Sections(scope.ServiceProvider);
         PortableFolderReader reader;
@@ -165,79 +184,57 @@ internal static class TenantPortabilityCommands
         catch (PortableImportException ex)
         {
             await output.WriteLineAsync(ex.Message + "（何も書いていません）");
+            await WriteWidenGuidanceAsync(tolerance, ex, output);
             return 1;
         }
 
-        // 4. 医療機関を、目録のID・コード・作った日時のまま、無効の状態で作る。同じIDかコードが既にあれば拒む（二重の取り込みもここで止まる）。
+        var attempt = new TenantImportAttempt(Guid.NewGuid(), exportId, reader.ManifestSha256, tenant.Id, tolerance.Minutes);
+
+        // P1・P2. 始める前の確かめ（読むだけ）と、始めたことの記録（別のトランザクション）。
+        if (await FindRoleProblemAsync(owner, cancellationToken) is { } problem)
+        {
+            await output.WriteLineAsync(problem + "（何も書いていません）");
+            return 1;
+        }
+
+        if (await TenantImports.TenantExistsAsync(owner, tenant.Id, tenant.Code, cancellationToken))
+        {
+            await output.WriteLineAsync(TenantExistsMessage + "（何も書いていません）");
+            await WriteWhatIsInAsync(owner, attempt, output, cancellationToken);
+            return 1;
+        }
+
+        await WritePreviousAttemptAsync(owner, attempt, output, cancellationToken);
         try
         {
-            await TenancyModule.CreateImportedTenantAsync(owner, tenant.Id, tenant.Code, tenant.DisplayName, tenant.CreatedAt, cancellationToken);
+            await TenantImports.RecordStartedAsync(owner, attempt, cancellationToken);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is NpgsqlException or IOException or TimeoutException)
         {
-            await output.WriteLineAsync($"取り込みを拒みました：manifest.json の項目 tenant が規則 tenant.already_exists に反しています。{ex.Message}（何も書いていません）");
+            await output.WriteLineAsync("取り込みを始めたことを DB に残せませんでした（何も書いていません）。");
             return 1;
         }
 
-        // 4b. 書き出しが参照するマスタの版を、マスタの目録から作った医療機関へ読み込み、今の版を書き出しのとおりにする（所有者の接続。tenant-export.md 15.7）。
-        // マスタの表は実行用の利用者では書けないので、5 のトランザクションには入れられない（ADR-0028 の決定7の例外。ADR-0039）。失敗しても読み込んだ版は残る。
-        int masterReferences;
+        // T1〜T9. 1つのトランザクションで、医療機関の作成から有効化までを行う。
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IImportUnitOfWork>();
         try
         {
-            masterReferences = await OrdersPortability.LoadImportedMastersAsync(owner, tenant.Id, reader, cancellationToken);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NpgsqlException or IOException)
-        {
-            // 値（種類・出典・版の文字や DB の本文）は出さない（15.8）。
-            await output.WriteLineAsync($"取り込みを拒みました：orders/master_reference.ndjson が規則 {OrdersPortability.MasterLoadFailedRule} に反しています（マスタの版を読み込めませんでした）。"
-                                        + "医療機関は無効のまま、処方などのデータは0行です（途中まで読み込んだマスタの版は、無効の医療機関に残ります）。取り込み先の DB を作り直してやり直してください。");
-            return 1;
-        }
-
-        var zeroRows = masterReferences > 0 ? "処方などのデータは0行です（読み込んだマスタの版は、無効の医療機関に残ります）" : "データは0行です";
-
-        // 職種の変更の履歴の番号（DB 全体で1つの連番）は進めない。取り込みはその番号を取り込み先の連番で振り直す（AccessPortableSection。tenant-export.md 3.1節、#384）。
-
-        // 5〜7. 1つのトランザクションで依存の順に入れ、同じトランザクションの最後に「取り込んだ」を監査に残し（この医療機関の連鎖の番号1）、コミットする。
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        try
-        {
-            await unitOfWork.BeginAsync(cancellationToken);
-            foreach (var section in sections)
-            {
-                await section.ImportAsync(reader, cancellationToken);
-            }
-
-            scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(new AuditEvent(AuditAction.TenantImport, AuditOutcome.Succeeded)
-            {
-                Target = new AuditTarget(AuditTargetType.TenantExport, AuditTargetId.From(exportId)),
-            });
-            await unitOfWork.CommitAsync(cancellationToken);
-        }
-        catch (PortableImportException ex)
-        {
-            await unitOfWork.RollbackAsync(CancellationToken.None);
-            await output.WriteLineAsync(ex.Message + $"（取り消しました。医療機関は無効のまま、{zeroRows}。取り込み先の DB を作り直してやり直してください）");
-            return 1;
-        }
-        catch (PostgresException ex)
-        {
-            // 値を含みうる本文（Detail）は出さない。制約と表の名前だけ。
-            await unitOfWork.RollbackAsync(CancellationToken.None);
-            await output.WriteLineAsync($"取り込みを拒みました：DB の制約に反しました（SQLSTATE {ex.SqlState}、表 {ex.SchemaName}.{ex.TableName}、制約 {ex.ConstraintName}）。"
-                                        + $"取り消しました。医療機関は無効のまま、{zeroRows}。");
-            return 1;
+            await WriteAllAsync(scope.ServiceProvider, unitOfWork, sections, reader, tenant, attempt, tolerance, cancellationToken);
         }
         catch (CommitOutcomeUnknownException)
         {
-            await output.WriteLineAsync("コミットの結果が分かりません（接続が切れました）。取り込み先の医療機関の件数を確かめてください。医療機関は無効のままです。");
+            // 全部入ったか、何も入っていないかのどちらか（1つのトランザクションなので）。入っていることがあるので、失敗の記録は書かない。
+            await output.WriteLineAsync("コミットの結果が分かりません（接続が切れました）。同じコマンドをもう一度流してください。"
+                                        + "入っていれば「取り込み済み」と出て何も変わらず、入っていなければ取り込みます。");
             return 2;
         }
-
-        if (!await TenancyModule.ActivateTenantAsync(owner, tenant.Code, cancellationToken))
+        catch (Exception ex)
         {
-            await output.WriteLineAsync($"データは入りましたが、医療機関を有効にできませんでした。--activate-tenant {tenant.Code} で有効にしてください。");
-            return 3;
+            // 思わぬ例外でも、取り消して記録を残す。例外の本文は値を含みうるので、どこにも出さない（8節）。
+            await unitOfWork.AbandonAsync();
+            var rule = await WriteRefusalAsync(owner, attempt, tolerance, ex, output);
+            await RecordFailedAsync(owner, attempt, rule, output);
+            return 1;
         }
 
         await output.WriteLineAsync($"取り込みました。書き出しID {exportId}、医療機関コード {tenant.Code}（有効にしました）。");
@@ -250,6 +247,8 @@ internal static class TenantPortabilityCommands
                 await output.WriteLineAsync($"  {itemType.Name}\t{(itemType.Blob ? reader.Blobs(itemType).Count : reader.Rows(itemType).Count)} 件" + (section.Section == "audit" ? "（記録庫として検証しただけで、表には入れていません）" : string.Empty));
             }
         }
+
+        await WriteToleratedAsync(tolerance, output);
 
         // 拒まずに入れた食い違い（3.1節）：行のIDと規則の符号だけを出す（値・患者の情報は出さない）。
         // 行に結び付かない知らせ（古い版の書き出しに処方がない、など。tenant-export.md 15.5 の最後）は、規則の符号と件数だけを出す。
@@ -277,7 +276,241 @@ internal static class TenantPortabilityCommands
         return 0;
     }
 
-    /// <summary>有効にし直す（取り込みの後に有効にできなかったとき。10節）。</summary>
+    private const string TenantExistsRule = "tenant.already_exists";
+
+    private const string TenantExistsMessage =
+        $"取り込みを拒みました：manifest.json の項目 tenant が規則 {TenantExistsRule} に反しています。取り込み先に、同じ医療機関IDか医療機関コードの医療機関がすでにあります。";
+
+    /// <summary>取り込みの記録の rule に入れられる形（import_event の制約と同じ）。合わない符号は、値を含みうるので書かない。</summary>
+    private static readonly Regex RuleFormat = new(@"^[a-z0-9_]+(\.[a-z0-9_]+)*\z", RegexOptions.CultureInvariant);
+
+    /// <summary>取り込みの記録に書く符号。表の制約（形と200文字）に合わない符号は、代わりの符号にする（書けずに失敗の記録が抜けないように）。</summary>
+    private static string RecordableRule(string rule) => rule.Length <= 200 && RuleFormat.IsMatch(rule) ? rule : "import.refused";
+
+    private static readonly TimeZoneInfo Japan = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+
+    /// <summary>T2 で、別の取り込みが同じ医療機関を作っている途中で、待ちの上限を超えた。</summary>
+    private sealed class ImportInProgressException(Exception inner) : Exception("別の取り込みが進んでいます。", inner);
+
+    /// <summary>T1〜T9（4節の表）。役割は、T4 で実行用（zero_app）に切り替え、T8 で所有者に戻す。</summary>
+    private static async Task WriteAllAsync(
+        IServiceProvider services, IImportUnitOfWork import, List<ITenantPortableSection> sections, IPortableReader reader,
+        TenancyModule.TenantInfo tenant, TenantImportAttempt attempt, ImportClockTolerance tolerance, CancellationToken cancellationToken)
+    {
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+        await import.BeginAsOwnerAsync(cancellationToken); // T1
+
+        // T2. 目録のID・コード・作った日時のまま、無効の状態で作る。有効にするのは最後（T8）：承認の仕組みより前の行は、医療機関が無効の間だけ入る（staff-administration.md 5.4）。
+        try
+        {
+            await TenantImports.CreateInactiveTenantAsync(unitOfWork, tenant.Id, tenant.Code, tenant.DisplayName, tenant.CreatedAt, cancellationToken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw new ImportInProgressException(ex);
+        }
+
+        // T3. 書き出しが参照するマスタの版を、マスタの目録から読み込む。マスタの表は実行用の役割では書けないので、切り替える前に行う（ADR-0039）。
+        try
+        {
+            await OrdersPortability.LoadImportedMastersAsync(unitOfWork, tenant.Id, reader, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NpgsqlException or IOException)
+        {
+            // 値（種類・出典・版の文字や DB の本文）は出さない（tenant-export.md 15.8）。
+            throw new PortableImportException("orders/master_reference.ndjson", null, null, OrdersPortability.MasterLoadFailedRule);
+        }
+
+        await import.SwitchToAppRoleAsync(cancellationToken); // T4
+
+        // T5. 依存の順に入れる。職種の変更の履歴の番号（DB 全体で1つの連番）は、取り込み先の連番で振り直す（AccessPortableSection。tenant-export.md 3.1節、#384）。
+        foreach (var section in sections)
+        {
+            await section.ImportAsync(reader, cancellationToken);
+        }
+
+        // T6. 「取り込んだ」を監査に残す（この医療機関の連鎖の番号1）。幅を広げたときは、次に積む（分の値は tenancy.import_event にある）。
+        var recorder = services.GetRequiredService<IAuditRecorder>();
+        var target = new AuditTarget(AuditTargetType.TenantExport, AuditTargetId.From(attempt.ExportId));
+        recorder.Record(new AuditEvent(AuditAction.TenantImport, AuditOutcome.Succeeded) { Target = target });
+        if (tolerance.IsWidened)
+        {
+            recorder.Record(new AuditEvent(AuditAction.TenantImportClockToleranceWidened, AuditOutcome.Succeeded) { Target = target });
+        }
+
+        // T6 の後半〜T9. 監査の連鎖・遅らせた制約の照らし・役割の戻し・有効化と成功の記録・コミット。
+        await import.CommitAsync(ct => TenantImports.ActivateAndRecordSucceededAsync(unitOfWork, attempt, ct), cancellationToken);
+    }
+
+    /// <summary>取り消した後に、拒んだ理由を出し、取り込みの記録に残す規則の符号を返す。値・例外の本文・患者や職員の情報は出さない（8節）。</summary>
+    private static async Task<string> WriteRefusalAsync(string owner, TenantImportAttempt attempt, ImportClockTolerance tolerance, Exception exception, TextWriter output)
+    {
+        const string RolledBack = "取り消しました。取り込みの記録のほかは何も残っていません。";
+        const string TryAgain = RolledBack + "原因を直せば、同じ DB でもう一度取り込めます。";
+        switch (exception)
+        {
+            case PortableImportException refused:
+                await output.WriteLineAsync(refused.Message + TryAgain);
+                await WriteWidenGuidanceAsync(tolerance, refused, output);
+                return RecordableRule(refused.Rule);
+
+            case ImportInProgressException:
+                const string InProgress = "tenant.import_in_progress";
+                await output.WriteLineAsync($"取り込みを拒みました：規則 {InProgress}（同じ医療機関の別の取り込みが進んでいるか、途中で止まった取り込みを DB がまだ片付けていません）。"
+                                            + RolledBack + "少し待って、もう一度流してください。");
+                return InProgress;
+        }
+
+        if (FindPostgresException(exception) is not { } database)
+        {
+            const string Interrupted = "import.interrupted";
+            await output.WriteLineAsync($"取り込みが途中で止まりました：規則 {Interrupted}。{TryAgain}");
+            return Interrupted;
+        }
+
+        // 同時に2つ流したときの守りの本体は、医療機関の一意の制約（4節の P1 の4）。始める前の確かめと同じ文を出す。
+        if (database is { SqlState: PostgresErrorCodes.UniqueViolation, SchemaName: "tenancy", TableName: "tenant" })
+        {
+            await output.WriteLineAsync(TenantExistsMessage + RolledBack);
+            try
+            {
+                await WriteWhatIsInAsync(owner, attempt, output, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is NpgsqlException or IOException or TimeoutException)
+            {
+                await output.WriteLineAsync("何が入っているかを読めませんでした。もう一度流すと、入っている書き出しを確かめられます。");
+            }
+
+            return TenantExistsRule;
+        }
+
+        // 値を含みうる本文（MessageText・Detail）は出さない。制約と表の名前だけ。
+        var rule = "db." + database.SqlState.ToLowerInvariant();
+        await output.WriteLineAsync($"取り込みを拒みました：DB の制約に反しました（規則 {rule}、表 {database.SchemaName}.{database.TableName}、制約 {database.ConstraintName}）。{TryAgain}");
+        return RecordableRule(rule);
+    }
+
+    private static PostgresException? FindPostgresException(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is PostgresException found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>失敗を残す。取り消された CancellationToken は渡さない。書けなくても取り込みは取り消されている（始まりの記録だけが残り、次の取り込みで知らせる）。</summary>
+    private static async Task RecordFailedAsync(string owner, TenantImportAttempt attempt, string rule, TextWriter output)
+    {
+        try
+        {
+            await TenantImports.RecordFailedAsync(owner, attempt, rule, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or IOException or TimeoutException)
+        {
+            await output.WriteLineAsync("取り消したことを DB に残せませんでした（次の取り込みで「終わりの記録がない」と出ます）。");
+        }
+    }
+
+    /// <summary>幅を最大にすれば通る行で拒んだときだけ、広げる指定を案内する（規則の符号では決めない。7.3節）。</summary>
+    private static async Task WriteWidenGuidanceAsync(ImportClockTolerance tolerance, PortableImportException refusal, TextWriter output)
+    {
+        if (tolerance.WouldAcceptIfWidened(refusal))
+        {
+            await output.WriteLineAsync($"元の環境の時計がずれていたと分かっている場合は、幅を広げて取り込めます（--clock-tolerance-minutes <{ImportClockTolerance.DefaultMinutes}〜{ImportClockTolerance.MaximumMinutes}>。"
+                                        + $"今の幅は {tolerance.Minutes} 分。tenant-import-retry.md 7.3節）。");
+        }
+    }
+
+    /// <summary>時計のずれの幅で通った行の知らせ（値は出さない。7.3節）。</summary>
+    private static async Task WriteToleratedAsync(ImportClockTolerance tolerance, TextWriter output)
+    {
+        if (tolerance.IsWidened)
+        {
+            await output.WriteLineAsync($"時計のずれの幅を {tolerance.Minutes} 分に広げて取り込みました（取り込みの記録と監査に残しました）。");
+        }
+
+        foreach (var row in tolerance.AcceptedByWidening())
+        {
+            await output.WriteLineAsync($"知らせ：{row.Path} の " + (row.Id is { } id ? $"{id:D}" : $"{row.Line} 行目")
+                                        + $" は、幅を {ImportClockTolerance.DefaultMinutes} 分より広げたので通りました（広げなければ規則 {row.Rule} で拒んでいました）。書いた職員・日付を確かめてください。");
+        }
+
+        foreach (var (rule, rows) in tolerance.AcceptedByDefault())
+        {
+            await output.WriteLineAsync($"知らせ：時計のずれの幅 {ImportClockTolerance.DefaultMinutes} 分の中なので通した行があります（規則 {rule}、{rows} 件）。");
+        }
+    }
+
+    /// <summary>
+    /// 始める前の確かめの1〜3（4節の P1）：接続した利用者が所有者で、実行用の役割に切り替えられ、その役割が行単位のセキュリティを抜ける属性を持たないこと。
+    /// 属性は所属では受け継がれないが、切り替えると効く。問題があれば、出す文を返す。
+    /// </summary>
+    private static async Task<string?> FindRoleProblemAsync(string owner, CancellationToken cancellationToken)
+    {
+        const string RunBootstrapAgain = "--bootstrap-db をもう一度流してください";
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("""
+            SELECT current_user = 'zero_owner',
+                   coalesce((SELECT pg_has_role(current_user, oid, 'SET') FROM pg_roles WHERE rolname = 'zero_app'), false),
+                   coalesce((SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication FROM pg_roles WHERE rolname = 'zero_app'), false)
+            """, connection);
+        await using var row = await command.ExecuteReaderAsync(cancellationToken);
+        await row.ReadAsync(cancellationToken);
+        return (row.GetBoolean(0), row.GetBoolean(1), row.GetBoolean(2)) switch
+        {
+            (false, _, _) => "取り込みは、DB の所有者 zero_owner の接続（ConnectionStrings:ZeroMigration）で行います。",
+            (_, false, _) => $"DB の所有者 zero_owner が、実行用の役割 zero_app に切り替えられません。{RunBootstrapAgain}。",
+            (_, _, true) => "DB の実行用の役割 zero_app に、医療機関の分離を抜けうる属性（SUPERUSER・BYPASSRLS・CREATEROLE・CREATEDB・REPLICATION のどれか）が付いています。"
+                            + $"付いた経緯を確かめてから、{RunBootstrapAgain}（属性を外します）。",
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// 取り込み先にもう医療機関があるとき、それがこの書き出しかどうかを分けて出す（4節の P1 の4）。古い書き出しの入った DB を、最新を復元できたと読み違えさせないため（HZ-305）。
+    /// 取り込みの記録がない（取り込みでなく作った医療機関、コードだけが同じ別の医療機関）なら何も出さない。
+    /// </summary>
+    private static async Task WriteWhatIsInAsync(string owner, TenantImportAttempt attempt, TextWriter output, CancellationToken cancellationToken)
+    {
+        if ((await TenantImports.FindPreviousAsync(owner, attempt.Tenant, cancellationToken)).FirstOrDefault(p => p.Succeeded) is not { } imported)
+        {
+            return;
+        }
+
+        if (imported.ExportId == attempt.ExportId && imported.ManifestSha256 == attempt.ManifestSha256)
+        {
+            await output.WriteLineAsync($"この書き出しは取り込み済みです（{JapanTime(imported.OccurredAt)}）。");
+            return;
+        }
+
+        await output.WriteLineAsync($"別の書き出しが入っています。この書き出しは入っていません。入っているのは、書き出しID {imported.ExportId:D}（{JapanTime(imported.OccurredAt)} に取り込み）です。");
+        if (imported.ExportId == attempt.ExportId)
+        {
+            await output.WriteLineAsync("書き出しIDは同じですが、ファイルの中身が違います。");
+        }
+    }
+
+    /// <summary>同じ医療機関IDの前の取り込みが、失敗している・終わりの記録がないなら知らせる（4節の P1 の5）。取り込みは続ける。</summary>
+    private static async Task WritePreviousAttemptAsync(string owner, TenantImportAttempt attempt, TextWriter output, CancellationToken cancellationToken)
+    {
+        if (await TenantImports.FindPreviousAsync(owner, attempt.Tenant, cancellationToken) is [{ Succeeded: false } previous, ..])
+        {
+            await output.WriteLineAsync(previous.Failed
+                ? $"知らせ：この医療機関の前の取り込みは、{JapanTime(previous.OccurredAt)} に規則 {previous.Rule} で取り消されています。取り込みを続けます。"
+                : $"知らせ：この医療機関の前の取り込み（{JapanTime(previous.OccurredAt)} に開始）には、終わりの記録がないので、途中で止まったと見られます。データは残っていません。取り込みを続けます。");
+        }
+    }
+
+    private static string JapanTime(DateTimeOffset at) =>
+        TimeZoneInfo.ConvertTime(at, Japan).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "（日本時間）";
+
+    /// <summary>無効にした医療機関を有効に戻す（tenant-export.md 10節）。取り込みは、データと同じトランザクションで有効にするので、この手順は要らない。</summary>
     public static async Task<int> ActivateAsync(IConfiguration configuration, string tenantCodeText, TextWriter output, CancellationToken cancellationToken)
     {
         var found = await TenancyModule.ActivateTenantAsync(Required(configuration, "ZeroMigration"), TenantCode.Parse(tenantCodeText), cancellationToken);
@@ -287,14 +520,20 @@ internal static class TenantPortabilityCommands
 
     // ---- 部品 ----
 
-    private static ServiceProvider BuildServices(string appConnectionString, IConfiguration operatorConfiguration)
+    /// <param name="connectionString">書き出しは実行用の利用者、取り込みは所有者の接続（取り込みの作業の単位が、データを入れる間だけ実行用の役割に切り替える）。</param>
+    /// <param name="operatorConfiguration">運用者の構成（連携元の構成の節だけを使う）。</param>
+    /// <param name="tolerance">2つの時計のずれの幅（取り込みの確かめと、幅で通った行の知らせに使う）。</param>
+    /// <param name="configure">最後に登録を足す・差し替える。</param>
+    private static ServiceProvider BuildServices(
+        string connectionString, IConfiguration operatorConfiguration, ImportClockTolerance tolerance, Action<IServiceCollection>? configure)
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = appConnectionString })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = connectionString })
             .Build();
         var services = new ServiceCollection();
         services.AddZeroKernel(configuration);
         services.AddLogging();
+        services.AddSingleton(tolerance);
         services.AddAuditModule(); // 書き出し・取り込みの記録（操作した者は system）
         services.AddAccessPortability();
         services.AddPatientsPortability();
@@ -307,6 +546,7 @@ internal static class TenantPortabilityCommands
         // 連携元の構成の節だけを渡す（所有者の資格情報 ZeroMigration などを部品に見せない）。取り込みの知らせ（tenant-export.md 17.6）に使う。
         services.AddCareSupportPortability(operatorConfiguration.GetSection(CareSourceConfigurations.Section));
         services.AddAuditPortability();
+        configure?.Invoke(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 

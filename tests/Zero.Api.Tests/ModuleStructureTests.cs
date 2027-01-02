@@ -71,7 +71,7 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
     private static readonly HashSet<string> ModulesWithoutTables = new(StringComparer.Ordinal) { "Zero.Modules.FhirApi" };
 
     /// <summary>医療機関で分けない表（TenantCatalogTests の対象外の一覧と同じ理由。共通フィルタを持たなくてよい）。</summary>
-    private static readonly HashSet<string> NotTenantScopedTables = new(StringComparer.Ordinal) { "platform.instance", "tenancy.tenant" };
+    private static readonly HashSet<string> NotTenantScopedTables = new(StringComparer.Ordinal) { "platform.instance", "tenancy.tenant", "tenancy.import_event" };
 
     /// <summary>
     /// 試験の出力にある Zero.* のアセンブリを、試験の部品（名前が .Tests で終わるもの）を除いてすべて。名前の決まりで絞らない

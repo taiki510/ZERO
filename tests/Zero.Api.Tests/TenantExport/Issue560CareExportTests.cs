@@ -332,7 +332,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         Assert.True(files.Any(f => output.Contains(f, StringComparison.Ordinal)), $"{tamper}：拒んだファイルが {string.Join("・", files)} でない（出力：{output}）");
         if (line is { } l) Assert.True(output.Contains($"{files[0]} の {l} 行目", StringComparison.Ordinal), $"{tamper}：行の番号 {l} が出ない（出力：{output}）");
         await AssertNoCareRowsAsync(target, x.S.Tenant.Id);
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", x.S.Tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", x.S.Tenant.Id)));
         // 出力に値（患者の鍵・メモ・連絡の内容・患者の ID）を出さない（DB の例外の文も出さない）
         foreach (var fragment in x.Numbers.Select(n => $"'{n}'").Concat(["連絡のメモ", "引継ぎのメモ", "割当のメモ", "誤記の訂正", x.P1, "violates", "23503", "23514", "23505"]))
             Assert.True(!output.Contains(fragment, StringComparison.Ordinal), $"{tamper}：出力に値か DB の例外が出た：{fragment}");

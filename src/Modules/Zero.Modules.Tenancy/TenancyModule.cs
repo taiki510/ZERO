@@ -60,7 +60,7 @@ public static class TenancyModule
         db.Tenants.Add(record);
         try
         {
-            await SaveWithOriginAsync(db, record.Id, TenantOrigins.Created, cancellationToken);
+            await SaveCreatedAsync(db, record.Id, cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -81,36 +81,7 @@ public static class TenancyModule
         return changed == 1;
     }
 
-    /// <summary>
-    /// 運用者のコマンド：書き出した医療機関を、目録のID・コード・表示名・作った日時のまま、無効の状態で作る
-    /// （医療機関単位の取り込み。docs/specs/tenant-export.md 3節・6.2節の4、ADR-0028 の決定3）。IDを振り直さない。
-    /// 所有者の接続で動く。同じIDかコードがすでにあれば <see cref="InvalidOperationException"/>（同じ書き出しの二重の取り込みも、ここで拒む）。
-    /// 有効にするのは、取り込みのコミットの後（<see cref="ActivateTenantAsync"/>）。
-    /// </summary>
-    public static async Task CreateImportedTenantAsync(
-        string ownerConnectionString, TenantId id, TenantCode code, string displayName, DateTimeOffset createdAt, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(code);
-        GuidIdentifier.RequireNotEmpty(id.Value, nameof(TenantId));
-        var name = displayName?.Trim();
-        if (string.IsNullOrEmpty(name) || name.Length > DisplayNameMaxLength || name != displayName)
-        {
-            throw new ArgumentException($"表示名は1〜{DisplayNameMaxLength}文字で、前後に空白のないものにしてください。", nameof(displayName));
-        }
-
-        await using var db = CreateOwnerContext(ownerConnectionString);
-        db.Tenants.Add(new TenantRecord { Id = id, Code = code, DisplayName = name, Status = TenantStatus.Inactive, CreatedAt = createdAt });
-        try
-        {
-            await SaveWithOriginAsync(db, id, TenantOrigins.Imported, cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            throw new InvalidOperationException("取り込み先に、同じ医療機関IDか医療機関コードの医療機関がすでにあります。", ex);
-        }
-    }
-
-    /// <summary>運用者のコマンド：医療機関を有効にする（取り込みの後、または有効にし直すとき。tenant-export.md 10節）。見つからなければ false。</summary>
+    /// <summary>運用者のコマンド：無効にした医療機関を有効に戻す（取り込みが有効にするのは、取り込みと同じトランザクションの中。<see cref="TenantImports"/>）。見つからなければ false。</summary>
     public static async Task<bool> ActivateTenantAsync(string ownerConnectionString, TenantCode code, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(code);
@@ -158,14 +129,14 @@ public static class TenancyModule
     }
 
     /// <summary>
-    /// 医療機関の行と、作った場所の行（<see cref="TenantOrigins"/>）を、1つのトランザクションで残す（docs/specs/db-backup-restore.md 5.2）。
-    /// ほかの道で作った医療機関は作った場所の行を持たず、門が閉じる。
+    /// 新しく作る医療機関の行と、作った場所の行（<see cref="TenantOrigins"/>）を、1つのトランザクションで残す（docs/specs/db-backup-restore.md 5.2）。
+    /// 取り込む医療機関の分は <see cref="TenantImports.CreateInactiveTenantAsync"/> が書く。ほかの道で作った医療機関は行を持たず、門が閉じる。
     /// </summary>
-    private static async Task SaveWithOriginAsync(TenancyDbContext db, TenantId tenant, string origin, CancellationToken cancellationToken)
+    private static async Task SaveCreatedAsync(TenancyDbContext db, TenantId tenant, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        await TenantOrigins.RecordAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(), tenant, origin, cancellationToken);
+        await TenantOrigins.RecordAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(), tenant, TenantOrigins.Created, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -183,7 +154,7 @@ public static class TenancyModule
         return tenants;
     }
 
-    private static TenancyDbContext CreateOwnerContext(string ownerConnectionString)
+    internal static TenancyDbContext CreateOwnerContext(string ownerConnectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
         var options = new DbContextOptionsBuilder<TenancyDbContext>();

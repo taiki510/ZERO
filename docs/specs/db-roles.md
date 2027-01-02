@@ -33,7 +33,7 @@
 
 ### 3.1 ロール
 
-役割・属性・所属とその選択肢は ADR-0013「役割」のとおり。作るときは属性をすべて明示する（`CREATE ROLE … NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT` と、`LOGIN` か `NOLOGIN`）。所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` の形で作る。
+役割・属性・所属とその選択肢は ADR-0013「役割」のとおり。作るときは属性をすべて明示する（`CREATE ROLE … NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT` と、`LOGIN` か `NOLOGIN`）。所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` の形で作る。もう1つ、`GRANT zero_app TO zero_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE` を作る（ADR-0069、#1634）。医療機関の取り込みで、所有者の接続が、データを書く間だけ弱い役割 `zero_app` に切り替えるためだけに使う。INHERIT FALSE なので、切り替えない限り `zero_owner` の権限は増えない。逆向き（`zero_app`・`zero_app_login` から `zero_owner`）の所属はない。
 
 ### 3.2 初期化（`--bootstrap-db`）の手順
 
@@ -126,7 +126,7 @@ ADR-0013 の「表」の範囲を `pg_class` で表すと、relkind が `r`（�
 | 試験 | 確かめること | 要求 |
 | --- | --- | --- |
 | 実行用の利用者の属性 | `pg_roles` で `zero_app_login` と `zero_app` が `rolsuper`・`rolbypassrls`・`rolcreaterole`・`rolcreatedb`・`rolreplication` のどれも持たない | NFR-015 の2 |
-| 所属 | `pg_has_role(…, oid, 'MEMBER')` で、`zero_app_login` の所属の集合（自分自身を除く）が `{zero_app}`、`zero_app` の集合が空。`pg_auth_members` の所属の選択肢（`admin_option`・`inherit_option`・`set_option`）が ADR-0013「役割」のとおり。対象のDBの所有者が、ADR で作るロールのどれでもない | NFR-015 の2 |
+| 所属 | `pg_has_role(…, oid, 'MEMBER')` で、`zero_app_login` の所属の集合（自分自身を除く）が `{zero_app}`、`zero_app` の集合が空、`zero_owner` の集合が `{zero_app}`（#1634）。`pg_auth_members` の所属の選択肢（`admin_option`・`inherit_option`・`set_option`）が ADR-0013「役割」のとおり。対象のDBの所有者が、ADR で作るロールのどれでもない | NFR-015 の2 |
 | 所有 | 対象のスキーマ（`public` を除く）と、その中のすべての表・順序・関数・型の所有者が `zero_owner`。`zero_app_login`・`zero_app` が何も所有しない | NFR-015 の2 |
 | 表の権限の一覧との完全一致 | すべての表について、`has_table_privilege(役割, …)` で SELECT・INSERT・UPDATE・DELETE・TRUNCATE・REFERENCES・TRIGGER・MAINTAIN を調べ、`DatabasePrivilegeManifest` と完全に一致する。一覧にない表、表にない一覧の行があれば落ちる | NFR-017 の1、NFR-023 の1、NFR-034 の2 |
 | 列単位の権限 | すべての表について、`has_any_column_privilege(役割, …)` で SELECT・INSERT・UPDATE・REFERENCES を調べ、表単位の結果と食い違わない。あわせて `pg_attribute.attacl` に、3つの役割への付与が1つもない | NFR-017 の1、NFR-023 の1 |

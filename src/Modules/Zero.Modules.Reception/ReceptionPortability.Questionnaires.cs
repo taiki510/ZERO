@@ -16,6 +16,8 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal sealed partial class ReceptionPortableSection
 {
+    private const string ProfessionMismatchRule = "reception.questionnaire_profession_mismatch";
+
     private const int QuestionnaireSince = 24;
     private const int MaxImageBytes = 5 * 1024 * 1024;
 
@@ -380,18 +382,21 @@ internal sealed partial class ReceptionPortableSection
 
         if (confirmations.Count > 0)
         {
-            PortableStaffUse At(PortableRow row, Operation operation) =>
-                new(row.Id<StaffId>("confirmedBy"), new DateTimeOffset(row.Timestamp("confirmedAt"), TimeSpan.Zero), operation);
-            var nurse = await staffCheck.CheckAsync(confirmations.Select(c => At(c, Operation.NursingRecordWrite)).ToList(), ct);
-            var clerk = await staffCheck.CheckAsync(confirmations.Select(c => At(c, Operation.InsuranceRecord)).ToList(), ct);
+            // 確かめた職種は、看護師 → 医事職員 → 医師の順に決まる。時計のずれの幅の中の職種の組を1つずつ見て、確かめる操作を許す組だけから決める
+            // （tenant-import-retry.md 7.2節。絞らないと、管理者だけの組が最後の「医師」に落ちる）。
+            var matches = await staffCheck.AnyRoleSetAsync([.. confirmations.Select(c => new PortableRoleSetUse(
+                c.Id<StaffId>("confirmedBy"), new DateTimeOffset(c.Timestamp("confirmedAt"), TimeSpan.Zero), c.Source("confirmedProfession", ProfessionMismatchRule),
+                set => set.Allows(Operation.QuestionnaireImport) && c.Text("confirmedProfession") == ProfessionOf(set)))], ct);
             for (var i = 0; i < confirmations.Count; i++)
             {
-                var expected = nurse[i] == PortableStaffCheckResult.Ok ? "nurse" : clerk[i] == PortableStaffCheckResult.Ok ? "clerk" : "physician";
-                if (confirmations[i].Text("confirmedProfession") != expected)
+                if (!matches[i])
                 {
-                    throw confirmations[i].Violation("confirmedProfession", "reception.questionnaire_profession_mismatch");
+                    throw confirmations[i].Violation("confirmedProfession", ProfessionMismatchRule);
                 }
             }
+
+            static string ProfessionOf(PortableRoleSet set) =>
+                set.Allows(Operation.NursingRecordWrite) ? "nurse" : set.Allows(Operation.InsuranceRecord) ? "clerk" : "physician";
         }
 
         // ---- 入れる ----

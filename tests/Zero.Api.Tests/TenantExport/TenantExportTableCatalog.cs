@@ -50,6 +50,7 @@ internal static class TenantExportTableCatalog
         ["tenancy.__ef_migrations_history"] = NotTenantData(Migrations),
         ["tenancy.tenant"] = new(Kind.Manifest, "tenant"),
         ["tenancy.tenant_origin"] = Excluded("auth_history"), // #1643
+        ["tenancy.import_event"] = NotTenantData("取り込み先の DB での取り込みの記録で、医療機関の記録ではない（tenant-import-retry.md 6.1節）"),
 
         ["access.__ef_migrations_history"] = NotTenantData(Migrations),
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）

@@ -89,6 +89,9 @@ internal sealed record PortedRow(PortableRow Source, IReadOnlyDictionary<string,
 
     public DraftKey DraftKey => new(Id("document_id"), Int("version_number"), (short)Int("attempt_number"));
 
+    /// <summary>時計のずれの幅で照らす行の出どころ（拒むときの項目と規則は <see cref="Require"/> と同じ）。</summary>
+    public PortableRowSource SourceOf(string column, string rule) => Source.Source(PortableTable.Camel(column), rule);
+
     /// <summary>反していれば、この行の項目と規則で拒む（値は出さない）。</summary>
     public void Require(bool ok, string column, string rule)
     {
@@ -559,7 +562,7 @@ internal sealed class DocumentsPortableSection(
             r.Require(staff.ContainsKey(new UserId(r.Id("changed_by"))), "changed_by", "documents.staff_missing");
         }
 
-        var uses = await staffCheck.CheckAsync(rows.Select(r => new PortableStaffUse(staff[new UserId(r.Id("changed_by"))], r.At("changed_at"), Operation.SettingsUpdate)).ToList(), ct);
+        var uses = await staffCheck.CheckAsync(rows.Select(r => new PortableStaffUse(staff[new UserId(r.Id("changed_by"))], r.At("changed_at"), Operation.SettingsUpdate, r.SourceOf("changed_by", "documents.staff_missing"))).ToList(), ct);
         for (var i = 0; i < rows.Count; i++)
         {
             rows[i].Require(uses[i] == PortableStaffCheckResult.Ok, "changed_by", "documents.staff_missing");
@@ -845,7 +848,7 @@ internal sealed class DocumentsPortableSection(
     private async Task RequireStaffAsync(IEnumerable<(PortedRow Row, string Column, string At)> uses, Operation? operation, string rule, CancellationToken ct)
     {
         var list = uses.ToList();
-        var results = await staffCheck.CheckAsync(list.Select(u => new PortableStaffUse(StaffId.From(u.Row.Id(u.Column)), u.Row.At(u.At), operation)).ToList(), ct);
+        var results = await staffCheck.CheckAsync(list.Select(u => new PortableStaffUse(StaffId.From(u.Row.Id(u.Column)), u.Row.At(u.At), operation, u.Row.SourceOf(u.Column, rule))).ToList(), ct);
         for (var i = 0; i < list.Count; i++)
         {
             list[i].Row.Require(results[i] == PortableStaffCheckResult.Ok, list[i].Column, rule);

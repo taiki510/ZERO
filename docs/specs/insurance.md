@@ -505,7 +505,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 | 件の記録・直す・取り消す・確かめ・確かめ終わりは、その時点で `insurance.record` を持つ職員 | 確かめる（`role.not_held_at_time`） |
 | 版は件ごとに1から欠けずに続く | 確かめる（DB の前の版の外部キーと CHECK でも止まる。規則の符号 `patients.insurance_version_sequence_broken`） |
 | 同じ患者に同じ番号の有効な件は1つ | 確かめない。ロックの下の判断で、元の DB にも同時の書き込みの残りはありえない。もしあれば値として比べる（`tenant-export.md` 7.1節の (1)） |
-| 確かめた日は記録した日（`Asia/Tokyo`）以前 | 確かめる（`patients.insurance_verified_on_after_recorded`） |
+| 確かめた日は、記録した日時に時計のずれの幅（10分。#1634、`tenant-import-retry.md` 7.2節）を足した時刻の日（`Asia/Tokyo`）以前 | 確かめる（`patients.insurance_verified_on_after_recorded`） |
 | 値の形（保険者番号など） | 専用の型に読むときに確かめる（`value.invalid`） |
 
 ### 8.3 比べる項目

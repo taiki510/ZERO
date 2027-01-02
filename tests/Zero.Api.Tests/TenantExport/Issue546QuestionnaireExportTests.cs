@@ -262,8 +262,8 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, folder);
         Assert.True(exit != 0, $"細工した書き出しを受け入れた（規則 {string.Join("・", rules)}）");
         Assert.True(rules.Any(rule => output.Contains(rule, StringComparison.Ordinal)), $"拒んだ理由が規則 {string.Join("・", rules)} でない：{output}");
-        // 細工はどれも目録の確かめを通すので、取り込みのトランザクションの中で拒まれる。医療機関の行は無効のまま残り、データは0行（tenant-export.md 10節）
-        Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", sc.Tenant.Id)));
+        // 細工はどれも目録の確かめを通すので、取り込みのトランザクションの中で拒まれる。全部が取り消され、医療機関の行も残らない（tenant-import-retry.md 4節）
+        Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", sc.Tenant.Id)));
         Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM patients.patient WHERE tenant_id = @t", ("t", sc.Tenant.Id)));
         Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", sc.Tenant.Id)));
         foreach (var table in Tables)

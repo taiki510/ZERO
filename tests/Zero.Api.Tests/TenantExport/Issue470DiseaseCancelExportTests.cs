@@ -211,13 +211,11 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         });
     }
 
-    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool tenantCreated)
+    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in DiseaseTables.Append("patients.patient"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
-        if (!tenantCreated)
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     /// <summary>取り込みの出力に、患者の ID・病名の名前・取消の理由が出ない（REQ-406 の17 と同じ考え）。</summary>
@@ -380,7 +378,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         Assert.True(exit != 0, "取消していない病名を取消の受付に向けた書き出しが取り込まれた");
         Assert.True(output.Contains("規則 orders.disease_on_cancelled_encounter ", StringComparison.Ordinal), $"規則 orders.disease_on_cancelled_encounter で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains($"{VersionFile} の {line} 行目", StringComparison.Ordinal) || output.Contains(DiseaseFile, StringComparison.Ordinal), $"ファイルと行が出ない（出力：{output}）");
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 
     // ======================= 2. 細工した書き出しを拒む（15.9 の表） =======================
@@ -416,7 +414,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：ファイル {file} の行の番号 {line} が出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キー・トリガーより先に、アプリの確かめが止める
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoValues(output, x);
     }
 
@@ -542,7 +540,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, lying);
 
         Assert.True(exit != 0, "前の版を名乗って取消のファイルを持つ書き出しが取り込まれた");
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoValues(output, x);
     }
 }

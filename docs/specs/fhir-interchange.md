@@ -313,6 +313,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 重複の確かめの結果、「別人として登録」のときに見せた候補（`registration_dismissed_candidate`） | 書き出さない（同上） |
 | 訂正の後の確かめ終わり（`correction_review_acknowledgement`） | 書き出さない（同上） |
 | 患者番号の連番（`patient_number_counter`） | 書き出さない（同上） |
+| 患者番号を確かめた記録（`patient_number_recovery` の全部の列：回 `environment_event_id`、`tenant_id`、確かめる前の連番 `previous_body`、3つの答え `card_body`・`paper_body`・`previous_environment_body`、新しい連番 `new_body`、`confirmed_by`・`confirmed_at`。#1643） | 書き出さない。写しから戻した・取り込んだ環境で、運用者が連番を進めた記録で、その環境にだけ意味がある（移した先では、もう一度確かめる。`db-backup-restore.md` 6.3）。患者を指す列はない。独自の公開形式の全量書き出しにも入れない |
 | 背景の台帳（アレルギーなど。`patients` スキーマの Background） | この設計の範囲外（書き出さない）。JP Core の AllergyIntolerance などへの変換は別のチケット（11節） |
 | 保険の記録（`insurance`・`insurance_version`・`insurance_verification`・`insurance_review_acknowledgement`。#90） | この設計の範囲外（書き出さない）。JP-CLINS の R1012「被保険者の識別子」と Coverage への変換は、FHIR の書き出しを作るチケットで足す（`insurance.md` 12節の5） |
 
@@ -338,7 +339,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 追記（記録の種類 `physician_addendum` と、その版・取消。追記の元を指す列 `addendum_of_record_id`・`addendum_of_version_id`・`addendum_of_version_number`。#548） | この設計の範囲外（書き出さない。`IFhirInterchangeRecordReads` は種類 `physician_soap` の記録だけを読む）。DocumentReference の `relatesTo`（`code = appends`）で元を指す形は、往復変換のチケットで決める（`record-addenda.md` 12節の3）。独自の公開形式の全量書き出しには入る（`tenant-export.md` の版14） |
 | 予診（`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`）と測定の項目の台帳（`measurement_item`・`measurement_item_change`） | この設計の範囲外（書き出さない。独自の公開形式の全量書き出しに入れるのは `preinterview.md` 14節。#531 の最初の PR の時点では未実装）。JP Core のバイタルサインの Observation への変換は別のチケット（11節、`preinterview.md` 14節。#531 の実装の PR で T-C2 の一覧に足した） |
 
-- T-C2 は、`PatientsDbContext`・`RecordsDbContext` の EF のモデルから上の表の対象の表の列を列挙し、どの列もこの表（試験の中の一覧）に「一致」か「書き出さない」で載っていることを確かめる。列を足して一覧に載せ忘れると落ちる（黙って落ちる項目を作らない）。
+- T-C2 は、移行済みの DB の `patients`・`records` スキーマから表の列をすべて列挙し（EF のモデルにない表も数える）、どの列もこの表（試験の中の一覧）に「一致」か「書き出さない」で載っていることを確かめる。列を足して一覧に載せ忘れると落ちる（黙って落ちる項目を作らない）。
 
 ### 5.5 JP-CLINS 向けの患者（#73 が呼ぶ）
 

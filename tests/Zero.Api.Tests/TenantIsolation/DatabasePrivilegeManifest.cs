@@ -29,6 +29,7 @@ internal static class DatabasePrivilegeManifest
         ["tenancy.__ef_migrations_history"] = new(),
         ["tenancy.tenant"] = new("SELECT"),
         ["tenancy.tenant_origin"] = new(["SELECT"], [Finalized, Retention]), // #1643。医療機関を作った場所
+        ["tenancy.import_event"] = new(), // #1634。取り込みの記録。読み書きは所有者の運用者の手順だけ。追記だけであることはトリガーと IR-11 の試験で守る
         ["access.__ef_migrations_history"] = new(),
         ["access.user_account"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.session"] = new("SELECT", "INSERT", "UPDATE"),

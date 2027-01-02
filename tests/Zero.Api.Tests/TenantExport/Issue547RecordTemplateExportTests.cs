@@ -106,7 +106,7 @@ public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
         Assert.DoesNotContain("私の2つ目の型", output, StringComparison.Ordinal);
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM records.record_template WHERE tenant_id = @t", ("t", s.Tenant.Id)));
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", s.Tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", s.Tenant.Id)));
     }
 
     /// <summary>細工を当て、報告されるはずのファイルを返す。</summary>

@@ -653,16 +653,20 @@ internal sealed partial class OrdersPortableSection
         await staffCheck.RequireAllAsync(uses, cancellationToken);
 
         // 担当の職種（種類の assignee_role）か医師か。種類の担当の職種は変えられない（5.1）ので、書き出しの種類の行で決まる。
+        // 時計のずれの幅の中の職種の組を1つずつ見て、どれか1つで満たせばよい（tenant-import-retry.md 7.2節）。
         var assignees = rows.CorrectionAcks.Select(a => (a.Row, a.FollowUp, a.AckedBy, a.AckedAt, Correction: true))
             .Concat(rows.UnlinkAcks.Select(a => (a.Row, a.FollowUp, a.AckedBy, a.AckedAt, Correction: false)))
             .Concat(rows.BlockedAcks.Select(a => (a.Row, a.FollowUp, a.AckedBy, a.AckedAt, Correction: false))).ToList();
-        var roles = await staffCheck.RolesAtAsync(assignees.Select(a => (a.AckedBy, new DateTimeOffset(a.AckedAt, TimeSpan.Zero))).ToList(), cancellationToken);
+        var allowed = await staffCheck.AnyRoleSetAsync([.. assignees.Select(a => new PortableRoleSetUse(
+            a.AckedBy, new DateTimeOffset(a.AckedAt, TimeSpan.Zero), a.Row.Source("ackedBy", PortableStaffChecks.RoleNotHeld),
+            set => a.Correction
+                ? LabFollowUpRules.MayAckCorrection(set.Roles, a.FollowUp.Kind.AssigneeRole)
+                : LabFollowUpRules.IsAssigneeOrPhysician(set.Roles, a.FollowUp.Kind.AssigneeRole)))], cancellationToken);
         for (var i = 0; i < assignees.Count; i++)
         {
-            var assignee = assignees[i].FollowUp.Kind.AssigneeRole;
-            if (!(assignees[i].Correction ? LabFollowUpRules.MayAckCorrection(roles[i], assignee) : LabFollowUpRules.IsAssigneeOrPhysician(roles[i], assignee)))
+            if (!allowed[i])
             {
-                throw assignees[i].Row.Violation("ackedBy", "role.not_held_at_time");
+                throw assignees[i].Row.Violation("ackedBy", PortableStaffChecks.RoleNotHeld);
             }
         }
     }

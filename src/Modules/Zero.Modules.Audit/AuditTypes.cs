@@ -441,6 +441,8 @@ public sealed partial class AuditAction
     // 符号は設計メモの文字列のまま（点を含まない2つは、運用者の手順そのものを表す。12節の一覧にも足した）。対象は書き出しID・利用者。
     public static readonly AuditAction TenantExport = Define("tenant_export", ChainKind.Audit);
     public static readonly AuditAction TenantImport = Define("tenant_import", ChainKind.Audit);
+    // 時計のずれの幅を既定より広げて取り込んだ（#1634、docs/specs/tenant-import-retry.md 7.3節）。tenant_import の次に積む。対象は書き出しID。分の値は tenancy.import_event にある。
+    public static readonly AuditAction TenantImportClockToleranceWidened = Define("tenant_import.clock_tolerance_widened", ChainKind.Audit);
     public static readonly AuditAction ImportedAdminReissued = Define("imported_admin.reissued", ChainKind.Audit);
 
     /// <summary>

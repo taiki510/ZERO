@@ -31,6 +31,7 @@ public static class AccessPortability
     public static IServiceCollection AddAccessPortability(this IServiceCollection services)
     {
         services.AddScoped<ITenantPortableSection, AccessPortableSection>();
+        services.TryAddSingleton(new ImportClockTolerance()); // 時計のずれの幅。取り込みの手順が、運用者の指定した幅で先に登録する（tenant-import-retry.md 7節）
         services.AddScoped<IPortableStaffCheck, PortableStaffCheck>();
         services.AddScoped<IPortableFacilityProfileCheck, PortableFacilityProfileCheck>();
 
@@ -76,7 +77,33 @@ internal sealed class PortableFacilityProfileCheck(IUnitOfWork unitOfWork, ITena
 /// <param name="Staff">職員。</param>
 /// <param name="At">その行の日時（職種はこの時点のもので確かめる）。</param>
 /// <param name="Operation">その時点で許されているべき操作（REQ-701 の表。△は、設定が v1 の範囲外なので許す）。null なら実在だけを確かめる。</param>
-public sealed record PortableStaffUse(StaffId Staff, DateTimeOffset At, Operation? Operation);
+/// <param name="Source">照らす行。時計のずれの幅で通ったことの知らせと、幅を広げる案内に使う（<see cref="PortableStaffChecks.RequireAllAsync"/> は自分で入れる）。</param>
+public sealed record PortableStaffUse(StaffId Staff, DateTimeOffset At, Operation? Operation, PortableRowSource? Source = null);
+
+/// <summary>ある時点に職員が持っていた職種の組（tenant-import-retry.md 7.2節。前後の組を1つに合わせたものではない）。</summary>
+public sealed class PortableRoleSet
+{
+    private readonly IReadOnlySet<StaffRole> _roles;
+
+    internal PortableRoleSet(IReadOnlySet<StaffRole> roles)
+    {
+        _roles = roles;
+        Roles = roles.Select(StaffRoles.Name).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>職種の名前（physician・nurse・dietitian・clerk・admin。<see cref="IStaffDirectory"/> の一覧と同じ名前）。</summary>
+    public IReadOnlySet<string> Roles { get; }
+
+    /// <summary>この組が、その操作を許すか（REQ-701 の表）。</summary>
+    public bool Allows(Operation operation) => StaffRoleTimeline.Allows(_roles, operation);
+}
+
+/// <summary>操作の権限だけで決まらない決まりを、職種の組ごとに照らす使われ方（検査結果への対応の「担当の職種か医師だけ」、予診・問診の「記録した職種」）。</summary>
+/// <param name="Staff">職員。</param>
+/// <param name="At">その行の日時。</param>
+/// <param name="Source">照らす行（拒むときの項目と規則の符号つき）。</param>
+/// <param name="Satisfies">1つの組がその決まりを満たすか。</param>
+public sealed record PortableRoleSetUse(StaffId Staff, DateTimeOffset At, PortableRowSource Source, Func<PortableRoleSet, bool> Satisfies);
 
 /// <summary>確かめた結果。</summary>
 public enum PortableStaffCheckResult
@@ -107,26 +134,40 @@ public interface IPortableStaffCheck
     Task<IReadOnlyDictionary<UserId, StaffId>> StaffOfUsersAsync(IReadOnlyCollection<UserId> users, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 職員のその時点の職種の名前（physician・nurse・dietitian・clerk・admin。<see cref="IStaffDirectory"/> の一覧と同じ名前）を、同じ順で返す。いまの医療機関にいない職員は空。
-    /// 操作の権限だけで決まらない決まり（検査結果への対応の「担当の職種か医師だけが確かめられる」。lab-result-followups.md 6.6・6.6a・6.7）を照らすため（#949）。
+    /// 使われ方ごとに（同じ順）、行の日時の前後の幅の中で職員が持っていた職種の組の、どれか1つが決まりを満たすか（tenant-import-retry.md 7.2節。#949、#1634）。
+    /// 組は1つずつ照らし、前後を合わせた実際にはなかった兼務では照らさない。いまの医療機関にいない職員は満たさない。
     /// </summary>
-    Task<IReadOnlyList<IReadOnlySet<string>>> RolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken);
+    Task<IReadOnlyList<bool>> AnyRoleSetAsync(IReadOnlyList<PortableRoleSetUse> uses, CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの各部分が使う、職員の確かめの補助。</summary>
 public static class PortableStaffChecks
 {
-    /// <summary>職員の実在と時点の職種をまとめて確かめ、反した最初の行を拒む（3.3節の (A)(B)。値は出さない）。</summary>
-    public static async Task RequireAllAsync(this IPortableStaffCheck staffCheck, IReadOnlyList<(PortableRow Row, string Field, PortableStaffUse Use)> uses, CancellationToken cancellationToken)
+    /// <summary>その時点に、その操作を許す職種を持っていなかったときの規則の符号（3.3節の (B)）。</summary>
+    public const string RoleNotHeld = "role.not_held_at_time";
+
+    /// <summary>
+    /// 行の出どころを付けて確かめる（<paramref name="roleNotHeldRule"/> は、呼ぶ側が <see cref="PortableStaffCheckResult.RoleNotHeld"/> の行を拒むときの規則の符号）。
+    /// 時計のずれの幅で通った行の知らせと、幅を広げる案内のため、取り込みの部分はこれか <see cref="RequireAllAsync"/> を使う（tenant-import-retry.md 7.3節）。
+    /// </summary>
+    public static Task<IReadOnlyList<PortableStaffCheckResult>> CheckRowsAsync(this IPortableStaffCheck staffCheck,
+        IReadOnlyList<(PortableRow Row, string Field, PortableStaffUse Use)> uses, string roleNotHeldRule, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(staffCheck);
         ArgumentNullException.ThrowIfNull(uses);
-        var results = await staffCheck.CheckAsync(uses.Select(u => u.Use).ToList(), cancellationToken);
+        return staffCheck.CheckAsync(uses.Select(u => u.Use with { Source = u.Row.Source(u.Field, roleNotHeldRule) }).ToList(), cancellationToken);
+    }
+
+    /// <summary>職員の実在と時点の職種をまとめて確かめ、反した最初の行を拒む（3.3節の (A)(B)。値は出さない）。</summary>
+    public static async Task RequireAllAsync(this IPortableStaffCheck staffCheck, IReadOnlyList<(PortableRow Row, string Field, PortableStaffUse Use)> uses, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(uses);
+        var results = await staffCheck.CheckRowsAsync(uses, RoleNotHeld, cancellationToken);
         for (var i = 0; i < uses.Count; i++)
         {
             if (results[i] != PortableStaffCheckResult.Ok)
             {
-                throw uses[i].Row.Violation(uses[i].Field, results[i] == PortableStaffCheckResult.Missing ? "reference.missing" : "role.not_held_at_time");
+                throw uses[i].Row.Violation(uses[i].Field, results[i] == PortableStaffCheckResult.Missing ? "reference.missing" : RoleNotHeld);
             }
         }
     }
@@ -152,6 +193,46 @@ internal sealed class StaffRoleTimeline
 
     /// <summary><paramref name="at"/> の時点の職種。同じ時刻の変更は、効いたものとして扱う。</summary>
     public IReadOnlySet<StaffRole>? RolesAt(StaffId staff, DateTime at) => Before(staff, c => c.At > at);
+
+    /// <summary>
+    /// <paramref name="at"/> の前後に持っていた職種の組のうち、どれか1つが決まりを満たすために要る、時計のずれの幅（取り込みだけが使う。tenant-import-retry.md 7.2節）。
+    /// 幅がなくても満たせば0、<see cref="ImportClockTolerance.Maximum"/> まで広げても満たさない（職員がいない場合を含む）なら null。
+    /// </summary>
+    /// <remarks>
+    /// 組は変更の番号の順に並べ、幅 w なら「at − w の時点の組」から「at + w の時点の組」までを、端を含めて見る。組ごとに見て、前後を1つに合わせない。
+    /// 幅のない今までの規則で選ばれる組だけを0とし、同じ時刻の変更の前の組は、幅を使って通ったものとして数える。
+    /// </remarks>
+    public TimeSpan? NeededWidth(StaffId staff, DateTime at, Func<IReadOnlySet<StaffRole>, bool> satisfies)
+    {
+        if (!_current.TryGetValue(staff, out var current))
+        {
+            return null;
+        }
+
+        var changes = _changes.TryGetValue(staff, out var found) ? found : [];
+        var effective = changes.FindIndex(c => c.At > at);
+        effective = effective < 0 ? changes.Count : effective;
+        TimeSpan? needed = null;
+        var latestBefore = DateTime.MinValue; // この組より前の変更のうち、最も遅い日時
+        for (var i = 0; i <= changes.Count; i++)
+        {
+            // この組が始まったのが at より後なら、その分だけ先まで見る。終わったのが at より前なら、その分だけ前まで見る。
+            var ahead = latestBefore > at ? latestBefore - at : TimeSpan.Zero;
+            var latest = i < changes.Count && changes[i].At > latestBefore ? changes[i].At : latestBefore;
+            var behind = i < changes.Count && latest < at ? at - latest : TimeSpan.Zero;
+            var width = i == effective ? TimeSpan.Zero : Max(Max(ahead, behind), TimeSpan.FromTicks(1));
+            if (width <= ImportClockTolerance.Maximum && (needed is null || width < needed) && satisfies(i < changes.Count ? changes[i].Before : current))
+            {
+                needed = width;
+            }
+
+            latestBefore = latest;
+        }
+
+        return needed;
+    }
+
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     /// <summary>
     /// 番号 <paramref name="changeId"/> の変更の直前の職種（自分の変更も、まだ効いていない）。変更の行そのものを確かめるときに使う。
@@ -189,7 +270,7 @@ internal sealed class StaffRoleTimeline
     }
 }
 
-internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaffCheck
+internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork, ImportClockTolerance tolerance) : IPortableStaffCheck
 {
     public async Task<IReadOnlyList<PortableStaffCheckResult>> CheckAsync(IReadOnlyList<PortableStaffUse> uses, CancellationToken cancellationToken)
     {
@@ -197,13 +278,20 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
         var timeline = await LoadAsync(unitOfWork, cancellationToken);
         return uses.Select(u =>
         {
-            var roles = timeline.RolesAt(u.Staff, u.At.UtcDateTime);
-            if (roles is null)
+            if (!timeline.Exists(u.Staff))
             {
+                // 実在は、幅と関係なく確かめる（幅を広げる案内も出さない）。
+                tolerance.Accepts(u.Source, null);
                 return PortableStaffCheckResult.Missing;
             }
 
-            return u.Operation is null || StaffRoleTimeline.Allows(roles, u.Operation) ? PortableStaffCheckResult.Ok : PortableStaffCheckResult.RoleNotHeld;
+            if (u.Operation is not { } operation)
+            {
+                return PortableStaffCheckResult.Ok;
+            }
+
+            var needed = timeline.NeededWidth(u.Staff, u.At.UtcDateTime, roles => StaffRoleTimeline.Allows(roles, operation));
+            return tolerance.Accepts(u.Source, needed) ? PortableStaffCheckResult.Ok : PortableStaffCheckResult.RoleNotHeld;
         }).ToList();
     }
 
@@ -223,12 +311,12 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
         return result;
     }
 
-    public async Task<IReadOnlyList<IReadOnlySet<string>>> RolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<bool>> AnyRoleSetAsync(IReadOnlyList<PortableRoleSetUse> uses, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(uses);
         var timeline = await LoadAsync(unitOfWork, cancellationToken);
-        return uses.Select(IReadOnlySet<string> (u) =>
-            (timeline.RolesAt(u.Staff, u.At.UtcDateTime) ?? new HashSet<StaffRole>()).Select(StaffRoles.Name).ToHashSet(StringComparer.Ordinal)).ToList();
+        return uses.Select(u => tolerance.Accepts(u.Source,
+            timeline.NeededWidth(u.Staff, u.At.UtcDateTime, roles => u.Satisfies(new PortableRoleSet(roles))))).ToList();
     }
 
     /// <summary>いまの医療機関の職員と職種の変更の履歴を読む（行単位のセキュリティの内側。別の医療機関の職員は見えない）。</summary>
@@ -264,7 +352,7 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
 /// 利用者の識別と利用状態・職員・申請と決定・職種の変更の履歴・利用状態の変更の履歴（tenant-export.md 4.2節・5.3節・32節・34節）。パスワードのハッシュ値・二要素認証の秘密などは書き出さず、
 /// 取り込み先では再発行を待つ状態で作る（6.3節、ADR-0028 の決定5）。
 /// </summary>
-internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext) : ITenantPortableSection
+internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, ImportClockTolerance tolerance) : ITenantPortableSection
 {
     /// <summary>形の版で、利用状態と利用状態の変更の履歴を足した版（#84、docs/specs/staff-administration.md 14節。tenant-export.md 32節）。</summary>
     internal const int UsageSinceFormatVersion = 36;
@@ -621,7 +709,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
     /// ID・頼みの ID は重ならない。記録した職員は書き出しの中の職員で、記録した時点に settings.update を持つ職種（管理者）だった。
     /// 拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値は出さない。
     /// </summary>
-    private static List<ProfileIn> ParseProfiles(IPortableReader reader, StaffRoleTimeline timeline)
+    private static List<ProfileIn> ParseProfiles(IPortableReader reader, StaffRoleTimeline timeline, ImportClockTolerance tolerance)
     {
         var profiles = new List<(PortableRow Row, ProfileIn Profile)>();
         var ids = new HashSet<Guid>();
@@ -685,15 +773,15 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
 
             var recordedAt = row.Timestamp("recordedAt");
             var recordedBy = row.Id<StaffId>("recordedBy");
-            var roles = timeline.RolesAt(recordedBy, recordedAt);
-            if (roles is null)
+            if (!timeline.Exists(recordedBy))
             {
                 throw row.Violation("recordedBy", "reference.missing");
             }
 
-            if (!StaffRoleTimeline.Allows(roles, Operation.SettingsUpdate))
+            if (!tolerance.Accepts(row.Source("recordedBy", PortableStaffChecks.RoleNotHeld),
+                timeline.NeededWidth(recordedBy, recordedAt, roles => StaffRoleTimeline.Allows(roles, Operation.SettingsUpdate))))
             {
-                throw row.Violation("recordedBy", "role.not_held_at_time");
+                throw row.Violation("recordedBy", PortableStaffChecks.RoleNotHeld);
             }
 
             profiles.Add((row, new ProfileIn(id, version, prev is null ? null : (int)prev, nameText, addressText, phone, prefecture, institution, recordedAt, recordedBy, requestId)));
@@ -716,7 +804,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
     /// 利用者・職員・職種の変更の履歴の行を読み、書き出しの中だけで決まる決まりをすべて確かめる（DB を読まない）。
     /// 検証（<see cref="ValidateAsync"/>）と取り込み（<see cref="ImportAsync"/>）の両方が呼ぶ。
     /// </summary>
-    private static ParsedAccess Parse(IPortableReader reader)
+    private ParsedAccess Parse(IPortableReader reader)
     {
         var hasUsage = FormatVersionOf(reader) >= UsageSinceFormatVersion;
         var hasApprovals = FormatVersionOf(reader) >= ApprovalSinceFormatVersion;
@@ -856,7 +944,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
         RequireHistories(requests, decisions, used);
 
         // 医療機関の届け出た情報の版（#910）。記録した職員の時点の職種は、上で確かめた職種の変更の履歴から決める。
-        var profiles = ParseProfiles(reader, timeline);
+        var profiles = ParseProfiles(reader, timeline, tolerance);
 
         return new ParsedAccess(users, staff, requests, decisions, changes, usageChanges, profiles);
     }

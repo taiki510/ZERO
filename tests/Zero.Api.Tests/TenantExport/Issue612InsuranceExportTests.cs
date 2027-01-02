@@ -487,7 +487,7 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
         }
 
         // 何も書かない（医療機関は有効でなく、患者・保険の行がない）
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", x.S.Tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", x.S.Tenant.Id)));
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM patients.patient WHERE tenant_id = @t", ("t", x.S.Tenant.Id)));
         Assert.Equal(0, await InsuranceRowsAsync(target.Database, x.S.Tenant.Id));
         AssertNoSecrets(output, tamper);

@@ -273,9 +273,8 @@ public sealed class Issue557EnrollmentExportTests : TenantExportTestBase
         foreach (var table in new[] { "enrollment", "source_patient_lookup", "enrollment_primary_staff_change" })
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM care.{table}"));
 
-        // 対照：細工していない書き出しは入る。職員の確かめ（(A)）は医療機関の行を作った後に DB と照らすので、そこで拒まれた取り込み先には無効の医療機関が残り、
-        // もう一度の取り込みは tenant.already_exists になる（tenant-export.md 6.2。この変更の前からの決まり）。そのため新しい取り込み先で確かめる。
-        await ImportOkAsync(await NewTargetAsync(Sources), folder);
+        // 対照：細工していない書き出しは、拒んだのと同じ取り込み先に入る（拒んだ取り込みは何も残さない。#1634）
+        await ImportOkAsync(target, folder);
     }
 
     // ======================= 前からある登録・前の版 =======================

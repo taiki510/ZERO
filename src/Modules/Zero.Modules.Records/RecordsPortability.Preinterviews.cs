@@ -38,6 +38,8 @@ internal sealed partial class RecordsPortableSection
     internal static readonly PortableItemType PreinterviewVoiding = new("records.preinterview_voiding", "records/preinterview_voiding.ndjson",
         ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"], PreinterviewSince);
 
+    private const string ProfessionMismatchRule = "records.preinterview_profession_mismatch";
+
     private const string StatusChangePath = "reception/encounter_status_change.ndjson";
 
     /// <summary>numeric(8,2) の書き出しの形（小数点以下2桁の10進の文字列。整数部は1〜6桁）。JSON の数は受けない（2進の浮動小数に丸めうるため）。</summary>
@@ -312,23 +314,21 @@ internal sealed partial class RecordsPortableSection
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         // 記録した職種は、時点の職種から 5.3 の規則で決まる値（看護師 → 医師 → 管理栄養士の順。PreinterviewStore.ProfessionAsync と同じ）。
+        // 時計のずれの幅の中の職種の組を1つずつ見て、その版に要る操作を許す組だけから決める（tenant-import-retry.md 7.2節。絞らないと、許さない組が最後の「管理栄養士」に落ちる）。
         var ordered = versions.Values.ToList();
-        var professionUses = ordered.SelectMany(v => new[]
-        {
-            new PortableStaffUse(v.RecordedBy, At(v.RecordedAt), Operation.NursingRecordWrite),
-            new PortableStaffUse(v.RecordedBy, At(v.RecordedAt), Operation.PhysicianRecordWrite),
-        }).ToList();
-        var professionResults = await staffCheck.CheckAsync(professionUses, cancellationToken);
+        var professionMatches = await staffCheck.AnyRoleSetAsync([.. ordered.Select(v => new PortableRoleSetUse(
+            v.RecordedBy, At(v.RecordedAt), v.Row.Source("recordedProfession", ProfessionMismatchRule),
+            set => set.Allows(RequiredOf(v)) && string.Equals(v.Row.Text("recordedProfession"), ProfessionOf(set), StringComparison.Ordinal)))], cancellationToken);
         for (var i = 0; i < ordered.Count; i++)
         {
-            var expected = professionResults[2 * i] == PortableStaffCheckResult.Ok ? RecordKinds.Nurse
-                : professionResults[(2 * i) + 1] == PortableStaffCheckResult.Ok ? RecordKinds.Physician
-                : RecordKinds.Dietitian;
-            if (!string.Equals(ordered[i].Row.Text("recordedProfession"), expected, StringComparison.Ordinal))
+            if (!professionMatches[i])
             {
-                throw ordered[i].Row.Violation("recordedProfession", "records.preinterview_profession_mismatch");
+                throw ordered[i].Row.Violation("recordedProfession", ProfessionMismatchRule);
             }
         }
+
+        static string ProfessionOf(PortableRoleSet set) =>
+            set.Allows(Operation.NursingRecordWrite) ? RecordKinds.Nurse : set.Allows(Operation.PhysicianRecordWrite) ? RecordKinds.Physician : RecordKinds.Dietitian;
 
         // ---- 遷移 preinterview_recorded の出どころ（14節の表の5行目。billing_submitted の (w) と同じ形） ----
         foreach (var transition in await encounterCheck.GetPreinterviewRecordedTransitionsAsync(cancellationToken))
