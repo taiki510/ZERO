@@ -82,8 +82,8 @@ internal sealed partial class LabResultStore
     {
         var pairs = new List<LabFollowUpDoubtPair>();
         await using var batch = await BatchAsync($"""
-            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, xr.collected_on, xr.order_ref_text,
-                a.id, a.report_id, a.link_no, a.patient_id, a.lab_order_id, ar.collected_on, ar.order_ref_text,
+            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, xr.collected_on, xr.order_ref_text, {LabFileOrderRef.NumberedOrderSql("xr")},
+                a.id, a.report_id, a.link_no, a.patient_id, a.lab_order_id, ar.collected_on, ar.order_ref_text, {LabFileOrderRef.NumberedOrderSql("ar")},
                 EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack k
                         WHERE k.tenant_id = a.tenant_id AND k.link_id = a.id
                           AND (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = x.tenant_id AND w.link_id = x.id AND w.reviewed_by = k.staff_id)
@@ -101,7 +101,7 @@ internal sealed partial class LabResultStore
         await using var reader = await batch.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            pairs.Add(new LabFollowUpDoubtPair(MapLinkFacts(reader, 0), MapLinkFacts(reader, 7), reader.GetBoolean(14), reader.GetBoolean(15)));
+            pairs.Add(new LabFollowUpDoubtPair(MapLinkFacts(reader, 0), MapLinkFacts(reader, 8), reader.GetBoolean(16), reader.GetBoolean(17)));
         }
 
         return new LabFollowUpDoubts(pairs, links);

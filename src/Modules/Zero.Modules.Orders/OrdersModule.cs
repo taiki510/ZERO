@@ -104,6 +104,7 @@ public static class OrdersModule
         "orders.lab_followup_unlink_ack", "orders.lab_followup_blocked_ack", // 検査結果への対応（#536、lab-result-followups.md 5節）
         "orders.prescription_slip", "orders.prescription_slip_handover", "orders.prescription_slip_settlement",
         "orders.prescription_slip_waiver", // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 5.1）
+        "orders.lab_order_number", // 検査の依頼番号（#1629、specimen-collection.md 3.1）
         "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
 
