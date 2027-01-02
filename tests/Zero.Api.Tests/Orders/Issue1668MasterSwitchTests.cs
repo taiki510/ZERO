@@ -280,6 +280,81 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
         Assert.Contains(MasterCommand.Diff, run.Text, StringComparison.Ordinal);
     }
 
+    /// <summary>用法の1日の回数が 3 から 4 になる違いの行（「3 → 4」「1日3回 → 1日4回」のどちらの書き方でもよい）。</summary>
+    private const string ThreeToFour = @"(?<!\d)3(?!\d).*→.*(?<!\d)4(?!\d)";
+
+    [Fact]
+    [Trait("Req", "REQ-402")]
+    [Trait("Hazard", "HZ-114")]
+    public async Task MF5_the_clinic_name_both_releases_and_the_strength_and_usage_changes_are_shown_before_the_version_is_typed()
+    {
+        // 6.2節の1・2：運用者は、見てから打つ。切り替えた後に出しても、誤った含量の版や、別の医療機関の切り替えを止められない
+        static JsonObject File(string version, string amount, int times) =>
+            File_(version, ("drugs", [Tablet("KY9001", "架空経口薬L錠", amount)]), ("usages", [Usage("KW0001", "架空用法あ", times)]));
+        var first = await ClinicAsync(File(Old, "250", 3), File(New, "25", 4));
+        var third = await CreateTenantAsync("kakuu-03", "架空第三クリニック");
+        await LoadJsonOkAsync(third, File(Old, "250", 3));
+        await LoadJsonOkAsync(third, File(New, "25", 4));
+
+        foreach (var (tenant, name, other) in new[] { (first, "架空第一クリニック", "架空第三クリニック"), (third, "架空第三クリニック", "架空第一クリニック") })
+        {
+            foreach (var kind in new[] { "drug", "usage" })
+            {
+                string? current = null;
+                var run = (await UseAsync(tenant, kind, New, new TypedLines((New, async () => current = (await CurrentAsync(tenant))[kind])))).AssertExit(0, $"{name} {kind}");
+
+                Assert.Equal($"{Source}|{Old}", current); // 打つまでは、前の版のまま
+                var shown = run.AsShownWhenAsked(0);
+                shown.LineOf(name);
+                Assert.DoesNotContain(other, shown.Text, StringComparison.Ordinal); // 指定した医療機関の名前だけが出る（コードの打ち間違いに気づける）
+                shown.LineOf(Source);
+                shown.LineOf(Old);
+                shown.LineOf(New);
+                if (kind is "drug") shown.LineOf("KY9001", "架空経口薬L錠", "250 mg → 25 mg");
+                else Assert.Matches(ThreeToFour, shown.Lines[shown.LineOf("KW0001", "架空用法あ", "→")].Replace("KW0001", "", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-402")]
+    [Trait("Hazard", "HZ-114")]
+    public async Task MF5_sixty_strength_changes_sixty_decimals_changes_and_sixty_usage_changes_are_all_shown_before_the_version_is_typed()
+    {
+        // 6.2節の表：量に効く違いは件数で切らない（50件で切るのは、名前の違いと増える薬だけ）。含量の違う薬の半分は、名前も変わる（名前の違いの側に回して切らない）
+        const int Many = 60;
+        static string Letter(int i) => ((char)('あ' + i)).ToString();
+        static JsonObject File(string version, bool after) => File_(version,
+            ("drugs",
+            [
+                .. Enumerable.Range(1, Many).Select(i => Tablet($"KM{i:D4}", $"架空多数薬{Letter(i)}錠{(after && i % 2 == 0 ? "新" : "")}", $"{(100 + i) * (after ? 1 : 10)}")),
+                .. Enumerable.Range(1, Many).Select(i => Tablet($"KP{i:D4}", $"架空桁違い薬{Letter(i)}錠", "10", decimals: after ? 2 : 1)),
+            ]),
+            ("usages", [.. Enumerable.Range(1, Many).Select(i => Usage($"KW{i:D4}", $"架空多数用法{Letter(i)}", after ? 4 : 3))]));
+        var tenant = await ClinicAsync(File(Old, false), File(New, true));
+
+        var (drugDiff, usageDiff) = ((await DiffAsync(tenant, "drug", New)).AssertExit(0, "--diff-master drug"), (await DiffAsync(tenant, "usage", New)).AssertExit(0, "--diff-master usage"));
+        var drugs = (await UseOkAsync(tenant, "drug", New)).AsShownWhenAsked(0);
+        var usages = (await UseOkAsync(tenant, "usage", New)).AsShownWhenAsked(0);
+
+        for (var i = 1; i <= Many; i++)
+        {
+            foreach (var run in new[] { drugs, drugDiff })
+            {
+                run.LineOf($"KM{i:D4}", $"架空多数薬{Letter(i)}錠", $"{(100 + i) * 10} mg → {100 + i} mg"); // その薬の前と後の値
+                run.LineOf($"KP{i:D4}", $"架空桁違い薬{Letter(i)}錠", "→");
+            }
+
+            foreach (var run in new[] { usages, usageDiff })
+            {
+                var code = $"KW{i:D4}";
+                Assert.Matches(ThreeToFour, run.Lines[run.LineOf(code, "→")].Replace(code, "", StringComparison.Ordinal));
+            }
+        }
+
+        LineMatching(drugs, $"含量.*{Count(Many)}", "含量が違う件数");
+    }
+
     /// <summary>量に効く違いの1つずつ。名前・カナは変えない。（変えるもの、前、後）</summary>
     private static (string What, JsonObject Before, JsonObject After)[] DoseDifferences()
     {
@@ -449,7 +524,7 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
     [InlineData("なくなる")]
     [Trait("Req", "REQ-410-1")]
     [Trait("Hazard", "HZ-505")]
-    public async Task MF5_when_a_test_used_by_an_active_set_changes_the_sets_are_named_and_their_number_must_be_typed(string change)
+    public async Task MF5_when_a_test_used_by_an_active_set_changes_the_sets_are_named_before_their_number_must_be_typed(string change)
     {
         var tenant = await ClinicAsync(SmallLabTests(Old), LabsChanged(change));
         await CreateSetAsync(tenant, "架空の定期セット", true, "ZL6001", "ZL6002");
@@ -462,12 +537,13 @@ public sealed class Issue1668MasterSwitchTests : Issue1668TestBase
         {
             var refused = (await UseAsync(tenant, "lab", New, new TypedLines(New, number))).AssertExit(1, $"セットの数「{number}」");
             Assert.Equal(2, refused.Asked);
-            refused.LineOf("架空の定期セット");
-            refused.LineOf("架空の初診セット");
-            refused.LineOf("架空検査A");
+            var shown = refused.AsShownWhenAsked(1); // 数を求められた時点の出力（打った後に名前を出しても、どのセットかを確かめられない）
+            shown.LineOf("架空の定期セット");
+            shown.LineOf("架空の初診セット");
+            shown.LineOf("架空検査A");
             Assert.DoesNotContain("架空の影響なしセット", refused.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("架空の外したセット", refused.Text, StringComparison.Ordinal);
-            if (change == "名前") refused.LineOf("架空検査A → 架空の別の検査Z");
+            if (change == "名前") shown.LineOf("架空検査A → 架空の別の検査Z");
         }
 
         (await UseAsync(tenant, "lab", New, new TypedLines(New))).AssertExit(1, "数を打たずに入力が終わった");

@@ -154,6 +154,16 @@ internal sealed record MasterRun(int Exit, string Output, string Error, int Aske
 
     public string Text => Output + "\n" + Error;
 
+    /// <summary>入力を求められた時点までに出ていた文字（標準出力と標準エラー。L1）。求められた順。終わった後の出力では、打ち直しの前に見せたかが分からないため。</summary>
+    public IReadOnlyList<string> ShownWhenAsked { get; init; } = [];
+
+    /// <summary>n 回目（0から）に入力を求められた時点の出力だけを、行で照らせる形で返す。</summary>
+    public MasterRun AsShownWhenAsked(int n)
+    {
+        Assert.True(n < ShownWhenAsked.Count, $"入力を求められたのは {ShownWhenAsked.Count} 回だけ：\n{Text}");
+        return this with { Output = ShownWhenAsked[n], Error = "" };
+    }
+
     public string[] Lines => Text.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
 
     /// <summary>断った行の（場所, 符号）。場所のない行（ファイル全体の誤り）は空の文字（L2）。</summary>
@@ -194,9 +204,16 @@ internal sealed class TypedLines(params (string Line, Func<Task>? Before)[] line
     /// <summary>入力を求められた回数（用意した行が尽きた後も数える）。</summary>
     public int Asked { get; private set; }
 
+    /// <summary>その時点の出力を返す関数。コマンドを呼ぶ所（<see cref="MasterCommand.RunAsync"/>）が入れる。</summary>
+    public Func<string>? OutputNow { get; set; }
+
+    /// <summary>入力を求められるたびの、その時点の出力。</summary>
+    public List<string> ShownWhenAsked { get; } = [];
+
     public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
     {
         Asked++;
+        if (OutputNow is not null) ShownWhenAsked.Add(OutputNow());
         if (_next >= lines.Length) return null;
         var (line, before) = lines[_next++];
         if (before is not null) await before();
@@ -261,11 +278,12 @@ internal static class MasterCommand
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(connections.Select(c => new KeyValuePair<string, string?>("ConnectionStrings:" + c.Key, c.Value))).Build();
         var output = new StringWriter();
         var error = CapturedError.Begin();
+        input.OutputNow = () => output + "\n" + error;
         try
         {
             var exit = await OperatorCommands.TryRunAsync(args, configuration, new TestHostEnvironment(environment), input, output, Ct);
             Assert.True(exit.HasValue, $"運用者のコマンド {args[0]} が認識されない（通常の起動に回った。#1668 の実装前）");
-            return new MasterRun(exit.Value, output.ToString(), error.ToString(), input.Asked);
+            return new MasterRun(exit.Value, output.ToString(), error.ToString(), input.Asked) { ShownWhenAsked = input.ShownWhenAsked };
         }
         finally
         {
