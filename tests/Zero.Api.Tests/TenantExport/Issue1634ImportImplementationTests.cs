@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Authorization;
 using Zero.Kernel.Portability;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -63,6 +67,55 @@ public sealed class Issue1634ImportImplementationTests : Issue1634ImportRetryTes
 
         await ImportOkAsync(target, folder);
         await AssertImportedAsync(target, s.Tenant.Id);
+    }
+
+    /// <summary>
+    /// 保険を確かめた日が昔の日付でも、製品が受け付けて書き出したものは取り込める。日本に夏時間があった年の始まりの日（下の4日）は 0:00 がなく、
+    /// その日の 0:00 を UTC に直すと例外になって、医療機関の全体が入らなくなる（PR #1665 の M1）。生年月日を誤って入れた場面で起こる。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "NFR-043")]
+    [Trait("Hazard", "HZ-317")]
+    public async Task AnInsuranceCheckedOnADayWithoutMidnightOrTheEarliestDay_IsImportedWithoutUsingTheTolerance()
+    {
+        string[] days = ["0001-01-01", "1948-05-02", "1949-04-03", "1950-05-07", "1951-05-06"];
+        // 前提：4日とも、日本の 0:00 がない（時間帯のデータが違う環境で、空振りに気づけるように）
+        var japan = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        Assert.All(days[1..], d => Assert.True(japan.IsInvalidTime(DateTime.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture)), d));
+
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        _ = await CreateStaffAsync(tenant, "test-admin-01", "試験 管理者一", Role.Admin); // 管理者のいない書き出しは別の規則で拒まれる
+        var (clerk, _) = await LoginStaffAsync(tenant, "test-user-01", "架空 事務一", Role.Clerk);
+        var patient = (await RegisterOkAsync(clerk, Person(1))).Id;
+        async Task<string> PostAsync(string path, JsonObject body)
+        {
+            using var response = await clerk.PostAsync($"{Api}/{patient}/insurances{path}", body);
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.IsSuccessStatusCode, $"{path}：{(int)response.StatusCode} {text}");
+            return text;
+        }
+
+        var insurance = (string)JsonNode.Parse(await PostAsync("", new JsonObject
+        {
+            ["patientId"] = patient, ["requestId"] = Guid.NewGuid().ToString(), ["kind"] = "medical", ["insurerNumber"] = "06000118", ["insuredSymbol"] = "カクウ３",
+            ["insuredNumber"] = "3101", ["insuredBranch"] = "00", ["insuredRelationship"] = "insured", ["validFrom"] = "2026-04-01", ["validTo"] = null,
+        }))!["insuranceId"]!;
+        foreach (var day in days)
+        {
+            await PostAsync($"/{insurance}/verifications", new JsonObject
+            {
+                ["patientId"] = patient, ["requestId"] = Guid.NewGuid().ToString(), ["verifiedOn"] = day, ["method"] = "insurance_card",
+            });
+        }
+
+        var folder = await ExportOkAsync(tenant);
+        Assert.Equal(days, RowsOf(folder, "patients/insurance_verification.ndjson").Select(r => (string?)r["verifiedOn"]).Order(StringComparer.Ordinal)); // 前提：書き出しに、この5日がそのまま入っている
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, folder);
+
+        Assert.True(exit == 0, output);
+        Assert.DoesNotContain("patients.insurance_verified_on_after_recorded", output, StringComparison.Ordinal); // 幅で通した行に数えない
+        await AssertImportedAsync(target, tenant.Id); // 確かめの行も、元の DB と取り込み先で同じ
     }
 
     /// <summary>幅の部品：境目、覚える行、案内するかどうか。DB を使わない。</summary>
