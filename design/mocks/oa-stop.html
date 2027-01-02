@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：中途データが患者の照らしで止まった（#1636）</title>
+<link rel="stylesheet" href="oa.css">
+</head>
+<body>
+<!-- docs/specs/billing-link-m3-ui.md 15.3。来院は前に受理されている。 値・氏名はすべて架空。 -->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span><span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0003456</span><span class="name">架空 花子</span><span>カクウ ハナコ</span><span>1975/05/05（満51歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li></ul><div class="patient-group"><h2>開いている患者：架空 花子（0003456）</h2><ul><li><a href="#">患者の基本情報</a></li><li><a href="#">本日 09:55 の受付</a></li></ul><ul class="indent"><li><a href="#" aria-current="page">会計連携</a></li></ul></div>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>会計連携</h1><span>対象：患者ID <b class="mono">0003456</b>　<b>架空 花子</b></span><span>2026/12/17 09:55 受付（本日）　内科　担当 架空 一郎　再診</span><span class="state plain">診察終了</span><span class="spacer"></span><button>受付一覧に戻る</button></div>
+      <div class="oa-panes">
+        <section class="card oa-left" aria-label="来院と会計"><div class="oa-part"><h3>1. レセコンの患者番号</h3><p><b class="mono">00123</b>（未確認：対応づけたときは、レセコンの患者と照らし終えていません。送る前に照らします）　対応づけ：架空 事務子 11/19 09:40</p><p class="sub">番号の誤りに気づいたら、送信しないで管理者に知らせてください（付け替えは今の版ではできません）。</p></div><div class="oa-part"><h3>2. 来院：<span class="state plain">受理</span></h3><p>レセコンが受け付けました（レセコンの受付：20261217-00001）。</p></div>
+          <div class="oa-part"><h3>4. 会計の結果</h3><p>まだ照会していません。</p></div>
+          <div class="oa-part"><h3>5. 来院の送信の記録</h3><p>（今の表のまま）</p></div>
+        </section>
+        <section class="card oa-right" aria-label="中途データ"><div class="md-line"><h2>3. 中途データ</h2><span class="state plain">未送信</span></div>
+<div class="notice caution md-notice is-focus"><b>注意</b><div><p><b>この受付の中途データは、1つも送っていません（処方・病名・検査・栄養指導のどれも）。</b></p><ul><li>レセコンの患者番号 <span class="mono">00123</span> の患者が、この患者と合いません（違う項目：生年月日）。レセコンの画面で、同じ人かを確かめてください。同じ人なら、どちらの情報が正しいかを本人の書類で確かめ、誤っている側を直すと送れます。</li></ul><p><b>確かめが済むまで、レセコンにも入れないでください。</b>この受付の来院も、別の患者で受け付けているおそれがあります。別の人の番号だったときは、管理者に知らせてください。</p></div></div>
+<div class="md-ops"><button>中途データを確かめて送る</button><span class="spacer"></span><span class="sub">11:15 時点の内容</span><button>状態を読み直す</button></div>
+<section class="md-not-sent"><h3>ZERO から送らない検査（前の受付の指示）</h3><p>この受付で採った検査も、まだレセコンに入れないでください。採ったかどうかは、看護師に確かめてください。</p><p>2026/11/19 の指示（架空 一郎）：<b>架空HbA1c、架空血糖、架空クレアチニン</b></p></section>
+<h3 class="oa-h3">この受付の内容（送っていません）</h3>
+<table class="md-items"><tbody><tr><th class="group" rowspan="2" scope="rowgroup">処方<small>2行</small></th><td><span class="name">架空メトホル錠 250mg</span></td><td>1日 2錠　1日2回　28日分</td></tr><tr><td><span class="name">架空スタチ錠 5mg</span></td><td>1日 1錠　1日1回　28日分</td></tr></tbody><tbody><tr><th class="group" scope="rowgroup">病名<small>1件</small></th><td><span class="name">架空性2型糖尿病</span></td><td><span class="mark">主病</span>　開始 2024/04/11</td></tr></tbody><tbody><tr><th class="group" scope="rowgroup">検査（当日）<small>0件</small></th><td colspan="2">なし</td></tr></tbody><tbody><tr><th class="group" scope="rowgroup">栄養指導<small>0件</small></th><td colspan="2">なし</td></tr></tbody></table></section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

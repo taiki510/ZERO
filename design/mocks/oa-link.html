@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：患者番号の対応づけが止まった（#1636）</title>
+<link rel="stylesheet" href="oa.css">
+</head>
+<body>
+<!-- docs/specs/billing-link-m3-ui.md 15.2 の「合わないとき」。 値・氏名はすべて架空。 -->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span><span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0003456</span><span class="name">架空 花子</span><span>カクウ ハナコ</span><span>1975/05/05（満51歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li></ul><div class="patient-group"><h2>開いている患者：架空 花子（0003456）</h2><ul><li><a href="#">患者の基本情報</a></li><li><a href="#">本日 09:55 の受付</a></li></ul><ul class="indent"><li><a href="#" aria-current="page">会計連携</a></li></ul></div>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>会計連携</h1><span>対象：患者ID <b class="mono">0003456</b>　<b>架空 花子</b></span><span>2026/12/17 09:55 受付（本日）　内科　担当 架空 一郎　再診</span><span class="state plain">診察終了</span><span class="spacer"></span><button>受付一覧に戻る</button></div>
+      <div class="oa-panes">
+        <section class="card oa-left" aria-label="来院と会計"><div class="oa-part"><h3>1. レセコンの患者番号</h3><p>まだ対応づけていません。</p><label for="n">レセコンの患者番号</label><div><input id="n" class="mono" value="123" size="22"></div><p class="field-hint">半角の英数字、20文字まで</p><div><button>対応づける…</button></div><div class="notice caution is-focus"><b>注意</b><div><p>レセコンの患者番号 <span class="mono">123</span> の患者は、この患者と合いません（違う項目：生年月日、性別）。対応づけていません。</p><ol><li>番号の打ち間違いがないか、レセコンの画面で確かめてください。</li><li>同じ人なら、本人の書類で正しい方を確かめ、誤っている側を直してから、もう一度対応づけてください。</li><li>別の人なら、この番号では対応づけないでください。</li></ol></div></div></div><div class="oa-part"><h3>2. 来院：<span class="state plain">未送信</span></h3><p>先にレセコンの患者番号を対応づけてください（上の1）</p><div><button disabled>送信の内容を確かめる…</button></div></div>
+          <div class="oa-part"><h3>4. 会計の結果</h3><p>まだ照会していません。</p></div>
+          <div class="oa-part"><h3>5. 来院の送信の記録</h3><p>（今の表のまま）</p></div>
+        </section>
+        <section class="card oa-right" aria-label="中途データ"><div class="md-line"><h2>3. 中途データ</h2><span class="state plain">未送信</span></div><p>来院の送信が受理されると、中途データを送れます。</p></section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
