@@ -21,6 +21,8 @@ export type InputMarks = {
   readonly questionnaireItems: boolean
   readonly measurementItems: boolean
   readonly departmentSettings: boolean
+  /** 検査結果への対応の設定。 */
+  readonly followUpKindSettings: boolean
   /** 文書の設定（様式・渡し方・見直しの月数）。 */
   readonly documentSettings: boolean
   /** 職員の管理（窓の理由・本人確認の方法・登録の欄）。 */
@@ -44,7 +46,7 @@ export type InputMarks = {
  */
 export type BackgroundInput = 'none' | 'input' | 'unclear' | 'lost'
 
-export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'departmentSettings' | 'careContact' | 'preinterview' | 'patient' | 'background' | 'insurance'
+export type UnsavedKind = 'exam' | 'document' | 'nutrition' | 'registerUnknown' | 'register' | 'history' | 'questionnaire' | 'followUp' | 'settings' | 'measurementItems' | 'departmentSettings' | 'followUpKindSettings' | 'careContact' | 'preinterview' | 'patient' | 'background' | 'insurance'
 
 /** 職員の管理の、入力のある画面。 */
 const staffViews: readonly string[] = ['staffList', 'staffDetail', 'staffRegister', 'staffChanges']
@@ -66,6 +68,7 @@ export function unsavedInputs(m: InputMarks): ReadonlySet<UnsavedKind> {
     ['settings', ((m.view === 'recordTemplates' || m.view === 'facilityTemplates') && m.templates) || (m.view === 'questionnaireItems' && m.questionnaireItems) || (m.view === 'documentSettings' && m.documentSettings) || (staffViews.includes(m.view) && m.staff) || (settingFormViews.includes(m.view) && m.settingForm)],
     ['measurementItems', m.view === 'measurementItems' && m.measurementItems],
     ['departmentSettings', m.view === 'departmentSettings' && m.departmentSettings],
+    ['followUpKindSettings', m.view === 'followUpKindSettings' && m.followUpKindSettings],
     ['careContact', m.view === 'careTask' && m.careContact],
     ['preinterview', m.view === 'preinterview' && m.preinterview && m.hasPatient],
     ['patient', m.patient && m.hasPatient],

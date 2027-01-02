@@ -1,0 +1,34 @@
+/* 検査結果への対応の設定（#1670）。画面の形・表・直す欄は、測定の項目の設定（records/measurementItems.module.css）を使い、ここは列と欄の割り方だけを持つ。 */
+.nameColumn {
+  width: 36%;
+}
+
+.howColumn {
+  width: 32%;
+}
+
+.stateColumn {
+  width: 12%;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 0.8fr) minmax(0, 1.6fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: start;
+}
+
+.addFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.6fr) minmax(0, 0.8fr) max-content;
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  min-height: var(--zero-control-height);
+  font-weight: var(--zero-font-weight-bold);
+}
