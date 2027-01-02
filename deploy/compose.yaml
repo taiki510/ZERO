@@ -113,7 +113,7 @@ services:
     command: ["git", "--redact", "--exit-code", "1", "."]
 
   # 部品表（SBOM）の作成（syft）と、部品表と脆弱性の情報の照らし合わせ（grype）（#1628、ADR-0009 の追記）。
-  # 直接は使わない。scripts/release.sh と scripts/vuln-scan.sh が、ここに書いた参照を読んで docker run する（通信・書き込みの制限も
+  # 直接は使わない。scripts/release.sh が、ここに書いた参照を読んで docker run する（通信・書き込みの制限も
   # そちらで付ける）。ここに置くのは、Dependabot に更新を提案させ、scripts/check-image-pins.sh にダイジェストでの固定を確かめさせるため。
   syft:
     profiles: ["tools"]

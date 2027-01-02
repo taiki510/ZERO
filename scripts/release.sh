@@ -104,10 +104,12 @@ cmd_build() {
   local dest="$releases/$name" commit prev="" on_main=false syft
   [[ ! -e "$dest" ]] || die "同じ名前のリリースがある：$dest（作り直すなら別の名前にする）"
   commit="$(git rev-parse HEAD)"
+  # PR は1つのコミットにまとめて取り込むので、ブランチのコミットは main の履歴に残らない
+  local since_hint="main にあるコミットを渡す。記録にまだなければ --since none。浅い取得の作業コピーなら git fetch --unshallow origin を先に流す"
   if [[ "$since" != none ]]; then
     if valid_name "$since" && [[ -f "$releases/$since/release.json" ]]; then since="$(jq -r .commit "$releases/$since/release.json")"; fi
-    prev="$(git rev-parse --verify --quiet --end-of-options "$since^{commit}")" || die "前のリリースが見つからない：$since"
-    git merge-base --is-ancestor "$prev" "$commit" || die "前のリリース（${prev:0:12}）が、今のコミットの履歴にない"
+    prev="$(git rev-parse --verify --quiet --end-of-options "$since^{commit}")" || die "前のリリースが見つからない：$since（$since_hint）"
+    git merge-base --is-ancestor "$prev" "$commit" || die "前のリリース（${prev:0:12}）が、今のコミットの履歴にない（$since_hint）"
   fi
   if git merge-base --is-ancestor "$commit" origin/main 2>/dev/null; then on_main=true; fi
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo "release: 未コミットの変更は入らない（${commit:0:12} から作る）" >&2
@@ -208,11 +210,12 @@ check_sample() {
   done
 }
 
-# summary <結果…>：脆弱性の番号で数えた件数（同じ番号が複数の部品に当たっても1件）を、1行の文にする
+# summary <結果…>：脆弱性の番号で数えた件数（同じ番号が複数の部品に当たっても1件。重さが違えば最も重いもの）を、1行の文にする
 summary() {
   jq -rs '
+    def rank: . as $s | ["Critical", "High", "Medium", "Low", "Negligible"] | index($s) // length;
     [.[].matches[] | {id: .vulnerability.id, severity: .vulnerability.severity, fixed: (.vulnerability.fix.state == "fixed")}]
-    | group_by(.id) | map({severity: (map(.severity) | first), fixed: any(.[]; .fixed)}) as $v
+    | group_by(.id) | map({severity: (map(.severity) | min_by(rank)), fixed: any(.[]; .fixed)}) as $v
     | if ($v | length) == 0 then "見つからなかった" else
       [ (["Critical", "緊急"], ["High", "高"], ["Medium", "中"], ["Low", "低"], ["Negligible", "ごく低"], ["その他", "重さ不明"]) as [$k, $label]
         | [$v[] | select(.severity == $k or ($k == "その他" and ((.severity | IN("Critical", "High", "Medium", "Low", "Negligible")) | not)))]
@@ -220,7 +223,7 @@ summary() {
 }
 
 cmd_check() {
-  local name="${1:-}" dir out sum
+  local name="${1:-}" dir out sum trial=""
   (( $# == 1 )) && valid_name "$name" || usage
   dir="$releases/$name"
   [[ -f "$dir/SHA256SUMS" ]] || die "リリースがない：$dir"
@@ -238,8 +241,10 @@ cmd_check() {
   step "部品表の照らし合わせ"
   scan "$dir/sbom-image.cdx.json" "$work/image.json"
   scan "$dir/sbom-app.cdx.json" "$work/app.json"
-  # OS の種類を読めないと、OS の部品の脆弱性が1件も出ない
+  # OS の種類を読めないと、OS の部品の脆弱性が1件も出ない。版が見本と違うと、その版の情報があることを見本で確かめたことにならない
   jq -e '.distro.name == "debian" and (.distro.version | length > 0)' "$work/image.json" >/dev/null || die "部品表から OS の種類（Debian）を読めていない"
+  jq -es '.[0].distro.version == .[1].distro.version' "$work/image.json" "$work/sample.json" >/dev/null \
+    || die "イメージの Debian の版が見本と違う。土台の版を上げたなら、$sample と sample_expected も同じ版の部品に直す"
   mkdir -p "$out"
   cp "$work"/*.json "$out/"
 
@@ -253,8 +258,10 @@ cmd_check() {
     "$work/image.json" "$work/app.json"
   echo "結果の全体：$out"
   echo
+  # main にないコミットの行は、次の週1回の確認の --since に使えない（docs/operations/release.md の3節）
+  jq -e '.commitOnMain == true' "$dir/release.json" >/dev/null || trial="。main にない試しの版"
   echo "docs/status/vulnerability-checks.md に足す行（最後の欄に、要る対応とチケットを書く）："
-  echo "| $(TZ=Asia/Tokyo date +%F) | $name（\`$(jq -r '.commit[0:12]' "$dir/release.json")\`） | \`$(sha256sum "$dir/sbom-image.cdx.json" | cut -c1-16)\` | $(jq -r '.descriptor.db.status.built[0:10]' "$work/image.json") | 見つけた | $(summary "$work/image.json") | $(summary "$work/app.json") |  |"
+  echo "| $(TZ=Asia/Tokyo date +%F) | $name（\`$(jq -r '.commit[0:12]' "$dir/release.json")\`${trial}） | \`$(sha256sum "$dir/sbom-image.cdx.json" | cut -c1-16)\` | $(jq -r '.descriptor.db.status.built[0:10]' "$work/image.json") | 見つけた | $(summary "$work/image.json") | $(summary "$work/app.json") |  |"
 }
 
 cmd_sample() {
