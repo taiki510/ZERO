@@ -29,18 +29,8 @@ public sealed class Issue428IdentityRedactionTests
             $"{what} の ToString() に生年月日の月日が出た");
     }
 
-    private static object MakeIdentity(string? kana, DateOnly? birth)
-    {
-        var type = BillingReflection.Find("ReceiptPatientIdentity");
-        var ctor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
-        var args = ctor.GetParameters().Select(p => (Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType) switch
-        {
-            var t when t == typeof(string) => (object?)kana,
-            var t when t == typeof(DateOnly) => birth,
-            var t => throw new Xunit.Sdk.XunitException($"ReceiptPatientIdentity の引数 {t.Name} を作れない（billing-link-m3.md 5節は NameKana と BirthDate）。"),
-        }).ToArray();
-        return ctor.Invoke(args);
-    }
+    /// <summary>性別（#1636 の A で足される）は入れない。伏せるのはカナと生年月日。</summary>
+    private static object MakeIdentity(string? kana, DateOnly? birth) => BillingReflection.Identity(kana, birth);
 
     private static object MakeFacts()
     {
