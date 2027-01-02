@@ -56,7 +56,7 @@ public abstract class Issue1634ImportRetryTestBase : TenantExportTestBase
     // ---- 全部の表の比べ（9.2節） ----
 
     /// <summary>医療機関のデータも台帳も移行の記録も含む、全部のスキーマの全部の表の全行。除くのは tenancy.import_event だけ。</summary>
-    protected static async Task<SortedDictionary<string, List<string>>> WholeDatabaseAsync(TestDatabase db)
+    protected internal static async Task<SortedDictionary<string, List<string>>> WholeDatabaseAsync(TestDatabase db)
     {
         await using var connection = await OpenAsync(db);
         var tables = new List<string>();
@@ -87,7 +87,7 @@ public abstract class Issue1634ImportRetryTestBase : TenantExportTestBase
     }
 
     /// <summary>何も変わっていない。失敗の文には表の名前と行の数だけを出す。</summary>
-    protected static void AssertNothingChanged(SortedDictionary<string, List<string>> before, SortedDictionary<string, List<string>> after, string because)
+    protected internal static void AssertNothingChanged(SortedDictionary<string, List<string>> before, SortedDictionary<string, List<string>> after, string because)
     {
         Assert.Equal(before.Keys, after.Keys);
         var changed = before.Where(t => !t.Value.SequenceEqual(after[t.Key], StringComparer.Ordinal)).Select(t => $"{t.Key}（{t.Value.Count} 行 → {after[t.Key].Count} 行）").ToList();

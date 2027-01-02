@@ -1,0 +1,12 @@
+{
+  "comment": "中身の検証に合わない見本（#1668、docs/specs/order-master-loading.md 11節・MF-16）。形の検証（4.3節の (a)）は通り、中身の検証（(b)）の2つに合わない：単位 mg の表示名が埋め込みのマスタと違う、含量の小数の桁が成分量の単位の桁を超える。製剤量での処方の確定は妨げない。読み込みのコマンドは断る。すべて架空。一度置いたら中身を変えず、消さない（4.4節）。",
+  "source": "架空の外部マスタ",
+  "version": "2027.1.9",
+  "publishedOn": "2027-01-09",
+  "drugs": [
+    {"code": "KX0801", "claimCode": "990100801", "name": "架空微量薬M錠", "nameKana": "カクウビリョウヤクエムジョウ", "productUnit": "tablet", "strength": {"amount": "0.0625", "unit": "mg"}, "route": "oral", "available": true, "units": [{"code": "tablet", "label": "錠", "substance": "product", "decimals": 1}, {"code": "mg", "label": "ミリグラム", "substance": "ingredient", "decimals": 3}]}
+  ],
+  "usages": [
+    {"code": "KU0101", "name": "1日1回 朝食後", "timings": ["morning"], "timesPerDay": 1, "durationKind": "days", "available": true}
+  ]
+}
