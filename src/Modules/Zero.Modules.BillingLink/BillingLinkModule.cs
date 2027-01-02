@@ -101,6 +101,11 @@ public static class BillingLinkModule
     public static void EnsureAdapterTraits(IServiceProvider services, bool mock)
     {
         ArgumentNullException.ThrowIfNull(services);
+        if (mock)
+        {
+            return; // 模擬の相手は省いてよい。部品を作らない
+        }
+
         EnsureAdapterTraits(services.GetRequiredService<IReceiptSystemAdapter>().DescribeTraits(), services.GetRequiredService<BillingLinkOptions>(), mock);
     }
 

@@ -347,9 +347,9 @@ public sealed class Issue246BillingLinkUncooperativePartTests : BillingLinkTestB
 
     protected override string AdapterTimeout => "00:00:01";
 
-    // 送る前の確かめの一覧（#429、billing-link-m3.md 6.1）は本物に回す。この試験が見るのは送信・照会の部品の振る舞い（一覧の故障は Issue429PreSendCheckTests）。
+    // 送る前の確かめの一覧（#429、billing-link-m3.md 6.1）と患者の照会・性質（#1636、orca-adapter.md 4節）は本物に回す。この試験が見るのは送信・照会の部品の振る舞い（一覧の故障は Issue429PreSendCheckTests、患者の照会の故障は Issue1636PreSendTests）。
     protected override Func<MethodInfo, object?[], object?, object?>? AdapterBehavior =>
-        (method, args, inner) => method.Name == "ListVisitsAsync" ? method.Invoke(inner, args) : FakeAdapterProxy.IgnoringCancellation(method, args, inner, Stubborn);
+        (method, args, inner) => method.Name is "ListVisitsAsync" or "FindPatientAsync" or "DescribeTraits" ? method.Invoke(inner, args) : FakeAdapterProxy.IgnoringCancellation(method, args, inner, Stubborn);
 
     [Fact]
     [Trait("Req", "REQ-503-3")]
@@ -389,8 +389,8 @@ public sealed class Issue246BillingLinkPartMisbehaviourTests : BillingLinkTestBa
 {
     private string _mode = "";
 
-    // 送る前の確かめの一覧（#429、billing-link-m3.md 6.1）は本物に回す。この試験が見るのは送信・照会の部品の戻り値（一覧の故障は Issue429PreSendCheckTests）。
-    protected override Func<MethodInfo, object?[], object?, object?>? AdapterBehavior => (method, args, inner) => method.Name == "ListVisitsAsync" ? method.Invoke(inner, args) : _mode switch
+    // 送る前の確かめの一覧（#429、billing-link-m3.md 6.1）と患者の照会・性質（#1636、orca-adapter.md 4節）は本物に回す。この試験が見るのは送信・照会の部品の戻り値（一覧の故障は Issue429PreSendCheckTests、患者の照会の故障は Issue1636PreSendTests）。
+    protected override Func<MethodInfo, object?[], object?, object?>? AdapterBehavior => (method, args, inner) => method.Name is "ListVisitsAsync" or "FindPatientAsync" or "DescribeTraits" ? method.Invoke(inner, args) : _mode switch
     {
         "null" => FakeAdapterProxy.CompletedNull(method),
         "default-value" => CompletedDefault(method),
