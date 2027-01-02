@@ -51,6 +51,18 @@ public static class KernelServiceCollectionExtensions
     }
 
     /// <summary>
+    /// 医療機関の取り込みの組み立てにする（docs/specs/tenant-import-retry.md 5節、ADR-0069）。<see cref="AddZeroKernel"/> に所有者（zero_owner）の接続文字列を渡した後に呼ぶ。
+    /// 各部分が受け取る <see cref="IUnitOfWork"/> は、コミット・別のトランザクション・始め直しを断るものに替わる。通常の起動では呼ばない。
+    /// </summary>
+    public static IServiceCollection AddImportUnitOfWork(this IServiceCollection services)
+    {
+        services.AddScoped<ImportUnitOfWork>();
+        services.AddScoped<IImportUnitOfWork>(sp => sp.GetRequiredService<ImportUnitOfWork>());
+        services.Replace(ServiceDescriptor.Scoped<IUnitOfWork>(sp => sp.GetRequiredService<ImportUnitOfWork>()));
+        return services;
+    }
+
+    /// <summary>
     /// 医療機関で分けない表を持つ DbContext を登録する。<see cref="AddTenantScopedDbContext{TContext}"/> と同じく
     /// 作業の単位の接続とトランザクションを使い、トランザクションの外の照会と、DbContext が自分で接続を開くことを例外にする。
     /// 要求の中で2本目の接続を取らないため（docs/specs/tenant-isolation.md 3.2節）。

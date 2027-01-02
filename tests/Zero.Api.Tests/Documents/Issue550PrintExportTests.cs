@@ -15,7 +15,7 @@ namespace Zero.Api.Tests.Documents;
 ///
 /// 設計メモが決めていなくて推測した点：ファイルは documents/表の名前.ndjson、項目は列の名前の camelCase（今の書き出しと同じ形）。
 /// 規則の符号は設計メモにないので、実装の後に決まった名前（<see cref="Issue550OutputRuleTests"/> と同じもの）で照らす。
-/// 断った取り込みは、取り込み先に無効の医療機関を残す（tenant-export.md 6節）。同じ取り込み先に2つ目の細工を入れると「既にある」で断られ、名乗った規則を確かめないので、細工1つごとに新しい取り込み先を使う。
+/// 断った取り込みは、取り込み先に何も残さない（#1634）。細工1つごとに新しい取り込み先を使い、ほかの細工の影響を受けない形で見る。
 /// </summary>
 [Trait("Issue", "550")]
 public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime

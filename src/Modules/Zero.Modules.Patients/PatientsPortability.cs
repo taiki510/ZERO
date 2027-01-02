@@ -129,7 +129,7 @@ internal sealed class PortablePatientCheck(IUnitOfWork unitOfWork, ITenantContex
 /// 患者（tenant-export.md 4.2節・5.3節）。IDと患者番号は書き出したまま入れ、振り直さない（2.2節）。
 /// 検索用の鍵（name_kana_key）だけは、取り込み先の規則でカナから作り直す。
 /// </summary>
-internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck) : ITenantPortableSection
+internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, ImportClockTolerance tolerance) : ITenantPortableSection
 {
     internal static readonly PortableItemType Patient = new("patients.patient", "patients/patient.ndjson",
         ["id", "patientNumber", "registrationRequestId", "duplicateCheck", "registeredAt", "registeredBy"]);

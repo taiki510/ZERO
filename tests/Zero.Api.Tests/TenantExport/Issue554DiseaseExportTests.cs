@@ -253,14 +253,12 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         return (string)master["diseases"]!.AsArray().Single(d => (string?)d!["code"] == code)!["name"]!;
     }
 
-    /// <summary>その医療機関の病名の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行もない。</summary>
-    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool tenantCreated)
+    /// <summary>その医療機関の病名の行も、医療機関の行もない（#1634）。</summary>
+    private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant)
     {
         foreach (var table in DiseaseTables.Append("patients.patient").Append("records.clinical_record"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
-        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
-        if (!tenantCreated)
-            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
     }
 
     private static void AssertNoValues(string output, DzScenario x)
@@ -437,7 +435,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         Assert.True(exit != 0, $"{tamper}：拒まれなかった");
         Assert.True(output.Contains($"規則 {rule} ", StringComparison.Ordinal), $"{tamper}：規則 {rule} で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains(file, StringComparison.Ordinal) && output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：ファイルと行の番号が出ない（出力：{output}）");
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false); // (M) は何かを書く前（ValidateAsync）に止める（15.7）
+        await AssertNothingWrittenAsync(target, x.S.Tenant); // (M) は何かを書く前（ValidateAsync）に止める（15.7）
         AssertNoValues(output, x);
         Assert.DoesNotContain(DiseaseMasterVersion, output, StringComparison.Ordinal); // 出典・版の文字は出さない（15.5 の (M)）
     }
@@ -506,7 +504,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：ファイル {file} の行の番号 {line} が出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キーより先に、アプリの確かめが止める
-        await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, x.S.Tenant);
         AssertNoValues(output, x);
         if (c is not null)
             AssertDiseaseSnapshotsEqual(cBefore!, await DiseaseSnapshotAsync(target.Database, c.Tenant.Id), "拒んだ取り込みの後の C");
@@ -760,7 +758,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         Assert.True(output.Contains("規則 orders.disease_change_kind_mismatch ", StringComparison.Ordinal), $"規則 orders.disease_change_kind_mismatch で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains($"{VersionFile} の {line} 行目", StringComparison.Ordinal) && output.Contains("項目 changeKind ", StringComparison.Ordinal), $"ファイル・行・項目が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
-        await AssertNothingWrittenAsync(target, s.Tenant, tenantCreated: true);
+        await AssertNothingWrittenAsync(target, s.Tenant);
     }
 
     // ======================= 4. 医療機関の分離（8節の1〜4に足す） =======================
@@ -965,7 +963,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var refused = await NewTargetAsync();
         var (refusedExit, refusedOutput) = await ImportAsync(refused, lying);
         Assert.True(refusedExit != 0, "版7を名乗って病名のファイルを持つ書き出しが取り込まれた");
-        await AssertNothingWrittenAsync(refused, x.S.Tenant, tenantCreated: false);
+        await AssertNothingWrittenAsync(refused, x.S.Tenant);
         AssertNoValues(refusedOutput, x);
     }
 

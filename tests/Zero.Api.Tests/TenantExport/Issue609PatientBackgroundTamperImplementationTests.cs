@@ -14,7 +14,7 @@ public sealed class Issue609PatientBackgroundTamperImplementationTests : Issue60
     private const string Ledger = "patients.background_ledger_mismatch";
     private const string Invalid = "value.invalid";
 
-    /// <summary>細工ごとに新しい取り込み先を使う。拒まれた取り込みは無効の医療機関を1行残すので（6.2節の4）、同じ取り込み先の2回目は、中身を見る前に tenant.already_exists で止まる。</summary>
+    /// <summary>細工ごとに新しい取り込み先を使い、ほかの細工の影響を受けない形で見る（拒まれた取り込みは何も残さないので、使い回すこともできる。#1634）。</summary>
     private async Task RunAsync(Func<Scene, Tamper[]> tampers)
     {
         var s = await SeedAsync();

@@ -283,13 +283,13 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
 
     protected static async Task<long> BackgroundCountAsync(TestDatabase db, Guid tenant) => (await BackgroundRowsAsync(db, tenant)).Values.Sum(r => (long)r.Count);
 
-    /// <summary>取り込みが拒まれた後に、その医療機関の行がどの表にもなく、有効な医療機関にもなっていない。</summary>
+    /// <summary>取り込みが拒まれた後に、その医療機関の行がどの表にもなく、台帳の医療機関の行もない。</summary>
     protected static async Task<string?> FindRowLeftAsync(TestDatabase db, Guid tenant)
     {
         foreach (var (table, count) in await CountsAsync(db, tenant))
             if (count > 0) return table;
         if (await BackgroundCountAsync(db, tenant) > 0) return "患者の背景の5表";
-        return await CountAsync(db, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant)) > 0 ? "tenancy.tenant" : null;
+        return await CountAsync(db, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant)) > 0 ? "tenancy.tenant" : null;
     }
 
     /// <summary>応答から、読むたびに変わる項目（読んだ時刻・読み直しの印・トレースID）を除く。状態の符号も含める。</summary>
@@ -405,8 +405,8 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
 
     /// <summary>
     /// 細工を1つずつ、正しい書き出しの写しに当てて取り込む。どれも、決まった符号と行で拒まれ、どの表にも行が増えず、出力に値が出ない。
-    /// 拒まれた取り込みは、無効の医療機関の1行だけを残す（tenant-export.md 6.2節の4）。残したままだと次の細工が中身を見る前に tenant.already_exists で止まるので、
-    /// ほかに行が残っていないことを確かめてからその1行を消し、取り込み先を使い回す。ほかの行が書かれてしまったら新しい取り込み先に替える。食い違いは全部を集めてから落とす。
+    /// 拒まれた取り込みは、医療機関の行も残さない（#1634、tenant-import-retry.md 4節）ので、行が残っていないことを確かめて、取り込み先を使い回す。
+    /// 行が残ってしまったら新しい取り込み先に替える。食い違いは全部を集めてから落とす。
     /// </summary>
     protected async Task AssertEachRefusedAsync(string folder, Guid tenant, IReadOnlyList<Tamper> tampers, TargetSite? into = null)
     {
@@ -436,8 +436,6 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
             if (original.Concat(SecretsOf(tampered)).Any(v => output.Contains(v, StringComparison.Ordinal))) failures.Add($"{tamper.Name}：出力に記録の値か ID が出た");
             if (await FindRowLeftAsync(target.Database, tenant) is not { } left)
             {
-                // 台帳の1行だけを消す。tenancy.tenant を参照する外部キーはないので、ほかの表の行が連れて消えて見逃すことはない（残っていれば上で落ちる）
-                await ExecAsync(target.Database, "DELETE FROM tenancy.tenant WHERE id = @t AND status <> 'active'", ("t", tenant));
                 continue;
             }
 

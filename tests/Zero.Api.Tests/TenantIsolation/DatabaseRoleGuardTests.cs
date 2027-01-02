@@ -24,7 +24,10 @@ public sealed class DatabaseRoleGuardTests(ZeroApiFactory factory) : IClassFixtu
         await DatabaseRoleGuard.EnsureSafeAsync(factory.Database.ConnectionString, Ct);
 
         var asOwner = await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseRoleGuard.EnsureSafeAsync(factory.Database.OwnerConnectionString, Ct));
-        Assert.Contains("2：", asOwner.Message, StringComparison.Ordinal); // zero_app の一員でない
+        // 取り込みのために zero_owner を zero_app の一員にした（#1634、ADR-0069）ので、2（所属が zero_app だけでない）には当たらない。
+        // 所有者は、切り替えられる役割がある（3）・表を所有している（5）の両方で拒まれる。
+        Assert.Contains("3：zero_owner が SET ROLE で切り替えられる役割がある（zero_app", asOwner.Message, StringComparison.Ordinal);
+        Assert.Contains("5：zero_owner か zero_app が所有するものがある", asOwner.Message, StringComparison.Ordinal);
         var asAdmin = await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseRoleGuard.EnsureSafeAsync(factory.Database.AdminConnectionString, Ct));
         Assert.Contains("1：", asAdmin.Message, StringComparison.Ordinal); // スーパーユーザー
         Assert.Contains("4：", asAdmin.Message, StringComparison.Ordinal); // DBの所有者

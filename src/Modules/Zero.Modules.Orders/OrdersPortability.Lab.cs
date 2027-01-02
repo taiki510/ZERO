@@ -1170,7 +1170,7 @@ internal sealed partial class OrdersPortableSection
             Staff(ack.Row, "staffId", ack.Staff, ack.AckedAt, null);
         }
 
-        var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
+        var staffResults = await staffCheck.CheckRowsAsync(staffUses, PortableStaffChecks.RoleNotHeld, cancellationToken);
         var staffOf = new Dictionary<(PortableRow Row, string Field), PortableStaffCheckResult>();
         for (var i = 0; i < staffUses.Count; i++)
         {

@@ -791,7 +791,7 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
             }, "billing_link.patient_link_duplicate"),
         };
 
-        // 取り込みの段（トランザクションの中）で拒むと、医療機関の行は無効のまま残る（tenant-export.md 5.4。取り込み先を作り直してやり直す）ので、場合ごとに新しい取り込み先を使う
+        // 取り込みの段（トランザクションの中）で拒むと、医療機関の行も残らない（#1634）。場合ごとに新しい取り込み先を使い、ほかの場合の影響を受けない形で見る
         foreach (var (name, file, edit, rule) in cases)
         {
             var target = await NewTargetAsync();
@@ -802,7 +802,7 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
 
             Assert.True(exit != 0, $"{name}：拒まれなかった");
             Assert.True(output.Contains(rule, StringComparison.Ordinal), $"{name}：規則 {rule} で拒まれなかった（出力：{output}）");
-            Assert.True((await TextsAsync(target.Database, "SELECT id::text FROM tenancy.tenant WHERE status = 'active'")).Count == 0, $"{name}：医療機関が有効になった");
+            Assert.True((await TextsAsync(target.Database, "SELECT id::text FROM tenancy.tenant")).Count == 0, $"{name}：医療機関の行が残った");
             Assert.True(await LedgerRowsAsync(target.Database) == 0, $"{name}：会計連携の行が残った");
             Assert.True((await TextsAsync(target.Database, "SELECT id::text FROM patients.patient")).Count == 0, $"{name}：患者の行が残った");
             Assert.True(!output.Contains(l.Accepted.PatientId, StringComparison.Ordinal) && !output.Contains("ZQ7731X", StringComparison.Ordinal), $"{name}：出力に値が出た");

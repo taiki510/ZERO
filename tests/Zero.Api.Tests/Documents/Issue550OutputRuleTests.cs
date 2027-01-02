@@ -10,7 +10,7 @@ namespace Zero.Api.Tests.Documents;
 
 /// <summary>
 /// 印刷・交付・渡し方・設定の取り込みで当たる規則の符号（#550 の C。docs/specs/documents.md 11節の X1・X4・X6・X8、tenant-export.md 31節）と、設計メモの21節で決めた API の振る舞いの、実装の試験。
-/// 断った取り込みは、取り込み先に無効の医療機関を残す（tenant-export.md 6節）。同じ取り込み先へ2回目を入れると「既にある」で断られ、細工の規則に当たらないので、1つの細工ごとに新しい取り込み先を使う。
+/// 断った取り込みは、取り込み先に何も残さない（#1634）。1つの細工ごとに新しい取り込み先を使い、ほかの細工の影響を受けない形で見る。
 /// </summary>
 [Trait("Issue", "550")]
 public sealed class Issue550OutputRuleTests : Issue550PrintBase, IAsyncLifetime

@@ -150,7 +150,7 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                     var version = RowsOf(tampered, "records/record_version.ndjson")[0];
                     var physician = (string)version["finalizedBy"]!;
                     var admin = (string)RowsOf(tampered, "access/staff.ndjson").First(s => s["roles"]!.AsArray().Any(r => (string?)r == "admin"))["userId"]!;
-                    var later = DateTime.ParseExact((string)version["finalizedAt"]!, "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal).AddMinutes(1);
+                    var later = DateTime.ParseExact((string)version["finalizedAt"]!, "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal).AddMinutes(11); // 時計のずれの幅（10分。#1634）より後
                     Rewrite(tampered, "access/staff_role_change.ndjson", rows =>
                     {
                         rows.Add(new JsonObject
@@ -172,8 +172,8 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                     // 時点の職種（記録の作成者・下書きの作成者。臨床安全の必須1）：下書きだけの記録（診察中の受付）を書いた医師に、
                     // 職種の履歴「医師→看護→医師」を作る。どちらも履歴がいまの職種（医師）とつながるので、履歴の食い違いでは拒まれない。
                     // 受付の遷移（診察の開始）の時点では医師なので受付の確かめは通り、Records が渡す日時で確かめたときだけ拒まれる。
-                    //   q：記録の作成の後・下書きの最後の保存の前に看護になり、保存の後に医師に戻る → 下書きの author（lastDraftedAt）で拒む
-                    //   r：記録の作成の直前に看護になり、作成の後・保存の前に医師に戻る → 記録の author（createdAt）で拒む
+                    //   q：幅を見込むと、記録の作成の後・下書きの最後の保存の前に看護になり、保存の後に医師に戻る → 下書きの author（lastDraftedAt）で拒む
+                    //   r：幅を見込むと、記録の作成の直前に看護になり、作成の後・保存の前に医師に戻る → 記録の author（createdAt）で拒む
                     // #422 で場面に、作っただけで保存していない下書き（書き直し）と訂正の下書きが加わったので、保存した版1の下書き（r4）を名指しで選ぶ
                     var rewrites = RowsOf(tampered, "records/clinical_record.ndjson").Where(r => r["rewriteOfRecordId"] is not null).Select(r => (string)r["id"]!).ToHashSet();
                     var draft = RowsOf(tampered, "records/record_draft.ndjson")
@@ -186,9 +186,12 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                     var draftedAt = ParseTimestamp((string)draft["lastDraftedAt"]!);
                     Assert.True(createdAt.AddTicks(20) < draftedAt, "記録の作成と下書きの保存の間に、職種を変える隙間がない");
                     var middle = createdAt.AddTicks((draftedAt - createdAt).Ticks / 2 / 10 * 10);
+                    // 時計のずれの幅（前後10分。#1634、tenant-import-retry.md 7.2節）の分だけ、看護になるのを早く、医師に戻るのを遅くする。ただ間を広げると、
+                    // 手前の確かめ（診察の開始、もう一方の作成者）で先に拒まれるので、境目をちょうど10分ずらす。
+                    var width = TimeSpan.FromMinutes(10);
                     var (toNurse, toPhysician) = tamper == "q"
-                        ? (createdAt.AddTicks(10), draftedAt.AddTicks(10))
-                        : (createdAt.AddTicks(-10), middle);
+                        ? (createdAt.AddTicks(10) - width, draftedAt.AddTicks(10) + width)
+                        : (createdAt.AddTicks(-10) - width, middle + width);
                     Rewrite(tampered, "access/staff_role_change.ndjson", rows =>
                     {
                         rows.Add(new JsonObject
