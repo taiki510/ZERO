@@ -354,6 +354,7 @@ internal static class DatabasePrivilegeManifest
         ["access.text_array_is_distinct"] = ["zero_app", "zero_app_login"],
         // #87（docs/specs/patients.md 4.1節）。患者番号の CHECK 制約の評価に要る。表を読まない不変の関数で、SECURITY DEFINER ではない。
         ["patients.damm_is_valid"] = ["zero_app", "zero_app_login"],
+        ["orders.damm_is_valid"] = ["zero_app", "zero_app_login"], // 検査の依頼番号の CHECK（#1629。patients.damm_is_valid と同じ扱い）
     };
 
     /// <summary>SECURITY DEFINER にしてよい関数（schema.name）。M2 時点では空。</summary>
