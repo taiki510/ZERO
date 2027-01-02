@@ -56,6 +56,49 @@ public sealed class Issue1643StaffDoorTests : RecoveryTestBase
         await site.LoginOkAsync(own);
     }
 
+    [Theory]
+    [InlineData("again-during-the-review")] // 見直しの途中で、同じ環境でもう一度 --begin-recovery を動かした
+    [InlineData("restored-a-later-generation")] // 前の回が済んだ後の世代を戻した。元の環境では、その後に前の見直し役を無効にしている
+    [Trait("Issue", "1643")]
+    [Trait("Status", "Pending")]
+    public async Task BR18_the_reviewer_of_the_previous_recovery_cannot_enter_after_a_new_begin_recovery_until_recovered_again(string how)
+    {
+        var first = await InitialSiteAsync();
+        var clinic = await first.CreateClinicAsync();
+        var secondAdmin = await first.CreateStaffAsync(clinic.Tenant, "test-admin-02", "試験 管理二", Role.Admin);
+        var t = RecoveryOperator.SomeT();
+        await RecoveryOperator.BeginOkAsync(first, t);
+        var (entered, own) = await RecoveryOperator.EnterAsReviewerAsync(first, clinic.Admin); // 仮のパスワードを変え終え、ふつうに入れる見直し役
+
+        var site = first;
+        if (how == "restored-a-later-generation")
+        {
+            await RecoveryOperator.OpenOkAsync(first, clinic.Tenant, t);
+            entered = await first.LoginOkAsync(own);
+            var generation = await DumpAsync(first);
+            var (disabled, says) = await first.RunAsync(own.UserId + "\n", StaffOperator.Disable, clinic.Tenant.Code, own.UserId, "--reason", StaffOperator.Reason);
+            Assert.True(disabled == 0, says);
+            site = await RestoredSiteAsync(generation);
+        }
+
+        await RecoveryOperator.BeginOkAsync(site, t.AddHours(1));
+
+        // 前の回の見直し役の行は残り、本人は有効のまま。それでも、正しい入力で入れない
+        Assert.Equal(1, await site.CountAsync("SELECT count(*) FROM access.recovery_reviewer WHERE tenant_id = @t", ("t", clinic.Tenant.Id)));
+        Assert.Equal(StaffUsage.Active, await site.ScalarAsync("SELECT u.usage_status FROM access.user_account u WHERE u.tenant_id = @t AND u.login_id = @l", ("t", clinic.Tenant.Id), ("l", own.UserId)));
+        using (var session = await site.BrowserWithCookiesOf(entered).GetAsync(AuthApi.Session)) Assert.Equal(HttpStatusCode.Unauthorized, session.StatusCode);
+        await RecoveryDoors.AssertStaffAsync(site, own, open: false, "新しい回の、前の回の見直し役");
+        Assert.Equal(0, await site.LiveSessionsAsync(clinic.Tenant));
+
+        // この回で別の管理者を見直し役にしても、前の回の見直し役は入れない
+        await RecoveryOperator.EnterAsReviewerAsync(site, secondAdmin);
+        await RecoveryDoors.AssertStaffAsync(site, own, open: false, "この回の見直し役が別にいるときの、前の回の見直し役");
+
+        // 運用者がこの回でも戻せば、入れる（新しいパスワードを求める 403 まで進む。門の 403 ではない）
+        var again = await site.LoginAsync(await RecoveryOperator.RecoverAdminOkAsync(site, clinic.Admin));
+        Assert.Equal((HttpStatusCode.Forbidden, true), (again.Status, JsonNode.Parse(again.Body)!["passwordChangeRequired"]?.GetValue<bool>()));
+    }
+
     [Fact]
     [Trait("Issue", "1643")]
     [Trait("Status", "Pending")]
